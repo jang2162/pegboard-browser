@@ -1586,3 +1586,20 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 - 6개 53초. 퇴행으로 같은 앱(Sparkle 있음)의 `e2e_bootstrap` 13개 PASS(74초): 시험 실행은 `--user-data-dir`가 있어 업데이터가 서지 않는다.
 - 빌드(작업 기기, `-j 8`): 새 `//pegboard/updater` 첫 증분 41초, 변형 증분 약 40초, `PEGBOARD_APPLY_FORCE=1 apply.sh` 뒤 개발 2분 31초, 배포 2분 40초.
+
+### 3c 작업 10: 도움말 화면의 업데이트 줄 (2026-12-01)
+
+- 원인: 맥의 `VersionUpdaterMac`은 Chromium 업데이터(`//chrome/browser/updater`)로 확인한다. Chromium 이름 빌드는 `enable_updater = false`라 `updater_no_updater.cc`가 언제나 `kUpdateError`를 돌려주고, 화면은 "업데이트를 확인하는 동안 오류가 발생했습니다. 0(오류 코드: 0)" / "An error occurred while checking for updates"를 보였다(시험 기기에서 고치기 전 두 시험 모두 FAIL로 확인).
+- 설계 4.7의 (1)은 없다: 상태를 "사용 안 함"(`DISABLED`, 화면이 줄을 숨김)으로 만드는 스위치·정책·빌드 인자가 맥에는 없다. 정책으로 끄는 길(`DISABLED_BY_ADMIN`)은 업데이터가 돌려주는 오류 코드로만 생기고, `enable_updater`를 바꿔도 같은 오류다.
+- (2): `pegboard-about-update.patch`가 `VersionUpdater::Create`(맥)를 `pegboard::CreateDisabledVersionUpdater()`(`//pegboard/updater/version_updater_disabled.{h,cc}`, 모든 확인에 `DISABLED`)로 바꾼다. 업스트림 `version_updater_mac.mm` +3 −1, `help/BUILD.gn` +1, **5줄**(목표 10줄 이하). `budget.sh`: 업스트림 파일 17개, +100 −25, 125줄.
+- 시험(`e2e_branding`, 시험 기기): `help_page_has_no_update_error_in_{korean,english}` 고치기 전 FAIL, 고친 뒤 PASS, `e2e_branding` 전체 8개 PASS. 시험 기기(macOS 12)에서는 화면에 Chromium의 "향후 업데이트를 받으려면 macOS 13 이상이 필요합니다" 안내가 남는다(오래된 OS 알림, 업데이트 상태 줄과 별개).
+
+### 3c 작업 11: 확인 창의 버튼 모양, 배포 빌드의 데몬 환경 (2026-12-01)
+
+- 원인(3b 손 확인에서 기본 버튼도 잠김도 안 보였다): 맥의 views는 활성이 아닌 창(그리고 그 부모도 활성이 아님)의 버튼을 상태와 상관없이 **흐리게(disabled)** 그린다(`LabelButton::GetVisualState`, `PlatformStyle::kInactiveWidgetControlsAppearDisabled`). 확인 창은 키 창이 되지 않으므로 사람이 다른 앱에 있으면 버튼이 언제나 잠긴 것처럼 같은 모양이었다. 또 맥에서는 취소 버튼이 기본 버튼이 될 수 없어(`kDialogDefaultButtonCanBeCancel = false`) 거부가 허용과 같은 `tonal` 모양이었다.
+- 고침: 버튼마다 `SetAppearDisabledInInactiveWidget(false)`(자기 상태대로: 잠긴 동안만 흐림), 거부에 `SetButtonStyle(kCancel, kProminent)`. 데몬 포기 알림(닫기 기본, 다시 시작 잠금)도 같은 문제라 같이 고쳤다(공용 `//pegboard/ui/button_look`). 맥 규칙대로 거부의 `IsDefault`는 여전히 거짓이다: Return은 아무 버튼도 누르지 않고, Esc와 클릭이 거부를 누른다(3b와 같음).
+- 시험 훅 기록: `confirm_shown`에 `defaultButtonStyle`, `defaultButtonIsDefault`, `buttonsLookLocked`, `paintsAsActive`, 새 줄 `confirm_unlocked`에 `buttonsLookUnlocked`; 알림의 `daemon_stopped`에 `buttonsLook`(각 버튼의 `style`, `enabled`, `visualState`).
+- 시험(시험 기기): `e2e_confirm` 23개(새 `deny_is_drawn_as_the_default_button`, `locked_buttons_look_locked`), `e2e_bootstrap` 13개(알림 모양 단언 추가), `e2e_branding` 8개 PASS. `locked_buttons_look_locked`는 Finder를 앞에 두어 창이 활성이 아닌 경우(`paintsAsActive: false`)를 본다.
+- 변형(고치기 전 모양): 거부 강조 지정 제거 → `deny_is_drawn_as_the_default_button` FAIL(거부 `tonal`, 허용과 같음). 버튼의 비활성 창 흐림 해제 제거 → `locked_buttons_look_locked` FAIL(잠금이 풀린 뒤에도 세 버튼 `visualState: disabled`). 처음 시험은 창이 활성인 채 돌아 이 변형을 못 잡았고, 그래서 Finder 활성화와 `paintsAsActive` 단언을 더했다.
+- `DaemonEnvironment`: `!BUILDFLAG(PEGBOARD_TEST_HOOKS)`이면 브라우저 환경과 상관없이 `PEGBOARD_TEST_HOOKS`와 모든 `PEGBOARD_TEST_*`를 데몬 환경에서 지운다. 시험 기기에서 `out/Release` 앱(임시 서명)을 `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_IDLE_SECS=1 PEGBOARD_TEST_DIALOG_ANSWER=*=approve`로 켜고 `ps eww`: 브라우저에는 넷 다 있고 데몬에는 `PEGBOARD_HOME`, `PEGBOARD_AGENT_BROWSER`뿐. 개발 빌드는 그대로 넘긴다. 변형(그 `#if` 제거한 배포 빌드) → 데몬에 넷 다 넘어감. 정식 시험(`a_release_launcher_passes_no_test_env`)은 작업 12.
+- 빌드(`-j 8`): 작업 10 패치 뒤 개발 3분 4초(트리 다시 쓰기 포함), 작업 11 증분 26~70초, 배포 증분 2분 58초. 마지막 `PEGBOARD_APPLY_FORCE=1 apply.sh` 뒤 개발 2분 26초, 배포 2분 20초. 배포 프레임워크에 시험 훅 문자열(`PEGBOARD_TEST_UPDATER`, `PEGBOARD_TEST_DIALOG_ANSWER`, `buttonsLook`) 0개.
