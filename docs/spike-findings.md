@@ -1618,3 +1618,18 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 | 홈 옮기기(사본) | 시험 기기의 옛 기본 디렉터리 사본(짧은 임시 `HOME`)에서 `pegboard session list` 한 번: `recordings, chrome, agent-browser-home, daemon.log`가 `Pegboard Agent`(0700)로 옮겨짐, 브라우저 항목(`Default`, `Local State`, `Crashpad`)은 그대로, 안내 파일과 `daemon.log` 줄. 두 번째 실행은 아무것도 하지 않음. **빠진 것**: 옛 홈의 `agent-browser.json`, `downloads`(둘 다 pegboard 데몬이 홈에 만드는 것)는 옮기기 목록(`LEGACY_ENTRIES`)에 없어 옛 위치에 남는다 |
 | `e2e_release` | 5개 모두 PASS(102초): 공증·버전·데몬 버전, 확인 창 자동 답 훅 없음(60초 뒤 `timed_out`, 2초 시험 훅 무시, 기록 파일 없음), 데몬 환경에 `PEGBOARD_TEST_*` 없음(`PEGBOARD_HOME`, `PEGBOARD_AGENT_BROWSER`만, `IDLE_SECS=1`에도 세션 유지), 로컬 시험 서버와 인터넷 페이지 열림·사설 주소 `10.255.255.1` 거부("private network address"), 고지 다섯 항목 |
 | `e2e_release` 변형 | 같은 묶음을 시험 훅 빌드(개발 앱)에 돌리면 5개 중 4개 FAIL: 데몬 환경에 `PEGBOARD_TEST_*` 일곱, 확인이 2초 시험 훅으로 끝남, `spctl` rejected, 고지 없음 |
+| `AperitifHelpers`(R14) | 서명한 배포 앱을 `--enable-features=AperitifHelpers`로 켜고 세션으로 `https://example.com/`을 열었다: 제목 "Example Domain", `Pegboard Helper (Aperitif)` 3개와 `(Aperitif Renderer)` 7개가 돌았고 `aperitif: Failed to initialize sandbox`는 0번. 3a의 실패(개발 빌드, 임시 서명, 실험 묶음이 켠 것)는 서명한 배포 빌드에서는 나지 않는다. `disable_fieldtrial_testing_config = true`는 그대로 둔다(설계 R14) |
+
+#### 퇴행 (같은 커밋의 개발 앱, `package-dev.sh`)
+
+포크 구성(`PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<앱> PEGBOARD_TEST_APP=<앱> cargo test -p pegboard-core --no-fail-fast -- --ignored --test-threads=1`)은 209개 통과, 23개 실패. 순정 구성(`cargo test --workspace --no-fail-fast -- --ignored --test-threads=1 --skip diag_`)은 366개 통과, 3개 실패. 실패는 모두 시험 환경 때문이었고, 다시 돌려 통과했다:
+
+- 클립보드 18개(포크 15, 순정 2, MCP 1): 시험 기기에 원격 데스크톱(RustDesk) 연결이 있어 다른 기기의 클립보드가 시험 중에 들어왔다("system clipboard holds non-text data", "changed after the previous test's restore"). 다시: 포크 `e2e_clipboard` 20/20, 순정 `e2e_clipboard` 20/20, `e2e_mcp` 23/23.
+- `e2e_link::download_behavior_fetch_and_screencast_are_per_session` 1개: 화면 송출을 멈춘 뒤 이미 오던 프레임 하나(타이밍). 다시: `e2e_link` 10/10.
+- `e2e_updater` 7개: 포크 묶음에 Sparkle 없는 앱을 줬다(이 시험은 `PEGBOARD_DEV_SPARKLE=1` 앱을 요구하고 없으면 실패한다). Sparkle을 넣은 같은 커밋의 앱으로 다시: 7/7.
+
+녹화가 명령에 더하는 시간(포크, 20쌍): 추가 중앙값 30~50ms(기준 60ms 이하), 가장 큰 값 80ms(기준 1초). 3b 끝(24~52ms, 최대 76ms)과 같은 수준.
+
+#### 키체인(R15)과 ⌘Q의 코드 서명 사본: 사람이 할 일
+
+시험 기기의 화면 앞에서 터미널로 `~/p3a-logs/t3c12-keychain.sh`를 돌린다(작업 12 단계 4, 4b). 스크립트가 단계마다 앱을 켜고, 사람은 키체인 창에 답하고(로그인 키체인 암호, "항상 허용") ⌘Q로 끈다. 기록은 `~/p3a-logs/t3c12/keychain.log`. 결과는 이 절에 더한다.
