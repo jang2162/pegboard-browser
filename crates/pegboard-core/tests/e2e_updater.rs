@@ -416,7 +416,11 @@ fn channel_menu_sets_the_default_and_the_channels() {
     assert_eq!(strings(&start["channels"]), ["canary"], "{start}");
     assert_eq!(checked(&start), ["카나리"], "{start}");
     let chosen = app.stage("channel");
-    assert_eq!(strings(&chosen["channels"]), Vec::<String>::new(), "{chosen}");
+    assert_eq!(
+        strings(&chosen["channels"]),
+        Vec::<String>::new(),
+        "{chosen}"
+    );
     assert_eq!(chosen["channelDefault"], "stable", "{chosen}");
     assert_eq!(checked(&chosen), ["안정"], "{chosen}");
     app.quit();
@@ -446,15 +450,16 @@ fn relaunch_sets_session_restore() {
     let start = app.stage("start");
     assert_eq!(start["started"], true, "{start}");
     app.entry(START, |e| e["relaunchPrepared"] == true);
-    let local_state: Value = serde_json::from_str(
-        &std::fs::read_to_string(app.udd.path().join("Local State")).unwrap(),
-    )
-    .unwrap();
-    println!("OBSERVED was {} restart {}", local_state["was"], local_state["restart"]);
+    let local_state: Value =
+        serde_json::from_str(&std::fs::read_to_string(app.udd.path().join("Local State")).unwrap())
+            .unwrap();
+    println!(
+        "OBSERVED was {} restart {}",
+        local_state["was"], local_state["restart"]
+    );
     assert_eq!(local_state["was"]["restarted"], true, "{local_state}");
     assert_ne!(
-        local_state["restart"]["last"]["session"]["on"]["shutdown"],
-        true,
+        local_state["restart"]["last"]["session"]["on"]["shutdown"], true,
         "{local_state}"
     );
     app.quit();

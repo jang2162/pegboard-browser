@@ -1562,3 +1562,27 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - **고지**: `Contents/Resources/Notices/`에 `Pegboard-LICENSE.txt`, `Pegboard-crates.txt`(크레이트 119개, 라이선스 본문 55개), `agent-browser/`(꾸러미 라이선스 파일 + `rust-crates.txt`: 태그 v0.42.0 커밋의 `Cargo.lock`, 크레이트 235개), `Sparkle/LICENSE`, `README.txt`. 실행 파일이 이름을 가진 crates.io 크레이트(`pegboard` 40개, agent-browser 88개)가 모두 목록에 있다. cargo-about 0.9.2(mise로 고정).
 - `Helpers/pegboard --version` = `pegboard 156.0.8078.109-pb.1`(서명 전과 뒤), 실행 파일에 `/Users/` 문자열 없음(`--remap-path-prefix`). 브라우저 프레임워크에 `PEGBOARD_TEST_DIALOG_ANSWER` 없음.
 - 공증 로그에서 고칠 것은 없었다(두 제출 모두 `issues` 없음).
+
+### 3c 작업 9: Sparkle 업데이터 (2026-12-01)
+
+`//pegboard/updater`(`updater.h`, `updater_mac.mm`, `sparkle_interface.h`, `BUILD.gn`)를 `MainParts::PostBrowserStart`에서 시작하고 `PostMainMessageLoopRun`에서 지운다. 업스트림 손 패치는 그대로다(`budget.sh`: 업스트림 파일 15개, 120줄, **증가 0줄**). 시험은 시험 기기의 GUI 세션에서 `PEGBOARD_DEV_SPARKLE=1 package-dev.sh`로 만든 개발 앱(시험 훅 빌드)으로 돌렸다.
+
+- **읽기**: 앱의 `Contents/Frameworks/Sparkle.framework`를 `NSBundle` `loadAndReturnError:`로 읽고 `NSClassFromString(@"SPUStandardUpdaterController")`로 만든다(링크하지 않는다). `startingUpdater:NO`로 만든 뒤 `updater.startUpdater:`를 직접 불러, 실패하면 Sparkle의 "개발자에게 문의" 창 대신 로그(`start-failed`)를 남긴다. 시작 조건: 프레임워크가 있음, 명령줄에 `--user-data-dir` 없음(시험 훅 빌드의 `PEGBOARD_TEST_UPDATER=1`만 이 조건을 푼다), `Info.plist`에 `https://` `SUFeedURL`과 `SUPublicEDKey`.
+- **[미확인] → 측정: 사용자 기본값의 `SUFeedURL`은 Sparkle 2가 읽는다.** Sparkle 2.10.1 소스(`SPUUpdater.m` `retrieveFeedURL:`, `SUHost objectForKey:`)는 사용자 기본값을 `Info.plist`보다 먼저 보고, 위임자의 `feedURLStringForUpdater:`를 그 둘보다 먼저 본다. 시험 기기에서 위임자가 `nil`을 돌려주게 한 변형 빌드는 `defaults write app.pegboard.browser SUFeedURL https://evil.invalid/appcast.xml` 뒤 피드가 `https://evil.invalid/appcast.xml`이 되었다. 그래서 설계의 "위임자 `feedURLStringForUpdater:`를 만들지 않는다"를 바꿨다: 위임자가 **앱 `Info.plist`의 `SUFeedURL`**(`objectForInfoDictionaryKey:`, 기본값을 보지 않음)을 언제나 돌려준다. 시작 전에 기본값의 키를 지우는 길(설계의 대안)은 시작 뒤에 다시 쓰면 막지 못해 쓰지 않았다. `SUPublicEDKey`, `SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`은 Sparkle이 `Info.plist`에서만 읽고(`boolForInfoDictionaryKey:`), 내리기는 설치기(`SUPlainInstaller`)가 조건 없이 거부한다(2.10.1에는 `SUAllowsDowngrades`가 없다). 기본값으로 바뀌는 것은 확인 주기·자동 확인·자동 받기(사용자 설정)뿐이다.
+- **[미확인] → 측정: 앱 메뉴는 다시 만들어지지 않는다.** 156의 `chrome::BuildMainMenu`는 `ChromeBrowserMainPartsMac::PreCreateThreads`에서 한 번 불리고(`PostBrowserStart`보다 앞), 트리에서 `mainMenu`를 바꾸는 곳은 그것과 시험뿐이다. 시험 기록: 시작 때와 8초 뒤(첫 창이 뜬 뒤) 모두 "Pegboard 정보" 아래 두 항목이 있고 `NSApp.mainMenu`가 같은 객체다(`sameMainMenu: true`).
+- **메뉴**: "Pegboard 정보" 아래 "업데이트 확인…"(대상 `SPUStandardUpdaterController`, `checkForUpdates:`, Sparkle의 `validateMenuItem:`이 진행 중이면 끈다), "업데이트 채널" ▸ "안정"/"카나리"(고른 것에 체크). 제목은 데몬 알림처럼 한국어 하나다. 고르면 사용자 기본값 `PegboardUpdateChannel`을 `stable`/`canary`로 쓰고, 위임자 `allowedChannelsForUpdater:`가 `canary`일 때만 `{"canary"}`(아니면 빈 집합 = 기본 채널만).
+- **다시 시작 뒤 세션 복원**: 위임자 `updaterWillRelaunchApplication:`가 Local State의 `was.restarted`(`prefs::kWasRestarted`)를 켜고 `CommitPendingWrite`한다. 설계는 "`chrome::AttemptRestart`가 켜는 값"이라고만 했는데, 그 함수는 `restart.last.session.on.shutdown`도 켜고 그 값은 종료 마지막에 브라우저가 **자기를 다시 띄우게** 한다(`browser_shutdown::ShutdownPostThreadsStop`). Sparkle도 새 앱을 띄우므로 두 번 뜨거나 설치와 겹친다. 그래서 다음 시작의 세션 복원을 정하는 `was.restarted`만 켠다(`StartupBrowserCreator::WasRestarted` → `SessionStartupPref::LAST`). 실제 탭 복원은 작업 14의 왕복이 본다.
+- **종료**: `~Updater`는 메뉴 항목을 빼고 Sparkle 객체를 놓는다. 종료 때 설치는 Sparkle의 설치기(`Autoupdate`)가 앱 프로세스의 끝을 기다려 하므로(설치기는 설치가 시작된 뒤에는 연결이 끊겨도 계속한다, `AppInstaller.m`) 앱 안에서 할 일이 없다. 실제로는 작업 14가 본다.
+- **시험 훅**(시험 훅 빌드에만, `//pegboard/ui/test_hooks`): `PEGBOARD_TEST_UPDATER`, `PEGBOARD_TEST_UPDATER_LOG`, `PEGBOARD_TEST_UPDATER_RELAUNCH`, 계획에 없던 `PEGBOARD_TEST_UPDATER_CHOOSE=<stable|canary>`(채널 메뉴 항목의 동작을 `performActionForItemAtIndex:`로 누른다. 메뉴를 누르는 길 그대로를 시험하려고). 배포 빌드(`out/Release`)의 브라우저 프레임워크에 `PEGBOARD_TEST_UPDATER` 문자열 0개(개발 빌드 1개).
+
+| 시험(`e2e_updater`, 시험 기기) | 결과 | 변형(한 빌드에 넷을 함께 넣음) → 결과 |
+|---|---|---|
+| `updater_starts_with_sparkle_and_reads_the_plist` | PASS | (변형 빌드에서도 PASS: 넷 중 어느 것도 이 시험의 값을 바꾸지 않는다) |
+| `no_updater_with_a_user_data_dir` | PASS | `--user-data-dir` 검사를 끔 → FAIL(`started: true`) |
+| `no_updater_without_sparkle` | PASS(데몬이 답함) | 해당 없음, PASS |
+| `user_defaults_feed_url_is_ignored` | PASS | 위임자가 `nil` → FAIL(피드 `https://evil.invalid/appcast.xml`) |
+| `channel_menu_sets_the_default_and_the_channels` | PASS | 채널 위임자가 언제나 `{"canary"}` → FAIL(첫 시작 `["canary"]`) |
+| `relaunch_sets_session_restore` | PASS | `was.restarted` 쓰기를 뺌 → FAIL(`false`) |
+
+- 6개 53초. 퇴행으로 같은 앱(Sparkle 있음)의 `e2e_bootstrap` 13개 PASS(74초): 시험 실행은 `--user-data-dir`가 있어 업데이터가 서지 않는다.
+- 빌드(작업 기기, `-j 8`): 새 `//pegboard/updater` 첫 증분 41초, 변형 증분 약 40초, `PEGBOARD_APPLY_FORCE=1 apply.sh` 뒤 개발 2분 31초, 배포 2분 40초.

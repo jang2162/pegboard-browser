@@ -9,7 +9,7 @@ Chromium 소스는 이 저장소에 넣지 않는다. 여기에는 버전, 패�
 | `args.release.gn` | 배포 빌드 GN 인자(`<src>/out/Release/args.gn`으로 복사된다). `args.gn`과 다른 줄은 `pegboard_test_hooks = false` 하나 |
 | `patches/series` | 패치 적용 순서. 한 줄에 패치 파일 이름 하나 |
 | `patches/*.patch` | 업스트림 파일 수정. 패치 하나 = 작업 브랜치의 커밋 하나. 머리말에 목적과 건드리는 파일 |
-| `pegboard/` | 트리의 `//pegboard/`로 복사되는 새 소스: `devtools/`(Pegboard CDP 도메인, 확인 메서드), `bootstrap/`(데몬 띄우기, 다시 띄우기, 포기 알림 띄우기), `ui/`(확인 창 `confirm_dialog`, 데몬 포기 알림 `daemon_notice`, 글 거르기 `display_text`, 키 창 기록 `window_focus`, 브라우저 쪽 시험 훅 `test_hooks`와 그 GN 인자 `test_hooks.gni`), `browser_parts/`(부트스트랩 패치가 넣는 `MainParts`, 에이전트 프로필 표시·숨기기 `AgentProfiles`와 맥의 마지막 프로필 되돌리기, 로그인·비밀번호 기본값 `ProfileDefaults`), `common/`(에이전트 프로필 규칙 하나) |
+| `pegboard/` | 트리의 `//pegboard/`로 복사되는 새 소스: `devtools/`(Pegboard CDP 도메인, 확인 메서드), `bootstrap/`(데몬 띄우기, 다시 띄우기, 포기 알림 띄우기), `ui/`(확인 창 `confirm_dialog`, 데몬 포기 알림 `daemon_notice`, 글 거르기 `display_text`, 키 창 기록 `window_focus`, 브라우저 쪽 시험 훅 `test_hooks`와 그 GN 인자 `test_hooks.gni`), `updater/`(Sparkle 업데이터: 실행 중에 앱의 `Sparkle.framework`를 읽고 앱 메뉴에 "업데이트 확인…"·"업데이트 채널"을 더한다. `--user-data-dir`로 띄운 인스턴스에서는 시작하지 않는다), `browser_parts/`(부트스트랩 패치가 넣는 `MainParts`, 에이전트 프로필 표시·숨기기 `AgentProfiles`와 맥의 마지막 프로필 되돌리기, 로그인·비밀번호 기본값 `ProfileDefaults`), `common/`(에이전트 프로필 규칙 하나) |
 | `branding/` | 아이콘(`mac/app.icns`, `mac/Assets.car`)과 그 생성 스크립트. 트리의 `//pegboard/branding/`으로 복사된다 |
 | `scripts/` | 아래 스크립트와 `rebrand-strings.py`(제품 이름 문자열), 그 시험 `test_rebrand_strings.py` |
 
@@ -76,5 +76,6 @@ browser/scripts/package-dev.sh <src> <out>/Pegboard.app   # pegboard, agent-brow
 - 기본 사용자 데이터: `~/Library/Application Support/Pegboard`.
 - 파이프 위 CDP: `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<앱> cargo test -p pegboard-core --test e2e_link -- --ignored --test-threads=1`.
 - 부트스트랩(앱이 데몬을 띄우고 파이프를 넘긴다, F8 재시작): `package-dev.sh`로 만든 앱으로 GUI 세션에서 `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_APP=<앱> cargo test -p pegboard-core --test e2e_bootstrap -- --ignored --test-threads=1`. `--pegboard-no-daemon`을 주거나 `--remote-debugging-pipe`로 켜면 앱은 데몬을 띄우지 않는다.
+- 업데이터: `PEGBOARD_DEV_SPARKLE=1 package-dev.sh`로 Sparkle을 넣은 앱으로 GUI 세션에서 `PEGBOARD_TEST_APP=<앱> cargo test -p pegboard-core --test e2e_updater -- --ignored --test-threads=1`. 시험은 앱의 APFS 사본에 배포 `Info.plist`의 Sparkle 키(피드는 `https://pegboard.invalid/appcast.xml`)를 넣고, 사용자 기본값 `app.pegboard.browser`를 시작 전에 저장했다가 끝에 되돌린다.
 - 기본 사용자 데이터 디렉터리는 `--user-data-dir`를 줘도 생긴다. 안에는 `Crashpad/`만 있다: 업스트림이 충돌 보고 위치(`DIR_CRASH_DUMPS`)를 기본 사용자 데이터 디렉터리 아래로 정한다.
 - 새로 빌드한 앱이 처음 쿠키 저장소를 열 때 키체인 항목 `Pegboard Safe Storage`를 만들며 사용자에게 묻는다. 답할 때까지 모든 HTTP 요청이 멈춘다. 사람이 없는 시험은 `--use-mock-keychain`을 준다.
