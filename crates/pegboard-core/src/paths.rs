@@ -104,17 +104,22 @@ pub const LEGACY_ENTRIES: &[&str] = &[
     "state.json",
     "config.toml",
     "daemon.log",
+    "agent-browser.json",
+    "downloads",
 ];
+/// Entries of `LEGACY_ENTRIES` the daemon makes again from nothing (`downloads/` is its
+/// download staging root, emptied whenever a daemon starts; `agent-browser.json` is written
+/// by every daemon). A real one moves like the others; a symlink in its place is unlinked,
+/// never moved: the new home's daemon would write through it.
+const LEGACY_REMADE: &[&str] = &["agent-browser.json", "downloads"];
 /// Any of these in the legacy home means pegboard used it (`daemon.log` alone or `chrome/`
 /// alone does not: a hosted daemon that never got far, or nothing worth moving).
 const LEGACY_MARKERS: &[&str] = &["state.json", "config.toml", "recordings", "sessions"];
 /// The legacy daemon's socket; removed, not moved (so is its `daemon.lock`).
 const LEGACY_SOCKET: &str = "pegboardd.sock";
 /// Pegboard's names in the legacy home that are not moved but removed with the move (never
-/// followed): each is made again from nothing. `downloads/` is the daemon's staging root
-/// (emptied whenever a daemon starts), `agent-browser.json` is written by every daemon, and
-/// `state.json.tmp` is a leftover of an interrupted state write.
-const LEGACY_LEFTOVERS: &[&str] = &["downloads", "agent-browser.json", "state.json.tmp"];
+/// followed): `state.json.tmp` is a leftover of an interrupted state write.
+const LEGACY_LEFTOVERS: &[&str] = &["state.json.tmp"];
 
 /// `home` is `$PEGBOARD_HOME` or `~/Library/Application Support/Pegboard Agent`.
 pub fn paths() -> Paths {
@@ -281,7 +286,13 @@ pub fn migrate_legacy_home(support: &Path) -> std::io::Result<Migration> {
     let mut moved = Vec::new();
     for name in LEGACY_ENTRIES {
         let from = legacy.join(name);
-        if !exists_no_follow(&from)? {
+        let meta = match std::fs::symlink_metadata(&from) {
+            Ok(m) => m,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if LEGACY_REMADE.contains(name) && meta.file_type().is_symlink() {
+            std::fs::remove_file(&from)?;
             continue;
         }
         rename_no_replace(&from, &moving.join(name)).map_err(|e| {
@@ -876,16 +887,10 @@ mod tests {
 
     #[test]
     fn migration_removes_pegboards_leftovers_without_following_links() {
-        let (tmp, support) = support_with_legacy();
+        let (_tmp, support) = support_with_legacy();
         let legacy = support.join(LEGACY_HOME_DIR_NAME);
         plant_everything(&legacy);
-        std::fs::create_dir(legacy.join("downloads")).unwrap();
-        std::fs::write(legacy.join("downloads/partial"), b"x").unwrap();
         std::fs::write(legacy.join("state.json.tmp"), b"x").unwrap();
-        // A link in a leftover's place goes, not what it points at.
-        let outside = tmp.path().join("outside");
-        std::fs::write(&outside, b"keep").unwrap();
-        std::os::unix::fs::symlink(&outside, legacy.join("agent-browser.json")).unwrap();
         assert!(matches!(
             migrate_legacy_home(&support).unwrap(),
             Migration::Moved { .. }
@@ -894,8 +899,50 @@ mod tests {
             assert!(!exists_no_follow(&legacy.join(name)).unwrap(), "{name}");
             assert!(!exists_no_follow(&support.join(HOME_DIR_NAME).join(name)).unwrap());
         }
-        assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
         assert_browsers_entries_stay(&legacy);
+    }
+
+    /// `downloads/` and `agent-browser.json` move with the home when they are real (task 12
+    /// found them left behind), but a symlink in their place is unlinked, never moved or
+    /// followed: the new home's daemon writes there.
+    #[test]
+    fn migration_moves_remade_entries_and_drops_links_in_their_place() {
+        let (tmp, support) = support_with_legacy();
+        let legacy = support.join(LEGACY_HOME_DIR_NAME);
+        std::fs::write(legacy.join("state.json"), b"{}").unwrap();
+        std::fs::create_dir(legacy.join("downloads")).unwrap();
+        std::fs::write(legacy.join("downloads/partial"), b"x").unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::write(&outside, b"keep").unwrap();
+        std::os::unix::fs::symlink(&outside, legacy.join("agent-browser.json")).unwrap();
+        let Migration::Moved { entries } = migrate_legacy_home(&support).unwrap() else {
+            panic!("not moved");
+        };
+        assert_eq!(entries, ["state.json", "downloads"]);
+        let home = support.join(HOME_DIR_NAME);
+        assert_eq!(std::fs::read(home.join("downloads/partial")).unwrap(), b"x");
+        assert!(!exists_no_follow(&home.join("agent-browser.json")).unwrap());
+        assert!(!exists_no_follow(&legacy.join("agent-browser.json")).unwrap());
+        assert!(!exists_no_follow(&legacy.join("downloads")).unwrap());
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+        // And the other way round: a real agent-browser.json moves, a linked downloads goes.
+        let (tmp, support) = support_with_legacy();
+        let legacy = support.join(LEGACY_HOME_DIR_NAME);
+        std::fs::write(legacy.join("state.json"), b"{}").unwrap();
+        std::fs::write(legacy.join("agent-browser.json"), b"ab").unwrap();
+        let outside_dir = tmp.path().join("outside-dir");
+        std::fs::create_dir(&outside_dir).unwrap();
+        std::fs::write(outside_dir.join("keep"), b"keep").unwrap();
+        std::os::unix::fs::symlink(&outside_dir, legacy.join("downloads")).unwrap();
+        migrate_legacy_home(&support).unwrap();
+        let home = support.join(HOME_DIR_NAME);
+        assert_eq!(
+            std::fs::read(home.join("agent-browser.json")).unwrap(),
+            b"ab"
+        );
+        assert!(!exists_no_follow(&home.join("downloads")).unwrap());
+        assert!(!exists_no_follow(&legacy.join("downloads")).unwrap());
+        assert_eq!(std::fs::read(outside_dir.join("keep")).unwrap(), b"keep");
     }
 
     #[test]
