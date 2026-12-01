@@ -338,3 +338,23 @@ fn notices_and_credits_are_in_the_app() {
     let readme = std::fs::read_to_string(notices.join("README.txt")).unwrap();
     assert!(readme.contains("chrome://credits"), "{readme}");
 }
+
+/// The app's Safe Storage keychain item (the key of the person's cookies and passwords) is
+/// Pegboard's own, "Pegboard Safe Storage", not the "Chromium Safe Storage" item every
+/// Chromium-branded browser on the Mac shares (pegboard-keychain-name.patch).
+#[test]
+#[ignore]
+fn the_keychain_item_is_pegboards_own() {
+    let Some(app) = release_app() else { return };
+    let framework = app.join("Contents/Frameworks/Pegboard Framework.framework/Pegboard Framework");
+    let bytes = std::fs::read(&framework).unwrap();
+    let has = |s: &str| bytes.windows(s.len()).any(|w| w == s.as_bytes());
+    assert!(
+        has("Pegboard Safe Storage"),
+        "no Pegboard Safe Storage in the framework"
+    );
+    assert!(
+        !has("Chromium Safe Storage"),
+        "the framework still names Chromium Safe Storage"
+    );
+}
