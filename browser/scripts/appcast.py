@@ -442,9 +442,13 @@ def cmd_check(a):
     with open(a.appcast, "rb") as f:
         data = f.read()
     m = SIGNATURE_BLOCK_RE.search(data)
-    if a.signed:
+    if a.signed and not m:
+        raise AppcastError("the appcast is not signed (no sparkle-signatures block at its end)")
+    if m or b"sparkle-signatures" in data:
+        # Whenever there is a signature (also without --signed), it covers exactly the file up
+        # to it, and there is one.
         if not m:
-            raise AppcastError("the appcast is not signed (no sparkle-signatures block at its end)")
+            raise AppcastError("a sparkle-signatures block that is not one well-formed block at the end")
         if int(m.group(2)) != m.start():
             raise AppcastError("the signature block does not cover the file up to it")
         if data.count(b"sparkle-signatures") != 1:

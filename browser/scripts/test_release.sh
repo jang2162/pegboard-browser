@@ -1368,6 +1368,29 @@ test_release_plist_key_follows_the_feed_kind() {
   FEED_KIND=production
 }
 
+# A rehearsal whose committed public key is the real one is refused by every stage that uses the
+# key, not only preflight (PEGBOARD_RELEASE_FROM skips preflight).
+test_release_rehearsal_key_equal_to_the_real_one_is_refused_by_the_stages() {
+  publish_env
+  cp "$T/repo/browser/release/sparkle-public-ed-key" "$T/repo/browser/release/sparkle-public-ed-key.rehearsal"
+  MAKE_WORK_KEY="$FAKE_PUBKEY" make_work 2 "$PAGES_URL/rehearsal/appcast.xml" rehearsal-2
+  run_publish canary 2 --feed rehearsal
+  [ "$MAIN_RC" -ne 0 ] || fail "published a rehearsal with the real key"
+  grep -q "rehearsal public key is the real update key" "$T/out" || fail "$(cat "$T/out")"
+  ! grep -q "^release create" "$T/gh.log" 2> /dev/null || fail "uploaded"
+  mkdir -p "$T/app/Contents"
+  fake_info_plist
+  cp "$T/Info.plist" "$T/app/Contents/Info.plist"
+  N=2 BUNDLE_VERSION=8078.109.2 DISPLAY_VERSION=156.0.8078.109-pb.2
+  (FEED_KIND=rehearsal write_info_plist "$T/app" "$PAGES_URL/rehearsal/appcast.xml") > "$T/out" 2>&1 &&
+    fail "wrote a rehearsal plist with the real key"
+  (FEED_KIND=rehearsal check_info_plist "$T/app" "$PAGES_URL/rehearsal/appcast.xml") > "$T/out" 2>&1 &&
+    fail "checked a rehearsal plist against the real key"
+  # The real feed is not affected.
+  (FEED_KIND=production update_public_key) > /dev/null || fail "the real key"
+  FEED_KIND=production
+}
+
 # GitHub has releases of the feed but the feed is gone: refused unless --new-feed, and N must
 # also be above every release's N.
 test_release_preflight_n_counts_the_releases() {

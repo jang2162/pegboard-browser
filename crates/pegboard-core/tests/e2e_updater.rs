@@ -158,6 +158,11 @@ impl Instance {
     /// `open -n -a` with test hooks, the updater log and `env`, and `--pegboard-no-daemon`
     /// unless `daemon`.
     fn open(copy: &AppCopy, env: &[(&str, &str)], daemon: bool) -> Instance {
+        Instance::open_with(copy, env, daemon, &[])
+    }
+
+    /// `open`, with more arguments for the app.
+    fn open_with(copy: &AppCopy, env: &[(&str, &str)], daemon: bool, args: &[&str]) -> Instance {
         let instance = Instance {
             udd: tempfile::tempdir().unwrap(),
             home: tempfile::tempdir().unwrap(),
@@ -182,6 +187,7 @@ impl Instance {
             .arg("--use-mock-keychain")
             .arg("--no-first-run")
             .arg("--no-default-browser-check")
+            .args(args)
             .args(pegboard_core::browser::fork_test_args::<&str>(if daemon {
                 &[]
             } else {
@@ -462,5 +468,27 @@ fn relaunch_sets_session_restore() {
         local_state["restart"]["last"]["session"]["on"]["shutdown"], true,
         "{local_state}"
     );
+    app.quit();
+}
+
+/// The channel is the app's own persistent user default only: `-PegboardUpdateChannel canary`
+/// on the command line (the argument domain) does not choose canary.
+#[test]
+#[ignore]
+fn channel_from_the_command_line_is_ignored() {
+    let Some(src) = app_under_test() else { return };
+    let _defaults = Defaults::save();
+    let copy = AppCopy::new(&src, true);
+    let app = Instance::open_with(
+        &copy,
+        &[("PEGBOARD_TEST_UPDATER", "1")],
+        false,
+        &["-PegboardUpdateChannel", "canary"],
+    );
+    let start = app.stage("start");
+    assert_eq!(start["started"], true, "{start}");
+    assert_eq!(strings(&start["channels"]), Vec::<String>::new(), "{start}");
+    assert_eq!(start["channelDefault"], Value::Null, "{start}");
+    assert_eq!(checked(&start), ["안정"], "{start}");
     app.quit();
 }

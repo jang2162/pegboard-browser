@@ -133,6 +133,7 @@ COMPONENTS = {
 
 
 def load_script():
+    sys.dont_write_bytecode = True  # no __pycache__ beside the script
     spec = importlib.util.spec_from_file_location("rebrand_strings", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

@@ -4,3 +4,5 @@ target/
 vendor/agent-browser/
 vendor/sparkle/
 vendor/sparkle.new/
+__pycache__/
+*.pyc

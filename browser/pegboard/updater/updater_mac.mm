@@ -45,9 +45,19 @@ NSString* const kCanaryTitle = @"카나리";
 // opened).
 constexpr base::TimeDelta kLogLaterAfter = base::Seconds(8);
 
+// The chosen channel: the app's own persistent user defaults only (what the
+// channel menu writes), never the argument domain (-PegboardUpdateChannel on
+// the command line) or another domain that the standard search list reads.
+NSString* ChosenChannel() {
+  NSString* domain = base::apple::OuterBundle().bundleIdentifier;
+  id value = domain ? [[NSUserDefaults.standardUserDefaults
+                          persistentDomainForName:domain] objectForKey:kChannelDefault]
+                    : nil;
+  return base::apple::ObjCCast<NSString>(value);
+}
+
 bool CanaryChosen() {
-  return [[NSUserDefaults.standardUserDefaults stringForKey:kChannelDefault]
-      isEqualToString:kCanary];
+  return [ChosenChannel() isEqualToString:kCanary];
 }
 
 // The application menu ("Pegboard"), as //chrome's main menu builder made it.
@@ -80,6 +90,8 @@ void PrepareRelaunch() {
     : NSObject <SPUUpdaterDelegate, NSMenuItemValidation>
 // The Info.plist's SUFeedURL, the only feed.
 @property(nonatomic, copy) NSString* feedURL;
+// Sparkle's updater, so a channel change starts its update cycle again.
+@property(nonatomic, weak) SPUUpdater* updater;
 @property(nonatomic, weak) NSMenuItem* stableItem;
 @property(nonatomic, weak) NSMenuItem* canaryItem;
 // Called after the channel changed (test hooks builds log it).
@@ -91,6 +103,7 @@ void PrepareRelaunch() {
 @implementation PegboardUpdaterBridge
 
 @synthesize feedURL = _feedURL;
+@synthesize updater = _updater;
 @synthesize stableItem = _stableItem;
 @synthesize canaryItem = _canaryItem;
 @synthesize channelChanged = _channelChanged;
@@ -119,6 +132,8 @@ void PrepareRelaunch() {
   [NSUserDefaults.standardUserDefaults setObject:channel
                                           forKey:kChannelDefault];
   [self updateMarks];
+  // The next scheduled check takes the new channel.
+  [_updater resetUpdateCycle];
   if (_channelChanged) {
     _channelChanged();
   }
@@ -181,8 +196,7 @@ void LogState(const Updater::Objects& objects,
             .Set("title", base::SysNSStringToUTF8(item.title))
             .Set("checked", item.state == NSControlStateValueOn));
   }
-  NSString* chosen =
-      [NSUserDefaults.standardUserDefaults stringForKey:kChannelDefault];
+  NSString* chosen = ChosenChannel();
   test_hooks::LogUpdater(
       base::DictValue()
           .Set("kind", "updater")
@@ -267,6 +281,7 @@ std::unique_ptr<Updater> Updater::MaybeStart() {
       initWithStartingUpdater:NO
               updaterDelegate:objects->bridge
            userDriverDelegate:nil];
+  objects->bridge.updater = objects->controller.updater;
   if (![objects->controller.updater startUpdater:&error]) {
     LOG(ERROR) << "Sparkle did not start: "
                << base::SysNSStringToUTF8(error.localizedDescription);

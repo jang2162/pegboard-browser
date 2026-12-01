@@ -16,6 +16,8 @@ sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "appcast.py")
+# Loading the module would write a __pycache__ beside it (with this machine's paths in it).
+sys.dont_write_bytecode = True
 _spec = importlib.util.spec_from_file_location("appcast", SCRIPT)
 appcast = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(appcast)
@@ -455,6 +457,20 @@ class AppcastTest(unittest.TestCase):
             with open(expect, "wb") as f:
                 f.write(other)
             self.assertEqual(self.check(FEED, "--signed", "--expect", expect)[0], 1, new)
+
+    def test_check_looks_at_a_signature_block_without_signed(self):
+        self.add(3)
+        fake_sign(self.path)
+        self.assertEqual(self.check()[0], 0)
+        data = read(self.path)
+        bad = [data.replace(b"length: ", b"length: 1"),        # does not cover the file
+               data + data[data.index(b"<!-- sparkle-signatures"):],   # two blocks
+               data.replace(b"-->\n", b"--> x\n")]          # not a block at the end
+        for b in bad:
+            with open(self.path, "wb") as f:
+                f.write(b)
+            rc, _, err = self.check()
+            self.assertEqual(rc, 1, b[-200:])
 
     def test_max_n(self):
         self.assertEqual(run_cli("max-n", "--appcast", self.path)[1], "0\n")

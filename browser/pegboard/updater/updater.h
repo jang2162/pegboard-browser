@@ -29,7 +29,9 @@ namespace pegboard {
 //
 // Adds "Check for Updates…" and "Update Channel" (Stable / Canary) under
 // "About Pegboard" in the application menu (Korean titles in a Korean
-// browser). The channel is the user default PegboardUpdateChannel: "canary"
+// browser). The channel is the user default PegboardUpdateChannel, read from
+// the app's persistent domain only (not -PegboardUpdateChannel arguments):
+// "canary"
 // lets Sparkle take items of the canary channel too, anything else only the
 // default (stable) channel.
 //

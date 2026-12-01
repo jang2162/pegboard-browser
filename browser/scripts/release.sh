@@ -64,6 +64,23 @@ public_key_file() {
   fi
 }
 
+# The feed kind's update public key (one line), for an app's SUPublicEDKey and the checks of
+# it. Stops when it is missing, or when a rehearsal's key is the real one: every stage that
+# uses it checks this, so resuming with PEGBOARD_RELEASE_FROM cannot skip it.
+update_public_key() {
+  local file key real
+  file="$(public_key_file)"
+  key="$(tr -d '[:space:]' < "$file" 2> /dev/null || true)"
+  [[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]] ||
+    die "no EdDSA public key in browser/release/$(basename "$file") (release.sh preflight says what to do)"
+  if [ "${FEED_KIND:-production}" = rehearsal ]; then
+    real="$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE" 2> /dev/null || true)"
+    [ "$key" != "$real" ] ||
+      die "the rehearsal public key is the real update key: a rehearsal needs its own key (browser/release/README.md)"
+  fi
+  echo "$key"
+}
+
 # sign_update and generate_keys with the feed kind's update key from the keychain: the
 # rehearsal key's own account, or Sparkle's default account for the real key.
 update_key_tool() {
@@ -431,15 +448,14 @@ identity_team_to() {
 # Info.plist of the app (design 4.2): versions and exactly the Sparkle keys of the table.
 write_info_plist() {
   local app="$1" feed="$2" key
-  key="$(tr -d '[:space:]' < "$(public_key_file)")"
-  [ -n "$key" ] || die "no $(public_key_file) (release.sh preflight says what to do)"
+  key="$(update_public_key)" || exit 1
   python3 -I "$SCRIPTS_DIR/release_check.py" plist-write "$app/Contents/Info.plist" \
     "$BUNDLE_VERSION" "$DISPLAY_VERSION" "$feed" "$key"
 }
 
 check_info_plist() {
   local app="$1" feed="$2" key
-  key="$(tr -d '[:space:]' < "$(public_key_file)")"
+  key="$(update_public_key)" || exit 1
   python3 -I "$SCRIPTS_DIR/release_check.py" plist-check "$app/Contents/Info.plist" \
     "$BUNDLE_VERSION" "$DISPLAY_VERSION" "$feed" "$key" "$(chromium_tag)"
 }
@@ -914,10 +930,11 @@ publish_release() {
 }
 
 stage_publish() {
-  local slug feed dmg sha out tmp sig length app_feed min_sys file url rc item_json new_item=1
+  local slug feed dmg sha out tmp sig length app_feed min_sys file url rc item_json new_item=1 pubkey
   release_versions
   slug="$(repo_slug)" || exit 1
   feed="$(release_feed_url)" || exit 1
+  pubkey="$(update_public_key)" || exit 1
   if [ "${FEED_KIND:-production}" = rehearsal ]; then
     TAG="rehearsal-$TAG"
     [ "$(basename "$WORK")" = "rehearsal-$N" ] || die "the rehearsal feed takes only a rehearsal work directory"
@@ -944,7 +961,7 @@ stage_publish() {
   tmp="$(mktemp -d)"
   dmg_app_facts "$dmg" "$tmp"
   python3 -I "$SCRIPTS_DIR/release_check.py" plist-check "$tmp/Info.plist" "$BUNDLE_VERSION" \
-    "$DISPLAY_VERSION" "$feed" "$(tr -d '[:space:]' < "$(public_key_file)")" "$(chromium_tag)" ||
+    "$DISPLAY_VERSION" "$feed" "$pubkey" "$(chromium_tag)" ||
     die "the app in the DMG is not build $N for the ${FEED_KIND:-production} feed $feed"
   app_feed="$(plist_value "$tmp/Info.plist" SUFeedURL)"
   min_sys="$(plist_value "$tmp/Info.plist" LSMinimumSystemVersion)" || die "the app has no LSMinimumSystemVersion"

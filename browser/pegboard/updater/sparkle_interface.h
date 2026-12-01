@@ -68,6 +68,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSTimeInterval updateCheckInterval;
 @property(nonatomic) BOOL automaticallyDownloadsUpdates;
 @property(nonatomic, readonly, nullable) NSURL* feedURL;
+// Starts the update cycle again (the next scheduled check counts from now and
+// takes the current settings, such as the allowed channels).
+- (void)resetUpdateCycle;
 @end
 
 // SPUStandardUpdaterController.h.
