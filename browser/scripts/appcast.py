@@ -454,8 +454,31 @@ def cmd_check(a):
 
 
 def cmd_max_n(a):
-    feed = load(a.appcast)
-    print(max([feed["highest_n"]] + [i["n"] for i in feed["items"]]))
+    """The largest N of the items and of pegboard:highest. Reads only those (an appcast of an
+    older form still answers), but an item without exactly one build number fails: an
+    unreadable appcast is not an empty one."""
+    if not os.path.exists(a.appcast):
+        print(0)
+        return
+    with open(a.appcast, "rb") as f:
+        data = f.read()
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        raise AppcastError("the appcast has a DOCTYPE or ENTITY declaration")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as e:
+        raise AppcastError(f"the appcast is not XML: {e}")
+    ns = [0]
+    for item in root.iter("item"):
+        found = item.findall("{%s}n" % PEGBOARD_NS)
+        if len(found) != 1 or not LENGTH_RE.fullmatch((found[0].text or "").strip()):
+            raise AppcastError("an appcast item does not have exactly one build number (pegboard:n)")
+        ns.append(int(found[0].text.strip()))
+    for highest in root.iter("{%s}highest" % PEGBOARD_NS):
+        if not LENGTH_RE.fullmatch(highest.get("n") or ""):
+            raise AppcastError("pegboard:highest has no build number")
+        ns.append(int(highest.get("n")))
+    print(max(ns))
 
 
 def cmd_item(a):

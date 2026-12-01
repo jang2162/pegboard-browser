@@ -2,8 +2,13 @@
 # release.sh: builds, signs, notarizes and publishes Pegboard (phase 3c design 4.1).
 #
 #   release.sh preflight [<N>]   checks what a release needs, in the foreground (see preflight)
-#   release.sh canary <N> [--feed rehearsal]   preflight build package notarize dmg publish
-#   release.sh stable <N>        promote: build N, already out as canary, becomes stable
+#   release.sh canary <N> [--feed rehearsal] [--dry-run]   preflight build package notarize dmg publish
+#   release.sh stable <N> [--dry-run]   promote: build N, already out as canary, becomes stable
+#
+# --dry-run (publish and promote only; canary needs PEGBOARD_RELEASE_FROM=publish): does every
+# local step for real (checks, signing the DMG and the appcast, a local commit in the work
+# directory's gh-pages copy) but changes nothing on GitHub: it prints the gh release and
+# git push commands it would run instead, and leaves no publish.done/promote.done.
 #
 # --feed rehearsal (phase 3c task 13 only): the app's SUFeedURL is the rehearsal feed
 # (.../rehearsal/appcast.xml) and the work directory is target/release-pegboard/rehearsal-<N>/;
@@ -37,8 +42,6 @@ SPARKLE_BIN="$REPO_ROOT/vendor/sparkle/bin"
 # The update key's public half (generate_keys -p); the private half stays in the keychain.
 PUBLIC_KEY_FILE="$BROWSER_DIR/release/sparkle-public-ed-key"
 PAGES_BRANCH="gh-pages"
-# The namespace of the appcast's own elements (pegboard:n, the build number of an item).
-APPCAST_NS="https://pegboard.invalid/appcast"
 
 usage() {
   die "usage: release.sh preflight [<N>] | release.sh canary <N> [--feed rehearsal] | release.sh stable <N>"
@@ -105,33 +108,24 @@ feed_url() {
   echo "https://$owner.github.io/${slug#*/}/$APPCAST_FILE"
 }
 
-# The largest build number in the appcast on the gh-pages branch, 0 when there is no appcast
-# yet. Any other failure to read it fails: an unreadable appcast is not an empty one.
+# The appcast's path on the gh-pages branch: the real feed, or the rehearsal feed beside it.
+feed_path() {
+  if [ "${FEED_KIND:-production}" = rehearsal ]; then
+    echo "rehearsal/$APPCAST_FILE"
+  else
+    echo "$APPCAST_FILE"
+  fi
+}
+
+# The largest build number ever added to the appcast on the gh-pages branch (appcast.py max-n:
+# the items and the high-water mark), 0 when there is no appcast yet. Any other failure to
+# read it fails: an unreadable appcast is not an empty one.
 appcast_max_n() {
   local slug="$1" tmp rc=0
   tmp="$(mktemp -d)"
   if gh api -H "Accept: application/vnd.github.raw" \
-    "repos/$slug/contents/$APPCAST_FILE?ref=$PAGES_BRANCH" > "$tmp/appcast.xml" 2> "$tmp/err"; then
-    python3 -I - "$tmp/appcast.xml" "$APPCAST_NS" << 'PY' || rc=1
-import re, sys
-import xml.etree.ElementTree as ET
-
-path, ns = sys.argv[1], sys.argv[2]
-try:
-    root = ET.parse(path).getroot()
-except ET.ParseError as e:
-    sys.exit(f"the appcast is not XML: {e}")
-ns_seen = []
-for item in root.iter("item"):
-    found = item.findall(f"{{{ns}}}n")
-    if len(found) != 1:
-        sys.exit("an appcast item does not have exactly one pegboard:n")
-    text = (found[0].text or "").strip()
-    if not re.fullmatch(r"[1-9][0-9]*", text):
-        sys.exit(f"an appcast item's pegboard:n is not a build number: {text!r}")
-    ns_seen.append(int(text))
-print(max(ns_seen, default=0))
-PY
+    "repos/$slug/contents/$(feed_path)?ref=$PAGES_BRANCH" > "$tmp/appcast.xml" 2> "$tmp/err"; then
+    python3 -I "$SCRIPTS_DIR/appcast.py" max-n --appcast "$tmp/appcast.xml" || rc=1
   elif grep -q "HTTP 404" "$tmp/err"; then
     echo 0
   else
@@ -338,7 +332,6 @@ release_versions() {
     die "no version numbers for N=$N"
   DISPLAY_VERSION="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["display"])' <<< "$json")"
   BUNDLE_VERSION="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["bundle_version"])' <<< "$json")"
-  # shellcheck disable=SC2034 # for publish (phase 3c task 8)
   TAG="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["tag"])' <<< "$json")"
 }
 
@@ -616,12 +609,311 @@ stage_dmg() {
   echo "dmg: $dmg ($(du -h "$dmg" | awk '{print $1}')), sha256 $(awk '{print $1}' "$dmg.sha256")"
 }
 
-stage_publish() {
-  die "the publish stage is not written yet (phase 3c task 8)"
+# ---- publish and promote (design 4.5) ----
+# Nothing reaches GitHub before every local check passed; each change on GitHub goes through
+# on_github, which --dry-run turns into a printed line. The update key is used only through
+# sign_update (from the keychain; never exported, never on a command line).
+
+DRY_RUN=0
+# Seconds between two reads of the appcast on GitHub Pages while publish waits for it.
+PAGES_POLL_SECS=15
+
+on_github() {
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "dry-run: would run: $*"
+  else
+    "$@"
+  fi
 }
 
+dry_run_note() {
+  if [ "$DRY_RUN" = 1 ]; then
+    echo " (dry run)"
+  fi
+}
+
+appcast_tool() {
+  python3 -I "$SCRIPTS_DIR/appcast.py" "$@"
+}
+
+file_sha() {
+  shasum -a 256 "$1" | awk '{print $1}'
+}
+
+# fetch_https <url> <file>: a public download, over HTTPS only (no redirect to anything else).
+fetch_https() {
+  curl --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 3 -H "Cache-Control: no-cache" \
+    -o "$2" "$1"
+}
+
+# json_get <name>: one field of the JSON object on standard input.
+json_get() {
+  python3 -I -c 'import json,sys; v=json.load(sys.stdin)[sys.argv[1]]; print("" if v is None else v)' "$1"
+}
+
+# A fresh copy of the gh-pages branch as GitHub has it, at $WORK/pages (detached: what is
+# pushed is a fast-forward of origin's branch or nothing).
+pages_checkout() {
+  local dir="$WORK/pages"
+  git -C "$REPO_ROOT" fetch -q origin "+refs/heads/$PAGES_BRANCH:refs/remotes/origin/$PAGES_BRANCH" ||
+    die "git fetch origin $PAGES_BRANCH failed"
+  if [ -e "$dir" ]; then
+    git -C "$REPO_ROOT" worktree remove --force "$dir" 2> /dev/null || rm -rf "$dir"
+  fi
+  git -C "$REPO_ROOT" worktree prune
+  git -C "$REPO_ROOT" worktree add -q --detach "$dir" "origin/$PAGES_BRANCH" > /dev/null ||
+    die "git worktree add of $PAGES_BRANCH failed"
+}
+
+# The appcast on gh-pages as it is now, before anything is added to it: signed by the update
+# key and following every rule. Publishing never builds on a feed it cannot vouch for.
+verify_current_feed() {
+  local file="$1" feed="$2" slug="$3"
+  [ -f "$file" ] || { echo "no $(feed_path) on $PAGES_BRANCH yet: a new feed"; return 0; }
+  "$SPARKLE_BIN/sign_update" --verify "$file" > /dev/null 2>&1 ||
+    die "the appcast on $PAGES_BRANCH is not signed by the update key (sign_update --verify): look at it before publishing"
+  appcast_tool check --appcast "$file" --feed-url "$feed" --slug "$slug" --signed ||
+    die "the appcast on $PAGES_BRANCH breaks the appcast rules: look at it before publishing"
+}
+
+# sign_feed <file> <feed> <slug>: signs the appcast appcast.py just wrote (any write leaves it
+# unsigned), verifies the signature, and checks that signing changed no item.
+sign_feed() {
+  local file="$1" feed="$2" slug="$3" unsigned="$WORK/appcast.unsigned.xml"
+  cp "$file" "$unsigned"
+  "$SPARKLE_BIN/sign_update" "$file" > /dev/null || die "sign_update could not sign the appcast"
+  "$SPARKLE_BIN/sign_update" --verify "$file" > /dev/null 2>&1 ||
+    die "the signed appcast does not verify (sign_update --verify): nothing is pushed"
+  appcast_tool check --appcast "$file" --feed-url "$feed" --slug "$slug" --signed --expect "$unsigned" ||
+    die "the signed appcast fails the check: nothing is pushed"
+  echo "appcast signed and checked: $(feed_path)"
+}
+
+# push_feed <message>: commits the appcast in $WORK/pages and pushes it (a fast-forward only).
+push_feed() {
+  local dir="$WORK/pages"
+  git -C "$dir" add -- "$(feed_path)"
+  git -C "$dir" commit -q -m "$1" || die "git commit on $PAGES_BRANCH failed"
+  on_github git -C "$dir" push -q origin "HEAD:refs/heads/$PAGES_BRANCH" ||
+    die "git push to $PAGES_BRANCH failed (did it change meanwhile? run the stage again)"
+}
+
+# wait_for_pages <url> <file>: GitHub Pages serves exactly <file> at <url>, within PAGES_WAIT_SECS.
+wait_for_pages() {
+  local url="$1" file="$2" start tmp
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "dry-run: would wait until $url serves $(feed_path) as pushed"
+    return 0
+  fi
+  start="$(date +%s)"
+  tmp="$(mktemp -d)"
+  while :; do
+    if fetch_https "$url" "$tmp/served" 2> /dev/null && cmp -s "$tmp/served" "$file"; then
+      echo "GitHub Pages serves the new appcast ($(($(date +%s) - start)) s)"
+      rm -rf "$tmp"
+      return 0
+    fi
+    if [ $(($(date +%s) - start)) -ge "$PAGES_WAIT_SECS" ]; then
+      rm -rf "$tmp"
+      die "$url does not serve the pushed appcast after $PAGES_WAIT_SECS s (Pages build or cache): run the stage again to look again"
+    fi
+    sleep "$PAGES_POLL_SECS"
+  done
+}
+
+# dmg_app_facts <dmg> <dir>: copies the Info.plist of the app inside the DMG to <dir>/Info.plist
+# and lists its Notices in <dir>/notices.txt (what is published, not the work copy of the app).
+dmg_app_facts() {
+  local dmg="$1" dir="$2" mnt rc=0
+  mnt="$(mktemp -d)"
+  hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$mnt" "$dmg" || die "cannot attach $dmg"
+  cp "$mnt/Pegboard.app/Contents/Info.plist" "$dir/Info.plist" || rc=1
+  (cd "$mnt/Pegboard.app/Contents/Resources/Notices" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) \
+    > "$dir/notices.txt" || rc=1
+  hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt" || true
+  rmdir "$mnt" 2> /dev/null || true
+  [ "$rc" -eq 0 ] || die "the DMG's app has no Info.plist or Notices"
+}
+
+plist_value() {
+  /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2> /dev/null
+}
+
+# write_notes <file> <sha> <notices-list>: the release's notes on GitHub.
+write_notes() {
+  local file="$1" sha="$2" notices="$3"
+  {
+    echo "Pegboard $DISPLAY_VERSION (${FEED_KIND:-production} build $N, canary)."
+    echo
+    echo "- Chromium $(chromium_tag)"
+    echo "- CFBundleVersion $BUNDLE_VERSION"
+    echo "- SHA-256 of Pegboard-$DISPLAY_VERSION.dmg: \`$sha\`"
+    echo "- Signed with a Developer ID and notarized by Apple. Installed apps take it as an update only with a valid EdDSA signature from the app's update key (Sparkle)."
+    echo
+    echo "License notices are in the app, Pegboard.app/Contents/Resources/Notices:"
+    echo
+    sed 's/^/- /' "$notices"
+    echo
+    echo "Chromium and its third-party code: chrome://credits in the app."
+  } > "$file"
+}
+
+# publish_release <slug> <dmg> <sha> <url>: the GitHub release $TAG with the DMG as its asset
+# (a pre-release), then the asset downloaded again from its public URL must be the same bytes.
+# A release of $TAG that is already there (a stage run again) must already hold these bytes.
+publish_release() {
+  local slug="$1" dmg="$2" sha="$3" url="$4" tmp target title="$DISPLAY_VERSION"
+  tmp="$(mktemp -d)"
+  if gh release view "$TAG" --json tagName > /dev/null 2> "$tmp/err"; then
+    echo "release $TAG is already on GitHub: checking its asset"
+  elif grep -qi "not found" "$tmp/err"; then
+    git -C "$REPO_ROOT" fetch -q origin || die "git fetch origin failed"
+    target="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+    [ -n "$(git -C "$REPO_ROOT" branch -r --contains "$target" 2> /dev/null)" ] ||
+      die "the commit $target is not on GitHub: push it first (the release tag points at it)"
+    if [ "${FEED_KIND:-production}" = rehearsal ]; then
+      title="rehearsal $DISPLAY_VERSION"
+    fi
+    on_github gh release create "$TAG" "$dmg" --prerelease --title "$title" \
+      --notes-file "$WORK/notes.md" --target "$target" ||
+      die "gh release create failed (a draft may be left: look at the repository's releases)"
+  else
+    cat "$tmp/err" >&2
+    die "gh release view $TAG failed"
+  fi
+  if [ "$DRY_RUN" = 1 ] && ! gh release view "$TAG" --json tagName > /dev/null 2>&1; then
+    echo "dry-run: would download $url and compare its SHA-256 with $sha"
+  else
+    fetch_https "$url" "$tmp/asset" || die "cannot download $url"
+    [ "$(file_sha "$tmp/asset")" = "$sha" ] ||
+      die "the asset at $url is not the DMG (SHA-256 $(file_sha "$tmp/asset"), not $sha): nothing is added to the feed"
+    echo "the asset at $url is the DMG (SHA-256 $sha)"
+  fi
+  rm -rf "$tmp"
+}
+
+stage_publish() {
+  local slug feed dmg sha out tmp sig length app_feed min_sys file url rc item_json new_item=1
+  release_versions
+  slug="$(repo_slug)" || exit 1
+  feed="$(release_feed_url)" || exit 1
+  if [ "${FEED_KIND:-production}" = rehearsal ]; then
+    TAG="rehearsal-$TAG"
+    [ "$(basename "$WORK")" = "rehearsal-$N" ] || die "the rehearsal feed takes only a rehearsal work directory"
+  else
+    case "$(basename "$WORK")" in
+      rehearsal-*) die "a rehearsal build is never published to the real feed" ;;
+    esac
+  fi
+  url="https://github.com/$slug/releases/download/$TAG/Pegboard-$DISPLAY_VERSION.dmg"
+  dmg="$WORK/Pegboard-$DISPLAY_VERSION.dmg"
+  echo "publish $DISPLAY_VERSION as $TAG to the ${FEED_KIND:-production} feed $feed$(dry_run_note)"
+
+  # 1. The DMG is the one the dmg stage made, signed, notarized and stapled, with the app for
+  #    this feed inside.
+  [ -f "$dmg" ] && [ -f "$dmg.sha256" ] || die "no $dmg and its .sha256 (the dmg stage)"
+  sha="$(file_sha "$dmg")"
+  [ "$(awk '{print $1}' "$dmg.sha256")" = "$sha" ] ||
+    die "$dmg is not the DMG the dmg stage made (its SHA-256 is not the one in $dmg.sha256)"
+  xcrun stapler validate -q "$dmg" > /dev/null 2>&1 || die "the DMG is not stapled (the dmg stage)"
+  out="$(spctl -a -t open --context context:primary-signature -vv "$dmg" 2>&1)" ||
+    { printf '%s\n' "$out" | redact >&2; die "spctl rejects the DMG"; }
+  grep -q "source=Notarized Developer ID" <<< "$out" || die "spctl does not say Notarized Developer ID (DMG)"
+  dmg_check "$dmg" codesign || die "the DMG is not what it should be"
+  tmp="$(mktemp -d)"
+  dmg_app_facts "$dmg" "$tmp"
+  python3 -I "$SCRIPTS_DIR/release_check.py" plist-check "$tmp/Info.plist" "$BUNDLE_VERSION" \
+    "$DISPLAY_VERSION" "$feed" "$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")" "$(chromium_tag)" ||
+    die "the app in the DMG is not build $N for the ${FEED_KIND:-production} feed $feed"
+  app_feed="$(plist_value "$tmp/Info.plist" SUFeedURL)"
+  min_sys="$(plist_value "$tmp/Info.plist" LSMinimumSystemVersion)" || die "the app has no LSMinimumSystemVersion"
+  write_notes "$WORK/notes.md" "$sha" "$tmp/notices.txt"
+  rm -rf "$tmp"
+
+  # 2. The update's EdDSA signature (the keychain's update key, through sign_update).
+  sig="$("$SPARKLE_BIN/sign_update" -p "$dmg")" || die "sign_update could not sign the DMG"
+  "$SPARKLE_BIN/sign_update" --verify "$dmg" "$sig" > /dev/null 2>&1 || die "the DMG's EdDSA signature does not verify"
+  length="$(stat -f %z "$dmg")"
+
+  # 3. The new appcast, made, signed and checked before anything is uploaded.
+  pages_checkout
+  file="$WORK/pages/$(feed_path)"
+  verify_current_feed "$file" "$feed" "$slug"
+  rc=0
+  item_json="$(appcast_tool item --appcast "$file" --n "$N")" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    [ "$(json_get url <<< "$item_json") $(json_get length <<< "$item_json") $(json_get signature <<< "$item_json")" = "$url $length $sig" ] ||
+      die "the appcast already has a different item N=$N (N only grows: use a new N)"
+    echo "the appcast already has this item N=$N (run again): not adding it"
+    new_item=0
+  elif [ "$rc" -eq 3 ]; then
+    mkdir -p "$(dirname "$file")"
+    appcast_tool add --appcast "$file" --n "$N" --chromium "$(chromium_tag)" \
+      --bundle-version "$BUNDLE_VERSION" --display "$DISPLAY_VERSION" --url "$url" --length "$length" \
+      --ed-signature "$sig" --min-system "$min_sys" --channel "$CANARY_CHANNEL" \
+      --app-feed-url "$app_feed" --feed-url "$feed" --slug "$slug" --keep "$APPCAST_KEEP" ||
+      die "appcast.py refused the item: nothing is published"
+    sign_feed "$file" "$feed" "$slug"
+  else
+    die "cannot read the appcast on $PAGES_BRANCH"
+  fi
+
+  # 4. The release and its asset, downloaded again; 5. the feed; 6. the feed as Pages serves it.
+  publish_release "$slug" "$dmg" "$sha" "$url"
+  if [ "$new_item" -eq 1 ]; then
+    push_feed "appcast: $DISPLAY_VERSION ($CANARY_CHANNEL)"
+  fi
+  wait_for_pages "$feed" "$file"
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "dry run done: nothing changed on GitHub; the appcast it would push is $file"
+  else
+    echo "published $DISPLAY_VERSION: $url"
+  fi
+}
+
+# Build N, out as a canary, becomes stable: its exact bytes (the release asset must still be the
+# bytes the canary item's EdDSA signature covers), the channel mark dropped from its item.
 stage_promote() {
-  die "the promote stage is not written yet (phase 3c task 8)"
+  local slug feed file item_json channel display url length sig tmp
+  slug="$(repo_slug)" || exit 1
+  feed="$(release_feed_url)" || exit 1
+  pages_checkout
+  file="$WORK/pages/$(feed_path)"
+  [ -f "$file" ] || die "no $(feed_path) on $PAGES_BRANCH: nothing to promote"
+  verify_current_feed "$file" "$feed" "$slug"
+  item_json="$(appcast_tool item --appcast "$file" --n "$N")" ||
+    die "no item N=$N in the appcast: promote makes a published canary stable"
+  channel="$(json_get channel <<< "$item_json")"
+  display="$(json_get display <<< "$item_json")"
+  url="$(json_get url <<< "$item_json")"
+  length="$(json_get length <<< "$item_json")"
+  sig="$(json_get signature <<< "$item_json")"
+  DISPLAY_VERSION="$display"
+  TAG="v$display"
+  echo "promote $display (N=$N) to stable$(dry_run_note)"
+  gh release view "$TAG" --json tagName > /dev/null || die "no GitHub release $TAG"
+  tmp="$(mktemp -d)"
+  fetch_https "$url" "$tmp/asset" || die "cannot download $url"
+  if [ "$(stat -f %z "$tmp/asset")" != "$length" ] ||
+    ! "$SPARKLE_BIN/sign_update" --verify "$tmp/asset" "$sig" > /dev/null 2>&1; then
+    die "the asset at $url is not the bytes the canary item signed: not promoting"
+  fi
+  echo "the asset at $url is the canary's bytes (SHA-256 $(file_sha "$tmp/asset"))"
+  rm -rf "$tmp"
+  if [ "$channel" = "$CANARY_CHANNEL" ]; then
+    appcast_tool promote --appcast "$file" --n "$N" || die "appcast.py refused to promote N=$N"
+    sign_feed "$file" "$feed" "$slug"
+    push_feed "appcast: $display (stable)"
+  elif [ -z "$channel" ]; then
+    echo "item N=$N is already stable in the appcast (run again)"
+  else
+    die "item N=$N has the channel '$channel'"
+  fi
+  wait_for_pages "$feed" "$file"
+  on_github gh release edit "$TAG" --prerelease=false --latest || die "gh release edit $TAG failed"
+  if [ "$DRY_RUN" = 0 ]; then
+    echo "promoted $display to stable"
+  fi
 }
 
 run_stages() {
@@ -634,6 +926,10 @@ run_stages() {
     t0="$(date +%s)"
     echo "== $s ($(date '+%Y-%m-%d %H:%M:%S'))"
     "stage_$s"
+    if [ "$DRY_RUN" = 1 ]; then
+      echo "== $s: dry run, not marked done"
+      continue
+    fi
     : > "$WORK/stages/$s.done"
     echo "== $s done ($(date '+%Y-%m-%d %H:%M:%S'), $(($(date +%s) - t0)) s)"
     if [ "$s" = "$to" ]; then
@@ -672,7 +968,11 @@ run_release() {
     done
     [ "$seen_to" -eq 1 ] || die "PEGBOARD_RELEASE_TO=$to is not a stage of $CHANNEL at or after $from ($stages)"
   fi
-  if [ "$CHANNEL" = canary ]; then
+  if [ "$DRY_RUN" = 1 ] && [ "$from" != publish ] && [ "$from" != promote ]; then
+    die "--dry-run runs only publish or promote: set PEGBOARD_RELEASE_FROM=publish"
+  fi
+  # Only build and package read the Chromium tree.
+  if [ "$CHANNEL" = canary ] && { [ "$from" = preflight ] || [ "$from" = build ] || [ "$from" = package ]; }; then
     [ -n "${PEGBOARD_SRC:-}" ] || die "set PEGBOARD_SRC to the Chromium src directory"
     [ -d "$PEGBOARD_SRC" ] || die "PEGBOARD_SRC=$PEGBOARD_SRC is not a directory"
     PEGBOARD_SRC="$(cd "$PEGBOARD_SRC" && pwd)"
@@ -696,7 +996,7 @@ run_release() {
       rm -f "$WORK/stages/$s.done"
     fi
   done
-  echo "== release.sh $CHANNEL $N ($FEED_KIND feed) from $from${to:+ to $to}: $WORK" | tee -a "$WORK/release.log"
+  echo "== release.sh $CHANNEL $N ($FEED_KIND feed) from $from${to:+ to $to}$(dry_run_note): $WORK" | tee -a "$WORK/release.log"
   run_stages "$from" "$stages" "$to" 2>&1 | tee -a "$WORK/release.log"
 }
 
@@ -711,13 +1011,24 @@ main() {
       preflight "${2:-}"
       ;;
     canary | stable)
-      [ $# -eq 2 ] || { [ $# -eq 4 ] && [ "$1" = canary ] && [ "$3" = --feed ] && [ "$4" = rehearsal ]; } || usage
-      check_n "$2"
-      if [ $# -eq 4 ]; then
-        run_release "$1" "$2" rehearsal
-      else
-        run_release "$1" "$2"
-      fi
+      local channel="$1" n="${2:-}" feed=production
+      shift 2 || usage
+      check_n "$n"
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --feed)
+            [ "$channel" = canary ] && [ "${2:-}" = rehearsal ] || usage
+            feed=rehearsal
+            shift 2
+            ;;
+          --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+          *) usage ;;
+        esac
+      done
+      run_release "$channel" "$n" "$feed"
       ;;
     *) usage ;;
   esac

@@ -452,7 +452,7 @@ fake_identities() {
 # logs its arguments to $T/<name>.log; the FAKE_* variables make one fail.
 release_env() {
   fake_repo browser/scripts/release.sh browser/scripts/lib.sh browser/release/config.sh \
-    scripts/fetch-sparkle.sh
+    scripts/fetch-sparkle.sh browser/scripts/appcast.py
   mkdir -p "$T/bin" "$T/repo/vendor/sparkle/bin" "$T/repo/vendor/sparkle/Sparkle.framework" \
     "$T/repo/vendor/agent-browser"
   fake_identities "$FAKE_SHA1_A"
@@ -807,19 +807,6 @@ test_release_stable_only_runs_promote() {
   done
 }
 
-test_release_unwritten_stages_stop() {
-  release_env
-  # The real stages after dmg are not written yet: each stops instead of passing.
-  # shellcheck source=release.sh
-  . "$T/repo/browser/scripts/release.sh"
-  local s
-  for s in publish promote; do
-    if ("stage_$s") > "$T/out" 2>&1; then
-      fail "stage $s passed"
-    fi
-  done
-}
-
 test_release_to_stops_after_its_stage() {
   release_env
   source_release_with_fake_stages
@@ -857,6 +844,469 @@ test_release_rehearsal_has_its_own_feed_and_work_directory() {
     run_main $args
     [ "$MAIN_RC" -ne 0 ] || fail "'$args' passed"
   done
+}
+
+# ---- publish and promote ----
+
+PAGES_URL="https://some-owner.github.io/pegboard-browser"
+DL_URL="https://github.com/Some-Owner/pegboard-browser/releases/download"
+
+# The fake update key: an EdDSA signature of the fake sign_update is the SHA-512 of the key's
+# name and the bytes (64 bytes, base64), so a signature checks out only for the same bytes and
+# the same key. FAKE_SIGN_KEY signs with another key; FAKE_SIGN_UPDATE_BAD_FEED signs feeds
+# wrongly.
+write_fake_sign_update() {
+  cat > "$T/repo/vendor/sparkle/bin/sign_update" << 'PY'
+#!/usr/bin/env python3
+import base64, hashlib, os, re, sys
+T = os.environ["T"]
+with open(os.path.join(T, "sign_update.log"), "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\n")
+if os.environ.get("FAKE_SIGN_UPDATE_FAIL"):
+    sys.exit(1)
+if any(a in ("-s", "-f", "--ed-key-file") or a.startswith("--ed-key-file") for a in sys.argv[1:]):
+    sys.exit("fake sign_update: the key must come from the keychain")
+def sig(data, key=None):
+    key = key or os.environ.get("FAKE_SIGN_KEY", "update-key")
+    return base64.b64encode(hashlib.sha512(key.encode() + data).digest()).decode()
+BLOCK = re.compile(rb"<!-- sparkle-signatures:\nedSignature: (\S+)\nlength: ([0-9]+)\n-->\n?\Z")
+WARN = re.compile(rb"<!-- sparkle-sign-warning:.*?-->", re.S)
+args = sys.argv[1:]
+verify = "--verify" in args
+args = [a for a in args if a != "--verify"]
+if args and args[0] == "-p":
+    print(sig(open(args[1], "rb").read()))
+    sys.exit(0)
+path = args[0]
+data = open(path, "rb").read()
+if path.endswith(".xml"):
+    if verify:
+        m = BLOCK.search(data)
+        ok = m and int(m.group(2)) == m.start() and m.group(1).decode() == sig(data[:m.start()], "update-key")
+        sys.exit(0 if ok else 1)
+    m = BLOCK.search(data)
+    if m:
+        data = data[:m.start()]
+    data = WARN.sub(b"", data).rstrip(b"\n")
+    decl, rest = data.split(b"?>", 1)
+    data = decl + b' standalone="yes"?><!-- sparkle-sign-warning:\nIMPORTANT: signed.\n-->' + rest.lstrip(b"\n")
+    s = sig(data)
+    if os.environ.get("FAKE_SIGN_UPDATE_BAD_FEED"):
+        s = sig(data + b"x")
+    open(path, "wb").write(data + b"<!-- sparkle-signatures:\nedSignature: " + s.encode() +
+                           b"\nlength: " + str(len(data)).encode() + b"\n-->\n")
+    print(f"<!-- Updated signature inside {path} -->")
+    sys.exit(0)
+if verify:
+    sys.exit(0 if args[1] == sig(data, "update-key") else 1)
+sys.exit(2)
+PY
+  chmod +x "$T/repo/vendor/sparkle/bin/sign_update"
+}
+
+# A world for publish and promote: the fake repository is a git repository whose origin is a
+# local bare repository with a gh-pages branch; fake gh (releases kept under $T/releases),
+# curl (serves release assets and, as GitHub Pages, origin's gh-pages), xcrun stapler and
+# spctl; and the work directory of canary N=4 with every stage up to dmg done and a real DMG.
+publish_env() {
+  release_env
+  fake_repo browser/scripts/release_check.py browser/CHROMIUM_VERSION
+  write_fake_sign_update
+  export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t \
+    GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  : > "$T/gitconfig"
+  printf 'target/\n' > "$T/repo/.gitignore"
+  git init -q -b main "$T/repo"
+  git -C "$T/repo" add -A
+  git -C "$T/repo" commit -q -m repo
+  git init -q --bare -b main "$T/origin.git"
+  git -C "$T/repo" remote add origin "$T/origin.git"
+  git -C "$T/repo" push -q origin main
+  git init -q -b gh-pages "$T/site"
+  echo '<!doctype html><title>Pegboard</title>' > "$T/site/index.html"
+  git -C "$T/site" add -A
+  git -C "$T/site" commit -q -m site
+  git -C "$T/site" push -q "$T/origin.git" gh-pages
+
+  cat > "$T/bin/gh" << 'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$T/gh.log"
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "repo view") echo "Some-Owner/pegboard-browser" ;;
+  "release view")
+    [ -d "$T/releases/$3" ] || { echo "release not found" >&2; exit 1; }
+    echo "{\"tagName\": \"$3\"}"
+    ;;
+  "release create")
+    tag="$3" file="$4"
+    [ -z "${FAKE_GH_CREATE_FAIL:-}" ] || { echo "HTTP 422" >&2; exit 1; }
+    mkdir -p "$T/releases/$tag" "$T/served/$tag"
+    cp "$file" "$T/served/$tag/$(basename "$file")"
+    [ -z "${FAKE_GH_CORRUPT_UPLOAD:-}" ] || echo x >> "$T/served/$tag/$(basename "$file")"
+    shift 4
+    echo "$*" > "$T/releases/$tag/flags"
+    ;;
+  "release edit") echo "${*:4}" > "$T/releases/$3/edit" ;;
+  "api -H")
+    path="${5#repos/Some-Owner/pegboard-browser/contents/}"
+    git --git-dir="$T/origin.git" show "gh-pages:${path%%\?*}" 2> /dev/null ||
+      { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    ;;
+  *) echo "fake gh: unexpected: $*" >&2; exit 2 ;;
+esac
+SH
+  cat > "$T/bin/curl" << 'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$T/curl.log"
+case " $* " in *" --proto =https "*) ;; *) echo "fake curl: not https-only" >&2; exit 3 ;; esac
+out="" url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -H | --proto | --proto-redir | --retry) shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+case "$url" in
+  "https://github.com/Some-Owner/pegboard-browser/releases/download/"*)
+    rel="${url#https://github.com/Some-Owner/pegboard-browser/releases/download/}"
+    [ -f "$T/served/$rel" ] || exit 22
+    cp "$T/served/$rel" "$out"
+    ;;
+  "https://some-owner.github.io/pegboard-browser/"*)
+    if [ -n "${FAKE_PAGES_FROZEN:-}" ]; then cp "$FAKE_PAGES_FROZEN" "$out"; exit 0; fi
+    git --git-dir="$T/origin.git" show "gh-pages:${url#https://some-owner.github.io/pegboard-browser/}" > "$out" 2> /dev/null || exit 22
+    ;;
+  *) exit 6 ;;
+esac
+SH
+  cat > "$T/bin/xcrun" << 'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$T/xcrun.log"
+case "$1 $2" in
+  "stapler validate") [ -z "${FAKE_NOT_STAPLED:-}" ] ;;
+  "notarytool history") echo "No submission history." ;;
+  *) exit 2 ;;
+esac
+SH
+  cat > "$T/bin/spctl" << 'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$T/spctl.log"
+echo "${!#}: accepted"
+echo "source=${FAKE_SPCTL_SOURCE:-Notarized Developer ID}"
+SH
+  chmod +x "$T/bin/"*
+  WORK4="$T/repo/target/release-pegboard/4"
+  make_work 4
+}
+
+# make_work <N> [feed] [dir-name]: the work directory of build N with the stages up to dmg done
+# and a DMG of a fake app whose Info.plist is a release one for <feed> (default the real feed).
+make_work() {
+  local n="$1" feed="${2:-$PAGES_URL/appcast.xml}" name="${3:-$1}" w app display
+  w="$T/repo/target/release-pegboard/$name"
+  display="156.0.8078.109-pb.$n"
+  app="$T/dmg-$name/Pegboard.app"
+  mkdir -p "$w/stages" "$app/Contents/MacOS" "$app/Contents/Resources/Notices/Sparkle"
+  for s in preflight build package notarize dmg; do : > "$w/stages/$s.done"; done
+  fake_info_plist
+  /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 13.0" "$T/Info.plist"
+  plist_tool plist-write "$T/Info.plist" "8078.109.$n" "$display" "$feed" "$FAKE_PUBKEY"
+  cp "$T/Info.plist" "$app/Contents/Info.plist"
+  cp /usr/bin/true "$app/Contents/MacOS/Pegboard"
+  echo license > "$app/Contents/Resources/Notices/Pegboard-LICENSE.txt"
+  echo sparkle > "$app/Contents/Resources/Notices/Sparkle/LICENSE"
+  ln -s /Applications "$T/dmg-$name/Applications"
+  hdiutil create -quiet -volname Pegboard -format ULFO -srcfolder "$T/dmg-$name" "$w/Pegboard-$display.dmg"
+  (cd "$w" && shasum -a 256 "Pegboard-$display.dmg" > "Pegboard-$display.dmg.sha256")
+}
+
+# The appcast on origin's gh-pages (empty when there is none).
+origin_feed() {
+  git --git-dir="$T/origin.git" show "gh-pages:${1:-appcast.xml}" 2> /dev/null || true
+}
+
+pages_head() {
+  git --git-dir="$T/origin.git" rev-parse gh-pages
+}
+
+run_publish() {
+  # shellcheck source=release.sh
+  . "$T/repo/browser/scripts/release.sh"
+  PAGES_WAIT_SECS=0
+  PAGES_POLL_SECS=0
+  PEGBOARD_RELEASE_FROM="${FROM:-publish}" run_main "$@"
+}
+
+feed_check() {
+  local f="$T/check.xml"
+  origin_feed "${2:-appcast.xml}" > "$f"
+  python3 -I "$T/repo/browser/scripts/appcast.py" check --appcast "$f" \
+    --feed-url "${1:-$PAGES_URL/appcast.xml}" --slug Some-Owner/pegboard-browser --signed
+}
+
+test_release_publish_uploads_then_pushes_a_signed_feed() {
+  publish_env
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  local tag=v156.0.8078.109-pb.4 dmg="Pegboard-156.0.8078.109-pb.4.dmg"
+  cmp -s "$T/served/$tag/$dmg" "$WORK4/$dmg" || fail "the uploaded asset is not the DMG"
+  grep -q -- "--prerelease --title 156.0.8078.109-pb.4 --notes-file $WORK4/notes.md --target $(git -C "$T/repo" rev-parse HEAD)" \
+    "$T/releases/$tag/flags" || fail "gh release create flags: $(cat "$T/releases/$tag/flags")"
+  grep -q "$(awk '{print $1}' "$WORK4/$dmg.sha256")" "$WORK4/notes.md" || fail "no SHA-256 in the notes"
+  grep -q "Sparkle/LICENSE" "$WORK4/notes.md" || fail "no notices in the notes"
+  feed_check || fail "the pushed feed fails the check"
+  origin_feed | grep -q "<sparkle:channel>canary</sparkle:channel>" || fail "not a canary item"
+  origin_feed | grep -q "url=\"$DL_URL/$tag/$dmg\"" || fail "enclosure: $(origin_feed)"
+  "$T/repo/vendor/sparkle/bin/sign_update" --verify <(true) x 2> /dev/null && fail "fake verify passes anything"
+  origin_feed > "$T/pushed.xml"
+  "$T/repo/vendor/sparkle/bin/sign_update" --verify "$T/pushed.xml" || fail "the feed's signature"
+  [ "$(git --git-dir="$T/origin.git" log -1 --format=%s gh-pages)" = "appcast: 156.0.8078.109-pb.4 (canary)" ] ||
+    fail "commit message"
+  [ -f "$WORK4/stages/publish.done" ] || fail "no publish.done"
+  # The asset was downloaded again from its public URL, and the feed from Pages.
+  grep -q "$DL_URL/$tag/$dmg" "$T/curl.log" || fail "curl: $(cat "$T/curl.log")"
+  grep -q "$PAGES_URL/appcast.xml" "$T/curl.log" || fail "curl: $(cat "$T/curl.log")"
+  # The update key only through sign_update from the keychain: no key file, no key argument.
+  ! grep -Eq -- '(^| )(-s|-f|--ed-key-file|--account)( |$)' "$T/sign_update.log" || fail "a key argument"
+  # Run again (resumed): no second release, no second commit, still passes.
+  local head
+  head="$(pages_head)"
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "again: $(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed again"
+  [ "$(grep -c "^release create" "$T/gh.log")" = 1 ] || fail "created the release twice"
+}
+
+test_release_publish_stops_when_the_downloaded_asset_differs() {
+  publish_env
+  FAKE_GH_CORRUPT_UPLOAD=1 run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "passed with a different asset"
+  grep -q "is not the DMG" "$T/out" || fail "$(cat "$T/out")"
+  [ -z "$(origin_feed)" ] || fail "pushed a feed"
+  [ ! -e "$WORK4/stages/publish.done" ] || fail "publish.done"
+  # Run again: the release is there with the wrong bytes; still nothing is pushed.
+  run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "passed the second time"
+  [ -z "$(origin_feed)" ] || fail "pushed a feed"
+}
+
+test_release_publish_does_not_push_a_feed_that_fails_check() {
+  publish_env
+  local head
+  head="$(pages_head)"
+  # A feed whose signature does not verify: nothing uploaded, nothing pushed.
+  FAKE_SIGN_UPDATE_BAD_FEED=1 run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "passed with a bad feed signature"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  ! grep -q "^release create" "$T/gh.log" 2> /dev/null || fail "uploaded before the feed was checked"
+  # The app in the DMG is a rehearsal build: refused before anything.
+  rm -rf "$WORK4" "$T/dmg-4"
+  make_work 4 "$PAGES_URL/rehearsal/appcast.xml"
+  run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "published a rehearsal app to the real feed"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  ! grep -q "^release create" "$T/gh.log" 2> /dev/null || fail "uploaded a rehearsal app"
+  # A DMG that is not the one the dmg stage recorded, one that is not stapled or notarized.
+  rm -rf "$WORK4" "$T/dmg-4"
+  make_work 4
+  echo x >> "$WORK4/Pegboard-156.0.8078.109-pb.4.dmg"
+  run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "published a DMG that is not the recorded one"
+  grep -q "sha256" "$T/out" || fail "$(cat "$T/out")"
+  rm -rf "$WORK4" "$T/dmg-4"
+  make_work 4
+  FAKE_NOT_STAPLED=1 run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "published an unstapled DMG"
+  FAKE_SPCTL_SOURCE="Unnotarized Developer ID" run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "published an unnotarized DMG"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  ! grep -q "^release create" "$T/gh.log" 2> /dev/null || fail "uploaded"
+}
+
+test_release_publish_refuses_a_downgrade_or_a_repeated_n() {
+  publish_env
+  # N=5 out first; then N=4 (a lower version) and N=5 again (another DMG) are refused.
+  make_work 5
+  run_publish canary 5
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  local head
+  head="$(pages_head)"
+  run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "published N=4 after N=5"
+  grep -q "N=4 is not above" "$T/out" || fail "$(cat "$T/out")"
+  # Another DMG for N=5 (other bytes): the item is already there with another signature.
+  rm -rf "$T/repo/target/release-pegboard/5" "$T/dmg-5"
+  make_work 5
+  run_publish canary 5
+  [ "$MAIN_RC" -ne 0 ] || fail "published another DMG as N=5"
+  grep -q "different item N=5" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  [ "$(grep -c "^release create" "$T/gh.log")" = 1 ] || fail "created another release"
+}
+
+# replace_origin_feed <command...>: runs the command on a copy of origin's appcast (its path is
+# the last argument) and pushes the result to origin's gh-pages, as someone else would.
+replace_origin_feed() {
+  rm -rf "$T/other"
+  git clone -q -b gh-pages "$T/origin.git" "$T/other"
+  "$@" "$T/other/appcast.xml"
+  git -C "$T/other" commit -q -am "someone else"
+  git -C "$T/other" push -q origin gh-pages
+}
+
+test_release_publish_refuses_a_feed_it_cannot_vouch_for() {
+  publish_env
+  make_work 3
+  run_publish canary 3
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  # The appcast on gh-pages is signed by another key: publish does not build on it.
+  FAKE_SIGN_KEY=other-key replace_origin_feed "$T/repo/vendor/sparkle/bin/sign_update"
+  local head
+  head="$(pages_head)"
+  run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "built on a feed signed by another key"
+  grep -q "not signed by the update key" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  ! grep -q "^release create.*pb.4" "$T/gh.log" || fail "uploaded"
+  # Signed by the right key but with an item that breaks the rules (an http:// enclosure).
+  # shellcheck disable=SC2329 # run by replace_origin_feed
+  http_item() {
+    sed -i '' 's|url="https://github.com|url="http://github.com|' "$1"
+    "$T/repo/vendor/sparkle/bin/sign_update" "$1" > /dev/null
+  }
+  replace_origin_feed http_item
+  head="$(pages_head)"
+  run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "built on a feed with an http item"
+  grep -q "breaks the appcast rules" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+}
+
+test_release_publish_resigns_after_any_change() {
+  publish_env
+  make_work 3
+  run_publish canary 3
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  origin_feed > "$T/pushed.xml"
+  [ "$(grep -c "sparkle-signatures" "$T/pushed.xml")" = 1 ] || fail "not one signature block"
+  "$T/repo/vendor/sparkle/bin/sign_update" --verify "$T/pushed.xml" || fail "the signature is stale"
+  feed_check || fail "check"
+  # The last thing done to the feed before the push is sign_update (then only its --verify).
+  tail -2 "$T/sign_update.log" | head -1 | grep -q "pages/appcast.xml$" || fail "$(cat "$T/sign_update.log")"
+  [ "$(python3 -I "$T/repo/browser/scripts/appcast.py" max-n --appcast "$T/pushed.xml")" = 4 ] || fail "max-n"
+}
+
+test_release_publish_dry_run_changes_nothing_on_github() {
+  publish_env
+  local head
+  head="$(pages_head)"
+  run_publish canary 4 --dry-run
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  grep -q "dry-run: would run: gh release create v156.0.8078.109-pb.4" "$T/out" || fail "$(cat "$T/out")"
+  grep -q "dry-run: would run: git .* push" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  ! grep -q "^release create" "$T/gh.log" || fail "created a release"
+  [ ! -e "$WORK4/stages/publish.done" ] || fail "a dry run marked publish done"
+  # The appcast it would push is signed and checked, in the work directory.
+  python3 -I "$T/repo/browser/scripts/appcast.py" check --appcast "$WORK4/pages/appcast.xml" \
+    --feed-url "$PAGES_URL/appcast.xml" --slug Some-Owner/pegboard-browser --signed || fail "local feed"
+  # Only publish (or promote) runs dry.
+  PEGBOARD_SRC="$T" FROM=dmg run_publish canary 4 --dry-run
+  [ "$MAIN_RC" -ne 0 ] || fail "dry-run from dmg passed"
+  FROM=promote run_publish stable 4 --dry-run
+  [ "$MAIN_RC" -ne 0 ] || fail "promote of a missing item passed"
+}
+
+test_release_publish_rehearsal_goes_to_its_own_feed_and_release() {
+  publish_env
+  make_work 2 "$PAGES_URL/rehearsal/appcast.xml" rehearsal-2
+  run_publish canary 2 --feed rehearsal
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ -d "$T/releases/rehearsal-v156.0.8078.109-pb.2" ] || fail "release tag: $(ls "$T/releases")"
+  grep -q -- "--title rehearsal 156.0.8078.109-pb.2" "$T/releases/rehearsal-v156.0.8078.109-pb.2/flags" || fail "title"
+  [ -z "$(origin_feed)" ] || fail "wrote the real feed"
+  feed_check "$PAGES_URL/rehearsal/appcast.xml" rehearsal/appcast.xml || fail "rehearsal feed"
+  # A production build does not go into the rehearsal feed.
+  make_work 3 "$PAGES_URL/appcast.xml" rehearsal-3
+  run_publish canary 3 --feed rehearsal
+  [ "$MAIN_RC" -ne 0 ] || fail "a production app went to the rehearsal feed"
+  # A rehearsal work directory is never published to the real feed, whatever its app says.
+  WORK="$T/repo/target/release-pegboard/rehearsal-3" N=3 FEED_KIND=production DRY_RUN=0
+  (stage_publish) > "$T/out" 2>&1 && fail "published a rehearsal work directory to the real feed"
+  grep -q "rehearsal build is never published" "$T/out" || fail "$(cat "$T/out")"
+}
+
+test_release_publish_stops_when_pages_does_not_serve_the_feed() {
+  publish_env
+  echo old > "$T/frozen"
+  FAKE_PAGES_FROZEN="$T/frozen" run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "passed while Pages served something else"
+  grep -q "does not serve the pushed appcast" "$T/out" || fail "$(cat "$T/out")"
+  [ ! -e "$WORK4/stages/publish.done" ] || fail "publish.done"
+  # Later, Pages serves it: running publish again finishes without new changes.
+  local head
+  head="$(pages_head)"
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed again"
+}
+
+test_release_promote_makes_stable_from_the_same_bytes() {
+  publish_env
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  origin_feed > "$T/canary.xml"
+  FROM=promote run_publish stable 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  feed_check || fail "check"
+  ! origin_feed | grep -q "sparkle:channel" || fail "still a canary"
+  [ "$(cat "$T/releases/v156.0.8078.109-pb.4/edit")" = "--prerelease=false --latest" ] || fail "release edit"
+  [ "$(git --git-dir="$T/origin.git" log -1 --format=%s gh-pages)" = "appcast: 156.0.8078.109-pb.4 (stable)" ] ||
+    fail "commit message"
+  # Only the channel line changed (the signature block apart).
+  diff <(sed -n '/<rss/,/<\/rss>/p' "$T/canary.xml") <(origin_feed | sed -n '/<rss/,/<\/rss>/p') |
+    grep '^[<>]' > "$T/diff" || true
+  [ "$(cat "$T/diff")" = "<       <sparkle:channel>canary</sparkle:channel>" ] || fail "diff: $(cat "$T/diff")"
+  # Again: already stable, nothing pushed, the release edited again (no harm).
+  local head
+  head="$(pages_head)"
+  FROM=promote run_publish stable 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed again"
+}
+
+test_release_promote_needs_a_canary_item() {
+  publish_env
+  # No appcast, then no item N=5.
+  FROM=promote run_publish stable 4
+  [ "$MAIN_RC" -ne 0 ] || fail "promoted without an appcast"
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  FROM=promote run_publish stable 5
+  [ "$MAIN_RC" -ne 0 ] || fail "promoted a missing item"
+  grep -q "no item N=5" "$T/out" || fail "$(cat "$T/out")"
+  # The asset is not the bytes the item signed: not promoted.
+  local head
+  head="$(pages_head)"
+  echo x >> "$T/served/v156.0.8078.109-pb.4/Pegboard-156.0.8078.109-pb.4.dmg"
+  FROM=promote run_publish stable 4
+  [ "$MAIN_RC" -ne 0 ] || fail "promoted other bytes"
+  grep -q "not the bytes the canary item signed" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  [ ! -e "$T/releases/v156.0.8078.109-pb.4/edit" ] || fail "edited the release"
+  # Dry run: nothing changes on GitHub.
+  cp "$WORK4/Pegboard-156.0.8078.109-pb.4.dmg" "$T/served/v156.0.8078.109-pb.4/"
+  FROM=promote run_publish stable 4 --dry-run
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  grep -q "dry-run: would run: gh release edit v156.0.8078.109-pb.4 --prerelease=false --latest" "$T/out" ||
+    fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "a dry run pushed"
+  [ ! -e "$T/releases/v156.0.8078.109-pb.4/edit" ] || fail "a dry run edited the release"
 }
 
 # ---- package: Info.plist, entitlements, signatures ----
