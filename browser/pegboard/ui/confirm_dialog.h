@@ -142,6 +142,9 @@ class ConfirmDialog : public views::WidgetObserver,
   std::vector<views::MdTextButton*> Buttons() const;
   // Test hooks: how each button is drawn now (its style and visual state).
   base::ListValue ButtonsLook() const;
+  // Test hooks: whether views draws the dialog as in an active window (it or
+  // the agent's window behind it).
+  bool PaintsAsActive() const;
   void DestroyWidget();
   void Log(std::optional<ConfirmAnswer> answer,
            std::string_view by,

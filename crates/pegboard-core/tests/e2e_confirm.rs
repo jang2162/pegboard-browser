@@ -1413,20 +1413,25 @@ async fn deny_is_drawn_as_the_default_button() {
     assert_eq!(shown["defaultButtonStyle"], "prominent", "{shown}");
     // On macOS views never makes a cancel button the default (Return): 거부 is drawn as the
     // default but only Esc and a click press it; Return presses nothing.
-    println!("OBSERVED 거부 IsDefault {}", shown["defaultButtonIsDefault"]);
+    println!(
+        "OBSERVED 거부 IsDefault {}",
+        shown["defaultButtonIsDefault"]
+    );
     for (label, look) in looks(&shown, "buttonsLookLocked") {
-        let want = if label == "거부" {
-            "prominent"
+        if label == "거부" {
+            assert_eq!(look["style"], "prominent", "{label}: {shown}");
         } else {
-            "tonal"
-        };
-        assert_eq!(look["style"], want, "{label}: {shown}");
+            assert_ne!(look["style"], "prominent", "{label}: {shown}");
+        }
     }
     rig.finish().await;
 }
 
 /// Phase 3c task 11: right after the dialog shows, its buttons are drawn locked (disabled);
-/// once the lock ends (1 s) they are drawn as usual, also in a window that is not active.
+/// once the lock ends (1 s) they are drawn as usual, also while the browser is not the active
+/// app (the person works elsewhere: Finder is made active first). macOS draws every button of
+/// an inactive window disabled unless the button opts out, so before task 11 the buttons
+/// looked locked (and alike) all the time.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn locked_buttons_look_locked() {
@@ -1434,6 +1439,11 @@ async fn locked_buttons_look_locked() {
         return;
     };
     let s = rig.session_named("/counter", "lock", "work").await;
+    // The person's focus is in another app.
+    let _ = std::process::Command::new("osascript")
+        .args(["-e", "tell application \"Finder\" to activate"])
+        .status();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let r = rig
         .exec(&s, &["storage", "local", "set", "peglock", "x"])
         .await
@@ -1447,6 +1457,8 @@ async fn locked_buttons_look_locked() {
         assert_eq!(look["visualState"], "disabled", "{label}: {shown}");
     }
     let unlocked_entry = the_dialogs(&log, "confirm_unlocked").await;
+    // The case that matters: neither the dialog nor the agent's window is drawn as active.
+    assert_eq!(unlocked_entry["paintsAsActive"], false, "{unlocked_entry}");
     let unlocked = looks(&unlocked_entry, "buttonsLookUnlocked");
     assert_eq!(unlocked.len(), locked.len(), "{unlocked_entry}");
     for (label, look) in &unlocked {

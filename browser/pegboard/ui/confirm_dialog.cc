@@ -468,6 +468,7 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
       shown.Set("defaultButtonIsDefault", deny->GetIsDefault());
     }
     shown.Set("buttonsLookLocked", ButtonsLook());
+    shown.Set("paintsAsActive", PaintsAsActive());
     test_hooks::LogDialog(shown);
     std::optional<std::string> hook = test_hooks::AnswerFor(request_.session_name);
     std::optional<ConfirmAnswer> answer =
@@ -684,6 +685,7 @@ void ConfirmDialog::Unlock() {
     unlocked.Set("kind", "confirm_unlocked");
     unlocked.Set("confirmId", request_.confirm_id);
     unlocked.Set("buttonsLookUnlocked", ButtonsLook());
+    unlocked.Set("paintsAsActive", PaintsAsActive());
     test_hooks::LogDialog(unlocked);
   }
 }
@@ -701,6 +703,12 @@ std::vector<views::MdTextButton*> ConfirmDialog::Buttons() const {
     }
   }
   return buttons;
+}
+
+bool ConfirmDialog::PaintsAsActive() const {
+  return widget_ &&
+         (widget_->ShouldPaintAsActive() ||
+          (widget_->parent() && widget_->parent()->ShouldPaintAsActive()));
 }
 
 base::ListValue ConfirmDialog::ButtonsLook() const {
