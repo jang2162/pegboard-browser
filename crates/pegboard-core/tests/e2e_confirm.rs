@@ -1373,3 +1373,84 @@ async fn dialog_hooks_need_test_hooks() {
     assert!(log.entries().is_empty(), "{:?}", log.entries());
     rig.finish().await;
 }
+
+/// The `confirm_shown` (or `confirm_unlocked`) entry of the one dialog in the log.
+async fn the_dialogs(log: &common::DialogLog, kind: &str) -> Value {
+    for _ in 0..100 {
+        if let Some(e) = log.entries().into_iter().find(|e| e["kind"] == kind) {
+            println!("OBSERVED {e}");
+            return e;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("no {kind} entry: {:?}", log.entries());
+}
+
+/// The buttons' looks of an entry (`buttonsLookLocked`, `buttonsLookUnlocked`) by label.
+fn looks(entry: &Value, field: &str) -> Vec<(String, Value)> {
+    entry[field]
+        .as_array()
+        .unwrap_or_else(|| panic!("no {field}: {entry}"))
+        .iter()
+        .map(|b| (b["label"].as_str().unwrap().to_string(), b.clone()))
+        .collect()
+}
+
+/// Phase 3c task 11: 거부 is the default button and is drawn as one (prominent), 허용 is not,
+/// although the dialog's window never becomes the key window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn deny_is_drawn_as_the_default_button() {
+    let Some((rig, log)) = fork_rig("*=deny", None, Vec::new()).await else {
+        return;
+    };
+    let s = rig.session_named("/counter", "look", "work").await;
+    let r = rig
+        .exec(&s, &["storage", "local", "set", "peglook", "x"])
+        .await
+        .unwrap();
+    assert_eq!(reason(&r), "denied");
+    let shown = the_dialogs(&log, "confirm_shown").await;
+    assert_eq!(shown["defaultButtonStyle"], "prominent", "{shown}");
+    assert_eq!(shown["defaultButtonIsDefault"], true, "{shown}");
+    for (label, look) in looks(&shown, "buttonsLookLocked") {
+        let want = if label == "거부" {
+            "prominent"
+        } else {
+            "tonal"
+        };
+        assert_eq!(look["style"], want, "{label}: {shown}");
+    }
+    rig.finish().await;
+}
+
+/// Phase 3c task 11: right after the dialog shows, its buttons are drawn locked (disabled);
+/// once the lock ends (1 s) they are drawn as usual, also in a window that is not active.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn locked_buttons_look_locked() {
+    let Some((rig, log)) = fork_rig("*=none", Some(4000), Vec::new()).await else {
+        return;
+    };
+    let s = rig.session_named("/counter", "lock", "work").await;
+    let r = rig
+        .exec(&s, &["storage", "local", "set", "peglock", "x"])
+        .await
+        .unwrap();
+    assert!(r.error.is_some(), "nobody answered, yet it ran");
+    let shown = the_dialogs(&log, "confirm_shown").await;
+    let locked = looks(&shown, "buttonsLookLocked");
+    assert!(locked.len() >= 2, "{shown}");
+    for (label, look) in &locked {
+        assert_eq!(look["enabled"], false, "{label}: {shown}");
+        assert_eq!(look["visualState"], "disabled", "{label}: {shown}");
+    }
+    let unlocked_entry = the_dialogs(&log, "confirm_unlocked").await;
+    let unlocked = looks(&unlocked_entry, "buttonsLookUnlocked");
+    assert_eq!(unlocked.len(), locked.len(), "{unlocked_entry}");
+    for (label, look) in &unlocked {
+        assert_eq!(look["enabled"], true, "{label}: {unlocked_entry}");
+        assert_eq!(look["visualState"], "normal", "{label}: {unlocked_entry}");
+    }
+    rig.finish().await;
+}

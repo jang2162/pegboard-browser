@@ -21,6 +21,7 @@
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
+#include "ui/base/ui_base_types.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/events/event.h"
 #include "ui/views/border.h"
@@ -270,6 +271,41 @@ std::optional<ConfirmAnswer> AnswerOf(std::string_view name) {
   return std::nullopt;
 }
 
+namespace {
+
+// Test hooks: a button's style and visual state by name.
+std::string StyleName(ui::ButtonStyle style) {
+  switch (style) {
+    case ui::ButtonStyle::kText:
+      return "text";
+    case ui::ButtonStyle::kDefault:
+      return "default";
+    case ui::ButtonStyle::kTonal:
+      return "tonal";
+    case ui::ButtonStyle::kProminent:
+      return "prominent";
+  }
+  return "unknown";
+}
+
+std::string StateName(views::Button::ButtonState state) {
+  switch (state) {
+    case views::Button::STATE_NORMAL:
+      return "normal";
+    case views::Button::STATE_HOVERED:
+      return "hovered";
+    case views::Button::STATE_PRESSED:
+      return "pressed";
+    case views::Button::STATE_DISABLED:
+      return "disabled";
+    case views::Button::STATE_COUNT:
+      break;
+  }
+  return "unknown";
+}
+
+}  // namespace
+
 ConfirmRequest::ConfirmRequest() = default;
 ConfirmRequest::ConfirmRequest(ConfirmRequest&&) = default;
 ConfirmRequest& ConfirmRequest::operator=(ConfirmRequest&&) = default;
@@ -334,8 +370,11 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
                         static_cast<int>(DialogButton::kCancel));
   delegate_->SetButtonLabel(DialogButton::kOk, kApproveLabel);
   delegate_->SetButtonLabel(DialogButton::kCancel, kDenyLabel);
-  // Return and the initial focus are 거부, never 허용.
+  // Return and the initial focus are 거부, never 허용. 거부 is also drawn as the
+  // default button (prominent), set here rather than left to the dialog's
+  // default styles.
   delegate_->SetDefaultButton(static_cast<int>(DialogButton::kCancel));
+  delegate_->SetButtonStyle(DialogButton::kCancel, ui::ButtonStyle::kProminent);
   // The dialog never closes itself on a button: Press decides (the lock).
   delegate_->SetAcceptCallbackWithClose(base::BindRepeating(
       [](ConfirmDialog* d) {
@@ -394,6 +433,14 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
   // Shown inactive, a child window is ordered above its parent and nothing
   // else.
   widget_->ShowInactive();
+  // On macOS a button of a window that is not active (this one never is, and
+  // the agent's window behind it usually is not either) is drawn disabled
+  // whatever its state: the lock and the default button did not show. The
+  // buttons are drawn by their own state instead: dimmed while locked
+  // (SetEnabled(false)), 거부 prominent.
+  for (views::MdTextButton* button : Buttons()) {
+    button->SetAppearDisabledInInactiveWidget(false);
+  }
   shown_at_ = base::TimeTicks::Now();
   allow_for_session_protector_.VisibilityChanged(true);
   // A picture-in-picture window over the dialog: no answer counts meanwhile.
@@ -416,6 +463,11 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
     shown.Set("kind", "confirm_shown");
     shown.Set("confirmId", request_.confirm_id);
     shown.Set("profile", profile_);
+    if (views::MdTextButton* deny = delegate_->GetCancelButton()) {
+      shown.Set("defaultButtonStyle", StyleName(deny->GetStyle()));
+      shown.Set("defaultButtonIsDefault", deny->GetIsDefault());
+    }
+    shown.Set("buttonsLookLocked", ButtonsLook());
     test_hooks::LogDialog(shown);
     std::optional<std::string> hook = test_hooks::AnswerFor(request_.session_name);
     std::optional<ConfirmAnswer> answer =
@@ -627,6 +679,40 @@ void ConfirmDialog::Unlock() {
   if (allow_for_session_button_) {
     allow_for_session_button_->SetEnabled(true);
   }
+  if (test_hooks::Enabled()) {
+    base::DictValue unlocked;
+    unlocked.Set("kind", "confirm_unlocked");
+    unlocked.Set("confirmId", request_.confirm_id);
+    unlocked.Set("buttonsLookUnlocked", ButtonsLook());
+    test_hooks::LogDialog(unlocked);
+  }
+}
+
+std::vector<views::MdTextButton*> ConfirmDialog::Buttons() const {
+  std::vector<views::MdTextButton*> buttons;
+  if (!delegate_) {
+    return buttons;
+  }
+  for (views::MdTextButton* button :
+       {delegate_->GetOkButton(), delegate_->GetCancelButton(),
+        allow_for_session_button_.get()}) {
+    if (button) {
+      buttons.push_back(button);
+    }
+  }
+  return buttons;
+}
+
+base::ListValue ConfirmDialog::ButtonsLook() const {
+  base::ListValue look;
+  for (views::MdTextButton* button : Buttons()) {
+    look.Append(base::DictValue()
+                    .Set("label", base::UTF16ToUTF8(button->GetText()))
+                    .Set("style", StyleName(button->GetStyle()))
+                    .Set("enabled", button->GetEnabled())
+                    .Set("visualState", StateName(button->GetVisualState())));
+  }
+  return look;
 }
 
 void ConfirmDialog::SampleFocus() {

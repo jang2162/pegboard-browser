@@ -19,5 +19,6 @@ source_set("bootstrap") {
     "//content/public/browser",
     "//content/public/common",
     "//pegboard/ui",
+    "//pegboard/ui:buildflags",
   ]
 }

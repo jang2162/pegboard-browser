@@ -138,6 +138,10 @@ class ConfirmDialog : public views::WidgetObserver,
   void RunDone(ConfirmAnswer answer);
   void Unlock();
   void SampleFocus();
+  // The dialog's buttons (허용, 거부, and 이 세션에서 계속 허용 when offered).
+  std::vector<views::MdTextButton*> Buttons() const;
+  // Test hooks: how each button is drawn now (its style and visual state).
+  base::ListValue ButtonsLook() const;
   void DestroyWidget();
   void Log(std::optional<ConfirmAnswer> answer,
            std::string_view by,

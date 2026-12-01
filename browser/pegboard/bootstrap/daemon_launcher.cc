@@ -31,6 +31,7 @@
 #include "base/threading/platform_thread.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/common/content_switches.h"
+#include "pegboard/ui/buildflags.h"
 #include "pegboard/ui/daemon_notice.h"
 
 namespace pegboard {
@@ -95,7 +96,9 @@ void Retire(base::ScopedFD fd) {
 // The environment changes for the daemon: the bundle's agent-browser, and no
 // test variables unless the browser runs with test hooks itself (the daemon
 // reads them only with PEGBOARD_TEST_HOOKS too; this keeps them out of its
-// children's way as well).
+// children's way as well). A build without test hooks (the release build)
+// never passes any: PEGBOARD_TEST_HOOKS and every PEGBOARD_TEST_* are removed
+// whatever the browser's environment says.
 base::EnvironmentMap DaemonEnvironment(const base::FilePath& helpers) {
   base::EnvironmentMap env;
   env["PEGBOARD_AGENT_BROWSER"] = helpers.Append("agent-browser").value();
@@ -109,10 +112,14 @@ base::EnvironmentMap DaemonEnvironment(const base::FilePath& helpers) {
     std::string_view name = entry.substr(0, entry.find('='));
     if (name == "PEGBOARD_TEST_HOOKS") {
       test_hooks = true;
-    } else if (base::StartsWith(name, "PEGBOARD_TEST_")) {
+    }
+    if (base::StartsWith(name, "PEGBOARD_TEST_")) {
       test_vars.emplace_back(name);
     }
   }
+#if !BUILDFLAG(PEGBOARD_TEST_HOOKS)
+  test_hooks = false;
+#endif
   if (!test_hooks) {
     for (const std::string& name : test_vars) {
       env[name] = std::string();  // Unset (base::LaunchOptions::environment).
