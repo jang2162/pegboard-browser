@@ -269,28 +269,54 @@ fn a_release_launcher_passes_no_test_env() {
     assert!(out.contains("example.com"), "{out}");
 }
 
-/// A session opens a page on the internet, and the request guard still refuses a private
-/// address (loopback).
+/// A session opens a page of a local test server (loopback is open by default) and one on the
+/// internet, and the request guard still refuses a private network address.
 #[test]
 #[ignore]
 fn release_app_opens_a_page_and_keeps_the_guard() {
     let Some(app) = release_app() else { return };
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = "<!doctype html><title>release-local</title><p>local</p>";
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
+                     connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
     let i = Instance::open(&app, &[]);
     i.status();
-    let s = i.create_session(PUBLIC_PAGE);
+    let s = i.create_session(&format!("http://127.0.0.1:{port}/"));
     let (code, out, err) = i.cli(&["get", "title"], Some(&s));
+    println!("OBSERVED local title {}", out.trim());
     assert_eq!(code, 0, "{out} {err}");
-    println!("OBSERVED title {}", out.trim());
+    assert!(out.contains("release-local"), "{out}");
+    let (code, out, err) = i.cli(&["open", PUBLIC_PAGE], Some(&s));
+    assert_eq!(code, 0, "{out} {err}");
+    let (_, out, _) = i.cli(&["get", "title"], Some(&s));
+    println!("OBSERVED public title {}", out.trim());
     assert!(out.contains("Example Domain"), "{out}");
-    let (code, out, err) = i.cli(&["open", &format!("http://127.0.0.1:{port}/")], Some(&s));
+    let (code, out, err) = i.cli(&["open", "http://10.255.255.1/"], Some(&s));
     println!(
         "OBSERVED private open: {code} {} {}",
         out.trim(),
         err.trim()
     );
-    assert_ne!(code, 0, "opened a loopback page: {out}");
+    assert_ne!(code, 0, "opened a private address: {out}");
+    assert!(
+        format!("{out}{err}").contains("private"),
+        "refused for another reason: {out} {err}"
+    );
 }
 
 /// The license notices are in the app. chrome://credits is a page an agent session cannot
