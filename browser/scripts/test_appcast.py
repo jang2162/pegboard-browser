@@ -142,13 +142,16 @@ def read(path, mode="rb"):
         return f.read()
 
 
-def fake_sign(path):
-    """What sign_update does to a feed, closely enough: a warning comment after the XML
-    declaration, and the signature block at the end."""
+def fake_sign(path, warning=False):
+    """What sign_update --disable-signing-warning does to a feed (Sparkle 2.10.1, measured): the
+    file's bytes unchanged, then the signature block, whose length is those bytes'. With
+    warning (no --disable-signing-warning) it writes the XML again first, as the real tool does:
+    a standalone declaration, a warning comment, no line feeds between the parts."""
     data = read(path)
-    decl, rest = data.split(b"?>", 1)
-    data = decl + b' standalone="yes"?><!-- sparkle-sign-warning:\nIMPORTANT: signed.\n-->' + rest.lstrip(b"\n")
-    data = data.rstrip(b"\n")
+    if warning:
+        decl, rest = data.split(b"?>", 1)
+        data = (decl + b' standalone="yes"?><!-- sparkle-sign-warning:\nIMPORTANT: signed.\n-->' +
+                rest.strip(b"\n"))
     block = b"<!-- sparkle-signatures:\nedSignature: " + SIG.encode() + b"\nlength: " + \
         str(len(data)).encode() + b"\n-->\n"
     with open(path, "wb") as f:
@@ -417,6 +420,41 @@ class AppcastTest(unittest.TestCase):
             f.write(data.replace(b"length: ", b"length: 1"))
         rc, _, err = self.check(FEED, "--signed")
         self.assertEqual(rc, 1)
+
+    def test_check_wants_exactly_the_written_bytes(self):
+        self.add(3)
+        good = read(self.path)
+        # Signed as sign_update does with --disable-signing-warning: passes, also --expect.
+        expect = os.path.join(self.dir.name, "expect.xml")
+        with open(expect, "wb") as f:
+            f.write(good)
+        fake_sign(self.path)
+        self.assertEqual(self.check(FEED, "--signed", "--expect", expect)[0], 0)
+        # Signed without the flag: the XML written again, so not the bytes appcast.py wrote.
+        with open(self.path, "wb") as f:
+            f.write(good)
+        fake_sign(self.path, warning=True)
+        rc, _, err = self.check(FEED, "--signed")
+        self.assertEqual(rc, 1)
+        self.assertIn("not exactly", err)
+        # The same model in other bytes (a comment, other whitespace), signed or not.
+        for old, new in ((b"  <channel>", b"  <!-- x --><channel>"),
+                         (b"    <item>", b"\t<item>"),
+                         (b"</rss>\n", b"</rss>\n\n")):
+            self.assertIn(old, good)
+            other = good.replace(old, new, 1)
+            with open(self.path, "wb") as f:
+                f.write(other)
+            self.assertEqual(self.check()[0], 1, new)
+            fake_sign(self.path)
+            self.assertEqual(self.check(FEED, "--signed")[0], 1, new)
+            # --expect compares bytes: a file of the same model in other bytes is not it.
+            with open(self.path, "wb") as f:
+                f.write(good)
+            fake_sign(self.path)
+            with open(expect, "wb") as f:
+                f.write(other)
+            self.assertEqual(self.check(FEED, "--signed", "--expect", expect)[0], 1, new)
 
     def test_max_n(self):
         self.assertEqual(run_cli("max-n", "--appcast", self.path)[1], "0\n")

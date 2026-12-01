@@ -8,10 +8,11 @@
 |---|---|
 | `config.sh` | 비밀이 아닌 배포 설정(공증 프로필 이름 `pegboard-notary`, 채널 이름, 확인 주기, appcast 파일 이름 등) |
 | `sparkle-public-ed-key` | 업데이트 키(EdDSA)의 **공개** 키 한 줄. 앱 `Info.plist`의 `SUPublicEDKey`가 된다 |
+| `sparkle-public-ed-key.rehearsal` | 리허설 피드(3c 작업 13) 전용 업데이트 키의 공개 키 한 줄. 리허설 앱만 이 키를 믿는다. 아래 5단계 뒤에 생긴다 |
 | `notices.sh` | 앱의 `Contents/Resources/Notices/`(라이선스 고지)를 만든다 |
 | `crate-notices.sh`, `crate_notices.py`, `about.toml` | `pegboard`와 agent-browser에 정적으로 링크된 Rust 크레이트의 고지(고정한 cargo-about, agent-browser는 고정한 태그 커밋의 `Cargo.lock`). 실행 파일이 이름을 가진 크레이트가 목록에 없으면 실패 |
 
-## 한 번 하는 네 단계
+## 한 번 하는 단계
 
 1. **공증 프로필.** 터미널에서
 
@@ -41,7 +42,24 @@
 
    를 돌린다. 처음에는 macOS가 코드 서명 키와 Sparkle 키를 쓰게 할지 묻는다. 둘 다 **"항상 허용"**을 고르고 로그인 키체인 암호를 친다. 다시 돌려 `preflight: PASS`가 키체인 창 없이 나오면 끝이다. 배포(`release.sh canary <N>`)는 몇 시간 걸려 떼어 돌리므로, 그때 창이 뜨면 답할 사람이 없어 멈춘다. 그래서 배포 전에는 언제나 `preflight`를 터미널에서 먼저 돌린다.
 
-`preflight`가 보는 것: Developer ID Application 서명 ID가 하나(여럿이면 `PEGBOARD_SIGN_IDENTITY`에 SHA-1), 그것으로 타임스탬프·hardened runtime 서명, 공증 프로필, 업데이트 키로 서명, 공개 키 파일이 키체인 키의 공개 키와 같음, `gh` 로그인, Pages 설정, 고정된 동봉물(Sparkle, agent-browser), `N`이 appcast의 가장 큰 `N`보다 큼. 안 되는 것마다 할 일을 한 줄씩 말한다.
+5. **리허설 키(3c 작업 13 전에만).** 리허설 피드와 리허설 DMG는 운영 키가 아닌 **따로 만든 키**로 서명한다. 그래서 리허설로 서명한 것은 설치된 운영 앱이 어떤 경우에도 받아들이지 않는다. 터미널에서
+
+   ```sh
+   vendor/sparkle/bin/generate_keys --account pegboard-rehearsal
+   ```
+
+   을 돌려 키체인의 다른 항목(계정 `pegboard-rehearsal`)에 키를 만들고, 출력된 공개 키 한 줄을 `browser/release/sparkle-public-ed-key.rehearsal`에 넣어 커밋한다. 그다음 `browser/scripts/release.sh preflight --feed rehearsal`을 터미널에서 돌려 키체인 창에 "항상 허용"을 고른다. 이 키는 백업하지 않아도 된다(잃으면 다시 만들고 리허설 앱을 다시 묶는다). `preflight --feed rehearsal`은 키가 없으면 위 명령을 말하고 실패한다. 키를 만들지는 않는다.
+
+`preflight`가 보는 것: Developer ID Application 서명 ID가 하나(여럿이면 `PEGBOARD_SIGN_IDENTITY`에 SHA-1), 그것으로 타임스탬프·hardened runtime 서명, 공증 프로필, 업데이트 키로 서명, 공개 키 파일이 키체인 키의 공개 키와 같음, `gh` 로그인, Pages 설정, 고정된 동봉물(Sparkle, agent-browser), `N`이 appcast의 가장 큰 `N`과 깃허브 릴리스(`gh release list`)의 가장 큰 `N`보다 큼. appcast가 없는데 그 피드의 릴리스가 있으면(피드를 잃음) 실패한다: `gh-pages`의 기록에서 피드를 되살리거나, 새 피드로 시작하려면 `--new-feed`를 준다. `--feed rehearsal`이면 리허설 키와 리허설 피드·릴리스를 본다. 안 되는 것마다 할 일을 한 줄씩 말한다.
+
+## 잘못 낸 canary 거두기
+
+낸 빌드 `N`에 문제가 있으면 appcast를 고치지 않고 다음처럼 한다(이미 받은 앱은 내려가지 않는다. 내리기는 Sparkle이 막는다).
+
+1. 그 릴리스의 DMG 자산을 지운다: `gh release delete-asset v<보이는 버전> Pegboard-<보이는 버전>.dmg`. 아직 받지 않은 앱은 그 항목을 보고도 내려받기가 실패해 설치하지 않는다. 릴리스와 태그는 **지우지 않는다**: 다음 `N`을 고를 때 `preflight`가 릴리스의 `N`도 세므로, 남겨 두면 같은 `N`을 다시 쓰지 않는다.
+2. 고친 빌드를 `N+1`로 낸다(`release.sh canary <N+1>`). appcast에서 더 높은 버전이므로 앱은 `N+1`을 받는다. canary를 stable로 올린 뒤라면 고친 `N+1`도 canary로 낸 뒤 `release.sh stable <N+1>`로 올린다.
+
+appcast에서 항목을 지우는 `appcast.py remove`는 쓰지 않아도 된다. 쓰려면 지운 뒤 서명(`sign_update --disable-signing-warning`)·`appcast.py check`·푸시를 `publish`와 같은 순서로 손으로 해야 한다.
 
 ## 업데이트 키를 잃으면
 

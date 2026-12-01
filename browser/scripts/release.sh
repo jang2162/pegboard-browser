@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
 # release.sh: builds, signs, notarizes and publishes Pegboard (phase 3c design 4.1).
 #
-#   release.sh preflight [<N>]   checks what a release needs, in the foreground (see preflight)
-#   release.sh canary <N> [--feed rehearsal] [--dry-run]   preflight build package notarize dmg publish
+#   release.sh preflight [<N>] [--feed rehearsal]   checks what a release needs, in the foreground
+#   release.sh canary <N> [--feed rehearsal] [--dry-run] [--new-feed]   preflight build package notarize dmg publish
 #   release.sh stable <N> [--dry-run]   promote: build N, already out as canary, becomes stable
 #
 # --dry-run (publish and promote only; canary needs PEGBOARD_RELEASE_FROM=publish): does every
 # local step for real (checks, signing the DMG and the appcast, a local commit in the work
 # directory's gh-pages copy) but changes nothing on GitHub: it prints the gh release and
-# git push commands it would run instead, and leaves no publish.done/promote.done.
+# git push commands it would run instead, and neither makes nor removes publish.done/promote.done.
 #
 # --feed rehearsal (phase 3c task 13 only): the app's SUFeedURL is the rehearsal feed
 # (.../rehearsal/appcast.xml) and the work directory is target/release-pegboard/rehearsal-<N>/;
-# publish refuses such a build for the real appcast.
+# publish refuses such a build for the real appcast. A rehearsal has its own update key (the
+# keychain account REHEARSAL_KEY_ACCOUNT, public half in sparkle-public-ed-key.rehearsal): the
+# rehearsal app trusts only it, so nothing signed for a rehearsal is accepted by a real app.
+#
+# --new-feed: publish even though the feed is missing on gh-pages while GitHub has releases of
+# that feed (otherwise refused: a lost feed would let N and versions start over).
 #
 # N is the build number (1, 2, ...; shared by every channel, only grows). The work directory is
 # <repo>/target/release-pegboard/<N>/: release.log, and stages/<stage>.done for each finished
@@ -41,10 +46,34 @@ STABLE_STAGES="promote"
 SPARKLE_BIN="$REPO_ROOT/vendor/sparkle/bin"
 # The update key's public half (generate_keys -p); the private half stays in the keychain.
 PUBLIC_KEY_FILE="$BROWSER_DIR/release/sparkle-public-ed-key"
+# The rehearsal feed's own update key's public half (generate_keys --account
+# $REHEARSAL_KEY_ACCOUNT -p).
+REHEARSAL_PUBLIC_KEY_FILE="$BROWSER_DIR/release/sparkle-public-ed-key.rehearsal"
 PAGES_BRANCH="gh-pages"
 
 usage() {
-  die "usage: release.sh preflight [<N>] | release.sh canary <N> [--feed rehearsal] | release.sh stable <N>"
+  die "usage: release.sh preflight [<N>] [--feed rehearsal] | release.sh canary <N> [--feed rehearsal] [--dry-run] [--new-feed] | release.sh stable <N> [--dry-run]"
+}
+
+# The public key file of the feed kind's update key (FEED_KIND: production or rehearsal).
+public_key_file() {
+  if [ "${FEED_KIND:-production}" = rehearsal ]; then
+    echo "$REHEARSAL_PUBLIC_KEY_FILE"
+  else
+    echo "$PUBLIC_KEY_FILE"
+  fi
+}
+
+# sign_update and generate_keys with the feed kind's update key from the keychain: the
+# rehearsal key's own account, or Sparkle's default account for the real key.
+update_key_tool() {
+  local tool="$1"
+  shift
+  if [ "${FEED_KIND:-production}" = rehearsal ]; then
+    "$SPARKLE_BIN/$tool" --account "$REHEARSAL_KEY_ACCOUNT" "$@"
+  else
+    "$SPARKLE_BIN/$tool" "$@"
+  fi
 }
 
 check_build_jobs() {
@@ -134,6 +163,19 @@ appcast_max_n() {
   fi
   rm -rf "$tmp"
   return "$rc"
+}
+
+# The largest build number of the feed kind's GitHub releases (tags v<display>, or
+# rehearsal-v<display>; drafts and pre-releases count), other than <except-n>; 0 when none.
+released_max_n() {
+  local slug="$1" except="${2:-0}" prefix=v tags
+  if [ "${FEED_KIND:-production}" = rehearsal ]; then
+    prefix=rehearsal-v
+  fi
+  tags="$(gh release list --repo "$slug" --limit 1000 --json tagName --jq '.[].tagName')" || return 1
+  printf '%s\n' "$tags" |
+    sed -nE "s/^${prefix}[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-pb\.([1-9][0-9]*)\$/\1/p" |
+    awk -v except="$except" 'BEGIN { m = 0 } $1 != except && $1 + 0 > m { m = $1 + 0 } END { print m }'
 }
 
 # The rustc flags of the release build of pegboard: the build machine's paths (the
@@ -226,10 +268,50 @@ PY
   rm -rf "$tmp"
 }
 
+# The feed kind's update key: sign_update signs with it from the keychain, and the committed
+# public key file is its public half. A rehearsal key is its own key (its own keychain account),
+# never the real one. Never creates a key: a person runs generate_keys.
+preflight_update_key() {
+  local tmp="$1" file name sig key want what account="" make
+  file="$(public_key_file)"
+  name="browser/release/$(basename "$file")"
+  if [ "${FEED_KIND:-production}" = rehearsal ]; then
+    what="the rehearsal update key (keychain account $REHEARSAL_KEY_ACCOUNT)"
+    account="--account $REHEARSAL_KEY_ACCOUNT "
+  else
+    what="the update key"
+  fi
+  make="run vendor/sparkle/bin/generate_keys ${account}once (browser/release/README.md), answer the keychain prompt with Always Allow, and put the public key it prints in $name"
+  printf 'pegboard release preflight\n' > "$tmp/update"
+  if [ -x "$SPARKLE_BIN/sign_update" ] && sig="$(update_key_tool sign_update -p "$tmp/update" 2> /dev/null)" &&
+    [ -n "$sig" ]; then
+    pf_ok "sign_update signs with $what"
+  else
+    pf_fail "sign_update cannot sign with $what in the keychain: $make"
+  fi
+  want="$(tr -d '[:space:]' < "$file" 2> /dev/null || true)"
+  key=""
+  if [ -x "$SPARKLE_BIN/generate_keys" ]; then
+    key="$(update_key_tool generate_keys -p 2> /dev/null | tr -d '[:space:]')" || key=""
+  fi
+  if [ -z "$want" ]; then
+    pf_fail "$name is missing: $make"
+  elif ! [[ "$want" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+    pf_fail "$name is not one EdDSA public key (base64, 44 characters)"
+  elif [ "$key" != "$want" ]; then
+    pf_fail "$name is not the public half of $what (vendor/sparkle/bin/generate_keys ${account}-p)"
+  elif [ "${FEED_KIND:-production}" = rehearsal ] &&
+    [ "$want" = "$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE" 2> /dev/null || true)" ]; then
+    pf_fail "$name is the real update key: a rehearsal needs its own key ($make)"
+  else
+    pf_ok "$name is $what"
+  fi
+}
+
 # Checks everything a release needs and says, one line each, what to do about what is missing.
 # Signs a small file with the identity and with the update key, so the keychain asks now.
 preflight() {
-  local n="${1:-}" tmp id="" sig key want slug="" max
+  local n="${1:-}" tmp id="" slug="" max rel top
   PREFLIGHT_PROBLEMS=0
   tmp="$(mktemp -d)"
 
@@ -254,27 +336,7 @@ preflight() {
     pf_fail "notarytool cannot use the profile $NOTARY_PROFILE: run xcrun notarytool store-credentials $NOTARY_PROFILE (browser/release/README.md)"
   fi
 
-  printf 'pegboard release preflight\n' > "$tmp/update"
-  if [ -x "$SPARKLE_BIN/sign_update" ] && sig="$("$SPARKLE_BIN/sign_update" -p "$tmp/update" 2> /dev/null)" &&
-    [ -n "$sig" ]; then
-    pf_ok "sign_update signs with the keychain's update key"
-  else
-    pf_fail "sign_update cannot sign with an update key in the keychain: run vendor/sparkle/bin/generate_keys once (browser/release/README.md), answer the keychain prompt with Always Allow"
-  fi
-  want="$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE" 2> /dev/null || true)"
-  key=""
-  if [ -x "$SPARKLE_BIN/generate_keys" ]; then
-    key="$("$SPARKLE_BIN/generate_keys" -p 2> /dev/null | tr -d '[:space:]')" || key=""
-  fi
-  if [ -z "$want" ]; then
-    pf_fail "browser/release/sparkle-public-ed-key is missing: put the public key that vendor/sparkle/bin/generate_keys prints in it"
-  elif ! [[ "$want" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
-    pf_fail "browser/release/sparkle-public-ed-key is not one EdDSA public key (base64, 44 characters)"
-  elif [ "$key" != "$want" ]; then
-    pf_fail "browser/release/sparkle-public-ed-key is not the public half of the keychain's update key (vendor/sparkle/bin/generate_keys -p)"
-  else
-    pf_ok "browser/release/sparkle-public-ed-key is the keychain's update key"
-  fi
+  preflight_update_key "$tmp"
 
   if gh auth status > /dev/null 2>&1; then
     pf_ok "gh is logged in"
@@ -293,13 +355,20 @@ preflight() {
   if [ -z "$slug" ]; then
     pf_fail "N: the appcast was not read (needs gh)"
   elif ! max="$(appcast_max_n "$slug" 2> "$tmp/err")"; then
-    pf_fail "N: could not read $APPCAST_FILE on $PAGES_BRANCH: $(tr '\n' ' ' < "$tmp/err")"
-  elif [ -z "$n" ]; then
-    pf_ok "the appcast's largest N is $max (next N: $((max + 1)))"
-  elif [ "$n" -gt "$max" ]; then
-    pf_ok "N=$n is above the appcast's largest N ($max)"
+    pf_fail "N: could not read $(feed_path) on $PAGES_BRANCH: $(tr '\n' ' ' < "$tmp/err")"
+  elif ! rel="$(released_max_n "$slug" 2> "$tmp/err")"; then
+    pf_fail "N: could not list the GitHub releases (gh release list): $(tr '\n' ' ' < "$tmp/err")"
+  elif [ "$max" = 0 ] && [ "$rel" -gt 0 ] && [ "${NEW_FEED:-0}" != 1 ]; then
+    pf_fail "N: there is no $(feed_path) on $PAGES_BRANCH but GitHub has releases of it up to N=$rel: put the feed back from the history of $PAGES_BRANCH, or start a new feed with --new-feed"
   else
-    pf_fail "N=$n is not above the appcast's largest N ($max): use $((max + 1)) or more"
+    top=$((max > rel ? max : rel))
+    if [ -z "$n" ]; then
+      pf_ok "the largest N so far is $top (appcast $max, releases $rel; next N: $((top + 1)))"
+    elif [ "$n" -gt "$top" ]; then
+      pf_ok "N=$n is above the largest N so far ($top: appcast $max, releases $rel)"
+    else
+      pf_fail "N=$n is not above the largest N so far ($top: appcast $max, releases $rel): use $((top + 1)) or more"
+    fi
   fi
 
   rm -rf "$tmp"
@@ -362,14 +431,15 @@ identity_team_to() {
 # Info.plist of the app (design 4.2): versions and exactly the Sparkle keys of the table.
 write_info_plist() {
   local app="$1" feed="$2" key
-  key="$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")"
+  key="$(tr -d '[:space:]' < "$(public_key_file)")"
+  [ -n "$key" ] || die "no $(public_key_file) (release.sh preflight says what to do)"
   python3 -I "$SCRIPTS_DIR/release_check.py" plist-write "$app/Contents/Info.plist" \
     "$BUNDLE_VERSION" "$DISPLAY_VERSION" "$feed" "$key"
 }
 
 check_info_plist() {
   local app="$1" feed="$2" key
-  key="$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")"
+  key="$(tr -d '[:space:]' < "$(public_key_file)")"
   python3 -I "$SCRIPTS_DIR/release_check.py" plist-check "$app/Contents/Info.plist" \
     "$BUNDLE_VERSION" "$DISPLAY_VERSION" "$feed" "$key" "$(chromium_tag)"
 }
@@ -651,6 +721,8 @@ stage_dmg() {
 # sign_update (from the keychain; never exported, never on a command line).
 
 DRY_RUN=0
+# --new-feed: a missing feed may be started again although GitHub has releases of it.
+NEW_FEED=0
 # Seconds between two reads of the appcast on GitHub Pages while publish waits for it.
 PAGES_POLL_SECS=15
 
@@ -704,21 +776,34 @@ pages_checkout() {
 # The appcast on gh-pages as it is now, before anything is added to it: signed by the update
 # key and following every rule. Publishing never builds on a feed it cannot vouch for.
 verify_current_feed() {
-  local file="$1" feed="$2" slug="$3"
-  [ -f "$file" ] || { echo "no $(feed_path) on $PAGES_BRANCH yet: a new feed"; return 0; }
-  "$SPARKLE_BIN/sign_update" --verify "$file" > /dev/null 2>&1 ||
+  local file="$1" feed="$2" slug="$3" rel
+  rel="$(released_max_n "$slug" "$N")" || die "gh release list failed"
+  [ "$rel" -lt "$N" ] || die "N=$N is not above N=$rel of the GitHub releases: use a larger N"
+  if [ ! -f "$file" ]; then
+    if [ "$rel" -gt 0 ] && [ "${NEW_FEED:-0}" != 1 ]; then
+      die "there is no $(feed_path) on $PAGES_BRANCH but GitHub has releases of it up to N=$rel: put the feed back from the history of $PAGES_BRANCH, or start a new feed with --new-feed"
+    fi
+    echo "no $(feed_path) on $PAGES_BRANCH yet: a new feed"
+    return 0
+  fi
+  update_key_tool sign_update --verify "$file" > /dev/null 2>&1 ||
     die "the appcast on $PAGES_BRANCH is not signed by the update key (sign_update --verify): look at it before publishing"
   appcast_tool check --appcast "$file" --feed-url "$feed" --slug "$slug" --signed ||
     die "the appcast on $PAGES_BRANCH breaks the appcast rules: look at it before publishing"
 }
 
 # sign_feed <file> <feed> <slug>: signs the appcast appcast.py just wrote (any write leaves it
-# unsigned), verifies the signature, and checks that signing changed no item.
+# unsigned) with the feed kind's update key, verifies the signature, and checks that signing
+# changed no byte before the signature.
 sign_feed() {
   local file="$1" feed="$2" slug="$3" unsigned="$WORK/appcast.unsigned.xml"
   cp "$file" "$unsigned"
-  "$SPARKLE_BIN/sign_update" "$file" > /dev/null || die "sign_update could not sign the appcast"
-  "$SPARKLE_BIN/sign_update" --verify "$file" > /dev/null 2>&1 ||
+  # Without --disable-signing-warning sign_update writes the XML again (a warning comment, its
+  # own serialization); with it, it only appends the signature: the bytes before it stay the
+  # ones appcast.py wrote, which check --expect compares.
+  update_key_tool sign_update --disable-signing-warning "$file" > /dev/null ||
+    die "sign_update could not sign the appcast"
+  update_key_tool sign_update --verify "$file" > /dev/null 2>&1 ||
     die "the signed appcast does not verify (sign_update --verify): nothing is pushed"
   appcast_tool check --appcast "$file" --feed-url "$feed" --slug "$slug" --signed --expect "$unsigned" ||
     die "the signed appcast fails the check: nothing is pushed"
@@ -859,16 +944,17 @@ stage_publish() {
   tmp="$(mktemp -d)"
   dmg_app_facts "$dmg" "$tmp"
   python3 -I "$SCRIPTS_DIR/release_check.py" plist-check "$tmp/Info.plist" "$BUNDLE_VERSION" \
-    "$DISPLAY_VERSION" "$feed" "$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")" "$(chromium_tag)" ||
+    "$DISPLAY_VERSION" "$feed" "$(tr -d '[:space:]' < "$(public_key_file)")" "$(chromium_tag)" ||
     die "the app in the DMG is not build $N for the ${FEED_KIND:-production} feed $feed"
   app_feed="$(plist_value "$tmp/Info.plist" SUFeedURL)"
   min_sys="$(plist_value "$tmp/Info.plist" LSMinimumSystemVersion)" || die "the app has no LSMinimumSystemVersion"
   write_notes "$WORK/notes.md" "$sha" "$tmp/notices.txt"
   rm -rf "$tmp"
 
-  # 2. The update's EdDSA signature (the keychain's update key, through sign_update).
-  sig="$("$SPARKLE_BIN/sign_update" -p "$dmg")" || die "sign_update could not sign the DMG"
-  "$SPARKLE_BIN/sign_update" --verify "$dmg" "$sig" > /dev/null 2>&1 || die "the DMG's EdDSA signature does not verify"
+  # 2. The update's EdDSA signature (the feed kind's update key in the keychain, through
+  #    sign_update).
+  sig="$(update_key_tool sign_update -p "$dmg")" || die "sign_update could not sign the DMG"
+  update_key_tool sign_update --verify "$dmg" "$sig" > /dev/null 2>&1 || die "the DMG's EdDSA signature does not verify"
   length="$(stat -f %z "$dmg")"
 
   # 3. The new appcast, made, signed and checked before anything is uploaded.
@@ -931,7 +1017,7 @@ stage_promote() {
   tmp="$(mktemp -d)"
   fetch_https "$url" "$tmp/asset" || die "cannot download $url"
   if [ "$(stat -f %z "$tmp/asset")" != "$length" ] ||
-    ! "$SPARKLE_BIN/sign_update" --verify "$tmp/asset" "$sig" > /dev/null 2>&1; then
+    ! update_key_tool sign_update --verify "$tmp/asset" "$sig" > /dev/null 2>&1; then
     die "the asset at $url is not the bytes the canary item signed: not promoting"
   fi
   echo "the asset at $url is the canary's bytes (SHA-256 $(file_sha "$tmp/asset"))"
@@ -1028,7 +1114,8 @@ run_release() {
     if [ "$before" -eq 1 ]; then
       [ -f "$WORK/stages/$s.done" ] ||
         die "PEGBOARD_RELEASE_FROM=$from needs the $s stage done first ($WORK/stages/$s.done is missing)"
-    else
+    elif [ "$DRY_RUN" != 1 ]; then
+      # A dry run neither marks nor unmarks: a real publish stays recorded as done.
       rm -f "$WORK/stages/$s.done"
     fi
   done
@@ -1041,10 +1128,30 @@ main() {
   [ $# -ge 1 ] || usage
   case "$1" in
     preflight)
-      [ $# -le 2 ] || usage
-      [ $# -lt 2 ] || check_n "$2"
+      local pn=""
+      shift
       [ -z "${PEGBOARD_RELEASE_FROM:-}" ] || die "PEGBOARD_RELEASE_FROM is for release.sh <canary|stable> <N>"
-      preflight "${2:-}"
+      FEED_KIND=production
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --feed)
+            [ "${2:-}" = rehearsal ] || usage
+            FEED_KIND=rehearsal
+            shift 2
+            ;;
+          --new-feed)
+            NEW_FEED=1
+            shift
+            ;;
+          *)
+            [ -z "$pn" ] || usage
+            check_n "$1"
+            pn="$1"
+            shift
+            ;;
+        esac
+      done
+      preflight "$pn"
       ;;
     canary | stable)
       local channel="$1" n="${2:-}" feed=production
@@ -1059,6 +1166,11 @@ main() {
             ;;
           --dry-run)
             DRY_RUN=1
+            shift
+            ;;
+          --new-feed)
+            [ "$channel" = canary ] || usage
+            NEW_FEED=1
             shift
             ;;
           *) usage ;;

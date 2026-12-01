@@ -10,6 +10,8 @@
     appcast.py promote --appcast F --n N        # canary item N becomes stable (channel dropped)
     appcast.py remove  --appcast F --n N        # a bad canary spreads no further
     appcast.py check   --appcast F --feed-url P --slug O/R [--signed] [--expect F2]   # 0 or 1
+                       (the bytes before the signature block, or the whole unsigned file, must
+                       be exactly what this tool writes; --expect: and exactly F2's bytes)
     appcast.py max-n   --appcast F              # the largest N ever added; 0 with no file
     appcast.py item    --appcast F --n N        # item N as JSON; exit 3 when there is none
 
@@ -19,7 +21,8 @@ version is <Chromium>-pb.<N>, the tag v<display>, and CFBundleVersion (what Spar
 
 The appcast is written from a parsed model by one renderer, so a file this tool wrote changes
 only where the model changed (promote drops one line). Every write leaves the file unsigned:
-Sparkle's sign_update signs it afterwards (it appends a sparkle-signatures comment), and a
+Sparkle's sign_update --disable-signing-warning signs it afterwards (it only appends a
+sparkle-signatures comment; without the flag it writes the XML again), and a
 signed file must not be changed again without signing it again. The rules (phase 3c design 4.5):
 - N and sparkle:version only grow, across channels, and removing an item does not lower them
   (the channel's pegboard:highest keeps the largest N and version ever added): no downgrade
@@ -446,11 +449,19 @@ def cmd_check(a):
             raise AppcastError("the signature block does not cover the file up to it")
         if data.count(b"sparkle-signatures") != 1:
             raise AppcastError("more than one signature block")
-    feed = parse(data)
+    # The bytes the signature covers (all of an unsigned file) are exactly what this tool
+    # writes for their model: nothing Sparkle reads can hide outside the model (comments,
+    # whitespace, another serialization), and sign_update changed nothing but appended.
+    body = data[:m.start()] if m else data
+    feed = parse(body)
+    if render(feed) != body:
+        raise AppcastError("the appcast is not exactly as appcast.py writes it (before its signature)")
     kind = feed_kind(a.feed_url, a.slug)
     check_feed(feed, a.slug, kind)
-    if a.expect is not None and load(a.expect) != feed:
-        raise AppcastError(f"the appcast's items are not those of {a.expect}")
+    if a.expect is not None:
+        with open(a.expect, "rb") as f:
+            if f.read() != body:
+                raise AppcastError(f"the appcast before its signature is not the bytes of {a.expect}")
 
 
 def cmd_max_n(a):

@@ -450,6 +450,8 @@ FAKE_TEAM="QQ9TEAM9QQ"
 FAKE_SHA1_A="1111111111111111111111111111111111111111"
 FAKE_SHA1_B="ABCDEF2222222222222222222222222222222222"
 FAKE_PUBKEY="pZ0QnK3Hb0n7kq5e3S8Xz2yQwP4c6Vt1uR9sLmNoAbc="
+# The rehearsal feed's own update key (keychain account pegboard-rehearsal).
+FAKE_REHEARSAL_PUBKEY="rH3QnK3Hb0n7kq5e3S8Xz2yQwP4c6Vt1uR9sLmNoXyz="
 
 # The identities the fake security lists, one SHA-1 per argument (each a Developer ID
 # Application of the fake person), plus an Apple Development one that never counts.
@@ -509,10 +511,17 @@ case "$*" in
     [ -f "$T/pages.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     cat "$T/pages.json"
     ;;
-  "api -H Accept: application/vnd.github.raw repos/Some-Owner/pegboard-browser/contents/appcast.xml?ref=gh-pages")
+  "api -H Accept: application/vnd.github.raw repos/Some-Owner/pegboard-browser/contents/appcast.xml?ref=gh-pages" | \
+    "api -H Accept: application/vnd.github.raw repos/Some-Owner/pegboard-browser/contents/rehearsal/appcast.xml?ref=gh-pages")
     [ -z "${FAKE_GH_API_FAIL:-}" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
-    [ -f "$T/appcast.xml" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-    cat "$T/appcast.xml"
+    f="$T/appcast.xml"
+    case "$*" in *rehearsal/*) f="$T/rehearsal-appcast.xml" ;; esac
+    [ -f "$f" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$f"
+    ;;
+  "release list --repo Some-Owner/pegboard-browser --limit 1000 --json tagName --jq .[].tagName")
+    [ -z "${FAKE_GH_RELEASE_LIST_FAIL:-}" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+    cat "$T/release-tags" 2> /dev/null || true
     ;;
   *) echo "fake gh: unexpected: $*" >&2; exit 2 ;;
 esac
@@ -521,19 +530,30 @@ SH
 #!/usr/bin/env bash
 echo "$*" >> "$T/sign_update.log"
 [ -z "${FAKE_SIGN_UPDATE_FAIL:-}" ] || exit 1
+if [ "$1 $2" = "--account pegboard-rehearsal" ]; then
+  [ -z "${FAKE_NO_REHEARSAL_KEY:-}" ] || { echo "no key for account pegboard-rehearsal" >&2; exit 1; }
+  shift 2
+fi
 [ "$1" = -p ] && [ -f "$2" ] || exit 2
 echo "c2lnbmF0dXJlLW9mLXRoZS1wcm9iZQ=="
 SH
   cat > "$T/repo/vendor/sparkle/bin/generate_keys" << 'SH'
 #!/usr/bin/env bash
 echo "$*" >> "$T/generate_keys.log"
-[ "$*" = -p ] || exit 2
-echo "$FAKE_PUBKEY"
+case "$*" in
+  -p) echo "$FAKE_PUBKEY" ;;
+  "--account pegboard-rehearsal -p")
+    [ -z "${FAKE_NO_REHEARSAL_KEY:-}" ] || { echo "no key for account pegboard-rehearsal" >&2; exit 1; }
+    echo "$FAKE_REHEARSAL_PUBKEY"
+    ;;
+  *) exit 2 ;;
+esac
 SH
   chmod +x "$T/bin/"* "$T/repo/vendor/sparkle/bin/"*
-  export PATH="$T/bin:$PATH" FAKE_PUBKEY
+  export PATH="$T/bin:$PATH" FAKE_PUBKEY FAKE_REHEARSAL_PUBKEY
 
   echo "$FAKE_PUBKEY" > "$T/repo/browser/release/sparkle-public-ed-key"
+  echo "$FAKE_REHEARSAL_PUBKEY" > "$T/repo/browser/release/sparkle-public-ed-key.rehearsal"
   printf '%064d\n' 7 > "$T/repo/vendor/sparkle.lock"
   sed -n 's/^SPARKLE_VERSION="\(.*\)"$/\1/p' "$T/repo/scripts/fetch-sparkle.sh" > "$T/repo/vendor/sparkle/VERSION"
   echo binary > "$T/repo/vendor/agent-browser/agent-browser"
@@ -546,7 +566,7 @@ SH
  "cname": null, "html_url": "https://some-owner.github.io/pegboard-browser/",
  "build_type": "legacy", "source": {"branch": "gh-pages", "path": "/"}, "https_enforced": true}
 JSON
-  unset PEGBOARD_SIGN_IDENTITY PEGBOARD_RELEASE_FROM PEGBOARD_BUILD_JOBS PEGBOARD_SRC
+  unset PEGBOARD_SIGN_IDENTITY PEGBOARD_RELEASE_FROM PEGBOARD_BUILD_JOBS PEGBOARD_SRC FEED_KIND
 }
 
 # An appcast with one item per build number given.
@@ -870,10 +890,13 @@ test_release_rehearsal_has_its_own_feed_and_work_directory() {
 PAGES_URL="https://some-owner.github.io/pegboard-browser"
 DL_URL="https://github.com/Some-Owner/pegboard-browser/releases/download"
 
-# The fake update key: an EdDSA signature of the fake sign_update is the SHA-512 of the key's
+# The fake update keys: an EdDSA signature of the fake sign_update is the SHA-512 of the key's
 # name and the bytes (64 bytes, base64), so a signature checks out only for the same bytes and
-# the same key. FAKE_SIGN_KEY signs with another key; FAKE_SIGN_UPDATE_BAD_FEED signs feeds
-# wrongly.
+# the same key. The key is the keychain account's: Sparkle's default account holds update-key,
+# --account pegboard-rehearsal rehearsal-key. FAKE_SIGN_KEY signs with another key;
+# FAKE_SIGN_UPDATE_BAD_FEED signs feeds wrongly. A feed is signed as the real tool (2.10.1)
+# does: with --disable-signing-warning its bytes stay and the signature block is appended;
+# without it the XML is written again first (a standalone declaration and a warning comment).
 write_fake_sign_update() {
   cat > "$T/repo/vendor/sparkle/bin/sign_update" << 'PY'
 #!/usr/bin/env python3
@@ -885,14 +908,22 @@ if os.environ.get("FAKE_SIGN_UPDATE_FAIL"):
     sys.exit(1)
 if any(a in ("-s", "-f", "--ed-key-file") or a.startswith("--ed-key-file") for a in sys.argv[1:]):
     sys.exit("fake sign_update: the key must come from the keychain")
+args = sys.argv[1:]
+account_key = "update-key"
+if "--account" in args:
+    i = args.index("--account")
+    account = args[i + 1]
+    del args[i:i + 2]
+    if account != "pegboard-rehearsal":
+        sys.exit(f"fake sign_update: no key for account {account}")
+    account_key = "rehearsal-key"
 def sig(data, key=None):
-    key = key or os.environ.get("FAKE_SIGN_KEY", "update-key")
+    key = key or os.environ.get("FAKE_SIGN_KEY", account_key)
     return base64.b64encode(hashlib.sha512(key.encode() + data).digest()).decode()
 BLOCK = re.compile(rb"<!-- sparkle-signatures:\nedSignature: (\S+)\nlength: ([0-9]+)\n-->\n?\Z")
-WARN = re.compile(rb"<!-- sparkle-sign-warning:.*?-->", re.S)
-args = sys.argv[1:]
 verify = "--verify" in args
-args = [a for a in args if a != "--verify"]
+plain = "--disable-signing-warning" in args
+args = [a for a in args if a not in ("--verify", "--disable-signing-warning")]
 if args and args[0] == "-p":
     print(sig(open(args[1], "rb").read()))
     sys.exit(0)
@@ -901,14 +932,14 @@ data = open(path, "rb").read()
 if path.endswith(".xml"):
     if verify:
         m = BLOCK.search(data)
-        ok = m and int(m.group(2)) == m.start() and m.group(1).decode() == sig(data[:m.start()], "update-key")
+        ok = m and int(m.group(2)) == m.start() and m.group(1).decode() == sig(data[:m.start()], account_key)
         sys.exit(0 if ok else 1)
     m = BLOCK.search(data)
     if m:
         data = data[:m.start()]
-    data = WARN.sub(b"", data).rstrip(b"\n")
-    decl, rest = data.split(b"?>", 1)
-    data = decl + b' standalone="yes"?><!-- sparkle-sign-warning:\nIMPORTANT: signed.\n-->' + rest.lstrip(b"\n")
+    if not plain:
+        decl, rest = data.split(b"?>", 1)
+        data = decl + b' standalone="yes"?><!-- sparkle-sign-warning:\nIMPORTANT: signed.\n-->' + rest.strip(b"\n")
     s = sig(data)
     if os.environ.get("FAKE_SIGN_UPDATE_BAD_FEED"):
         s = sig(data + b"x")
@@ -917,7 +948,7 @@ if path.endswith(".xml"):
     print(f"<!-- Updated signature inside {path} -->")
     sys.exit(0)
 if verify:
-    sys.exit(0 if args[1] == sig(data, "update-key") else 1)
+    sys.exit(0 if args[1] == sig(data, account_key) else 1)
 sys.exit(2)
 PY
   chmod +x "$T/repo/vendor/sparkle/bin/sign_update"
@@ -967,6 +998,7 @@ case "$1 $2" in
     echo "$*" > "$T/releases/$tag/flags"
     ;;
   "release edit") echo "${*:4}" > "$T/releases/$3/edit" ;;
+  "release list") ls "$T/releases" 2> /dev/null || true ;;
   "api -H")
     path="${5#repos/Some-Owner/pegboard-browser/contents/}"
     git --git-dir="$T/origin.git" show "gh-pages:${path%%\?*}" 2> /dev/null ||
@@ -1024,7 +1056,7 @@ SH
 # make_work <N> [feed] [dir-name]: the work directory of build N with the stages up to dmg done
 # and a DMG of a fake app whose Info.plist is a release one for <feed> (default the real feed).
 make_work() {
-  local n="$1" feed="${2:-$PAGES_URL/appcast.xml}" name="${3:-$1}" w app display
+  local n="$1" feed="${2:-$PAGES_URL/appcast.xml}" name="${3:-$1}" w app display key
   w="$T/repo/target/release-pegboard/$name"
   display="156.0.8078.109-pb.$n"
   app="$T/dmg-$name/Pegboard.app"
@@ -1032,7 +1064,10 @@ make_work() {
   for s in preflight build package notarize dmg; do : > "$w/stages/$s.done"; done
   fake_info_plist
   /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 13.0" "$T/Info.plist"
-  plist_tool plist-write "$T/Info.plist" "8078.109.$n" "$display" "$feed" "$FAKE_PUBKEY"
+  key="$FAKE_PUBKEY"
+  case "$feed" in */rehearsal/*) key="$FAKE_REHEARSAL_PUBKEY" ;; esac
+  key="${MAKE_WORK_KEY:-$key}"
+  plist_tool plist-write "$T/Info.plist" "8078.109.$n" "$display" "$feed" "$key"
   cp "$T/Info.plist" "$app/Contents/Info.plist"
   cp /usr/bin/true "$app/Contents/MacOS/Pegboard"
   echo license > "$app/Contents/Resources/Notices/Pegboard-LICENSE.txt"
@@ -1090,6 +1125,9 @@ test_release_publish_uploads_then_pushes_a_signed_feed() {
   grep -q "$PAGES_URL/appcast.xml" "$T/curl.log" || fail "curl: $(cat "$T/curl.log")"
   # The update key only through sign_update from the keychain: no key file, no key argument.
   ! grep -Eq -- '(^| )(-s|-f|--ed-key-file|--account)( |$)' "$T/sign_update.log" || fail "a key argument"
+  # The feed is signed without sign_update writing the XML again.
+  grep -q -- "^--disable-signing-warning .*pages/appcast.xml$" "$T/sign_update.log" ||
+    fail "sign_update without --disable-signing-warning: $(cat "$T/sign_update.log")"
   # Run again (resumed): no second release, no second commit, still passes.
   local head
   head="$(pages_head)"
@@ -1194,7 +1232,7 @@ test_release_publish_refuses_a_feed_it_cannot_vouch_for() {
   # shellcheck disable=SC2329 # run by replace_origin_feed
   http_item() {
     sed -i '' 's|url="https://github.com|url="http://github.com|' "$1"
-    "$T/repo/vendor/sparkle/bin/sign_update" "$1" > /dev/null
+    "$T/repo/vendor/sparkle/bin/sign_update" --disable-signing-warning "$1" > /dev/null
   }
   replace_origin_feed http_item
   head="$(pages_head)"
@@ -1258,6 +1296,134 @@ test_release_publish_rehearsal_goes_to_its_own_feed_and_release() {
   WORK="$T/repo/target/release-pegboard/rehearsal-3" N=3 FEED_KIND=production DRY_RUN=0
   (stage_publish) > "$T/out" 2>&1 && fail "published a rehearsal work directory to the real feed"
   grep -q "rehearsal build is never published" "$T/out" || fail "$(cat "$T/out")"
+}
+
+# A rehearsal is signed with its own update key (keychain account pegboard-rehearsal) only: its
+# feed and its DMG do not verify with the real key, and its app trusts only the rehearsal key.
+test_release_rehearsal_uses_its_own_update_key() {
+  publish_env
+  local su="$T/repo/vendor/sparkle/bin/sign_update" sig w="$T/repo/target/release-pegboard/rehearsal-2"
+  make_work 2 "$PAGES_URL/rehearsal/appcast.xml" rehearsal-2
+  : > "$T/sign_update.log"
+  run_publish canary 2 --feed rehearsal
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  grep -q . "$T/sign_update.log" || fail "sign_update not used"
+  ! grep -v -- "^--account pegboard-rehearsal " "$T/sign_update.log" | grep -q . ||
+    fail "sign_update without the rehearsal key: $(cat "$T/sign_update.log")"
+  origin_feed rehearsal/appcast.xml > "$T/r.xml"
+  "$su" --account pegboard-rehearsal --verify "$T/r.xml" || fail "the rehearsal feed's signature"
+  ! "$su" --verify "$T/r.xml" || fail "the rehearsal feed verifies with the real key"
+  sig="$(python3 -I "$T/repo/browser/scripts/appcast.py" item --appcast "$T/r.xml" --n 2 | json_get signature)"
+  "$su" --account pegboard-rehearsal --verify "$w/Pegboard-156.0.8078.109-pb.2.dmg" "$sig" ||
+    fail "the rehearsal DMG's signature"
+  ! "$su" --verify "$w/Pegboard-156.0.8078.109-pb.2.dmg" "$sig" || fail "the rehearsal DMG verifies with the real key"
+  # A rehearsal app that trusts the real key is not published to the rehearsal feed.
+  MAKE_WORK_KEY="$FAKE_PUBKEY" make_work 3 "$PAGES_URL/rehearsal/appcast.xml" rehearsal-3
+  run_publish canary 3 --feed rehearsal
+  [ "$MAIN_RC" -ne 0 ] || fail "published a rehearsal app with the real key"
+  ! grep -q "^release create rehearsal-v156.0.8078.109-pb.3" "$T/gh.log" || fail "uploaded it"
+}
+
+test_release_rehearsal_key_in_preflight() {
+  release_env
+  local r="$T/repo/browser/scripts/release.sh"
+  "$r" preflight --feed rehearsal > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  grep -q "^--account pegboard-rehearsal -p$" "$T/generate_keys.log" || fail "$(cat "$T/generate_keys.log")"
+  grep -q "^--account pegboard-rehearsal -p " "$T/sign_update.log" || fail "$(cat "$T/sign_update.log")"
+  # No rehearsal key in the keychain: fails with the command a person runs (preflight makes none).
+  FAKE_NO_REHEARSAL_KEY=1 "$r" preflight --feed rehearsal > "$T/out" 2>&1 && fail "passed without the rehearsal key"
+  grep -q "generate_keys --account pegboard-rehearsal once" "$T/out" || fail "$(cat "$T/out")"
+  ! grep -qx -- "--account pegboard-rehearsal" "$T/generate_keys.log" || fail "generate_keys made a key"
+  # The real feed's preflight does not need it.
+  FAKE_NO_REHEARSAL_KEY=1 "$r" preflight > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  # Its public half must be committed, and must not be the real key.
+  rm "$T/repo/browser/release/sparkle-public-ed-key.rehearsal"
+  "$r" preflight --feed rehearsal > "$T/out" 2>&1 && fail "passed without the rehearsal public key"
+  grep -q "sparkle-public-ed-key.rehearsal is missing" "$T/out" || fail "$(cat "$T/out")"
+  echo "$FAKE_PUBKEY" > "$T/repo/browser/release/sparkle-public-ed-key.rehearsal"
+  FAKE_REHEARSAL_PUBKEY="$FAKE_PUBKEY" "$r" preflight --feed rehearsal > "$T/out" 2>&1 &&
+    fail "passed with the real key as the rehearsal key"
+  grep -q "is the real update key" "$T/out" || fail "$(cat "$T/out")"
+}
+
+test_release_plist_key_follows_the_feed_kind() {
+  release_env
+  fake_repo browser/scripts/release_check.py browser/CHROMIUM_VERSION
+  source_release_with_fake_stages
+  mkdir -p "$T/app/Contents"
+  fake_info_plist
+  cp "$T/Info.plist" "$T/app/Contents/Info.plist"
+  N=3 BUNDLE_VERSION=8078.109.3 DISPLAY_VERSION=156.0.8078.109-pb.3
+  FEED_KIND=rehearsal write_info_plist "$T/app" "$PAGES_URL/rehearsal/appcast.xml" > /dev/null
+  [ "$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$T/app/Contents/Info.plist")" = "$FAKE_REHEARSAL_PUBKEY" ] ||
+    fail "a rehearsal app without the rehearsal key"
+  (FEED_KIND=rehearsal check_info_plist "$T/app" "$PAGES_URL/rehearsal/appcast.xml") > /dev/null 2>&1 ||
+    fail "the rehearsal plist fails its check"
+  (FEED_KIND=production check_info_plist "$T/app" "$PAGES_URL/rehearsal/appcast.xml") > /dev/null 2>&1 &&
+    fail "the rehearsal key passes as the real one"
+  cp "$T/Info.plist" "$T/app/Contents/Info.plist"
+  FEED_KIND=production write_info_plist "$T/app" "$PAGES_URL/appcast.xml" > /dev/null
+  [ "$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$T/app/Contents/Info.plist")" = "$FAKE_PUBKEY" ] ||
+    fail "a real app without the real key"
+  FEED_KIND=production
+}
+
+# GitHub has releases of the feed but the feed is gone: refused unless --new-feed, and N must
+# also be above every release's N.
+test_release_preflight_n_counts_the_releases() {
+  release_env
+  local r="$T/repo/browser/scripts/release.sh"
+  printf '%s\n' v156.0.8078.109-pb.5 rehearsal-v156.0.8078.109-pb.9 v1.0 > "$T/release-tags"
+  "$r" preflight 6 > "$T/out" 2>&1 && fail "passed with releases and no feed"
+  grep -q -- "--new-feed" "$T/out" || fail "$(cat "$T/out")"
+  "$r" preflight 6 --new-feed > "$T/out" 2>&1 || fail "--new-feed: $(cat "$T/out")"
+  "$r" preflight 5 --new-feed > "$T/out" 2>&1 && fail "N=5 passed with release N=5"
+  grep -q "N=5 is not above" "$T/out" || fail "$(cat "$T/out")"
+  fake_appcast 1 3
+  "$r" preflight 4 > "$T/out" 2>&1 && fail "N=4 passed with release N=5"
+  "$r" preflight 6 > "$T/out" 2>&1 || fail "N=6: $(cat "$T/out")"
+  FAKE_GH_RELEASE_LIST_FAIL=1 "$r" preflight 6 > "$T/out" 2>&1 && fail "passed without the release list"
+  # The rehearsal feed counts the rehearsal releases only.
+  "$r" preflight 9 --feed rehearsal --new-feed > "$T/out" 2>&1 && fail "rehearsal N=9 passed"
+  "$r" preflight 10 --feed rehearsal > "$T/out" 2>&1 && fail "rehearsal: releases and no feed passed"
+  "$r" preflight 10 --feed rehearsal --new-feed > "$T/out" 2>&1 || fail "rehearsal N=10: $(cat "$T/out")"
+  true
+}
+
+test_release_publish_refuses_releases_without_a_feed() {
+  publish_env
+  local head
+  head="$(pages_head)"
+  mkdir -p "$T/releases/v156.0.8078.109-pb.3"
+  run_publish canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "started a new feed over releases"
+  grep -q -- "--new-feed" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  ! grep -q "^release create" "$T/gh.log" 2> /dev/null || fail "uploaded"
+  run_publish canary 4 --new-feed
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  # A release above N (made outside release.sh): N=5 is refused.
+  mkdir -p "$T/releases/v156.0.8078.109-pb.7"
+  make_work 5
+  head="$(pages_head)"
+  run_publish canary 5
+  [ "$MAIN_RC" -ne 0 ] || fail "published N=5 under release N=7"
+  grep -q "not above N=7 of the GitHub releases" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+}
+
+test_release_dry_run_keeps_the_done_markers() {
+  publish_env
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  run_publish canary 4 --dry-run
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ -f "$WORK4/stages/publish.done" ] || fail "a dry run removed publish.done"
+  FROM=promote run_publish stable 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  FROM=promote run_publish stable 4 --dry-run
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ -f "$WORK4/stages/promote.done" ] || fail "a dry run removed promote.done"
 }
 
 test_release_publish_stops_when_pages_does_not_serve_the_feed() {

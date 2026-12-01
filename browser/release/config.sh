@@ -5,6 +5,10 @@
 
 # The notarytool keychain profile a person creates once (xcrun notarytool store-credentials).
 NOTARY_PROFILE="pegboard-notary"
+# The keychain account (generate_keys/sign_update --account) of the rehearsal feed's own update
+# key: rehearsal builds trust only it and the real feed's apps never trust it, so nothing signed
+# for a rehearsal is ever accepted by an installed app (the real key is Sparkle's default account).
+REHEARSAL_KEY_ACCOUNT="pegboard-rehearsal"
 # The Sparkle channel of canary items; stable items have no channel (Sparkle's default).
 CANARY_CHANNEL="canary"
 # Seconds between the app's automatic update checks (SUScheduledCheckInterval).
