@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// How long the app may take to have its daemon answering.
 const DAEMON_START: Duration = Duration::from_secs(10);
@@ -832,6 +832,17 @@ fn giving_up_shows_a_notice_without_taking_focus() {
     assert_eq!(&e["keyWindowProfileAt200ms"], before, "{e}");
     assert_eq!(e["appActiveAt0"], e["appActiveBefore"], "{e}");
     assert_eq!(e["appActiveAt200ms"], e["appActiveBefore"], "{e}");
+    // Phase 3c task 11: 닫기 is drawn as the default button and by its own state (enabled),
+    // although the notice's window is never active.
+    let looks = e["buttonsLook"].as_array().unwrap_or_else(|| panic!("{e}"));
+    let close = looks.iter().find(|b| b["label"] == "닫기").unwrap();
+    assert_eq!(
+        (&close["style"], &close["enabled"], &close["visualState"]),
+        (&json!("prominent"), &json!(true), &json!("normal")),
+        "{e}"
+    );
+    let restart = looks.iter().find(|b| b["label"] == "다시 시작").unwrap();
+    assert_ne!(restart["style"], "prominent", "{e}");
     // One notice, no daemon, the browser lives on.
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(a.notices("daemon_stopped").len(), 1);

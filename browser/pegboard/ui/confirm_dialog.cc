@@ -14,6 +14,7 @@
 #include "chrome/browser/picture_in_picture/scoped_picture_in_picture_occlusion_observation.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "pegboard/ui/button_look.h"
 #include "pegboard/ui/display_text.h"
 #include "pegboard/ui/platform.h"
 #include "pegboard/ui/test_hooks.h"
@@ -271,41 +272,6 @@ std::optional<ConfirmAnswer> AnswerOf(std::string_view name) {
   return std::nullopt;
 }
 
-namespace {
-
-// Test hooks: a button's style and visual state by name.
-std::string StyleName(ui::ButtonStyle style) {
-  switch (style) {
-    case ui::ButtonStyle::kText:
-      return "text";
-    case ui::ButtonStyle::kDefault:
-      return "default";
-    case ui::ButtonStyle::kTonal:
-      return "tonal";
-    case ui::ButtonStyle::kProminent:
-      return "prominent";
-  }
-  return "unknown";
-}
-
-std::string StateName(views::Button::ButtonState state) {
-  switch (state) {
-    case views::Button::STATE_NORMAL:
-      return "normal";
-    case views::Button::STATE_HOVERED:
-      return "hovered";
-    case views::Button::STATE_PRESSED:
-      return "pressed";
-    case views::Button::STATE_DISABLED:
-      return "disabled";
-    case views::Button::STATE_COUNT:
-      break;
-  }
-  return "unknown";
-}
-
-}  // namespace
-
 ConfirmRequest::ConfirmRequest() = default;
 ConfirmRequest::ConfirmRequest(ConfirmRequest&&) = default;
 ConfirmRequest& ConfirmRequest::operator=(ConfirmRequest&&) = default;
@@ -439,7 +405,7 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
   // buttons are drawn by their own state instead: dimmed while locked
   // (SetEnabled(false)), 거부 prominent.
   for (views::MdTextButton* button : Buttons()) {
-    button->SetAppearDisabledInInactiveWidget(false);
+    button_look::FollowOwnState(button);
   }
   shown_at_ = base::TimeTicks::Now();
   allow_for_session_protector_.VisibilityChanged(true);
@@ -464,7 +430,8 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
     shown.Set("confirmId", request_.confirm_id);
     shown.Set("profile", profile_);
     if (views::MdTextButton* deny = delegate_->GetCancelButton()) {
-      shown.Set("defaultButtonStyle", StyleName(deny->GetStyle()));
+      shown.Set("defaultButtonStyle",
+                *button_look::Describe(*deny).FindString("style"));
       shown.Set("defaultButtonIsDefault", deny->GetIsDefault());
     }
     shown.Set("buttonsLookLocked", ButtonsLook());
@@ -714,11 +681,7 @@ bool ConfirmDialog::PaintsAsActive() const {
 base::ListValue ConfirmDialog::ButtonsLook() const {
   base::ListValue look;
   for (views::MdTextButton* button : Buttons()) {
-    look.Append(base::DictValue()
-                    .Set("label", base::UTF16ToUTF8(button->GetText()))
-                    .Set("style", StyleName(button->GetStyle()))
-                    .Set("enabled", button->GetEnabled())
-                    .Set("visualState", StateName(button->GetVisualState())));
+    look.Append(button_look::Describe(*button));
   }
   return look;
 }

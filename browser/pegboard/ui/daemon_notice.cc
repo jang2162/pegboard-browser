@@ -18,12 +18,15 @@
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "pegboard/common/agent_profile.h"
+#include "pegboard/ui/button_look.h"
 #include "pegboard/ui/platform.h"
 #include "pegboard/ui/test_hooks.h"
 #include "pegboard/ui/window_focus.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
+#include "ui/base/ui_base_types.h"
+#include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/layout_provider.h"
 #include "ui/views/style/typography.h"
@@ -168,8 +171,11 @@ bool DaemonNotice::ShowOver(BrowserWindowInterface* browser) {
                         static_cast<int>(DialogButton::kCancel));
   delegate_->SetButtonLabel(DialogButton::kOk, kRestartLabel);
   delegate_->SetButtonLabel(DialogButton::kCancel, kCloseLabel);
-  // Return closes it; restarting takes the button.
+  // Return closes it; restarting takes the button. 닫기 is also drawn as the
+  // default button (prominent): on macOS views never makes a cancel button the
+  // default one itself.
   delegate_->SetDefaultButton(static_cast<int>(DialogButton::kCancel));
+  delegate_->SetButtonStyle(DialogButton::kCancel, ui::ButtonStyle::kProminent);
   delegate_->SetAcceptCallbackWithClose(base::BindRepeating(
       [](DaemonNotice* n) {
         n->Press(true, "button");
@@ -208,6 +214,14 @@ bool DaemonNotice::ShowOver(BrowserWindowInterface* browser) {
       size.width(), size.height()));
   // Never Show(): that makes the notice the key window and activates the app.
   widget_->ShowInactive();
+  // Drawn by their own state although the notice's window is never active
+  // (button_look.h): 다시 시작 dimmed only during its lock.
+  for (views::MdTextButton* button :
+       {delegate_->GetOkButton(), delegate_->GetCancelButton()}) {
+    if (button) {
+      button_look::FollowOwnState(button);
+    }
+  }
   state_ = State::kShown;
   stopped_logged_ = false;
   profile_ = ProfileDirectoryOf(browser);
@@ -264,6 +278,16 @@ void DaemonNotice::LogStopped() {
   base::DictValue entry;
   entry.Set("kind", "daemon_stopped");
   entry.Set("profile", profile_);
+  base::ListValue look;
+  if (delegate_) {
+    for (views::MdTextButton* button :
+         {delegate_->GetOkButton(), delegate_->GetCancelButton()}) {
+      if (button) {
+        look.Append(button_look::Describe(*button));
+      }
+    }
+  }
+  entry.Set("buttonsLook", std::move(look));
   entry.Merge(focus_.Clone());
   test_hooks::LogDialog(entry);
 }

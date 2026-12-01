@@ -19,6 +19,8 @@ source_set("ui") {
     "//pegboard/updater:*",
   ]
   sources = [
+    "button_look.cc",
+    "button_look.h",
     "confirm_dialog.cc",
     "confirm_dialog.h",
     "daemon_notice.cc",
