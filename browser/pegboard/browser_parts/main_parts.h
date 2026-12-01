@@ -5,9 +5,12 @@
 #ifndef PEGBOARD_BROWSER_PARTS_MAIN_PARTS_H_
 #define PEGBOARD_BROWSER_PARTS_MAIN_PARTS_H_
 
+#include <memory>
+
 #include "chrome/browser/chrome_browser_main_extra_parts.h"
 #include "pegboard/bootstrap/daemon_launcher.h"
 #include "pegboard/browser_parts/agent_profiles.h"
+#include "pegboard/updater/updater.h"
 
 namespace pegboard {
 
@@ -19,6 +22,8 @@ namespace pegboard {
 // - AgentProfiles: agent profiles hidden and marked (from PreProfileInit, so
 //   that the startup profile picker decision already leaves them out).
 // - DaemonLauncher: pegboardd with the DevTools pipe (PostBrowserStart to
+//   PostMainMessageLoopRun).
+// - Updater: Sparkle updates, when it starts (PostBrowserStart to
 //   PostMainMessageLoopRun).
 class MainParts : public ChromeBrowserMainExtraParts {
  public:
@@ -36,6 +41,7 @@ class MainParts : public ChromeBrowserMainExtraParts {
  private:
   AgentProfiles agent_profiles_;
   DaemonLauncher launcher_;
+  std::unique_ptr<Updater> updater_;
 };
 
 }  // namespace pegboard

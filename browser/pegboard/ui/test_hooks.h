@@ -12,7 +12,7 @@
 #include "base/time/time.h"
 #include "base/values.h"
 
-// Test hooks of the browser's own windows, read from the browser's own
+// Test hooks of the browser's own windows and of its updater, read from the browser's own
 // environment. They exist only in a build with the GN argument
 // pegboard_test_hooks = true (test_hooks.gni; development and test builds),
 // and even there every one needs PEGBOARD_TEST_HOOKS in that environment: a
@@ -44,6 +44,23 @@ base::TimeDelta AnswerAfter();
 // person's would; PEGBOARD_TEST_DIALOG_INPUT_AT_MS, comma-separated
 // milliseconds): input during the lock prolongs it.
 std::vector<base::TimeDelta> InputAt();
+
+// The updater's hooks (//pegboard/updater/updater.h).
+// PEGBOARD_TEST_UPDATER=1: the updater starts even with --user-data-dir (a
+// test launch has one), so a test sees it start.
+bool UpdaterForced();
+
+// Appends `entry` as one JSON line to the file PEGBOARD_TEST_UPDATER_LOG names.
+void LogUpdater(const base::DictValue& entry);
+
+// PEGBOARD_TEST_UPDATER_RELAUNCH=1: once started, the updater runs its
+// delegate's relaunch handler (what Sparkle calls before it relaunches the
+// app after an update).
+bool UpdaterRelaunch();
+
+// PEGBOARD_TEST_UPDATER_CHOOSE=<stable|canary>: once started, the updater
+// presses that item of its channel menu (the item's own action, as a click).
+std::optional<std::string> UpdaterChoose();
 
 }  // namespace pegboard::test_hooks
 

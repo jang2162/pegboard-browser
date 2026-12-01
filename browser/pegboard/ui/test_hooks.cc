@@ -35,6 +35,10 @@ constexpr char kLog[] = "PEGBOARD_TEST_DIALOG_LOG";
 constexpr char kAnswer[] = "PEGBOARD_TEST_DIALOG_ANSWER";
 constexpr char kAnswerAfter[] = "PEGBOARD_TEST_DIALOG_ANSWER_AFTER_MS";
 constexpr char kInputAt[] = "PEGBOARD_TEST_DIALOG_INPUT_AT_MS";
+constexpr char kUpdater[] = "PEGBOARD_TEST_UPDATER";
+constexpr char kUpdaterLog[] = "PEGBOARD_TEST_UPDATER_LOG";
+constexpr char kUpdaterRelaunch[] = "PEGBOARD_TEST_UPDATER_RELAUNCH";
+constexpr char kUpdaterChoose[] = "PEGBOARD_TEST_UPDATER_CHOOSE";
 
 // The value of the test variable `name`, only with test hooks on.
 std::optional<std::string> Var(base::cstring_view name) {
@@ -44,14 +48,9 @@ std::optional<std::string> Var(base::cstring_view name) {
   return base::Environment::Create()->GetVar(name);
 }
 
-}  // namespace
-
-bool Enabled() {
-  return base::Environment::Create()->HasVar(kHooks);
-}
-
-void LogDialog(const base::DictValue& entry) {
-  std::optional<std::string> path = Var(kLog);
+// Appends `entry` as one JSON line to the file the test variable `log` names.
+void AppendJsonLine(base::cstring_view log, const base::DictValue& entry) {
+  std::optional<std::string> path = Var(log);
   if (!path || path->empty()) {
     return;
   }
@@ -60,8 +59,8 @@ void LogDialog(const base::DictValue& entry) {
     return;
   }
   line->push_back('\n');
-  // Written before the dialog's answer goes out, so a test that has the
-  // answer finds the line. Test runs only.
+  // Written before what the line reports goes on (a dialog's answer goes
+  // out), so a test that sees it happen finds the line. Test runs only.
   base::ScopedAllowBlockingForTesting allow_blocking;
   const base::FilePath file(*path);
   // AppendToFile does not make the file.
@@ -70,6 +69,16 @@ void LogDialog(const base::DictValue& entry) {
     return;
   }
   base::AppendToFile(file, *line);
+}
+
+}  // namespace
+
+bool Enabled() {
+  return base::Environment::Create()->HasVar(kHooks);
+}
+
+void LogDialog(const base::DictValue& entry) {
+  AppendJsonLine(kLog, entry);
 }
 
 std::optional<std::string> AnswerFor(const std::string& session_name) {
@@ -121,6 +130,22 @@ std::vector<base::TimeDelta> InputAt() {
   return at;
 }
 
+bool UpdaterForced() {
+  return Var(kUpdater) == "1";
+}
+
+void LogUpdater(const base::DictValue& entry) {
+  AppendJsonLine(kUpdaterLog, entry);
+}
+
+bool UpdaterRelaunch() {
+  return Var(kUpdaterRelaunch) == "1";
+}
+
+std::optional<std::string> UpdaterChoose() {
+  return Var(kUpdaterChoose);
+}
+
 #else  // BUILDFLAG(PEGBOARD_TEST_HOOKS)
 
 // A build without test hooks (the release build): no hook's name and no
@@ -142,6 +167,20 @@ base::TimeDelta AnswerAfter() {
 
 std::vector<base::TimeDelta> InputAt() {
   return {};
+}
+
+bool UpdaterForced() {
+  return false;
+}
+
+void LogUpdater(const base::DictValue& entry) {}
+
+bool UpdaterRelaunch() {
+  return false;
+}
+
+std::optional<std::string> UpdaterChoose() {
+  return std::nullopt;
 }
 
 #endif  // BUILDFLAG(PEGBOARD_TEST_HOOKS)

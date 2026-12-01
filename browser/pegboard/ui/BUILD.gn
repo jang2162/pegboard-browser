@@ -1,7 +1,7 @@
 # Pegboard's own browser UI: the confirmation dialog the Pegboard CDP domain
 # shows (//pegboard/devtools), the notice that the daemon will not be started
 # again (//pegboard/bootstrap), the display text rule for what an agent chose,
-# and the browser side's test hooks.
+# and the browser side's test hooks (also the updater's, //pegboard/updater).
 
 import("//build/buildflag_header.gni")
 import("//pegboard/ui/test_hooks.gni")
@@ -16,6 +16,7 @@ source_set("ui") {
     "//pegboard/bootstrap:*",
     "//pegboard/browser_parts:*",
     "//pegboard/devtools:*",
+    "//pegboard/updater:*",
   ]
   sources = [
     "confirm_dialog.cc",

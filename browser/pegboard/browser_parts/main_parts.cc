@@ -23,9 +23,11 @@ void MainParts::PostProfileInit(Profile* profile, bool is_initial_profile) {
 
 void MainParts::PostBrowserStart() {
   launcher_.PostBrowserStart();
+  updater_ = Updater::MaybeStart();
 }
 
 void MainParts::PostMainMessageLoopRun() {
+  updater_.reset();
   agent_profiles_.Stop();
   launcher_.PostMainMessageLoopRun();
 }
