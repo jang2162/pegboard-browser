@@ -809,15 +809,336 @@ test_release_stable_only_runs_promote() {
 
 test_release_unwritten_stages_stop() {
   release_env
-  # The real stages after build are not written yet: each stops instead of passing.
+  # The real stages after dmg are not written yet: each stops instead of passing.
   # shellcheck source=release.sh
   . "$T/repo/browser/scripts/release.sh"
   local s
-  for s in package notarize dmg publish promote; do
+  for s in publish promote; do
     if ("stage_$s") > "$T/out" 2>&1; then
       fail "stage $s passed"
     fi
   done
+}
+
+test_release_to_stops_after_its_stage() {
+  release_env
+  source_release_with_fake_stages
+  export PEGBOARD_SRC="$T"
+  PEGBOARD_RELEASE_TO=dmg run_main canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ "$(tr '\n' ' ' < "$T/stages.log")" = "preflight build package notarize dmg " ] ||
+    fail "ran: $(cat "$T/stages.log")"
+  [ ! -e "$T/repo/target/release-pegboard/4/stages/publish.done" ] || fail "publish.done"
+  # A stage before the first one, or not a stage, is refused before anything runs.
+  rm "$T/stages.log"
+  PEGBOARD_RELEASE_FROM=dmg PEGBOARD_RELEASE_TO=package run_main canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "TO before FROM passed"
+  PEGBOARD_RELEASE_TO=sign run_main canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "TO=sign passed"
+  [ ! -e "$T/stages.log" ] || fail "ran a stage: $(cat "$T/stages.log")"
+}
+
+test_release_rehearsal_has_its_own_feed_and_work_directory() {
+  release_env
+  source_release_with_fake_stages
+  export PEGBOARD_SRC="$T"
+  PEGBOARD_RELEASE_TO=preflight run_main canary 2 --feed rehearsal
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ -f "$T/repo/target/release-pegboard/rehearsal-2/stages/preflight.done" ] || fail "no rehearsal-2 work directory"
+  [ ! -e "$T/repo/target/release-pegboard/2" ] || fail "used the production work directory"
+  FEED_KIND=rehearsal
+  [ "$(release_feed_url)" = "https://some-owner.github.io/pegboard-browser/rehearsal/appcast.xml" ] ||
+    fail "rehearsal feed: $(release_feed_url)"
+  FEED_KIND=production
+  [ "$(release_feed_url)" = "https://some-owner.github.io/pegboard-browser/appcast.xml" ] ||
+    fail "production feed: $(release_feed_url)"
+  for args in "canary 2 --feed" "canary 2 --feed other" "stable 2 --feed rehearsal" "canary 2 rehearsal x"; do
+    # shellcheck disable=SC2086
+    run_main $args
+    [ "$MAIN_RC" -ne 0 ] || fail "'$args' passed"
+  done
+}
+
+# ---- package: Info.plist, entitlements, signatures ----
+
+# An Info.plist like the build's, with keys the release must remove.
+fake_info_plist() {
+  cat > "$T/Info.plist" << 'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>app.pegboard.browser</string>
+<key>CFBundleShortVersionString</key><string>156.0.8078.109</string>
+<key>CFBundleVersion</key><string>8078.109</string>
+<key>SUAllowsDowngrades</key><true/>
+<key>SUEnableJavaScript</key><true/>
+<key>SUAllowedURLSchemes</key><array><string>http</string></array>
+<key>SUFeedURL</key><string>http://example.com/appcast.xml</string>
+</dict></plist>
+XML
+}
+
+plist_tool() {
+  python3 -I "$REPO_ROOT/browser/scripts/release_check.py" "$@"
+}
+
+FEED="https://some-owner.github.io/pegboard-browser/appcast.xml"
+
+test_release_plist_has_exactly_the_sparkle_keys() {
+  fake_info_plist
+  plist_tool plist-write "$T/Info.plist" 8078.109.3 156.0.8078.109-pb.3 "$FEED" "$FAKE_PUBKEY" ||
+    fail "plist-write"
+  plist_tool plist-check "$T/Info.plist" 8078.109.3 156.0.8078.109-pb.3 "$FEED" "$FAKE_PUBKEY" 156.0.8078.109 ||
+    fail "plist-check"
+  local got
+  got="$(plutil -convert json -o - "$T/Info.plist")"
+  [ "$(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(sorted(k for k in d if k.startswith("SU"))))' <<< "$got")" = \
+    "SUAutomaticallyUpdate SUEnableAutomaticChecks SUFeedURL SUPublicEDKey SURequireSignedFeed SUScheduledCheckInterval SUVerifyUpdateBeforeExtraction" ] ||
+    fail "keys: $got"
+  python3 -I - "$T/Info.plist" "$FEED" "$FAKE_PUBKEY" << 'PY' || fail "values"
+import plistlib, sys
+p = plistlib.load(open(sys.argv[1], "rb"))
+want = {"SUFeedURL": sys.argv[2], "SUPublicEDKey": sys.argv[3], "SUEnableAutomaticChecks": True,
+        "SUAutomaticallyUpdate": True, "SUScheduledCheckInterval": 86400,
+        "SUVerifyUpdateBeforeExtraction": True, "SURequireSignedFeed": True,
+        "CFBundleVersion": "8078.109.3", "PegboardVersion": "156.0.8078.109-pb.3",
+        "CFBundleShortVersionString": "156.0.8078.109", "CFBundleIdentifier": "app.pegboard.browser"}
+for k, v in want.items():
+    assert p[k] == v and type(p[k]) is type(v), (k, p.get(k))
+PY
+  # Each forbidden key, a wrong value or type, a missing key, or a changed short version fails.
+  local edit
+  for edit in "Add :SUAllowsDowngrades bool true" "Add :SUEnableJavaScript bool true" \
+    "Set :SUScheduledCheckInterval 3600" "Delete :SURequireSignedFeed" "Set :SUAutomaticallyUpdate false" \
+    "Delete :SUScheduledCheckInterval" "Add :SUExtra string x" "Set :CFBundleShortVersionString 157.0.1.1" \
+    "Set :CFBundleVersion 8078.109.4"; do
+    cp "$T/Info.plist" "$T/edited.plist"
+    /usr/libexec/PlistBuddy -c "$edit" "$T/edited.plist"
+    if plist_tool plist-check "$T/edited.plist" 8078.109.3 156.0.8078.109-pb.3 "$FEED" "$FAKE_PUBKEY" 156.0.8078.109 2> /dev/null; then
+      fail "plist-check passed after '$edit'"
+    fi
+  done
+  # The interval as a string is not the number.
+  cp "$T/Info.plist" "$T/edited.plist"
+  /usr/libexec/PlistBuddy -c "Delete :SUScheduledCheckInterval" -c "Add :SUScheduledCheckInterval string 86400" "$T/edited.plist"
+  if plist_tool plist-check "$T/edited.plist" 8078.109.3 156.0.8078.109-pb.3 "$FEED" "$FAKE_PUBKEY" 156.0.8078.109 2> /dev/null; then
+    fail "plist-check took a string interval"
+  fi
+}
+
+test_release_plist_refuses_a_non_https_feed() {
+  local feed
+  for feed in "http://some-owner.github.io/pegboard-browser/appcast.xml" "https://example.com/appcast.xml" \
+    "https://some-owner.github.io/pegboard-browser/appcast.xml?x=1" "file:///tmp/appcast.xml" ""; do
+    fake_info_plist
+    if plist_tool plist-write "$T/Info.plist" 8078.109.3 156.0.8078.109-pb.3 "$feed" "$FAKE_PUBKEY" 2> "$T/out"; then
+      fail "plist-write took '$feed'"
+    fi
+  done
+  # A feed changed by hand after writing.
+  fake_info_plist
+  plist_tool plist-write "$T/Info.plist" 8078.109.3 156.0.8078.109-pb.3 "$FEED" "$FAKE_PUBKEY"
+  /usr/libexec/PlistBuddy -c "Set :SUFeedURL http://some-owner.github.io/pegboard-browser/appcast.xml" "$T/Info.plist"
+  if plist_tool plist-check "$T/Info.plist" 8078.109.3 156.0.8078.109-pb.3 "$FEED" "$FAKE_PUBKEY" 156.0.8078.109 2> /dev/null; then
+    fail "plist-check passed an http feed"
+  fi
+  # A bad public key or versions.
+  fake_info_plist
+  if plist_tool plist-write "$T/Info.plist" 8078.109.3 156.0.8078.109-pb.3 "$FEED" "not-a-key" 2> /dev/null; then
+    fail "plist-write took a bad key"
+  fi
+  if plist_tool plist-write "$T/Info.plist" 8078.109.0 156.0.8078.109-pb.0 "$FEED" "$FAKE_PUBKEY" 2> /dev/null; then
+    fail "plist-write took N=0"
+  fi
+}
+
+test_release_entitlements_drop_profile_keys_and_refuse_new_ones() {
+  cat > "$T/app.plist" << 'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>com.apple.security.device.camera</key><true/>
+<key>com.apple.application-identifier</key><string>T.app</string>
+<key>keychain-access-groups</key><array><string>T.x</string></array>
+<key>com.apple.developer.web-browser.public-key-credential</key><true/>
+</dict></plist>
+XML
+  plist_tool entitlements "$T/app.plist" "$T/out.plist" > "$T/dropped" || fail "entitlements"
+  [ "$(tr '\n' ' ' < "$T/dropped")" = "com.apple.application-identifier com.apple.developer.web-browser.public-key-credential keychain-access-groups " ] ||
+    fail "dropped: $(cat "$T/dropped")"
+  [ "$(plutil -convert json -o - "$T/out.plist")" = '{"com.apple.security.device.camera":true}' ] ||
+    fail "kept: $(plutil -convert json -o - "$T/out.plist")"
+  # A key outside the reviewed list stops the release.
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$T/app.plist"
+  if plist_tool entitlements "$T/app.plist" "$T/out.plist" > "$T/out" 2>&1; then
+    fail "took disable-library-validation"
+  fi
+  grep -q "disable-library-validation" "$T/out" || fail "$(cat "$T/out")"
+  # The tree's own files pass as they are (when a Chromium tree is around).
+  if [ -n "${PEGBOARD_SRC:-}" ] && [ -d "$PEGBOARD_SRC/chrome/app" ]; then
+    local f
+    for f in app-entitlements.plist helper-renderer-entitlements.plist helper-gpu-entitlements.plist; do
+      plist_tool entitlements "$PEGBOARD_SRC/chrome/app/$f" "$T/$f" > /dev/null || fail "the tree's $f"
+    done
+  fi
+}
+
+# A small app bundle: an executable, a helper app, a dylib-like Mach-O and pegboard, each a
+# copy of /usr/bin/true with its signature removed, then the whole signed ad hoc (-o runtime)
+# inside out. The fake team never matches an ad hoc signature, so the per-file problems are
+# what the tests look at.
+fake_signed_app() {
+  local a="$T/Fake.app" f
+  mkdir -p "$a/Contents/MacOS" "$a/Contents/Helpers" "$a/Contents/Frameworks/H.app/Contents/MacOS"
+  for f in "$a/Contents/MacOS/Fake" "$a/Contents/Helpers/pegboard" "$a/Contents/Frameworks/H.app/Contents/MacOS/H"; do
+    cp /usr/bin/true "$f"
+    codesign --remove-signature "$f"
+  done
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>t.h</string><key>CFBundleExecutable</key><string>H</string></dict></plist>' > "$a/Contents/Frameworks/H.app/Contents/Info.plist"
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>t.fake</string><key>CFBundleExecutable</key><string>Fake</string></dict></plist>' > "$a/Contents/Info.plist"
+  mkdir -p "$a/Contents/Resources"
+  echo "not mach-o" > "$a/Contents/Resources/readme.txt"
+  codesign -s - -o runtime "$a/Contents/Helpers/pegboard" 2> /dev/null
+  codesign -s - -o runtime "$a/Contents/Frameworks/H.app" 2> /dev/null
+  codesign -s - -o runtime "$a" 2> /dev/null
+  echo ABCDE12345 > "$T/team"
+}
+
+test_release_machos_are_all_found() {
+  fake_signed_app
+  plist_tool machos "$T/Fake.app" > "$T/out" || fail "machos"
+  [ "$(cut -f1 "$T/out" | tr '\n' ' ')" = "Contents/Frameworks/H.app/Contents/MacOS/H Contents/Helpers/pegboard Contents/MacOS/Fake " ] ||
+    fail "found: $(cat "$T/out")"
+}
+
+test_release_verify_rejects_an_unsigned_helper() {
+  fake_signed_app
+  codesign --remove-signature "$T/Fake.app/Contents/Helpers/pegboard"
+  if plist_tool signatures "$T/Fake.app" "$T/team" > "$T/out" 2>&1; then
+    fail "passed: $(cat "$T/out")"
+  fi
+  grep -q "^BAD  Contents/Helpers/pegboard (executable): not signed$" "$T/out" || fail "$(cat "$T/out")"
+  # Ad hoc signatures are not the release team's.
+  grep -q "^BAD  Contents/MacOS/Fake (executable): ad hoc signature, .*not signed by the release team" "$T/out" ||
+    fail "$(cat "$T/out")"
+  grep -q "3 Mach-O files, 3 bad" "$T/out" || fail "$(cat "$T/out")"
+  # The team never shows up in the output.
+  ! grep -q ABCDE12345 "$T/out" || fail "printed the team"
+}
+
+test_release_verify_rejects_missing_runtime_flag() {
+  fake_signed_app
+  codesign -f -s - "$T/Fake.app/Contents/Helpers/pegboard" 2> /dev/null
+  plist_tool signatures "$T/Fake.app" "$T/team" > "$T/out" 2>&1 && fail "passed"
+  grep "Contents/Helpers/pegboard" "$T/out" | grep -q "no hardened runtime" || fail "$(cat "$T/out")"
+  if grep "Contents/MacOS/Fake" "$T/out" | grep -q "no hardened runtime"; then
+    fail "flagged the runtime of a file that has it: $(cat "$T/out")"
+  fi
+}
+
+test_release_bundle_layout_refuses_vendor_tools_and_xpc_services() {
+  fake_signed_app
+  plist_tool bundle-layout "$T/Fake.app" || fail "a clean app"
+  local bad
+  for bad in Contents/Frameworks/S.framework/bin Contents/Frameworks/S.framework/Versions/B/XPCServices \
+    Contents/Helpers/generate_keys; do
+    mkdir -p "$T/Fake.app/$bad"
+    if plist_tool bundle-layout "$T/Fake.app" 2> "$T/out"; then
+      fail "passed with $bad"
+    fi
+    rm -rf "${T:?}/Fake.app/$bad"
+  done
+}
+
+test_release_cargo_release_build_needs_a_release_version() {
+  release_env
+  source_release_with_fake_stages
+  local v
+  for v in "" "1.0" "156.0.8078.109" "156.0.8078.109-pb.0" "156.0.8078.109-pb.3 " "156.0.8078.109-dev"; do
+    if (cargo_release_build "$v") > "$T/out" 2>&1; then
+      fail "built with '$v'"
+    fi
+    grep -q "PEGBOARD_RELEASE_VERSION" "$T/out" || fail "$(cat "$T/out")"
+  done
+}
+
+# ---- notarize and dmg ----
+
+# An xcrun whose notarytool answers from files: $T/notary-status (the status of every
+# submission), submissions counted in $T/submits.
+fake_notarytool() {
+  cat > "$T/bin/xcrun" << 'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$T/xcrun.log"
+[ "$1" = notarytool ] || exit 2
+case "$2" in
+  submit)
+    echo x >> "$T/submits"
+    printf '{"id":"sub-%s","message":"Successfully uploaded file","status":"In Progress"}\n' "$(wc -l < "$T/submits" | tr -d ' ')"
+    ;;
+  wait) ;;
+  info) printf '{"id":"%s","status":"%s"}\n' "$3" "$(cat "$T/notary-status")" ;;
+  log) printf '{"status":"%s","issues":[{"path":"Fake.zip/Fake.app/x","message":"The binary is not signed."}]}\n' "$(cat "$T/notary-status")" > "${!#}" ;;
+  *) exit 2 ;;
+esac
+SH
+  chmod +x "$T/bin/xcrun"
+}
+
+test_release_notarize_stops_on_invalid_and_keeps_the_log() {
+  release_env
+  source_release_with_fake_stages
+  fake_notarytool
+  WORK="$T/work"
+  mkdir -p "$WORK"
+  echo zip > "$T/Fake.zip"
+  echo Invalid > "$T/notary-status"
+  if (notarize_file "$T/Fake.zip" app cdhash1) > "$T/out" 2>&1; then
+    fail "passed an Invalid submission"
+  fi
+  grep -q "app-log.json" "$T/out" || fail "does not say where the log is: $(cat "$T/out")"
+  grep -q "not signed" "$WORK/notary/app-log.json" || fail "no log kept"
+  [ "$(json_field "$WORK/notary/app.json" id)" = sub-1 ] || fail "no submission ID kept"
+  grep -q -- "--keychain-profile pegboard-notary" "$T/xcrun.log" || fail "not the notary profile"
+  # An invalid submission is made again on the next run (the fix is a new app).
+  (notarize_file "$T/Fake.zip" app cdhash1) > "$T/out" 2>&1 && fail "passed"
+  [ "$(wc -l < "$T/submits" | tr -d ' ')" = 2 ] || fail "did not submit again after Invalid"
+}
+
+test_release_notarize_does_not_resubmit_an_accepted_id() {
+  release_env
+  source_release_with_fake_stages
+  fake_notarytool
+  WORK="$T/work"
+  mkdir -p "$WORK"
+  echo zip > "$T/Fake.zip"
+  echo Accepted > "$T/notary-status"
+  (notarize_file "$T/Fake.zip" app cdhash1) > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  [ "$(wc -l < "$T/submits" | tr -d ' ')" = 1 ] || fail "submissions"
+  # Again for the same code: no new submission.
+  (notarize_file "$T/Fake.zip" app cdhash1) > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  [ "$(wc -l < "$T/submits" | tr -d ' ')" = 1 ] || fail "submitted an accepted app again"
+  grep -q "sub-1 is Accepted" "$T/out" || fail "$(cat "$T/out")"
+  # Other code (a new package): a new submission.
+  (notarize_file "$T/Fake.zip" app cdhash2) > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  [ "$(wc -l < "$T/submits" | tr -d ' ')" = 2 ] || fail "did not submit new code"
+}
+
+test_release_dmg_has_the_app_and_an_applications_link() {
+  release_env
+  source_release_with_fake_stages
+  mkdir -p "$T/w/Pegboard.app/Contents/MacOS"
+  cp /usr/bin/true "$T/w/Pegboard.app/Contents/MacOS/Pegboard"
+  make_dmg "$T/w/Pegboard.app" "$T/w/Pegboard-x.dmg" || fail "make_dmg"
+  [ ! -e "$T/w/dmg-root" ] || fail "left dmg-root"
+  [ "$(hdiutil imageinfo -format "$T/w/Pegboard-x.dmg" 2> /dev/null)" = ULFO ] ||
+    fail "format: $(hdiutil imageinfo -format "$T/w/Pegboard-x.dmg" 2>&1)"
+  dmg_check "$T/w/Pegboard-x.dmg" > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  # An image with something else in it fails the check.
+  mkdir -p "$T/x/Pegboard.app" && ln -s /tmp "$T/x/Applications"
+  hdiutil create -quiet -volname Pegboard -format ULFO -srcfolder "$T/x" "$T/w/bad.dmg"
+  if dmg_check "$T/w/bad.dmg" > "$T/out" 2>&1; then
+    fail "passed an Applications link to /tmp"
+  fi
 }
 
 # ---- runner ----
