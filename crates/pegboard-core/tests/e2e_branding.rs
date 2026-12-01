@@ -3,6 +3,8 @@
 //! the translation IDs; if those were wrong the Korean page would fall back to English).
 //! Task 9: sign-in to the browser and the built-in password manager are off by default
 //! (`//pegboard/browser_parts/profile_defaults.h`), in every profile, from the first window.
+//! Phase 3c task 10: the help page shows no Chromium update status (Sparkle updates the app;
+//! Chromium's own updater is not in the app, so its check could only fail).
 //!
 //! Fork only: `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p
 //! pegboard-core --test e2e_branding -- --ignored --test-threads=1`. Without a fork the tests
@@ -205,6 +207,17 @@ const DEEP_TEXT: &str = r#"(() => {
 /// Opens `url` in a new tab of a fork running in `lang` and returns the page's text once it
 /// contains `wait_for` (or whatever it has after the time limit).
 async fn page_text(lang: &str, url: &str, wait_for: &str) -> Option<String> {
+    page_text_settled(lang, url, wait_for, Duration::ZERO).await
+}
+
+/// `page_text`, read again `settle` after `wait_for` showed up (for what the page shows only
+/// after an asynchronous answer, such as the help page's update status).
+async fn page_text_settled(
+    lang: &str,
+    url: &str,
+    wait_for: &str,
+    settle: Duration,
+) -> Option<String> {
     let binary = test_fork_binary()?;
     let profile = tempfile::tempdir().unwrap();
     let (_child, mut link) = PipeLink::launch(&binary, profile.path(), lang);
@@ -242,6 +255,20 @@ async fn page_text(lang: &str, url: &str, wait_for: &str) -> Option<String> {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    if !settle.is_zero() {
+        tokio::time::sleep(settle).await;
+        let r = link
+            .call(
+                Some(&session),
+                "Runtime.evaluate",
+                json!({ "expression": DEEP_TEXT, "returnByValue": true }),
+            )
+            .await;
+        text = r["result"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
     }
     let _ = link.call(None, "Browser.close", json!({})).await;
     Some(text)
@@ -289,6 +316,50 @@ async fn about_page_says_pegboard_in_korean() {
         "fell back to English: {text}"
     );
     assert_eq!(product_chromium(&text), 0, "{text}");
+}
+
+/// How long the help page may take to show the update check's answer.
+const UPDATE_STATUS_SETTLE: Duration = Duration::from_secs(4);
+
+#[tokio::test]
+#[ignore]
+async fn help_page_has_no_update_error_in_korean() {
+    let Some(text) = page_text_settled(
+        "ko",
+        "chrome://settings/help",
+        "Pegboard 정보",
+        UPDATE_STATUS_SETTLE,
+    )
+    .await
+    else {
+        return skip();
+    };
+    println!("OBSERVED ko: {}", head(&text));
+    assert!(text.contains("Pegboard 정보"), "{text}");
+    assert!(!text.contains("업데이트 확인 중 오류"), "{text}");
+    assert!(!text.contains("오류"), "{text}");
+}
+
+#[tokio::test]
+#[ignore]
+async fn help_page_has_no_update_error_in_english() {
+    let Some(text) = page_text_settled(
+        "en",
+        "chrome://settings/help",
+        "About Pegboard",
+        UPDATE_STATUS_SETTLE,
+    )
+    .await
+    else {
+        return skip();
+    };
+    println!("OBSERVED en: {}", head(&text));
+    assert!(text.contains("About Pegboard"), "{text}");
+    assert!(
+        !text.contains("An error occurred while checking for updates"),
+        "{text}"
+    );
+    assert!(!text.to_lowercase().contains("error"), "{text}");
 }
 
 /// B13: in a person's profile and in an agent profile, sign-in to the browser, password
