@@ -32,3 +32,18 @@ source_set("updater") {
     "//pegboard/ui",
   ]
 }
+
+# The help page's VersionUpdater on macOS (version_updater_disabled.h), which
+# //chrome/browser/ui/webui/help returns (pegboard-about-update.patch).
+source_set("version_updater_disabled") {
+  visibility = [ "//chrome/browser/ui/webui/help:*" ]
+  sources = [
+    "version_updater_disabled.cc",
+    "version_updater_disabled.h",
+  ]
+
+  # version_updater.h is //chrome/browser/ui/webui/help's, which depends on
+  # this target.
+  check_includes = false
+  deps = [ "//base" ]
+}

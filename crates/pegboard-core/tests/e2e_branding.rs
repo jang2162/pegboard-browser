@@ -336,7 +336,7 @@ async fn help_page_has_no_update_error_in_korean() {
     };
     println!("OBSERVED ko: {}", head(&text));
     assert!(text.contains("Pegboard 정보"), "{text}");
-    assert!(!text.contains("업데이트 확인 중 오류"), "{text}");
+    assert!(!text.contains("업데이트를 확인하는 동안 오류"), "{text}");
     assert!(!text.contains("오류"), "{text}");
 }
 
