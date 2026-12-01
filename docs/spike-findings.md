@@ -1536,3 +1536,29 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 #### 찾은 것
 
 - **코어 API는 쓰기 쪽을 닫은 클라이언트에 답하지 않는다** [확인]. README에 처음 적은 예(`printf … | nc -U <소켓>`)는 `confirm.list`, `confirm.respond`, `confirm.subscribe` 모두 아무 답도 받지 못했다. `nc`는 입력이 끝나면 쓰기 쪽을 닫고(EOF), 서버는 답을 쓰기 전에 EOF를 보면 클라이언트가 떠난 것으로 보고 답을 버린다(`api.rs`, 전달 실패로 처리해 `session.create`의 세션을 치우는 2a 규칙). 구독 연결도 EOF에서 끝난다. 의도한 동작이라 코드는 두고, README의 예를 쓰기 쪽을 열어 두는 꼴(`{ printf …; sleep 1; } | nc -U`, 구독은 `cat`)로 고치고 이 규칙을 적었다. 고친 꼴로 실제 앱에 답해 확인했다.
+
+## 3c단계 측정
+
+### 3c 작업 6/7: 묶기·서명, 공증·DMG (2026-12-01, 개발 기기)
+
+리허설 빌드(`release.sh canary 1 --feed rehearsal`, 작업 디렉터리 `target/release-pegboard/rehearsal-1/`, `SUFeedURL`은 `…/rehearsal/appcast.xml`)로 `PEGBOARD_RELEASE_TO=package`, 이어서 `PEGBOARD_RELEASE_FROM=notarize PEGBOARD_RELEASE_TO=dmg`. 아무것도 게시하지 않았다(`publish` 단계 없음, 깃허브 릴리스·`gh-pages` 손대지 않음). 배포 빌드 `out/Release`는 그대로였다(`build` 단계 ninja "no work to do", 8초).
+
+| 항목 | 값 |
+|---|---|
+| `preflight` | 4초, PASS(키체인 창 없음) |
+| `package` 전체 | 43초: `pegboard` 배포 빌드 16초(증분), 동봉물 다시 받기와 확인, cargo-about 고지 두 개, 서명 21번 35초(시작부터), 검증 |
+| 앱 크기 | 568 MB |
+| 서명한 Mach-O | 21개, 모두 같은 팀의 Developer ID, 보안 타임스탬프, 실행 파일 16개 모두 hardened runtime, 문제 0 |
+| 앱 공증 | 올리기 23초 + 기다림 52초, `Accepted`, 로그 문제 0개 |
+| DMG 공증 | 올리기 17초 + 기다림 69초, `Accepted`, 로그 문제 0개 |
+| `notarize` / `dmg` 단계 | 89초 / 100초 |
+| DMG | ULFO 186 MB, `Pegboard.app` + `Applications` 링크 |
+| 다시 하기 | 같은 코드의 제출이 `Accepted`로 기록돼 있으면 다시 내지 않는다(실제로 다시 돌려 13초·6초, 새 제출 없음) |
+
+- **서명 도구(설계 3절 A/B)**: B로 갔다. 트리의 `chrome/installer/mac/signing`(`sign_chrome.py`)은 `//chrome/installer/mac` 타깃이 만드는 `Pegboard Packaging/`에 들어가는데, 그 타깃은 이 빌드(`chrome` 타깃)에서 만들지 않는다. `release-sign.sh`가 `parts.py`의 부품 목록·옵션을 그대로 따른다: 안쪽 도우미·`app_mode_loader`·`web_app_shortcut_copier`(식별자 지정)·`chrome_crashpad_handler`는 `kill,library,restrict,runtime`, Renderer/GPU 도우미(Aperitif 짝 포함)는 `library` 없이 `allow-jit` 엔타이틀먼트, dylib 세 개와 프레임워크는 옵션 없음, 바깥 앱은 `kill,library,restrict,runtime` + `app-entitlements.plist`. 그 전에 Sparkle(`Autoupdate` → `Updater.app` → 프레임워크, `runtime`)과 `Helpers/agent-browser`, `Helpers/pegboard`(`runtime`, 엔타이틀먼트 없음). `--deep` 없음.
+- **엔타이틀먼트**: Chromium 이름 빌드는 `app-entitlements.plist`만 쓴다(`app-entitlements-chrome.plist`는 `is_chrome_branded`에서만 합쳐진다). 그래서 뺀 키는 **없다**. 프로필이 필요한 키(`com.apple.application-identifier`, `keychain-access-groups`, `com.apple.developer.associated-domains.applinks.read-write`, `com.apple.developer.web-browser.public-key-credential`)는 그 크롬 전용 파일에만 있다: 패스키 플랫폼 인증기·기기 신뢰·결제 확인 키체인 그룹을 이 앱은 쓰지 못한다(설계 5절 위험 1, 156 확인). 남긴 것: 앱 `device.{audio-input,bluetooth,camera,print,usb}`, `personal-information.{location,photos-library}`, 도우미 `cs.allow-jit`. 목록 밖의 키가 트리 파일에 생기면 `release_check.py entitlements`가 멈춘다.
+- **Sparkle**: 배포물(2.10.1)은 임시 서명이고 `Autoupdate`에 `com.apple.application-identifier = org.sparkle-project.Sparkle.Autoupdate`가 있다. 메타데이터를 보존하지 않고 다시 서명해 그 키를 버렸다(서명 뒤 엔타이틀먼트 비어 있음). 앱은 샌드박스가 아니므로 `XPCServices/`(Downloader, Installer)를 지웠다(Sparkle 문서가 허용). 서명 뒤 `Autoupdate`를 인자 없이 켜면 자기 코드로 종료 코드 1(실행 거부면 137). 참고: 이 개발 기기에서는 그 키를 보존한 사본도 종료 코드 1로 돌았다(바로 죽지 않음). 버리는 쪽이 공증·다른 기기에서 안전하므로 그대로 둔다.
+- **`spctl`**: 공증 전 `rejected / source=Unnotarized Developer ID`, 스테이플 뒤 앱 `accepted / source=Notarized Developer ID`, DMG(`-t open --context context:primary-signature`) `accepted / source=Notarized Developer ID`. `stapler validate`는 둘 다 "The validate action worked!".
+- **고지**: `Contents/Resources/Notices/`에 `Pegboard-LICENSE.txt`, `Pegboard-crates.txt`(크레이트 119개, 라이선스 본문 55개), `agent-browser/`(꾸러미 라이선스 파일 + `rust-crates.txt`: 태그 v0.42.0 커밋의 `Cargo.lock`, 크레이트 235개), `Sparkle/LICENSE`, `README.txt`. 실행 파일이 이름을 가진 crates.io 크레이트(`pegboard` 40개, agent-browser 88개)가 모두 목록에 있다. cargo-about 0.9.2(mise로 고정).
+- `Helpers/pegboard --version` = `pegboard 156.0.8078.109-pb.1`(서명 전과 뒤), 실행 파일에 `/Users/` 문자열 없음(`--remap-path-prefix`). 브라우저 프레임워크에 `PEGBOARD_TEST_DIALOG_ANSWER` 없음.
+- 공증 로그에서 고칠 것은 없었다(두 제출 모두 `issues` 없음).
