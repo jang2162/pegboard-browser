@@ -94,10 +94,12 @@ case "${1:-}" in
       echo "pre-release $(tag_of "$n") (title 'rehearsal $(display_of "$n")'): $(basename "$(dmg_of "$n")") $(du -h "$(dmg_of "$n")" | cut -f1) sha256 $(file_sha "$(dmg_of "$n")")"
     done
     for c in wrongkey adhoc lower badfeed good; do
-      f="$(mktemp)"
+      # sign_update embeds a feed's signature only in a .xml file.
+      d="$(mktemp -d)"
+      f="$d/$APPCAST_FILE"
       echo "== case $c: $(make_feed "$c" "$f")"
       grep -E "<pegboard:n>|<sparkle:version>|enclosure" "$f" | sed 's/^ */   /'
-      rm -f "$f"
+      rm -rf "$d"
     done
     ;;
   upload)
