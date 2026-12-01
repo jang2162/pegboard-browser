@@ -36,11 +36,11 @@ KEY_RE = re.compile(r"[A-Za-z0-9+/]{43}=")
 BUNDLE_VERSION_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.[1-9][0-9]*")
 
 # Entitlements a Developer ID app may carry without a provisioning profile, and that Chromium's
-# own entitlement files (chrome/app/*-entitlements.plist) ask for. A key outside this list
-# stops the release for a person to look at: it may need a profile (the app would not launch)
-# or widen what the app may do.
-ALLOWED_ENTITLEMENTS = {
-    "com.apple.security.cs.allow-jit",
+# own entitlement files (chrome/app/*-entitlements.plist) ask for, per file: the outer app gets
+# the device and personal-information keys, the renderer and GPU helpers only allow-jit. A key
+# outside a file's list stops the release for a person to look at: it may need a profile (the
+# app would not launch) or widen what the app may do.
+APP_ENTITLEMENTS = {
     "com.apple.security.device.audio-input",
     "com.apple.security.device.bluetooth",
     "com.apple.security.device.camera",
@@ -49,6 +49,29 @@ ALLOWED_ENTITLEMENTS = {
     "com.apple.security.personal-information.location",
     "com.apple.security.personal-information.photos-library",
 }
+JIT_ENTITLEMENTS = {"com.apple.security.cs.allow-jit"}
+ALLOWED_ENTITLEMENTS = {
+    "app-entitlements.plist": APP_ENTITLEMENTS,
+    "helper-renderer-entitlements.plist": JIT_ENTITLEMENTS,
+    "helper-gpu-entitlements.plist": JIT_ENTITLEMENTS,
+}
+# Never on any signed file of the release: each lets other code into a process or a debugger
+# onto it.
+FORBIDDEN_ENTITLEMENTS = {
+    "com.apple.security.get-task-allow",
+    "com.apple.security.cs.disable-library-validation",
+    "com.apple.security.cs.allow-unsigned-executable-memory",
+    "com.apple.security.cs.allow-dyld-environment-variables",
+    "com.apple.security.cs.disable-executable-page-protection",
+    "com.apple.security.cs.debugger",
+}
+# The signed helpers that get allow-jit (and so no library validation): Chromium's renderer and
+# GPU helpers, and their Aperitif twins.
+JIT_HELPER_RE = re.compile(r"Helper \((Aperitif )?(Renderer|GPU)\)\.app/Contents/MacOS/[^/]+")
+# Chromium's options for its executables (parts.py): kill, library, restrict, runtime (codesign
+# -d shows library as library-validation).
+CHROMIUM_FLAGS = {"kill", "library-validation", "restrict", "runtime"}
+JIT_FLAGS = {"kill", "restrict", "runtime"}
 
 
 def restricted(key):
@@ -127,10 +150,11 @@ def entitlements(src, out):
         ent = plistlib.load(f)
     dropped = sorted(k for k in ent if restricted(k))
     kept = {k: v for k, v in ent.items() if not restricted(k)}
-    unknown = sorted(set(kept) - ALLOWED_ENTITLEMENTS)
+    allowed = ALLOWED_ENTITLEMENTS.get(os.path.basename(src), set())
+    unknown = sorted(set(kept) - allowed)
     if unknown:
-        fail(f"{src}: entitlements outside the reviewed list (look at them, then extend "
-             f"ALLOWED_ENTITLEMENTS or drop them): {', '.join(unknown)}")
+        fail(f"{src}: entitlements outside the reviewed list of {os.path.basename(src)} (look at "
+             f"them, then extend ALLOWED_ENTITLEMENTS or drop them): {', '.join(unknown)}")
     not_true = sorted(k for k, v in kept.items() if v is not True)
     if not_true:
         fail(f"{src}: entitlements that are not plain true: {', '.join(not_true)}")
@@ -184,9 +208,69 @@ def machos(app):
     return found
 
 
-def signature_problems(path, kind, team):
+def expected_signing(app, rel):
+    """(entitlements, required flags, flags it must not have) of one Mach-O of the release app:
+    the outer app's executable has the app's keys and Chromium's options; the renderer and GPU
+    helpers allow-jit and Chromium's options without library validation; the other executables
+    in the browser framework's Helpers Chromium's options; everything else no entitlements."""
+    with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+        outer = plistlib.load(f).get("CFBundleExecutable")
+    if outer and rel == f"Contents/MacOS/{outer}":
+        return APP_ENTITLEMENTS, CHROMIUM_FLAGS, set()
+    parts = rel.split("/")
+    in_browser_helpers = (len(parts) > 5 and parts[:2] == ["Contents", "Frameworks"]
+                          and parts[2].endswith(" Framework.framework") and parts[3] == "Versions"
+                          and parts[5] == "Helpers")
+    if in_browser_helpers and JIT_HELPER_RE.search(rel):
+        return JIT_ENTITLEMENTS, JIT_FLAGS, {"library-validation"}
+    if in_browser_helpers:
+        return set(), CHROMIUM_FLAGS, set()
+    return set(), set(), set()
+
+
+def signed_entitlements(path):
+    """The entitlements a signed file carries (codesign -d --entitlements), as a dict."""
+    r = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", path],
+                       capture_output=True)
+    if r.returncode != 0:
+        return None
+    data = r.stdout.strip()
+    if not data:
+        return {}
+    try:
+        return plistlib.loads(data)
+    except Exception:
+        return None
+
+
+def entitlement_problems(app, rel, kind, flags):
+    """What is wrong with the entitlements and options one Mach-O was signed with."""
+    want, need_flags, no_flags = expected_signing(app, rel)
+    have = signed_entitlements(os.path.join(app, rel))
+    if have is None:
+        return ["entitlements unreadable"]
+    problems = []
+    forbidden = sorted(set(have) & FORBIDDEN_ENTITLEMENTS)
+    if forbidden:
+        problems.append(f"forbidden entitlements {', '.join(forbidden)}")
+    if set(have) != want:
+        problems.append(f"entitlements {sorted(have)}, not {sorted(want)}")
+    elif any(v is not True for v in have.values()):
+        problems.append("entitlements that are not plain true")
+    if kind == MH_EXECUTE:
+        missing = sorted(need_flags - set(flags))
+        if missing:
+            problems.append(f"signed without the options {','.join(missing)}")
+        extra = sorted(no_flags & set(flags))
+        if extra:
+            problems.append(f"signed with the options {','.join(extra)} (allow-jit needs them off)")
+    return problems
+
+
+def signature_problems(path, kind, team, app=None, rel=None):
     """What is wrong with one Mach-O's signature: [] when it is signed with the team's
-    Developer ID, with a secure timestamp, and (executables) the hardened runtime."""
+    Developer ID, with a secure timestamp, (executables) the hardened runtime, and (given the
+    app) exactly the entitlements and options its place in the app calls for."""
     r = subprocess.run(["codesign", "-d", "--verbose=4", path], capture_output=True, text=True)
     info = r.stderr + r.stdout
     if r.returncode != 0 or "code object is not signed" in info:
@@ -208,6 +292,8 @@ def signature_problems(path, kind, team):
         problems.append("no secure timestamp")
     if kind == MH_EXECUTE and "runtime" not in flags:
         problems.append("no hardened runtime")
+    if app is not None:
+        problems += entitlement_problems(app, rel, kind, flags)
     return problems
 
 
@@ -221,7 +307,7 @@ def signatures(app, team_file):
         fail(f"no Mach-O file in {app}")
     bad = 0
     for rel, kind in found:
-        problems = signature_problems(os.path.join(app, rel), kind, team)
+        problems = signature_problems(os.path.join(app, rel), kind, team, app, rel)
         label = "executable" if kind == MH_EXECUTE else f"type {kind}"
         if problems:
             bad += 1

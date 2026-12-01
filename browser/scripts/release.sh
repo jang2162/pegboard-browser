@@ -401,12 +401,22 @@ verify_app() {
     { grep -v '^ok ' "$WORK/signatures.txt" >&2; die "not every Mach-O is signed for release (see $WORK/signatures.txt)"; }
   tail -1 "$WORK/signatures.txt"
   check_info_plist "$app" "$feed"
+  check_no_test_hooks "$app"
+  echo "Info.plist, layout and test hooks: ok"
+}
+
+# Neither the browser framework nor pegboard has the test hooks' names in it: the release build
+# compiles them out (pegboard_test_hooks = false; PEGBOARD_RELEASE_VERSION for pegboard).
+check_no_test_hooks() {
+  local app="$1" fw
   fw="$(find "$app/Contents/Frameworks" -maxdepth 1 -name '* Framework.framework' | head -1)"
   [ -n "$fw" ] || die "no browser framework"
   if LC_ALL=C grep -aq PEGBOARD_TEST_DIALOG_ANSWER "$fw/Versions/Current/$(basename "$fw" .framework)"; then
     die "the browser framework has the dialog test hooks (not a release build?)"
   fi
-  echo "Info.plist, layout and test hooks: ok"
+  if LC_ALL=C grep -aq PEGBOARD_TEST "$app/Contents/Helpers/pegboard"; then
+    die "Helpers/pegboard has the daemon's test hooks (not built with PEGBOARD_RELEASE_VERSION?)"
+  fi
 }
 
 # What only runs on the signed binaries: pegboard says its version, agent-browser starts under
@@ -492,14 +502,19 @@ notary_status() {
   json_field "$out" status
 }
 
-# notarize_file <file> <name> <cdhash>: has Apple notarize <file> (a zip of the app, or the
-# DMG). The submission ID is kept in notary/<name>.json with the CDHash it is for: a submission
-# of the same code that Apple already accepted is not made again. Anything but Accepted stops,
-# with Apple's log in notary/<name>-log.json (kept for Accepted too: it lists warnings).
+# notarize_file <file> <name> <cdhash> <code>: has Apple notarize <file> (a zip of the app, or
+# the DMG). The submission ID is kept in notary/<name>.json with the CDHash it is for: a
+# submission of the same code that Apple already accepted is not made again, once <code> (the
+# app or the DMG) still verifies (codesign --verify --strict --deep). Anything but Accepted
+# stops, with Apple's log in notary/<name>-log.json (kept for Accepted too: it lists warnings).
 notarize_file() {
-  local file="$1" name="$2" key="$3" dir="$WORK/notary" id="" status="" start
+  local file="$1" name="$2" key="$3" code="$4" dir="$WORK/notary" id="" status="" start out
   mkdir -p "$dir"
   if [ -f "$dir/$name.json" ] && [ "$(cat "$dir/$name.cdhash" 2> /dev/null)" = "$key" ]; then
+    if ! out="$(codesign --verify --strict --deep "$code" 2>&1)"; then
+      printf '%s\n' "$out" | redact >&2
+      die "$code does not verify (codesign --verify --strict --deep): run the package stage again"
+    fi
     id="$(json_field "$dir/$name.json" id)"
     status="$(notary_status "$id" "$dir/$name-info.json")"
     echo "notary $name: submission $id is ${status:-unknown}"
@@ -533,7 +548,7 @@ stage_notarize() {
   [ -d "$app" ] || die "no $app (the package stage)"
   rm -f "$WORK/Pegboard.zip"
   ditto -c -k --keepParent "$app" "$WORK/Pegboard.zip"
-  notarize_file "$WORK/Pegboard.zip" app "$(cdhash "$app")"
+  notarize_file "$WORK/Pegboard.zip" app "$(cdhash "$app")" "$app"
   rm -f "$WORK/Pegboard.zip"
   xcrun stapler staple "$app" > /dev/null || die "stapler staple failed (app)"
   xcrun stapler validate "$app" || die "stapler validate failed (app)"
@@ -580,15 +595,36 @@ dmg_check() {
   return "$rc"
 }
 
+# The CDHash of Pegboard.app inside a DMG.
+dmg_app_cdhash() {
+  local dmg="$1" mnt hash
+  mnt="$(mktemp -d)"
+  hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$mnt" "$dmg" || { rmdir "$mnt"; return 1; }
+  hash="$(cdhash "$mnt/Pegboard.app")"
+  hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt" || true
+  rmdir "$mnt" 2> /dev/null || true
+  echo "$hash"
+}
+
+# dmg_reusable <dmg> <app>: the DMG is signed, its notarization is on record for its CDHash, and
+# the app inside it is <app> (same CDHash): a DMG of another package is never kept.
+dmg_reusable() {
+  local dmg="$1" app="$2" key inner
+  [ -f "$dmg" ] || return 1
+  key="$(cdhash "$dmg")"
+  [ -n "$key" ] && [ "$(cat "$WORK/notary/dmg.cdhash" 2> /dev/null)" = "$key" ] || return 1
+  inner="$(dmg_app_cdhash "$dmg")" || return 1
+  [ -n "$inner" ] && [ "$inner" = "$(cdhash "$app")" ]
+}
+
 stage_dmg() {
   local app="$WORK/Pegboard.app" dmg id key out
   [ -d "$app" ] || die "no $app (the package stage)"
   xcrun stapler validate -q "$app" > /dev/null 2>&1 || die "the app is not stapled (the notarize stage)"
   release_versions
   dmg="$WORK/Pegboard-$DISPLAY_VERSION.dmg"
-  # A DMG that Apple already accepted (resumed) is kept; anything else is made again.
-  if [ -f "$dmg" ] && [ -n "$(cdhash "$dmg")" ] &&
-    [ "$(cat "$WORK/notary/dmg.cdhash" 2> /dev/null)" = "$(cdhash "$dmg")" ]; then
+  # A DMG of this app that Apple already accepted (resumed) is kept; anything else is made again.
+  if dmg_reusable "$dmg" "$app"; then
     echo "dmg: keeping $dmg (its notarization is on record)"
   else
     make_dmg "$app" "$dmg"
@@ -598,7 +634,7 @@ stage_dmg() {
   dmg_check "$dmg" codesign || die "the DMG is not what it should be"
   key="$(cdhash "$dmg")"
   [ -n "$key" ] || die "the DMG is not signed"
-  notarize_file "$dmg" dmg "$key"
+  notarize_file "$dmg" dmg "$key" "$dmg"
   xcrun stapler staple "$dmg" > /dev/null || die "stapler staple failed (DMG)"
   xcrun stapler validate "$dmg" || die "stapler validate failed (DMG)"
   out="$(spctl -a -t open --context context:primary-signature -vv "$dmg" 2>&1)" ||

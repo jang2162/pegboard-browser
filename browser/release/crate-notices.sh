@@ -4,7 +4,7 @@
 #   <out-dir>/pegboard-crates.txt        Contents/Helpers/pegboard (this workspace's Cargo.lock)
 #   <out-dir>/agent-browser-crates.txt   Contents/Helpers/agent-browser (the Cargo.lock of
 #                                        agent-browser's release tag, pinned below)
-# with cargo-about (pinned: CARGO_ABOUT_VERSION in config.sh; through mise when it is there).
+# with cargo-about (pinned: CARGO_ABOUT_VERSION and its binary's CARGO_ABOUT_SHA256 in config.sh).
 # Each list is checked against its binary: every crates.io crate the binary names must be in
 # it (crate_notices.py). Fails, leaving nothing, when anything is missing.
 set -euo pipefail
@@ -32,16 +32,29 @@ agent_browser_bin="$ROOT/vendor/agent-browser/agent-browser"
 [ -f "$pegboard_bin" ] || die "no $pegboard_bin"
 [ -f "$agent_browser_bin" ] || die "no $agent_browser_bin; run scripts/fetch-agent-browser.sh --locked"
 
-cargo_about() {
-  if command -v mise > /dev/null 2>&1; then
-    mise exec "github:EmbarkStudios/cargo-about@$CARGO_ABOUT_VERSION" -- cargo-about "$@"
+# The cargo-about binary: CARGO_ABOUT when set, else mise's install of the pinned version, else
+# the one on PATH. Whichever it is, it runs only when its SHA-256 is the pinned one.
+cargo_about_path() {
+  if [ -n "${CARGO_ABOUT:-}" ]; then
+    echo "$CARGO_ABOUT"
+  elif command -v mise > /dev/null 2>&1; then
+    mise exec "github:EmbarkStudios/cargo-about@$CARGO_ABOUT_VERSION" -- sh -c 'command -v cargo-about'
   else
-    cargo-about "$@"
+    command -v cargo-about
   fi
+}
+cargo_about_bin="$(cargo_about_path 2> /dev/null || true)"
+[ -n "$cargo_about_bin" ] && [ -f "$cargo_about_bin" ] ||
+  die "cargo-about $CARGO_ABOUT_VERSION is needed: mise use -g github:EmbarkStudios/cargo-about@$CARGO_ABOUT_VERSION"
+have_sha="$(shasum -a 256 "$cargo_about_bin" | awk '{print $1}')"
+[ "$have_sha" = "$CARGO_ABOUT_SHA256" ] ||
+  die "$cargo_about_bin is not the pinned cargo-about $CARGO_ABOUT_VERSION binary (SHA-256 $have_sha, not $CARGO_ABOUT_SHA256 from config.sh)"
+cargo_about() {
+  "$cargo_about_bin" "$@"
 }
 have="$(cargo_about --version 2> /dev/null || true)"
 [ "$have" = "cargo-about $CARGO_ABOUT_VERSION" ] ||
-  die "cargo-about $CARGO_ABOUT_VERSION is needed (have: ${have:-none}); mise use -g github:EmbarkStudios/cargo-about@$CARGO_ABOUT_VERSION, or cargo install cargo-about --version $CARGO_ABOUT_VERSION --locked"
+  die "cargo-about $CARGO_ABOUT_VERSION is needed (have: ${have:-none})"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

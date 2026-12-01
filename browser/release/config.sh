@@ -20,5 +20,8 @@ MAX_BUILD_JOBS=8
 # The cargo target directory of the release build of pegboard (relative to the repository):
 # its own, so nothing built without PEGBOARD_RELEASE_VERSION is reused.
 RELEASE_CARGO_TARGET_DIR="target/release-cargo"
-# cargo-about, which makes the Rust crate notices (crate-notices.sh): this version only.
+# cargo-about, which makes the Rust crate notices (crate-notices.sh): this version only, and
+# this binary only (the SHA-256 of the darwin-arm64 release binary of that version, as mise's
+# github backend installs it): it runs on the machine that holds the signing keys.
 CARGO_ABOUT_VERSION="0.9.2"
+CARGO_ABOUT_SHA256="84465f88119f68b2667a66db26e4ff3480edfe45f5dbe3dd9b5f8a13f15e7f93"

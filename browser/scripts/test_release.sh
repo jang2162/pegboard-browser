@@ -412,6 +412,25 @@ test_crate_notices_refuse_a_crate_missing_from_the_notices() {
   fi
 }
 
+test_crate_notices_runs_only_the_pinned_cargo_about() {
+  fake_repo browser/release/crate-notices.sh browser/release/config.sh
+  mkdir -p "$T/repo/vendor/agent-browser" "$T/bin"
+  echo binary > "$T/repo/vendor/agent-browser/agent-browser"
+  echo pegboard > "$T/pegboard"
+  printf '#!/bin/sh\necho ran >> "%s/ran"\necho "cargo-about 0.9.2"\n' "$T" > "$T/bin/cargo-about"
+  chmod +x "$T/bin/cargo-about"
+  if CARGO_ABOUT="$T/bin/cargo-about" "$T/repo/browser/release/crate-notices.sh" "$T/out-dir" "$T/pegboard" > "$T/out" 2>&1; then
+    fail "ran an unpinned cargo-about"
+  fi
+  grep -q "not the pinned cargo-about" "$T/out" || fail "$(cat "$T/out")"
+  [ ! -e "$T/ran" ] || fail "the unpinned binary ran"
+  # The pin is the binary's SHA-256: with it, the same binary passes the check (and runs).
+  sed -i '' "s/^CARGO_ABOUT_SHA256=.*/CARGO_ABOUT_SHA256=\"$(sha "$T/bin/cargo-about")\"/" "$T/repo/browser/release/config.sh"
+  CARGO_ABOUT="$T/bin/cargo-about" "$T/repo/browser/release/crate-notices.sh" "$T/out-dir" "$T/pegboard" > "$T/out" 2>&1 || true
+  [ -e "$T/ran" ] || fail "the pinned binary did not run: $(cat "$T/out")"
+  ! grep -q "not the pinned" "$T/out" || fail "$(cat "$T/out")"
+}
+
 # ---- browser/release/config.sh ----
 
 test_config_has_the_release_settings() {
@@ -1403,7 +1422,7 @@ test_release_plist_refuses_a_non_https_feed() {
 }
 
 test_release_entitlements_drop_profile_keys_and_refuse_new_ones() {
-  cat > "$T/app.plist" << 'XML'
+  cat > "$T/app-entitlements.plist" << 'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>com.apple.security.device.camera</key><true/>
@@ -1412,17 +1431,30 @@ test_release_entitlements_drop_profile_keys_and_refuse_new_ones() {
 <key>com.apple.developer.web-browser.public-key-credential</key><true/>
 </dict></plist>
 XML
-  plist_tool entitlements "$T/app.plist" "$T/out.plist" > "$T/dropped" || fail "entitlements"
+  plist_tool entitlements "$T/app-entitlements.plist" "$T/out.plist" > "$T/dropped" || fail "entitlements"
   [ "$(tr '\n' ' ' < "$T/dropped")" = "com.apple.application-identifier com.apple.developer.web-browser.public-key-credential keychain-access-groups " ] ||
     fail "dropped: $(cat "$T/dropped")"
   [ "$(plutil -convert json -o - "$T/out.plist")" = '{"com.apple.security.device.camera":true}' ] ||
     fail "kept: $(plutil -convert json -o - "$T/out.plist")"
   # A key outside the reviewed list stops the release.
-  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$T/app.plist"
-  if plist_tool entitlements "$T/app.plist" "$T/out.plist" > "$T/out" 2>&1; then
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$T/app-entitlements.plist"
+  if plist_tool entitlements "$T/app-entitlements.plist" "$T/out.plist" > "$T/out" 2>&1; then
     fail "took disable-library-validation"
   fi
   grep -q "disable-library-validation" "$T/out" || fail "$(cat "$T/out")"
+  # Each file has its own list: the app's keys are not a helper's, allow-jit is not the app's,
+  # and a file of another name may have none.
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>%s</key><true/></dict></plist>' \
+    com.apple.security.device.camera > "$T/helper-renderer-entitlements.plist"
+  plist_tool entitlements "$T/helper-renderer-entitlements.plist" "$T/out.plist" > "$T/out" 2>&1 &&
+    fail "a helper took the camera"
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>%s</key><true/></dict></plist>' \
+    com.apple.security.cs.allow-jit > "$T/helper-gpu-entitlements.plist"
+  plist_tool entitlements "$T/helper-gpu-entitlements.plist" "$T/out.plist" > /dev/null || fail "allow-jit for the GPU helper"
+  cp "$T/helper-gpu-entitlements.plist" "$T/app-entitlements.plist"
+  plist_tool entitlements "$T/app-entitlements.plist" "$T/out.plist" > "$T/out" 2>&1 && fail "the app took allow-jit"
+  cp "$T/helper-gpu-entitlements.plist" "$T/other-entitlements.plist"
+  plist_tool entitlements "$T/other-entitlements.plist" "$T/out.plist" > "$T/out" 2>&1 && fail "another file took allow-jit"
   # The tree's own files pass as they are (when a Chromium tree is around).
   if [ -n "${PEGBOARD_SRC:-}" ] && [ -d "$PEGBOARD_SRC/chrome/app" ]; then
     local f
@@ -1451,6 +1483,105 @@ fake_signed_app() {
   codesign -s - -o runtime "$a/Contents/Frameworks/H.app" 2> /dev/null
   codesign -s - -o runtime "$a" 2> /dev/null
   echo ABCDE12345 > "$T/team"
+}
+
+# A small app laid out like the release app (outer executable, a browser framework with a plain
+# helper, a renderer helper and crashpad, Helpers/pegboard), each part signed ad hoc with the
+# entitlements and options the release gives it. The team never matches an ad hoc signature, so
+# the tests look only at the entitlement and option problems.
+fake_chromium_app() {
+  local a="$T/Pegboard.app" h f
+  h="$a/Contents/Frameworks/Pegboard Framework.framework/Versions/1.0/Helpers"
+  mkdir -p "$a/Contents/MacOS" "$a/Contents/Helpers" "$h/Pegboard Helper.app/Contents/MacOS" \
+    "$h/Pegboard Helper (Renderer).app/Contents/MacOS"
+  for f in "$a/Contents/MacOS/Pegboard" "$a/Contents/Helpers/pegboard" "$h/chrome_crashpad_handler" \
+    "$h/Pegboard Helper.app/Contents/MacOS/Pegboard Helper" \
+    "$h/Pegboard Helper (Renderer).app/Contents/MacOS/Pegboard Helper (Renderer)"; do
+    cp /usr/bin/true "$f"
+    codesign --remove-signature "$f"
+  done
+  for f in "Pegboard Helper" "Pegboard Helper (Renderer)"; do
+    printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>t.%s</string><key>CFBundleExecutable</key><string>%s</string></dict></plist>' \
+      "${f//[ ()]/}" "$f" > "$h/$f.app/Contents/Info.plist"
+  done
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>t.pegboard</string><key>CFBundleExecutable</key><string>Pegboard</string></dict></plist>' > "$a/Contents/Info.plist"
+  ents() {
+    printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+    for k in "$@"; do printf '<key>%s</key><true/>' "$k"; done
+    printf '</dict></plist>'
+  }
+  ents com.apple.security.cs.allow-jit > "$T/jit.plist"
+  ents com.apple.security.device.audio-input com.apple.security.device.bluetooth \
+    com.apple.security.device.camera com.apple.security.device.print com.apple.security.device.usb \
+    com.apple.security.personal-information.location com.apple.security.personal-information.photos-library \
+    > "$T/app-ents.plist"
+  # The framework: a real dylib and its Info.plist, in the usual versioned layout.
+  local fw="$a/Contents/Frameworks/Pegboard Framework.framework"
+  mkdir -p "$fw/Versions/1.0/Resources"
+  echo 'int pegboard_fake;' | cc -dynamiclib -x c - -o "$fw/Versions/1.0/Pegboard Framework"
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>t.framework</string><key>CFBundleExecutable</key><string>Pegboard Framework</string><key>CFBundlePackageType</key><string>FMWK</string></dict></plist>' \
+    > "$fw/Versions/1.0/Resources/Info.plist"
+  ln -s 1.0 "$fw/Versions/Current"
+  ln -s "Versions/Current/Pegboard Framework" "$fw/Pegboard Framework"
+  ln -s Versions/Current/Resources "$fw/Resources"
+  ln -s Versions/Current/Helpers "$fw/Helpers"
+  codesign -s - -o runtime "$a/Contents/Helpers/pegboard" 2> /dev/null
+  codesign -s - -o kill,library,restrict,runtime "$h/chrome_crashpad_handler" 2> /dev/null
+  codesign -s - -o kill,library,restrict,runtime "$h/Pegboard Helper.app" 2> /dev/null
+  codesign -s - -o kill,restrict,runtime --entitlements "$T/jit.plist" "$h/Pegboard Helper (Renderer).app" 2> /dev/null
+  codesign -s - "$fw" 2> /dev/null
+  codesign -s - -o kill,library,restrict,runtime --entitlements "$T/app-ents.plist" "$a"
+  echo ABCDE12345 > "$T/team"
+  HELPERS="$h"
+}
+
+# resign_outer: signs the framework and the app again after a part inside them changed.
+resign_outer() {
+  codesign -f -s - "$T/Pegboard.app/Contents/Frameworks/Pegboard Framework.framework" 2> /dev/null
+  codesign -f -s - -o kill,library,restrict,runtime --entitlements "$T/app-ents.plist" "$T/Pegboard.app" 2> /dev/null
+}
+
+# The entitlement and option problems signatures reports (the ad hoc and team ones left out).
+signing_problems() {
+  plist_tool signatures "$T/Pegboard.app" "$T/team" 2>&1 |
+    sed -E -e 's/ad hoc signature, //' -e 's/not signed by the release team, //' \
+      -e 's/not a Developer ID Application signature, //' -e 's/no secure timestamp(, )?//' -e 's/: $//' |
+    grep -E 'entitlements|options' || true
+}
+
+test_release_verify_checks_each_files_entitlements_and_options() {
+  fake_chromium_app
+  [ -z "$(signing_problems)" ] || fail "the right signing has problems: $(signing_problems)"
+  local r="$HELPERS/Pegboard Helper (Renderer).app"
+  # The renderer helper with the camera too.
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.device.camera</key><true/></dict></plist>' > "$T/x.plist"
+  codesign -f -s - -o kill,restrict,runtime --entitlements "$T/x.plist" "$r" 2> /dev/null
+  resign_outer
+  signing_problems | grep -q "Helper (Renderer) (executable): entitlements" || fail "renderer camera: $(signing_problems)"
+  # The renderer helper with library validation (allow-jit needs it off).
+  codesign -f -s - -o kill,library,restrict,runtime --entitlements "$T/jit.plist" "$r" 2> /dev/null
+  resign_outer
+  signing_problems | grep -q "Helper (Renderer) (executable): signed with the options library-validation" ||
+    fail "renderer library: $(signing_problems)"
+  codesign -f -s - -o kill,restrict,runtime --entitlements "$T/jit.plist" "$r" 2> /dev/null
+  # The outer app with get-task-allow.
+  cp "$T/app-ents.plist" "$T/app-ents.good"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.get-task-allow bool true" "$T/app-ents.plist"
+  resign_outer
+  signing_problems | grep -q "Contents/MacOS/Pegboard (executable): forbidden entitlements com.apple.security.get-task-allow" ||
+    fail "get-task-allow: $(signing_problems)"
+  cp "$T/app-ents.good" "$T/app-ents.plist"
+  # Crashpad without library validation.
+  codesign -f -s - -o kill,restrict,runtime "$HELPERS/chrome_crashpad_handler" 2> /dev/null
+  resign_outer
+  signing_problems | grep -q "chrome_crashpad_handler (executable): signed without the options library-validation" ||
+    fail "crashpad: $(signing_problems)"
+  codesign -f -s - -o kill,library,restrict,runtime "$HELPERS/chrome_crashpad_handler" 2> /dev/null
+  # pegboard with allow-jit.
+  codesign -f -s - -o runtime --entitlements "$T/jit.plist" "$T/Pegboard.app/Contents/Helpers/pegboard" 2> /dev/null
+  resign_outer
+  signing_problems | grep -q "Contents/Helpers/pegboard (executable): entitlements" || fail "pegboard: $(signing_problems)"
+  [ "$(signing_problems | wc -l | tr -d ' ')" = 1 ] || fail "other problems: $(signing_problems)"
 }
 
 test_release_machos_are_all_found() {
@@ -1542,7 +1673,7 @@ test_release_notarize_stops_on_invalid_and_keeps_the_log() {
   mkdir -p "$WORK"
   echo zip > "$T/Fake.zip"
   echo Invalid > "$T/notary-status"
-  if (notarize_file "$T/Fake.zip" app cdhash1) > "$T/out" 2>&1; then
+  if (notarize_file "$T/Fake.zip" app cdhash1 "$T/Fake.zip") > "$T/out" 2>&1; then
     fail "passed an Invalid submission"
   fi
   grep -q "app-log.json" "$T/out" || fail "does not say where the log is: $(cat "$T/out")"
@@ -1550,8 +1681,66 @@ test_release_notarize_stops_on_invalid_and_keeps_the_log() {
   [ "$(json_field "$WORK/notary/app.json" id)" = sub-1 ] || fail "no submission ID kept"
   grep -q -- "--keychain-profile pegboard-notary" "$T/xcrun.log" || fail "not the notary profile"
   # An invalid submission is made again on the next run (the fix is a new app).
-  (notarize_file "$T/Fake.zip" app cdhash1) > "$T/out" 2>&1 && fail "passed"
+  (notarize_file "$T/Fake.zip" app cdhash1 "$T/Fake.zip") > "$T/out" 2>&1 && fail "passed"
   [ "$(wc -l < "$T/submits" | tr -d ' ')" = 2 ] || fail "did not submit again after Invalid"
+}
+
+test_release_notarize_reuses_only_code_that_still_verifies() {
+  release_env
+  source_release_with_fake_stages
+  fake_notarytool
+  WORK="$T/work"
+  mkdir -p "$WORK"
+  echo zip > "$T/Fake.zip"
+  echo Accepted > "$T/notary-status"
+  (notarize_file "$T/Fake.zip" app cdhash1 "$T/Fake.zip") > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  if (FAKE_CODESIGN_FAIL="a sealed resource is missing" notarize_file "$T/Fake.zip" app cdhash1 "$T/Fake.zip") > "$T/out" 2>&1; then
+    fail "reused a notarization for code that does not verify"
+  fi
+  grep -q "package stage again" "$T/out" || fail "$(cat "$T/out")"
+  grep -q -- "--verify --strict --deep $T/Fake.zip" "$T/codesign.log" || fail "$(cat "$T/codesign.log")"
+  [ "$(wc -l < "$T/submits" | tr -d ' ')" = 1 ] || fail "submitted"
+}
+
+test_release_dmg_is_kept_only_for_the_same_app() {
+  release_env
+  source_release_with_fake_stages
+  # A codesign whose CDHash is the SHA-256 of a file, or of a bundle's executable.
+  cat > "$T/bin/codesign" << 'SH'
+#!/usr/bin/env bash
+p="${!#}"
+[ -d "$p" ] && p="$p/Contents/MacOS/Pegboard"
+echo "CDHash=$(shasum -a 256 "$p" | cut -c1-40)" >&2
+SH
+  chmod +x "$T/bin/codesign"
+  WORK="$T/w"
+  mkdir -p "$WORK/Pegboard.app/Contents/MacOS" "$WORK/notary"
+  echo one > "$WORK/Pegboard.app/Contents/MacOS/Pegboard"
+  make_dmg "$WORK/Pegboard.app" "$WORK/P.dmg" || fail "make_dmg"
+  dmg_reusable "$WORK/P.dmg" "$WORK/Pegboard.app" && fail "kept a DMG without a notarization record"
+  cdhash "$WORK/P.dmg" > "$WORK/notary/dmg.cdhash"
+  dmg_reusable "$WORK/P.dmg" "$WORK/Pegboard.app" || fail "did not keep the DMG of this app"
+  # The app was packaged again: the DMG holds the old one.
+  echo two > "$WORK/Pegboard.app/Contents/MacOS/Pegboard"
+  dmg_reusable "$WORK/P.dmg" "$WORK/Pegboard.app" && fail "kept a DMG of another app"
+  true
+}
+
+test_release_no_test_hooks_in_the_framework_or_pegboard() {
+  release_env
+  source_release_with_fake_stages
+  local a="$T/Pegboard.app" fw="$T/Pegboard.app/Contents/Frameworks/Pegboard Framework.framework/Versions/Current"
+  mkdir -p "$fw" "$a/Contents/Helpers"
+  echo framework > "$fw/Pegboard Framework"
+  echo pegboard > "$a/Contents/Helpers/pegboard"
+  (check_no_test_hooks "$a") > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  printf 'x\0PEGBOARD_TEST_IP_SPACE_OVERRIDES\0' >> "$a/Contents/Helpers/pegboard"
+  (check_no_test_hooks "$a") > "$T/out" 2>&1 && fail "passed a pegboard with test hooks"
+  grep -q "Helpers/pegboard" "$T/out" || fail "$(cat "$T/out")"
+  echo pegboard > "$a/Contents/Helpers/pegboard"
+  printf 'PEGBOARD_TEST_DIALOG_ANSWER' >> "$fw/Pegboard Framework"
+  (check_no_test_hooks "$a") > "$T/out" 2>&1 && fail "passed a framework with dialog hooks"
+  true
 }
 
 test_release_notarize_does_not_resubmit_an_accepted_id() {
@@ -1562,14 +1751,14 @@ test_release_notarize_does_not_resubmit_an_accepted_id() {
   mkdir -p "$WORK"
   echo zip > "$T/Fake.zip"
   echo Accepted > "$T/notary-status"
-  (notarize_file "$T/Fake.zip" app cdhash1) > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  (notarize_file "$T/Fake.zip" app cdhash1 "$T/Fake.zip") > "$T/out" 2>&1 || fail "$(cat "$T/out")"
   [ "$(wc -l < "$T/submits" | tr -d ' ')" = 1 ] || fail "submissions"
   # Again for the same code: no new submission.
-  (notarize_file "$T/Fake.zip" app cdhash1) > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  (notarize_file "$T/Fake.zip" app cdhash1 "$T/Fake.zip") > "$T/out" 2>&1 || fail "$(cat "$T/out")"
   [ "$(wc -l < "$T/submits" | tr -d ' ')" = 1 ] || fail "submitted an accepted app again"
   grep -q "sub-1 is Accepted" "$T/out" || fail "$(cat "$T/out")"
   # Other code (a new package): a new submission.
-  (notarize_file "$T/Fake.zip" app cdhash2) > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  (notarize_file "$T/Fake.zip" app cdhash2 "$T/Fake.zip") > "$T/out" 2>&1 || fail "$(cat "$T/out")"
   [ "$(wc -l < "$T/submits" | tr -d ' ')" = 2 ] || fail "did not submit new code"
 }
 
