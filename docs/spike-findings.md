@@ -1585,7 +1585,7 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 | `channel_menu_sets_the_default_and_the_channels` | PASS | 채널 위임자가 언제나 `{"canary"}` → FAIL(첫 시작 `["canary"]`) |
 | `relaunch_sets_session_restore` | PASS | `was.restarted` 쓰기를 뺌 → FAIL(`false`) |
 
-- 6개 53초. 퇴행으로 같은 앱(Sparkle 있음)의 `e2e_bootstrap` 13개 PASS(74초): 시험 실행은 `--user-data-dir`가 있어 업데이터가 서지 않는다.
+- 6개 53초(검토 반영 뒤 7개 59초, 인자 영역 변형은 `channel_from_the_command_line_is_ignored` FAIL). 퇴행으로 같은 앱(Sparkle 있음)의 `e2e_bootstrap` 13개 PASS(74초): 시험 실행은 `--user-data-dir`가 있어 업데이터가 서지 않는다.
 - 빌드(작업 기기, `-j 8`): 새 `//pegboard/updater` 첫 증분 41초, 변형 증분 약 40초, `PEGBOARD_APPLY_FORCE=1 apply.sh` 뒤 개발 2분 31초, 배포 2분 40초.
 
 ### 3c 작업 10: 도움말 화면의 업데이트 줄 (2026-12-01)
