@@ -1654,3 +1654,18 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - `pegboard-keychain-name.patch`(업스트림 +2 −2, `components/os_crypt/common/keychain_password_mac.mm`): 항목은 서비스 "Pegboard Safe Storage", 계정 "Pegboard". 156에서 이 이름을 쓰는 곳은 `KeychainPassword` 하나이고 OSCrypt와 os_crypt_async의 키체인 키 공급자가 둘 다 그것을 쓴다(리눅스용 freedesktop 이름은 맥 빌드에 없다). 3c 손 패치 합계 +9줄(129줄, 목표 15줄 이하).
 - `e2e_release::the_keychain_item_is_pegboards_own`: 배포 프레임워크에 "Pegboard Safe Storage"가 있고 "Chromium Safe Storage"가 없다. 시험 기기에서 새 `N=1`로 PASS, 이름을 바꾸기 전 앱으로 FAIL.
 - 같은 커밋으로 `N=1`(서명·공증·DMG)과 `N=2`(`package`까지)를 다시 묶어 시험 기기에 설치했다. 키체인 1~5단계는 고친 스크립트(`docs/plans/phase3c-notes/keychain-check.sh`, 4단계가 Pegboard 항목만 지우고 쿠키를 쓰는 로컬 페이지를 연다)로 사람이 다시 잰다. 결과는 아래에 더한다.
+
+다시 잰 결과(2026-12-02, 이름 바꾼 빌드, 시험 기기, 사람):
+
+| 단계 | 키체인 창 | 항목 |
+|---|---|---|
+| 1. 개발 빌드(임시 서명) 첫 실행, Pegboard 항목 없음 | 없음 | 실행하자 생김 |
+| 2. 배포 `N=1` 첫 실행(개발 빌드가 만든 항목) | 떴다, "항상 허용" | |
+| 3. 배포 `N=1` 다시 실행 | 없음 | |
+| 4. 항목을 지우고 배포 실행, 쿠키를 쓰는 로컬 페이지 | 없음 | 쿠키 전, 실행하자 생김 |
+| 5. 같은 지정 요구 사항의 `N=2`로 바꿔 끼움(업데이트 흉내) | 없음 | |
+
+- 항목은 게으르게 만들지 않는다: 브라우저가 시작하며(os_crypt_async 초기화) 없으면 만든다. 새 항목을 만드는 것은 묻지 않는다.
+- 창은 다른 서명의 앱이 만든 항목을 처음 읽을 때만 뜬다(2단계: 개발 빌드가 만든 것을 배포 앱이). 사람이 처음부터 배포 앱만 쓰면 창이 없고(4단계와 같음), 업데이트 뒤에도 없다(5단계, R15 성립). 개발 빌드를 쓴 적 있는 기기에서는 첫 실행에 한 번 묻는다: README 첫 실행 안내에 적을 것(작업 14).
+- 다른 Chromium 이름 브라우저의 "Chromium Safe Storage" 항목은 그대로였다(Pegboard는 읽지도 만들지도 않음).
+- 매 종료(⌘Q) 뒤 코드 서명 사본 디렉터리는 비어 있었다(0개).
