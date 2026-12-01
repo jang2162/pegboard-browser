@@ -20,3 +20,5 @@ MAX_BUILD_JOBS=8
 # The cargo target directory of the release build of pegboard (relative to the repository):
 # its own, so nothing built without PEGBOARD_RELEASE_VERSION is reused.
 RELEASE_CARGO_TARGET_DIR="target/release-cargo"
+# cargo-about, which makes the Rust crate notices (crate-notices.sh): this version only.
+CARGO_ABOUT_VERSION="0.9.2"

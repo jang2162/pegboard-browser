@@ -306,29 +306,35 @@ test_notices_has_every_license() {
   echo apache > "$T/repo/vendor/agent-browser/licenses/LICENSE"
   echo axe > "$T/repo/vendor/agent-browser/licenses/cli/LICENSE-axe-core.txt"
   echo sparkle > "$T/repo/vendor/sparkle/LICENSE"
-  mkdir "$T/out-dir"
-  "$T/repo/browser/release/notices.sh" "$T/out-dir" > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  mkdir "$T/out-dir" "$T/crates"
+  echo pegboard-crates > "$T/crates/pegboard-crates.txt"
+  echo ab-crates > "$T/crates/agent-browser-crates.txt"
+  "$T/repo/browser/release/notices.sh" "$T/out-dir" "$T/crates" > "$T/out" 2>&1 || fail "$(cat "$T/out")"
   local n="$T/out-dir/Notices"
   [ "$(cd "$n" && find . -mindepth 1 -maxdepth 1 | LC_ALL=C sort | tr '\n' ' ')" = \
-    "./Pegboard-LICENSE.txt ./README.txt ./Sparkle ./agent-browser " ] ||
+    "./Pegboard-LICENSE.txt ./Pegboard-crates.txt ./README.txt ./Sparkle ./agent-browser " ] ||
     fail "top level: $(cd "$n" && find . -mindepth 1 -maxdepth 1)"
   cmp -s "$n/Pegboard-LICENSE.txt" "$REPO_ROOT/LICENSE" || fail "Pegboard-LICENSE.txt"
   [ "$(cat "$n/agent-browser/LICENSE")" = apache ] || fail "agent-browser/LICENSE"
   [ "$(cat "$n/agent-browser/cli/LICENSE-axe-core.txt")" = axe ] || fail "agent-browser's other files"
   [ "$(cat "$n/Sparkle/LICENSE")" = sparkle ] || fail "Sparkle/LICENSE"
+  [ "$(cat "$n/Pegboard-crates.txt")" = pegboard-crates ] || fail "Pegboard-crates.txt"
+  [ "$(cat "$n/agent-browser/rust-crates.txt")" = ab-crates ] || fail "agent-browser/rust-crates.txt"
   grep -q "chrome://credits" "$n/README.txt" || fail "README.txt does not point at chrome://credits"
   [ "$(grep -c "chrome://credits" "$n/README.txt")" -eq 2 ] || fail "README.txt: one line in each language"
   # Again: the same result, nothing left over.
-  "$T/repo/browser/release/notices.sh" "$T/out-dir" > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  "$T/repo/browser/release/notices.sh" "$T/out-dir" "$T/crates" > "$T/out" 2>&1 || fail "$(cat "$T/out")"
   [ ! -e "$n.new" ] || fail "staging left"
 }
 
 test_notices_fail_without_a_license() {
   fake_repo browser/release/notices.sh LICENSE
-  mkdir -p "$T/repo/vendor/agent-browser/licenses" "$T/out-dir"
+  mkdir -p "$T/repo/vendor/agent-browser/licenses" "$T/out-dir" "$T/crates"
   echo apache > "$T/repo/vendor/agent-browser/licenses/LICENSE"
+  echo pegboard-crates > "$T/crates/pegboard-crates.txt"
+  echo ab-crates > "$T/crates/agent-browser-crates.txt"
   # No Sparkle.
-  if "$T/repo/browser/release/notices.sh" "$T/out-dir" > "$T/out" 2>&1; then
+  if "$T/repo/browser/release/notices.sh" "$T/out-dir" "$T/crates" > "$T/out" 2>&1; then
     fail "passed without Sparkle's license"
   fi
   grep -q "fetch-sparkle.sh" "$T/out" || fail "$(cat "$T/out")"
@@ -337,10 +343,73 @@ test_notices_fail_without_a_license() {
   mkdir -p "$T/repo/vendor/sparkle"
   echo sparkle > "$T/repo/vendor/sparkle/LICENSE"
   rm "$T/repo/vendor/agent-browser/licenses/LICENSE"
-  if "$T/repo/browser/release/notices.sh" "$T/out-dir" > "$T/out" 2>&1; then
+  if "$T/repo/browser/release/notices.sh" "$T/out-dir" "$T/crates" > "$T/out" 2>&1; then
     fail "passed without agent-browser's license"
   fi
   [ ! -e "$T/out-dir/Notices" ] || fail "left a partial Notices/"
+  # No Rust crate notices, or no crate-notices argument at all.
+  echo apache > "$T/repo/vendor/agent-browser/licenses/LICENSE"
+  "$T/repo/browser/release/notices.sh" "$T/out-dir" "$T/crates" > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  rm -rf "$T/out-dir/Notices"
+  for f in pegboard-crates.txt agent-browser-crates.txt; do
+    mv "$T/crates/$f" "$T/$f"
+    if "$T/repo/browser/release/notices.sh" "$T/out-dir" "$T/crates" > "$T/out" 2>&1; then
+      fail "passed without $f"
+    fi
+    grep -q "crate-notices.sh" "$T/out" || fail "$(cat "$T/out")"
+    [ ! -e "$T/out-dir/Notices" ] || fail "left a partial Notices/"
+    mv "$T/$f" "$T/crates/$f"
+  done
+  if "$T/repo/browser/release/notices.sh" "$T/out-dir" > "$T/out" 2>&1; then
+    fail "passed without a crate-notices directory"
+  fi
+}
+
+# ---- browser/release/crate_notices.py ----
+
+# cargo-about's JSON for two crates and a fake binary naming crates.io crates.
+fake_about_json() {
+  cat > "$T/about.json" << 'JSON'
+{"overview": [], "crates": [
+  {"package": {"name": "serde", "version": "1.0.200"}, "license": "MIT OR Apache-2.0"},
+  {"package": {"name": "tokio", "version": "1.40.0"}, "license": "MIT"}],
+ "licenses": [
+  {"name": "MIT License", "id": "MIT", "text": "MIT text", "source_path": "/Users/someone/.cargo/x",
+   "used_by": [{"crate": {"name": "serde", "version": "1.0.200"}},
+               {"crate": {"name": "tokio", "version": "1.40.0"}}]}]}
+JSON
+  printf 'x/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.200/src/de.rs\0y/index.crates.io-1949cf8c6b5b557f/tokio-1.40.0/src/rt.rs\0' > "$T/binary"
+}
+
+test_crate_notices_lists_every_crate_without_local_paths() {
+  fake_about_json
+  python3 -I "$REPO_ROOT/browser/release/crate_notices.py" "$T/about.json" "$T/binary" "t" "$T/n.txt" > "$T/out" 2>&1 ||
+    fail "$(cat "$T/out")"
+  local want
+  for want in "serde 1.0.200" "tokio 1.40.0" "MIT text"; do
+    grep -q "$want" "$T/n.txt" || fail "no '$want': $(cat "$T/n.txt")"
+  done
+  ! grep -q "/Users/" "$T/n.txt" || fail "wrote a local path"
+}
+
+test_crate_notices_refuse_a_crate_missing_from_the_notices() {
+  fake_about_json
+  printf 'index.crates.io-1949cf8c6b5b557f/ring-0.17.8/src/a.rs\0' >> "$T/binary"
+  if python3 -I "$REPO_ROOT/browser/release/crate_notices.py" "$T/about.json" "$T/binary" "t" "$T/n.txt" > "$T/out" 2>&1; then
+    fail "passed with ring in the binary only"
+  fi
+  grep -q "ring 0.17.8" "$T/out" || fail "$(cat "$T/out")"
+  # A crate without a license text, and a binary with no crates.io crate.
+  fake_about_json
+  sed -i '' 's/"text": "MIT text"/"text": ""/' "$T/about.json"
+  if python3 -I "$REPO_ROOT/browser/release/crate_notices.py" "$T/about.json" "$T/binary" "t" "$T/n.txt" > "$T/out" 2>&1; then
+    fail "passed with an empty license text"
+  fi
+  fake_about_json
+  echo nothing > "$T/binary"
+  if python3 -I "$REPO_ROOT/browser/release/crate_notices.py" "$T/about.json" "$T/binary" "t" "$T/n.txt" > "$T/out" 2>&1; then
+    fail "passed with a binary naming no crate"
+  fi
 }
 
 # ---- browser/release/config.sh ----
