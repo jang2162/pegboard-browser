@@ -1,25 +1,72 @@
 #!/usr/bin/env python3
-"""appcast.py: version numbers and (later) the appcast of a Pegboard release (phase 3c).
+"""appcast.py: version numbers and the appcast (update feed) of a Pegboard release (phase 3c).
 
     appcast.py version --chromium 156.0.8078.109 --n 3
         {"display": "156.0.8078.109-pb.3", "bundle_version": "8078.109.3",
          "tag": "v156.0.8078.109-pb.3"}
+    appcast.py add     --appcast F --n N --chromium V --bundle-version B --display D --url U
+                       --length L --ed-signature S --min-system M --channel {stable,canary}
+                       --app-feed-url A --feed-url P --slug O/R [--date RFC2822] [--keep K]
+    appcast.py promote --appcast F --n N        # canary item N becomes stable (channel dropped)
+    appcast.py remove  --appcast F --n N        # a bad canary spreads no further
+    appcast.py check   --appcast F --feed-url P --slug O/R [--signed] [--expect F2]   # 0 or 1
+    appcast.py max-n   --appcast F              # the largest N ever added; 0 with no file
+    appcast.py item    --appcast F --n N        # item N as JSON; exit 3 when there is none
 
 N is the build number (1, 2, ...; every channel shares it and it only grows). The display
 version is <Chromium>-pb.<N>, the tag v<display>, and CFBundleVersion (what Sparkle compares)
 <BUILD>.<PATCH>.<N> of the Chromium version.
+
+The appcast is written from a parsed model by one renderer, so a file this tool wrote changes
+only where the model changed (promote drops one line). Every write leaves the file unsigned:
+Sparkle's sign_update signs it afterwards (it appends a sparkle-signatures comment), and a
+signed file must not be changed again without signing it again. The rules (phase 3c design 4.5):
+- N and sparkle:version only grow, across channels, and removing an item does not lower them
+  (the channel's pegboard:highest keeps the largest N and version ever added): no downgrade
+  item, no reused N.
+- Enclosures are exactly https://github.com/<O>/<R>/releases/download/<tag>/Pegboard-<D>.dmg,
+  tag v<D> (rehearsal-v<D> on the rehearsal feed); nothing but HTTPS on github.com.
+- The feed is https://<o>.github.io/<R>/appcast.xml (or .../rehearsal/appcast.xml), the app's
+  SUFeedURL must be that same feed: a rehearsal build never enters the real appcast.
+- Items have exactly the elements and attributes below: nothing that changes how Sparkle
+  installs (criticalUpdate, installationType, releaseNotesLink, deltas, ...).
 """
 
 import argparse
+import base64
+import binascii
+import email.utils
 import json
+import os
 import re
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape, quoteattr
 
 CHROMIUM_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 N_RE = re.compile(r"[1-9][0-9]*")
 
 
+SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+PEGBOARD_NS = "https://pegboard.invalid/appcast"
+CANARY = "canary"
+KEEP = 20
+SLUG_RE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
+BUNDLE_VERSION_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.([1-9][0-9]*)")
+MIN_SYSTEM_RE = re.compile(r"[1-9][0-9]*\.[0-9]+(\.[0-9]+)?")
+LENGTH_RE = re.compile(r"[1-9][0-9]*")
+SIG_RE = re.compile(r"[A-Za-z0-9+/]{86}==")
+SIGNATURE_BLOCK_RE = re.compile(
+    rb"<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/]{86}==)\nlength: ([0-9]+)\n-->\n?\Z")
+ENCLOSURE_TYPE = "application/octet-stream"
+
+
 class VersionError(ValueError):
+    pass
+
+
+class AppcastError(ValueError):
     pass
 
 
@@ -39,17 +86,427 @@ def versions(chromium, n):
     }
 
 
+def version_key(v):
+    """A sparkle:version as numbers: Sparkle's default comparison for these (all-digit,
+    three-part) versions."""
+    m = BUNDLE_VERSION_RE.fullmatch(v or "")
+    if not m:
+        raise AppcastError(f"not a CFBundleVersion <BUILD>.<PATCH>.<N>: {v!r}")
+    return tuple(int(x) for x in m.groups())
+
+
+def expected_feeds(slug):
+    """(production feed, rehearsal feed) of a repository's GitHub Pages."""
+    if not SLUG_RE.fullmatch(slug or ""):
+        raise AppcastError(f"--slug is not a GitHub owner/repository: {slug!r}")
+    owner, repo = slug.split("/")
+    base = f"https://{owner.lower()}.github.io/{repo}/"
+    return base + "appcast.xml", base + "rehearsal/appcast.xml"
+
+
+def feed_kind(feed, slug):
+    """'production' or 'rehearsal' for one of the repository's feeds; anything else fails."""
+    production, rehearsal = expected_feeds(slug)
+    if feed == production:
+        return "production"
+    if feed == rehearsal:
+        return "rehearsal"
+    raise AppcastError(f"--feed-url is not {production} or {rehearsal}: {feed!r}")
+
+
+def tag_of(display, kind):
+    return ("rehearsal-v" if kind == "rehearsal" else "v") + display
+
+
+def expected_url(slug, display, kind):
+    return (f"https://github.com/{slug}/releases/download/{tag_of(display, kind)}/"
+            f"Pegboard-{display}.dmg")
+
+
+def release_page(slug, display, kind):
+    return f"https://github.com/{slug}/releases/tag/{tag_of(display, kind)}"
+
+
+def check_item(item, slug, kind):
+    """Raises AppcastError unless the item follows every rule of a feed of this kind."""
+    n = item["n"]
+    where = f"item N={n}"
+    display = item["display"]
+    m = re.fullmatch(r"(.+)-pb\.([1-9][0-9]*)", display or "")
+    if not m or m.group(2) != str(n):
+        raise AppcastError(f"{where}: shortVersionString {display!r} is not <Chromium>-pb.{n}")
+    try:
+        v = versions(m.group(1), n)
+    except VersionError as e:
+        raise AppcastError(f"{where}: {e}")
+    if item["version"] != v["bundle_version"]:
+        raise AppcastError(f"{where}: sparkle:version {item['version']!r} is not "
+                           f"{v['bundle_version']} (the CFBundleVersion of {display})")
+    if item["title"] != f"Pegboard {display}":
+        raise AppcastError(f"{where}: title {item['title']!r}")
+    if not MIN_SYSTEM_RE.fullmatch(item["min_system"] or ""):
+        raise AppcastError(f"{where}: minimumSystemVersion {item['min_system']!r}")
+    if item["channel"] not in (None, CANARY):
+        raise AppcastError(f"{where}: channel {item['channel']!r} (only {CANARY} or none)")
+    url = expected_url(slug, display, kind)
+    if item["url"] != url:
+        raise AppcastError(f"{where}: enclosure url {item['url']!r} is not {url}")
+    if not isinstance(item["length"], int) or item["length"] <= 0:
+        raise AppcastError(f"{where}: enclosure length {item['length']!r}")
+    check_signature(item["signature"], where)
+    if item["description"] != description(slug, display, kind):
+        raise AppcastError(f"{where}: the description is not the one add writes")
+    if email.utils.parsedate_tz(item["date"] or "") is None:
+        raise AppcastError(f"{where}: pubDate {item['date']!r}")
+
+
+def check_signature(sig, where):
+    if not SIG_RE.fullmatch(sig or ""):
+        raise AppcastError(f"{where}: --ed-signature is not an EdDSA signature (base64, 64 bytes)")
+    try:
+        if len(base64.b64decode(sig, validate=True)) != 64:
+            raise AppcastError(f"{where}: --ed-signature is not 64 bytes")
+    except binascii.Error:
+        raise AppcastError(f"{where}: --ed-signature is not base64")
+
+
+def check_feed(feed, slug, kind):
+    """Every rule over the whole feed (items, order, the high-water mark)."""
+    if feed["link"] != (expected_feeds(slug)[0 if kind == "production" else 1]):
+        raise AppcastError(f"the channel's link {feed['link']!r} is not this feed")
+    seen_n, seen_v = set(), set()
+    for item in feed["items"]:
+        check_item(item, slug, kind)
+        if item["n"] in seen_n:
+            raise AppcastError(f"two items with N={item['n']}")
+        if item["version"] in seen_v:
+            raise AppcastError(f"two items with sparkle:version {item['version']}")
+        seen_n.add(item["n"])
+        seen_v.add(item["version"])
+    by_n = sorted(feed["items"], key=lambda i: i["n"])
+    for older, newer in zip(by_n, by_n[1:]):
+        if version_key(newer["version"]) <= version_key(older["version"]):
+            raise AppcastError(f"item N={newer['n']} ({newer['version']}) is not above "
+                               f"N={older['n']} ({older['version']}): a downgrade")
+    hn, hv = feed["highest_n"], feed["highest_version"]
+    if by_n:
+        if hn < by_n[-1]["n"] or version_key(hv) < version_key(by_n[-1]["version"]):
+            raise AppcastError("pegboard:highest is below an item")
+    elif hn != 0 and hv is not None:
+        version_key(hv)
+
+
+def parse(data):
+    """The appcast's model from its bytes. Anything not of the form render() writes fails."""
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        raise AppcastError("the appcast has a DOCTYPE or ENTITY declaration")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as e:
+        raise AppcastError(f"the appcast is not XML: {e}")
+    s, p = "{%s}" % SPARKLE_NS, "{%s}" % PEGBOARD_NS
+    if root.tag != "rss" or root.attrib != {"version": "2.0"}:
+        raise AppcastError("the root is not <rss version=\"2.0\">")
+    channels = list(root)
+    if len(channels) != 1 or channels[0].tag != "channel" or channels[0].attrib:
+        raise AppcastError("the appcast does not have exactly one <channel>")
+    feed = {"link": None, "highest_n": 0, "highest_version": None, "items": []}
+    header = {"title": None, "link": None, "description": None, "language": None}
+    highest_seen = False
+    for el in channels[0]:
+        if el.tag in header:
+            if header[el.tag] is not None or len(el) or el.attrib:
+                raise AppcastError(f"the channel's <{el.tag}> is repeated or not plain text")
+            header[el.tag] = el.text or ""
+        elif el.tag == p + "highest":
+            if highest_seen or len(el) or (el.text or "").strip() or set(el.attrib) != {"n", "version"}:
+                raise AppcastError("pegboard:highest is not one <pegboard:highest n= version=/>")
+            highest_seen = True
+            if not LENGTH_RE.fullmatch(el.attrib["n"]):
+                raise AppcastError(f"pegboard:highest n={el.attrib['n']!r}")
+            feed["highest_n"] = int(el.attrib["n"])
+            feed["highest_version"] = el.attrib["version"]
+            version_key(el.attrib["version"])
+        elif el.tag == "item":
+            feed["items"].append(parse_item(el, s, p))
+        else:
+            raise AppcastError(f"the channel has an unknown element <{el.tag}>")
+    if None in header.values() or not highest_seen:
+        raise AppcastError("the channel lacks title, link, description, language or pegboard:highest")
+    feed["link"] = header["link"]
+    return feed
+
+
+def parse_item(el, s, p):
+    names = {"title": "title", "pubDate": "date", p + "n": "n", s + "version": "version",
+             s + "shortVersionString": "display", s + "minimumSystemVersion": "min_system",
+             s + "channel": "channel", "description": "description"}
+    item = {v: None for v in names.values()}
+    item.update(url=None, length=None, signature=None)
+    enclosure = False
+    if el.attrib:
+        raise AppcastError("an <item> has attributes")
+    for child in el:
+        if child.tag in names:
+            key = names[child.tag]
+            if item[key] is not None or len(child) or child.attrib:
+                raise AppcastError(f"an item's <{child.tag}> is repeated or not plain text")
+            item[key] = child.text or ""
+        elif child.tag == "enclosure":
+            if enclosure or len(child) or (child.text or "").strip():
+                raise AppcastError("an item has more than one or a strange <enclosure>")
+            enclosure = True
+            want = {"url", "length", "type", s + "edSignature"}
+            if set(child.attrib) != want:
+                raise AppcastError(f"an enclosure's attributes are {sorted(child.attrib)}, not {sorted(want)}")
+            if child.attrib["type"] != ENCLOSURE_TYPE:
+                raise AppcastError(f"an enclosure's type is {child.attrib['type']!r}")
+            item["url"] = child.attrib["url"]
+            length = child.attrib["length"]
+            item["length"] = int(length) if LENGTH_RE.fullmatch(length) else length
+            item["signature"] = child.attrib[s + "edSignature"]
+        else:
+            raise AppcastError(f"an item has an unknown element <{child.tag}>")
+    for key in ("title", "date", "n", "version", "display", "min_system", "description"):
+        if item[key] is None:
+            raise AppcastError(f"an item has no {key}")
+    if not enclosure:
+        raise AppcastError("an item has no enclosure")
+    if not LENGTH_RE.fullmatch(item["n"]):
+        raise AppcastError(f"an item's pegboard:n is not a build number: {item['n']!r}")
+    item["n"] = int(item["n"])
+    return item
+
+
+def load(path):
+    """The model of the appcast at path, or of an empty feed when there is no file."""
+    if not os.path.exists(path):
+        return {"link": None, "highest_n": 0, "highest_version": None, "items": []}
+    with open(path, "rb") as f:
+        return parse(f.read())
+
+
+def description(slug, display, kind):
+    chromium = display.rsplit("-pb.", 1)[0]
+    page = release_page(slug, display, kind)
+    return (f"<p>Pegboard {escape(display)} (Chromium {escape(chromium)}).</p>"
+            f"<p><a href={quoteattr(page)}>Release notes and the SHA-256 of the download</a></p>")
+
+
+def render(feed):
+    """The appcast's bytes: UTF-8, newest item first, one line feed at the end."""
+    t = escape
+    out = ['<?xml version="1.0" encoding="utf-8"?>',
+           f'<rss version="2.0" xmlns:sparkle="{SPARKLE_NS}" xmlns:pegboard="{PEGBOARD_NS}">',
+           "  <channel>",
+           "    <title>Pegboard</title>",
+           f"    <link>{t(feed['link'])}</link>",
+           "    <description>Pegboard updates</description>",
+           "    <language>en</language>",
+           f"    <pegboard:highest n=\"{feed['highest_n']}\" version={quoteattr(feed['highest_version'])}/>"]
+    for i in sorted(feed["items"], key=lambda i: -i["n"]):
+        out += ["    <item>",
+                f"      <title>{t(i['title'])}</title>",
+                f"      <pubDate>{t(i['date'])}</pubDate>",
+                f"      <pegboard:n>{i['n']}</pegboard:n>",
+                f"      <sparkle:version>{t(i['version'])}</sparkle:version>",
+                f"      <sparkle:shortVersionString>{t(i['display'])}</sparkle:shortVersionString>",
+                f"      <sparkle:minimumSystemVersion>{t(i['min_system'])}</sparkle:minimumSystemVersion>"]
+        if i["channel"] is not None:
+            out.append(f"      <sparkle:channel>{t(i['channel'])}</sparkle:channel>")
+        out += [f"      <description>{t(i['description'])}</description>",
+                f"      <enclosure url={quoteattr(i['url'])} length=\"{i['length']}\""
+                f" type=\"{ENCLOSURE_TYPE}\" sparkle:edSignature={quoteattr(i['signature'])}/>",
+                "    </item>"]
+    out += ["  </channel>", "</rss>"]
+    return ("\n".join(out) + "\n").encode("utf-8")
+
+
+def write(path, feed):
+    """Writes the feed atomically (a refused change leaves the old file as it was)."""
+    data = render(feed)
+    if parse(data) != feed:
+        raise AppcastError("internal: the rendered appcast does not read back the same")
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".appcast-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def trim(items, keep):
+    """The newest `keep` items, and the newest stable item even when it is older."""
+    by_n = sorted(items, key=lambda i: -i["n"])
+    kept = by_n[:keep]
+    stable = [i for i in by_n if i["channel"] is None]
+    if stable and stable[0] not in kept:
+        kept.append(stable[0])
+    return kept
+
+
+def cmd_add(a):
+    kind = feed_kind(a.feed_url, a.slug)
+    if a.app_feed_url != a.feed_url:
+        production, rehearsal = expected_feeds(a.slug)
+        if a.app_feed_url == rehearsal:
+            raise AppcastError("--app-feed-url: the app is a rehearsal build (its SUFeedURL is the "
+                               "rehearsal feed); it never goes into the real appcast")
+        raise AppcastError(f"--app-feed-url: the app's SUFeedURL {a.app_feed_url!r} is not this "
+                           f"feed {a.feed_url}")
+    if a.channel not in ("stable", CANARY):
+        raise AppcastError(f"--channel is stable or {CANARY}")
+    try:
+        v = versions(a.chromium, a.n)
+    except VersionError as e:
+        raise AppcastError(str(e))
+    n = int(a.n)
+    if a.bundle_version != v["bundle_version"]:
+        raise AppcastError(f"--bundle-version {a.bundle_version!r} is not {v['bundle_version']}")
+    if a.display != v["display"]:
+        raise AppcastError(f"--display {a.display!r} is not {v['display']}")
+    if a.url != expected_url(a.slug, a.display, kind):
+        raise AppcastError(f"--url must be {expected_url(a.slug, a.display, kind)}: {a.url!r}")
+    if not LENGTH_RE.fullmatch(a.length or ""):
+        raise AppcastError(f"--length is not a positive whole number: {a.length!r}")
+    check_signature(a.ed_signature, "--ed-signature")
+    if not MIN_SYSTEM_RE.fullmatch(a.min_system or ""):
+        raise AppcastError(f"--min-system is not a macOS version: {a.min_system!r}")
+    if a.keep < 1:
+        raise AppcastError("--keep is at least 1")
+    feed = load(a.appcast)
+    if feed["link"] is None:
+        feed["link"] = a.feed_url
+    elif feed["link"] != a.feed_url:
+        raise AppcastError(f"the appcast is the feed {feed['link']}, not {a.feed_url}")
+    check_feed(feed, a.slug, kind)
+    if n <= feed["highest_n"] or any(i["n"] >= n for i in feed["items"]):
+        raise AppcastError(f"N={n} is not above the largest N added so far ({feed['highest_n']})")
+    newest = [feed["highest_version"]] if feed["highest_version"] else []
+    newest += [i["version"] for i in feed["items"]]
+    for old in newest:
+        if version_key(v["bundle_version"]) <= version_key(old):
+            raise AppcastError(f"sparkle:version {v['bundle_version']} is not above {old} "
+                               "(no downgrade, whatever the channel)")
+    item = {"title": f"Pegboard {a.display}",
+            "date": a.date or email.utils.formatdate(usegmt=True),
+            "n": n, "version": v["bundle_version"], "display": a.display,
+            "min_system": a.min_system, "channel": CANARY if a.channel == CANARY else None,
+            "description": description(a.slug, a.display, kind),
+            "url": a.url, "length": int(a.length), "signature": a.ed_signature}
+    check_item(item, a.slug, kind)
+    feed["items"] = trim(feed["items"] + [item], a.keep)
+    feed["highest_n"] = n
+    feed["highest_version"] = v["bundle_version"]
+    check_feed(feed, a.slug, kind)
+    write(a.appcast, feed)
+
+
+def find_item(feed, n):
+    for i in feed["items"]:
+        if i["n"] == n:
+            return i
+    return None
+
+
+def cmd_promote(a):
+    feed = load(a.appcast)
+    item = find_item(feed, int(a.n))
+    if item is None:
+        raise AppcastError(f"no item N={a.n} in {a.appcast}")
+    if item["channel"] != CANARY:
+        raise AppcastError(f"item N={a.n} is not a canary item (already stable?)")
+    for other in feed["items"]:
+        if other["channel"] is None and version_key(other["version"]) > version_key(item["version"]):
+            raise AppcastError(f"a newer stable item (N={other['n']}) is already out")
+    item["channel"] = None
+    write(a.appcast, feed)
+
+
+def cmd_remove(a):
+    feed = load(a.appcast)
+    item = find_item(feed, int(a.n))
+    if item is None:
+        raise AppcastError(f"no item N={a.n} in {a.appcast}")
+    feed["items"].remove(item)
+    write(a.appcast, feed)
+
+
+def cmd_check(a):
+    with open(a.appcast, "rb") as f:
+        data = f.read()
+    m = SIGNATURE_BLOCK_RE.search(data)
+    if a.signed:
+        if not m:
+            raise AppcastError("the appcast is not signed (no sparkle-signatures block at its end)")
+        if int(m.group(2)) != m.start():
+            raise AppcastError("the signature block does not cover the file up to it")
+        if data.count(b"sparkle-signatures") != 1:
+            raise AppcastError("more than one signature block")
+    feed = parse(data)
+    kind = feed_kind(a.feed_url, a.slug)
+    check_feed(feed, a.slug, kind)
+    if a.expect is not None and load(a.expect) != feed:
+        raise AppcastError(f"the appcast's items are not those of {a.expect}")
+
+
+def cmd_max_n(a):
+    feed = load(a.appcast)
+    print(max([feed["highest_n"]] + [i["n"] for i in feed["items"]]))
+
+
+def cmd_item(a):
+    item = find_item(load(a.appcast), int(a.n))
+    if item is None:
+        return 3
+    print(json.dumps(item, sort_keys=True))
+    return 0
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="appcast.py")
     sub = parser.add_subparsers(dest="command", required=True)
     v = sub.add_parser("version", help="the version numbers of build N")
     v.add_argument("--chromium", required=True)
     v.add_argument("--n", required=True)
+    add = sub.add_parser("add", help="adds build N")
+    for name in ("appcast", "n", "chromium", "bundle-version", "display", "url", "length",
+                 "ed-signature", "min-system", "channel", "app-feed-url", "feed-url", "slug"):
+        add.add_argument("--" + name, required=True)
+    add.add_argument("--date")
+    add.add_argument("--keep", type=int, default=KEEP)
+    for name in ("promote", "remove", "item"):
+        c = sub.add_parser(name)
+        c.add_argument("--appcast", required=True)
+        c.add_argument("--n", required=True, type=int)
+    c = sub.add_parser("check")
+    c.add_argument("--appcast", required=True)
+    c.add_argument("--feed-url", required=True)
+    c.add_argument("--slug", required=True)
+    c.add_argument("--signed", action="store_true")
+    c.add_argument("--expect")
+    c = sub.add_parser("max-n")
+    c.add_argument("--appcast", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "version":
             print(json.dumps(versions(args.chromium, args.n)))
-    except VersionError as e:
+        elif args.command == "add":
+            cmd_add(args)
+        elif args.command == "promote":
+            cmd_promote(args)
+        elif args.command == "remove":
+            cmd_remove(args)
+        elif args.command == "check":
+            cmd_check(args)
+        elif args.command == "max-n":
+            cmd_max_n(args)
+        elif args.command == "item":
+            return cmd_item(args)
+    except (VersionError, AppcastError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0

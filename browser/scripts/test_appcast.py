@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Tests appcast.py. Usage: python3 browser/scripts/test_appcast.py"""
 
+import base64
+import difflib
 import importlib.util
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True
 
@@ -105,6 +109,336 @@ class VersionTest(unittest.TestCase):
             capture_output=True, text=True)
         self.assertNotEqual(bad.returncode, 0)
         self.assertEqual(bad.stdout, "")
+
+
+SLUG = "Some-Owner/pegboard-browser"
+FEED = "https://some-owner.github.io/pegboard-browser/appcast.xml"
+REHEARSAL_FEED = "https://some-owner.github.io/pegboard-browser/rehearsal/appcast.xml"
+SIG = base64.b64encode(bytes(range(64))).decode()
+DATE = "Tue, 01 Dec 2026 00:00:00 +0000"
+
+
+def add_args(path, n, chromium="156.0.8078.109", channel="canary", feed=FEED, app_feed=None,
+             url=None, length="1234", sig=SIG, slug=SLUG, tag_prefix="v"):
+    v = appcast.versions(chromium, n)
+    if url is None:
+        url = (f"https://github.com/{slug}/releases/download/{tag_prefix}{v['display']}/"
+               f"Pegboard-{v['display']}.dmg")
+    return ["add", "--appcast", path, "--n", str(n), "--chromium", chromium,
+            "--bundle-version", v["bundle_version"], "--display", v["display"], "--url", url,
+            "--length", str(length), "--ed-signature", sig, "--min-system", "13.0",
+            "--channel", channel, "--app-feed-url", app_feed or feed, "--feed-url", feed,
+            "--slug", slug, "--date", DATE]
+
+
+def run_cli(*argv):
+    """Runs appcast.py as a program: (exit code, stdout, stderr)."""
+    p = subprocess.run([sys.executable, "-I", SCRIPT, *argv], capture_output=True, text=True)
+    return p.returncode, p.stdout, p.stderr
+
+
+def read(path, mode="rb"):
+    with open(path, mode) as f:
+        return f.read()
+
+
+def fake_sign(path):
+    """What sign_update does to a feed, closely enough: a warning comment after the XML
+    declaration, and the signature block at the end."""
+    data = read(path)
+    decl, rest = data.split(b"?>", 1)
+    data = decl + b' standalone="yes"?><!-- sparkle-sign-warning:\nIMPORTANT: signed.\n-->' + rest.lstrip(b"\n")
+    data = data.rstrip(b"\n")
+    block = b"<!-- sparkle-signatures:\nedSignature: " + SIG.encode() + b"\nlength: " + \
+        str(len(data)).encode() + b"\n-->\n"
+    with open(path, "wb") as f:
+        f.write(data + block)
+
+
+class AppcastTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "appcast.xml")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def add(self, n, **kw):
+        rc, out, err = run_cli(*add_args(self.path, n, **kw))
+        self.assertEqual(rc, 0, err)
+        return out
+
+    def refused(self, argv, why):
+        before = read(self.path) if os.path.exists(self.path) else None
+        rc, out, err = run_cli(*argv)
+        self.assertNotEqual(rc, 0, f"passed: {argv}")
+        self.assertIn(why, err)
+        after = read(self.path) if os.path.exists(self.path) else None
+        self.assertEqual(before, after, "a refused add changed the file")
+
+    def items(self):
+        return {i["n"]: i for i in appcast.load(self.path)["items"]}
+
+    def check(self, feed=FEED, *extra):
+        return run_cli("check", "--appcast", self.path, "--feed-url", feed, "--slug", SLUG, *extra)
+
+    def test_add_writes_a_canary_item(self):
+        self.add(3)
+        data = read(self.path)
+        self.assertTrue(data.startswith(b'<?xml version="1.0" encoding="utf-8"?>\n'))
+        self.assertTrue(data.endswith(b"</rss>\n") and not data.endswith(b"\n\n"))
+        data.decode("utf-8")
+        root = ET.parse(self.path).getroot()
+        self.assertEqual(root.tag, "rss")
+        channel = root.find("channel")
+        self.assertEqual(channel.findtext("link"), FEED)
+        (item,) = channel.findall("item")
+        s = "{%s}" % appcast.SPARKLE_NS
+        self.assertEqual(item.findtext("title"), "Pegboard 156.0.8078.109-pb.3")
+        self.assertEqual(item.findtext("pubDate"), DATE)
+        self.assertEqual(item.findtext("{%s}n" % appcast.PEGBOARD_NS), "3")
+        self.assertEqual(item.findtext(s + "version"), "8078.109.3")
+        self.assertEqual(item.findtext(s + "shortVersionString"), "156.0.8078.109-pb.3")
+        self.assertEqual(item.findtext(s + "minimumSystemVersion"), "13.0")
+        self.assertEqual(item.findtext(s + "channel"), "canary")
+        desc = item.findtext("description")
+        self.assertIn(f"https://github.com/{SLUG}/releases/tag/v156.0.8078.109-pb.3", desc)
+        self.assertIn("Chromium 156.0.8078.109", desc)
+        enc = item.find("enclosure")
+        self.assertEqual(enc.attrib, {
+            "url": f"https://github.com/{SLUG}/releases/download/v156.0.8078.109-pb.3/Pegboard-156.0.8078.109-pb.3.dmg",
+            "length": "1234", "type": "application/octet-stream", s + "edSignature": SIG})
+        rc, _, err = self.check()
+        self.assertEqual(rc, 0, err)
+
+    def test_add_writes_a_stable_item_without_channel(self):
+        self.add(3, channel="stable")
+        item = ET.parse(self.path).getroot().find("channel/item")
+        self.assertIsNone(item.find("{%s}channel" % appcast.SPARKLE_NS))
+        self.assertEqual(self.check()[0], 0)
+
+    def test_add_refuses_a_lower_or_equal_version(self):
+        self.add(3)
+        # A later N with a lower Chromium is a lower version: refused, whatever the channel.
+        for channel in ("canary", "stable"):
+            self.refused(add_args(self.path, 4, chromium="156.0.8078.100", channel=channel),
+                         "not above")
+            self.refused(add_args(self.path, 4, chromium="155.0.8000.200", channel=channel),
+                         "not above")
+        # A stable item does not go below a canary one either (canary 3, then stable 2).
+        self.refused(add_args(self.path, 2, channel="stable"), "not above")
+        # A version that does not belong to N (CFBundleVersion of build 2 for N=4).
+        argv = add_args(self.path, 4)
+        argv[argv.index("--bundle-version") + 1] = "8078.109.2"
+        self.refused(argv, "--bundle-version")
+        self.add(4, chromium="156.0.8078.120", channel="stable")
+        self.assertEqual(sorted(self.items()), [3, 4])
+
+    def test_add_refuses_a_repeated_n(self):
+        self.add(3)
+        self.refused(add_args(self.path, 3), "N=3")
+        self.refused(add_args(self.path, 3, chromium="157.0.8150.20"), "N=3")
+        # N only grows: a lower N with a newer Chromium is refused too.
+        self.refused(add_args(self.path, 2, chromium="157.0.8150.20"), "N=2")
+        # Removing an item does not free its N or its version.
+        self.add(4)
+        rc, _, err = run_cli("remove", "--appcast", self.path, "--n", "4")
+        self.assertEqual(rc, 0, err)
+        self.refused(add_args(self.path, 4), "N=4")
+        self.add(5)
+
+    def test_add_refuses_non_https_or_foreign_urls(self):
+        v = appcast.versions("156.0.8078.109", 3)
+        good = f"https://github.com/{SLUG}/releases/download/{v['tag']}/Pegboard-{v['display']}.dmg"
+        for url in (good.replace("https://", "http://"),
+                    good.replace("https://github.com/", "https://example.com/"),
+                    good.replace("Some-Owner", "Other-Owner"),
+                    good.replace("pegboard-browser", "other-repo"),
+                    good.replace("https://github.com/", "https://github.com.example.com/"),
+                    good.replace("https://github.com/", "https://user@github.com/"),
+                    good.replace("https://github.com/", "https://github.com:8443/"),
+                    good.replace("/releases/download/", "/raw/main/"),
+                    good.replace(v["tag"], "v156.0.8078.109-pb.2"),
+                    good.replace(".dmg", ".zip"),
+                    good + "?x=1", good + "#x", good.replace("Pegboard-", "../Pegboard-"),
+                    "file:///tmp/Pegboard.dmg", ""):
+            self.refused(add_args(self.path, 3, url=url), "--url")
+        # The feed is HTTPS on the repository's Pages, and the slug a GitHub name.
+        self.refused(add_args(self.path, 3, feed=FEED.replace("https", "http")), "--feed-url")
+        self.refused(add_args(self.path, 3, feed="https://example.com/appcast.xml"), "--feed-url")
+        self.refused(add_args(self.path, 3, slug="a/b/c"), "--slug")
+        self.add(3)
+
+    def test_add_refuses_a_rehearsal_build(self):
+        # An app built for the rehearsal feed never goes into the real appcast...
+        self.refused(add_args(self.path, 3, app_feed=REHEARSAL_FEED), "rehearsal")
+        self.refused(add_args(self.path, 3, app_feed="https://example.com/appcast.xml"), "--app-feed-url")
+        # ...and the rehearsal feed takes only rehearsal builds, from rehearsal- releases.
+        self.refused(add_args(self.path, 3, feed=REHEARSAL_FEED, app_feed=FEED), "--app-feed-url")
+        self.refused(add_args(self.path, 3, feed=REHEARSAL_FEED), "--url")
+        self.add(3, feed=REHEARSAL_FEED, tag_prefix="rehearsal-v")
+        self.assertEqual(self.check(REHEARSAL_FEED)[0], 0)
+        # A rehearsal appcast is not the real one.
+        self.assertNotEqual(self.check(FEED)[0], 0)
+
+    def test_add_refuses_missing_signature_or_length(self):
+        for length in ("", "0", "-1", "12a", "1.5"):
+            self.refused(add_args(self.path, 3, length=length), "--length")
+        for sig in ("", "abc", base64.b64encode(bytes(63)).decode(), SIG + "x", SIG[:-2] + "!="):
+            self.refused(add_args(self.path, 3, sig=sig), "--ed-signature")
+        argv = add_args(self.path, 3)
+        argv[argv.index("--min-system") + 1] = "13"
+        self.refused(argv, "--min-system")
+        argv = add_args(self.path, 3, channel="beta")
+        rc, _, _ = run_cli(*argv)
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_add_to_a_signed_feed_drops_the_old_signature(self):
+        self.add(3)
+        fake_sign(self.path)
+        self.assertEqual(self.check(FEED, "--signed")[0], 0)
+        self.add(4)
+        data = read(self.path)
+        self.assertNotIn(b"sparkle-signatures", data)
+        self.assertNotIn(b"sparkle-sign-warning", data)
+        self.assertEqual(sorted(self.items()), [3, 4])
+        # Unsigned now: a check that wants a signed feed fails until it is signed again.
+        rc, _, err = self.check(FEED, "--signed")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("not signed", err)
+        fake_sign(self.path)
+        self.assertEqual(self.check(FEED, "--signed")[0], 0)
+
+    def test_promote_only_drops_the_channel(self):
+        self.add(3)
+        self.add(4)
+        before = read(self.path)
+        fake_sign(self.path)
+        rc, _, err = run_cli("promote", "--appcast", self.path, "--n", "3")
+        self.assertEqual(rc, 0, err)
+        after = read(self.path)
+        diff = [l for l in difflib.ndiff(before.decode().splitlines(), after.decode().splitlines())
+                if l[:1] in "+-"]
+        self.assertEqual(diff, ["-       <sparkle:channel>canary</sparkle:channel>"])
+        self.assertEqual(self.items()[3]["channel"], None)
+        self.assertEqual(self.items()[4]["channel"], "canary")
+
+    def test_promote_needs_a_canary_item(self):
+        self.add(3, channel="stable")
+        self.add(4)
+        for n, why in (("3", "not a canary"), ("5", "no item")):
+            rc, _, err = run_cli("promote", "--appcast", self.path, "--n", n)
+            self.assertNotEqual(rc, 0)
+            self.assertIn(why, err)
+        # An older canary does not become stable under a newer stable item.
+        os.remove(self.path)
+        self.add(3)
+        self.add(4, channel="stable")
+        rc, _, err = run_cli("promote", "--appcast", self.path, "--n", "3")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("newer stable", err)
+
+    def test_remove_drops_the_item(self):
+        self.add(3)
+        self.add(4)
+        rc, _, err = run_cli("remove", "--appcast", self.path, "--n", "4")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(sorted(self.items()), [3])
+        self.assertEqual(self.check()[0], 0)
+        rc, _, err = run_cli("remove", "--appcast", self.path, "--n", "4")
+        self.assertNotEqual(rc, 0)
+        # max-n still says 4: the next build is 5.
+        self.assertEqual(run_cli("max-n", "--appcast", self.path)[1], "4\n")
+
+    def test_keeps_the_newest_twenty(self):
+        self.add(1, channel="stable")
+        for n in range(2, 26):
+            self.add(n)
+        items = self.items()
+        # The 20 newest, and the newest stable item even when it is older than those.
+        self.assertEqual(sorted(items), [1] + list(range(6, 26)))
+        self.assertEqual(self.check()[0], 0)
+        rc, _, err = run_cli(*add_args(self.path, 26), "--keep", "3")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(sorted(self.items()), [1, 24, 25, 26])
+        self.add(27, channel="stable")
+        rc, _, err = run_cli(*add_args(self.path, 28), "--keep", "2")
+        self.assertEqual(sorted(self.items()), [27, 28])
+
+    def test_check_finds_a_hand_edited_bad_item(self):
+        self.add(3)
+        self.add(4)
+        good = read(self.path, "r")
+        bad_edits = [
+            ("https://github.com/Some-Owner/pegboard-browser/releases/download/v156.0.8078.109-pb.4",
+             "http://github.com/Some-Owner/pegboard-browser/releases/download/v156.0.8078.109-pb.4"),
+            ('url="https://github.com/Some-Owner/', 'url="https://github.com/Other-Owner/'),
+            ("releases/tag/v156.0.8078.109-pb.4", "releases/tag/v156.0.8078.109-pb.3"),
+            ("Release notes", "<script>x</script>Release notes"),
+            ("<sparkle:version>8078.109.4<", "<sparkle:version>8078.109.2<"),
+            ("<sparkle:version>8078.109.4<", "<sparkle:version>8078.109.3<"),
+            ("<pegboard:n>4<", "<pegboard:n>3<"),
+            (f'sparkle:edSignature="{SIG}"', 'sparkle:edSignature=""'),
+            ('length="1234"', 'length="0"'),
+            ("<sparkle:channel>canary<", "<sparkle:channel>beta<"),
+            ("<sparkle:channel>canary</sparkle:channel>",
+             "<sparkle:channel>canary</sparkle:channel><sparkle:criticalUpdate/>"),
+            ("<sparkle:channel>canary</sparkle:channel>",
+             "<sparkle:channel>canary</sparkle:channel><sparkle:releaseNotesLink>http://example.com/</sparkle:releaseNotesLink>"),
+            ('type="application/octet-stream"', 'type="application/octet-stream" sparkle:installationType="package"'),
+            ("<link>" + FEED, "<link>" + REHEARSAL_FEED),
+            ('<pegboard:highest n="4"', '<pegboard:highest n="3"'),
+            ("<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+             "<?xml version=\"1.0\" encoding=\"utf-8\"?><!DOCTYPE rss [<!ENTITY x \"y\">]>"),
+        ]
+        for old, new in bad_edits:
+            self.assertIn(old, good, old)
+            with open(self.path, "w") as f:
+                f.write(good.replace(old, new, 1))
+            rc, _, err = self.check()
+            self.assertEqual(rc, 1, f"{new!r} passed the check")
+            self.assertTrue(err.strip(), new)
+        with open(self.path, "w") as f:
+            f.write(good)
+        self.assertEqual(self.check()[0], 0)
+        # --expect: the same items as another file.
+        other = os.path.join(self.dir.name, "other.xml")
+        with open(other, "w") as f:
+            f.write(good)
+        fake_sign(self.path)
+        self.assertEqual(self.check(FEED, "--signed", "--expect", other)[0], 0)
+        with open(other, "w") as f:
+            f.write(good.replace('length="1234"', 'length="1235"', 1))
+        self.assertEqual(self.check(FEED, "--signed", "--expect", other)[0], 1)
+        # A signature block that is not at the end, or does not cover the file up to it.
+        data = read(self.path)
+        with open(self.path, "wb") as f:
+            f.write(data.replace(b"length: ", b"length: 1"))
+        rc, _, err = self.check(FEED, "--signed")
+        self.assertEqual(rc, 1)
+
+    def test_max_n(self):
+        self.assertEqual(run_cli("max-n", "--appcast", self.path)[1], "0\n")
+        self.add(3)
+        self.add(7)
+        self.assertEqual(run_cli("max-n", "--appcast", self.path)[1], "7\n")
+        with open(self.path, "w") as f:
+            f.write("not xml")
+        rc, out, _ = run_cli("max-n", "--appcast", self.path)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out, "")
+
+    def test_item_prints_one_item(self):
+        self.add(3)
+        rc, out, err = run_cli("item", "--appcast", self.path, "--n", "3")
+        self.assertEqual(rc, 0, err)
+        item = json.loads(out)
+        self.assertEqual((item["n"], item["display"], item["channel"], item["length"]),
+                         (3, "156.0.8078.109-pb.3", "canary", 1234))
+        self.assertEqual(item["signature"], SIG)
+        rc, out, _ = run_cli("item", "--appcast", self.path, "--n", "4")
+        self.assertEqual((rc, out), (3, ""))
 
 
 if __name__ == "__main__":
