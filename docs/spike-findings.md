@@ -1604,3 +1604,17 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 변형(고치기 전 모양): 거부 강조 지정 제거 → `deny_is_drawn_as_the_default_button` FAIL(거부 `tonal`, 허용과 같음). 버튼의 비활성 창 흐림 해제 제거 → `locked_buttons_look_locked` FAIL(잠금이 풀린 뒤에도 세 버튼 `visualState: disabled`). 처음 시험은 창이 활성인 채 돌아 이 변형을 못 잡았고, 그래서 Finder 활성화와 `paintsAsActive` 단언을 더했다.
 - `DaemonEnvironment`: `!BUILDFLAG(PEGBOARD_TEST_HOOKS)`이면 브라우저 환경과 상관없이 `PEGBOARD_TEST_HOOKS`와 모든 `PEGBOARD_TEST_*`를 데몬 환경에서 지운다. 시험 기기에서 `out/Release` 앱(임시 서명)을 `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_IDLE_SECS=1 PEGBOARD_TEST_DIALOG_ANSWER=*=approve`로 켜고 `ps eww`: 브라우저에는 넷 다 있고 데몬에는 `PEGBOARD_HOME`, `PEGBOARD_AGENT_BROWSER`뿐. 개발 빌드는 그대로 넘긴다. 변형(그 `#if` 제거한 배포 빌드) → 데몬에 넷 다 넘어감. 정식 시험(`a_release_launcher_passes_no_test_env`)은 작업 12.
 - 빌드(`-j 8`): 작업 10 패치 뒤 개발 3분 4초(트리 다시 쓰기 포함), 작업 11 증분 26~70초, 배포 증분 2분 58초. 마지막 `PEGBOARD_APPLY_FORCE=1 apply.sh` 뒤 개발 2분 26초, 배포 2분 20초. 배포 프레임워크에 시험 훅의 환경 변수 이름(`PEGBOARD_TEST_UPDATER`, `PEGBOARD_TEST_DIALOG_ANSWER`) 0개. 기록 줄의 필드 이름(`buttonsLook` 등)은 남는다: 기록 코드는 배포 빌드에서 언제나 거짓인 `test_hooks::Enabled()` 뒤에 있어 돌지 않는다(3b의 `keyWindowProfileBefore`와 같다). `PEGBOARD_TEST_` 한 개는 `DaemonEnvironment`가 지울 이름을 찾는 접두사다.
+
+### 3c 작업 12: 서명·공증한 배포 빌드의 측정 (2026-12-01)
+
+배포 빌드는 운영 피드로 `PEGBOARD_RELEASE_TO=dmg release.sh canary 1`(게시하지 않음, `N=1`은 나중에 다시 쓸 수 있다). `preflight` 4초, `build` 8초(ninja 할 일 없음), `package` 26초, `notarize` 82초(앱 공증 Accepted), `dmg` 92초(DMG 공증 Accepted), DMG 186 MB, 앱 568 MB. 시험 기기에는 DMG를 옮겨(SHA-256 확인) `/Applications/Pegboard.app`에 설치했다: `spctl` `accepted / source=Notarized Developer ID`, `codesign --verify --strict --deep` 통과. 키체인 측정을 위해 같은 Chromium으로 `N=2`도 `package`까지만 묶었다(서명만, 공증 없음). 두 판의 지정 요구 사항(`codesign -d -r -`)은 같다: 식별자와 Developer ID 팀(`certificate leaf[subject.OU]`).
+
+| 항목 | 결과 |
+|---|---|
+| 배포 실행 파일의 시험 훅 이름 | 브라우저 프레임워크·`Helpers/pegboard`·agent-browser·`MacOS/Pegboard`에 `PEGBOARD_TEST_<이름>` 0개. 프레임워크의 `PEGBOARD_TEST_` 접두사 하나는 데몬 환경에서 지울 이름을 찾는 것 |
+| Sparkle(보통 실행, hardened runtime) | `lsof`에 `Sparkle.framework/Versions/B/Sparkle`, 크롬 로그에 "Sparkle did not start" 없음, Sparkle os_log에 시작 실패 없음. 시작한 업데이터가 실제 피드(`https://<소유자>.github.io/<저장소>/appcast.xml`)를 받으러 갔고 404(아직 appcast 없음)를 기록했다: 라이브러리 검증을 지나 읽혔고 설정 확인(`startUpdater:`)도 지났다. 앱 메뉴를 System Events로 읽는 것은 손쉬운 사용 권한 창에 막혀 하지 못했다(메뉴는 작업 9의 시험 훅 시험이 본다) |
+| 데몬(보통 실행) | 새 기본 홈 `Pegboard Agent`의 데몬이 `version 156.0.8078.109-pb.1`로 답함 |
+| 코드 서명 사본(4b) | 실행 중 `…/X/app.pegboard.browser.code_sign_clone`에 568 MB. 종료(Apple 이벤트 quit, ⌘Q와 같은 `terminate:`) 뒤 브라우저·데몬 끝, 사본 내용은 지워지고 **빈 디렉터리 하나(0 B)**가 남는다 |
+| 홈 옮기기(사본) | 시험 기기의 옛 기본 디렉터리 사본(짧은 임시 `HOME`)에서 `pegboard session list` 한 번: `recordings, chrome, agent-browser-home, daemon.log`가 `Pegboard Agent`(0700)로 옮겨짐, 브라우저 항목(`Default`, `Local State`, `Crashpad`)은 그대로, 안내 파일과 `daemon.log` 줄. 두 번째 실행은 아무것도 하지 않음. **빠진 것**: 옛 홈의 `agent-browser.json`, `downloads`(둘 다 pegboard 데몬이 홈에 만드는 것)는 옮기기 목록(`LEGACY_ENTRIES`)에 없어 옛 위치에 남는다 |
+| `e2e_release` | 5개 모두 PASS(102초): 공증·버전·데몬 버전, 확인 창 자동 답 훅 없음(60초 뒤 `timed_out`, 2초 시험 훅 무시, 기록 파일 없음), 데몬 환경에 `PEGBOARD_TEST_*` 없음(`PEGBOARD_HOME`, `PEGBOARD_AGENT_BROWSER`만, `IDLE_SECS=1`에도 세션 유지), 로컬 시험 서버와 인터넷 페이지 열림·사설 주소 `10.255.255.1` 거부("private network address"), 고지 다섯 항목 |
+| `e2e_release` 변형 | 같은 묶음을 시험 훅 빌드(개발 앱)에 돌리면 5개 중 4개 FAIL: 데몬 환경에 `PEGBOARD_TEST_*` 일곱, 확인이 2초 시험 훅으로 끝남, `spctl` rejected, 고지 없음 |
