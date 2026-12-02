@@ -749,7 +749,8 @@ fn logo_src_script(selector: &str) -> String {
 }
 
 /// In an image document, whether the image's pixels equal those of the PNG `data_url`
-/// (both drawn at their natural size): `{{w, h, rw, rh, differing}}`.
+/// (both drawn at their natural size): `{{w, h, rw, rh, differing}}`, or `{{error}}` when the PNG
+/// does not load. (`Image.decode()` never settled in an image document; `onload` does.)
 fn same_pixels_script(data_url: &str) -> String {
     format!(
         r#"(async () => {{
@@ -763,8 +764,14 @@ fn same_pixels_script(data_url: &str) -> String {
   const page = document.images[0];
   if (!page || !page.complete || page.naturalWidth === 0) return null;
   const ref = new Image();
+  const loaded = new Promise((done) => {{
+    ref.onload = () => done('loaded');
+    ref.onerror = () => done('error');
+    setTimeout(() => done('timeout'), 5000);
+  }});
   ref.src = {data_url:?};
-  await ref.decode();
+  const how = await loaded;
+  if (how !== 'loaded') return {{ error: how }};
   const a = pixels(page), b = pixels(ref);
   let differing = 0;
   if (a.length === b.length) {{
@@ -832,6 +839,7 @@ async fn about_logo_is_pegboards() {
     }
     let _ = link.call(None, "Browser.close", json!({})).await;
     for (page, src, r) in checked {
+        assert!(r["error"].is_null(), "{page} {src}: {r}");
         assert_eq!(r["w"], r["rw"], "{page} {src}: {r}");
         assert_eq!(r["h"], r["rh"], "{page} {src}: {r}");
         assert_eq!(r["differing"], json!(0), "{page} {src}: {r}");
