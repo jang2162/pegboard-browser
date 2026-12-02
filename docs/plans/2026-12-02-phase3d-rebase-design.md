@@ -96,6 +96,8 @@ Extended Stable, 맥 (chromiumdash `fetch_releases?channel=Extended&platform=Mac
 - 둘째 트리의 디스크(약 80 GB)를 허락했다(D5, 7절 6).
 - launchd 등록과 알림 허용은 요청하면 사용자가 한다(D4, 7절 7).
 
+**Sparkle 안전 모드 (2026-12-03, 작업 9 0단계 뒤 결정).** Sparkle 2.10.1은 피드 서명 확인이 `SUSignedFeedFailureExpirationInterval`(기본 20일) 넘게 실패하면 키 바꾸기 대비로 서명 없는 피드를 해석해 위임자에게 넘긴다(그때 `SUAppcast.signingValidationStatus` = `Failed`). `SUSignedFeedFailureExpirationInterval = 0`은 **두지 않는다**(키 바꾸기 길을 남긴다). 대신 브라우저는 `signingValidationStatus`가 `Succeeded`인 appcast에서만 `pegboard:status`를 읽는다. 그 밖의 appcast는 새 정보가 없는 것으로 보고 버리며, 이미 떠 있는 경고를 지우지도 않는다(D17, 작업 10).
+
 ### 접근 방식
 
 **새 판을 어디서 아나 (D2)**
