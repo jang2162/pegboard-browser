@@ -81,6 +81,10 @@ browser/scripts/release.sh stable <N>           # 이미 canary로 낸 N을 stab
 - 웹 UI 로고(3d 작업 1): `make-icons.sh`(웹 UI만은 `make-icons.sh webui`)가 Chromium 브랜딩의 제품 로고와 같은 경로·크기의 PNG를 `branding/webui/<트리 상대 경로>`에 만든다: `chrome/app/theme/default_{100,200}_percent/chromium/`의 `product_logo_32`(About 화면 `chrome://theme/current-channel-logo`), `product_logo_16`, `product_logo_name_22(_white)`와 `components/resources/default_{100,200}_percent/chromium/`의 `product_logo(_white)`(`chrome://version`, 밝은·어두운 화면), `favicon_product`. 이름이 든 로고는 아이콘 옆에 시스템 글꼴의 "Pegboard"다. `apply.sh`가 `rebrand-strings.py` 뒤에 `scripts/copy-webui-logos.py`로 트리의 같은 경로 파일을 덮어써 생성 커밋에 넣는다. 트리에 그 경로가 없거나 픽셀 크기가 다르면 아무것도 복사하지 않고 실패한다(업스트림이 파일을 옮기면 알아챈다). 시험: `python3 browser/scripts/test_copy_webui_logos.py`.
 - 버전 표시(3d 작업 1, `pegboard-version-ui.patch`): About 화면과 `chrome://version`은 앱 `Info.plist`의 `PegboardVersion`(`release.sh`가 넣는다)이 `<네 숫자>-pb.<숫자>` 꼴이면 그 값과 "공식 빌드"를, 없거나 꼴이 다르면 Chromium 판과 "개발자 빌드"를 보인다(`//pegboard/common/product_version`). 개발 빌드(`package-dev.sh`)에는 그 키가 없다. `version_info`와 사용자 에이전트는 그대로다. 설정 화면 왼쪽 위와 메뉴의 단색 로고(`chrome://resources/images/chrome_logo_dark.svg`)는 아직 Chromium 것이다.
 
+## 구버전 경고 (3d)
+
+`//pegboard/updater/outdated_watch`가 업데이터와 함께 선다(업데이터가 서지 않으면 없음). 판정 값은 `Info.plist`의 `PegboardUpdateStatus`, 사용자 데이터 디렉터리의 `Pegboard Update Status` 파일(저장한 상태와 닫은 시각), 그리고 Sparkle이 서명을 확인한(`signingValidationStatus` Succeeded) appcast의 `pegboard:status`뿐이다. 더 늦게 서명된 상태만 받는다. 내 Chromium보다 새 업스트림 판이 14일 넘게 빠져 있으면 "늦음", 상태가 21일 넘으면 "오래됨"으로 사람 창에 알림(`ui/outdated_notice`, 데몬 알림과 같은 창)을 띄우고, 닫으면 24시간 띄우지 않는다. 시험: `PEGBOARD_TEST_APP=<Sparkle 넣은 앱> cargo test -p pegboard-core --test e2e_outdated -- --ignored --test-threads=1`.
+
 ## 3b의 브라우저 화면
 
 업스트림 파일은 고치지 않았다(손 패치 3a와 같음). 모두 `//pegboard` 안에서 Chromium의 기존 기능으로 건다.

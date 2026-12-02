@@ -35,8 +35,11 @@ for c in $(git -C "$src" rev-list --reverse "$tag_commit..HEAD"); do
     continue
   fi
   if [ "$subject" = "$GENERATED_SUBJECT" ]; then
-    if echo "$files" | grep -Evq '\.(grd|grdp|xtb)$'; then
-      die "commit $c ($GENERATED_SUBJECT) touches files other than strings"
+    # Strings (rebrand-strings.py) and the web UI logos (copy-webui-logos.py: exactly the
+    # files under browser/branding/webui).
+    logos="$(cd "$BROWSER_DIR/branding/webui" 2> /dev/null && find . -type f | sed 's|^\./||')"
+    if echo "$files" | grep -Ev '\.(grd|grdp|xtb)$' | grep -vxF -f <(echo "$logos") | grep -q .; then
+      die "commit $c ($GENERATED_SUBJECT) touches files other than strings and the web UI logos"
     fi
     [ "$c" = "$(git -C "$src" rev-parse HEAD)" ] ||
       die "commit $c ($GENERATED_SUBJECT) is not the last commit (move patches below it)"

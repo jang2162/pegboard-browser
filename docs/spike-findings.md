@@ -1796,3 +1796,15 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - `appcast.py status`: 모든 항목에 같은 상태(정해진 JSON 한 꼴, 업스트림 1~20개, UTC 시각), 새 `signedAt`은 지금 것보다 늦고 하루 넘는 미래가 아니어야 한다. `check`는 모든 항목이 같은 상태이거나 아무도 없을 때(3d 전 피드)만 통과. `add`는 지금 상태를 새 항목에 복사. 상태는 요소의 글이라 `render`가 그대로 쓰고 서명은 그 바이트를 덮는다.
 - `release.sh`: `package`가 `PegboardUpdateStatus`를 넣고(`plist-check`가 있는지·꼴을 봄), `publish`·`promote`가 서명 전에 상태를 새로 쓰고, `advisory [--feed rehearsal] [--dry-run]`가 상태만 새로 써 서명·검사·푸시·Pages 확인. 시험: `test_appcast.py` 26개(새 6), `test_release.sh` 71개(새 6, promote 시험은 "채널과 상태만"으로). 변형: publish의 상태 갱신 제거, `signedAt` 단조 검사 제거, 같은 상태 검사 제거 → 각각 해당 시험 실패.
 - 리허설 피드에서 실제 한 번(4단계)은 아직: 리허설 피드도 공개 Pages라 게시다. `advisory`는 미리 허락됐지만 리허설은 보안 검토 뒤에 한다.
+
+### 3d 작업 10: 구버전 경고 (2026-12-03, 보안 검토 전)
+
+- 업스트림 줄 0(`budget.sh` 139줄 그대로). `//pegboard` 안에서만: `updater/update_status.{h,cc}`(꼴 검사: 키 둘, UTC `Z` 시각, 업스트림 1~20개, 네 숫자 판에 앞자리 0 없음, 업스트림 시각 ≤ `signedAt`; 판정 `Evaluate`: 내 판보다 큰 판 중 가장 이른 것의 나온 때로, 순서에 기대지 않음; 저장소: `signedAt`이 엄격히 늦을 때만, 하루 넘는 미래는 버림), `updater/outdated_watch.{h,cc}`(기준값 `Info.plist` `PegboardUpdateStatus`, 저장한 상태, 검증된 피드; 시작·피드 뒤·한 시간마다 판정; 14일 늦음·21일 오래됨; 닫기 24시간), `ui/outdated_notice.{h,cc}`(문구), `ui/daemon_notice`를 글·버튼·기록 종류를 받게 넓힘(데몬 알림은 그대로), `updater_mac.mm`(위임자 `updater:didFinishLoadingAppcast:`, `signingValidationStatus == Succeeded`일 때만 상태를 넘김; 아니면 아무것도 바꾸지 않음).
+- 설계와 다름: 상태와 닫은 시각을 Local State가 아니라 사용자 데이터 디렉터리의 파일 `Pegboard Update Status`(JSON)에 둔다. Local State 설정 등록은 업스트림 `browser_prefs.cc`를 고쳐야 해서(목표 0줄). 페이지·에이전트·CDP가 쓸 수 없는 것은 같다. 다시 읽은 상태도 꼴 검사와 "더 늦은 것만"을 다시 거친다.
+- 시험 훅(시험 훅 빌드에만): `PEGBOARD_TEST_UPDATE_STATUS`(한 줄에 하나, 검증된 피드의 상태로; `unverified <상태>`는 검증 안 된 피드), `PEGBOARD_TEST_NOW`, `PEGBOARD_TEST_OUTDATED_DAYS`. 배포 프레임워크의 `PEGBOARD_TEST_` 이름은 접두어 하나뿐(개발 빌드에는 위 셋 포함 12개).
+- 시험 기기 `e2e_outdated` 15/15(새 시험 15: 계획의 13 + `the_plist_baseline_counts`, `unverified_feeds_are_ignored_and_stale_still_shows`). 퇴행 `e2e_updater` 7/7, `e2e_bootstrap` 13/13, `e2e_branding` 13/13.
+- 변형(시험 기기, 두 번 빌드): `late_after` 비교 무력화 + 에이전트 창 제외 무력화 + 검증 여부 무시 → `not_late_before_w_days`, `agent_windows_never_get_the_notice`, `unverified_feeds_are_ignored_and_stale_still_shows`만 실패. 저장소의 `signedAt` 비교 무력화 + 닫은 시각 저장 제거 → `an_older_status_does_not_replace_a_newer_one`, `close_snoozes_for_a_day`만 실패.
+- 화면(시험 기기): 사람 창 도구 막대 아래 "Pegboard 보안 업데이트가 늦어지고 있습니다 / 이 Pegboard(Chromium 156.0.8078.129)에는 20일 전에 나온 Chromium 보안 수정이 들어 있지 않습니다. …", 버튼 닫기(기본)·업데이트 확인(처음 1초 잠금), 키 창·앞 앱 그대로.
+- 증분 빌드: 개발 2분 20초~2분 33초(`apply.sh` 뒤), 한 파일 변형 26초, 배포 2분 12초.
+- 함께 고침: 작업 1부터 생성 커밋에 로고 PNG가 들어가 `export.sh`가 "strings 아닌 파일"로 거부했다. `browser/branding/webui`의 파일만 더 허용한다.
+- 아직: 배포 빌드 리허설(5단계: 리허설 피드에 상태를 실어 설치본이 저장하는지, 서명 뒤 고친 피드·옛 `signedAt` 피드가 무시되는지)은 리허설 피드 게시가 필요해 하지 않았다.
