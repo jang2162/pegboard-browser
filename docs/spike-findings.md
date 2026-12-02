@@ -1717,3 +1717,30 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 기록 재작성: 게시 전에 `main..phase3c-release`의 커밋 47개에서 `browser/scripts/__pycache__`를 지웠다(`git filter-branch --index-filter`). 옛 HEAD와 새 HEAD의 트리는 같고(`.pyc`는 이미 인덱스에서 빠져 있었다), 남은 `/Users/` 줄은 문서의 일반 설명과 시험의 가짜 경로뿐이다. 옛 머리는 로컬 브랜치로 남겼다.
 - 측정 중 시험 기기에 12월 1일 퇴행 시험이 남긴 `agent-browser` 고아 프로세스 46개가 있어 지웠다(작업 12 정리에서 놓침).
 - 패치 예산(`budget.sh`): 손 패치 업스트림 파일 18개, +102 −27, 129줄(3b 끝 120줄에서 +9). `//pegboard` 3c 변경 +934 −24(파일 20개). 배포 빌드 빈 상태(작업 3): 2시간 2분에 컴파일 오류(배포 빌드에서 쓰지 않는 상수)로 멈춘 뒤 고쳐 이어서 25분 27초, 합해 약 2시간 28분. `out/Release` 7.3 GB.
+
+## 3d단계 측정
+
+### 3d 작업 1: 버전 표시와 로고 (2026-12-02, `156.0.8078.109` 트리)
+
+- `pegboard-version-ui.patch`: `version_ui.cc`의 네 자리(판 두 곳, 공식 여부 두 곳)와 `#include` 한 줄, `BUILD.gn`의 의존 한 줄. +6 −4, 10줄. `budget.sh`: 손 패치 업스트림 파일 20개, +108 −31, **139줄**(3c 끝 129줄에서 +10). 생성 커밋은 파일 179개(문자열 165 + 로고 PNG 14), 줄 수 그대로(그림은 줄로 세지 않는다).
+- `//pegboard/common:product_version`: 앱 `Info.plist`의 `PegboardVersion`을 `OuterBundle`에서 한 번 읽고, `<1~6자리 숫자 넷>-pb.<1~6자리 숫자>` 꼴일 때만 쓴다.
+- 로고 파일(트리의 `theme_resources.grd`, `version_ui_scaled_resources.grdp`에서 정함, 100%·200% 각각): `chrome/app/theme/default_*_percent/chromium/`의 `product_logo_32`(도움말 화면 `chrome://theme/current-channel-logo` = `IDR_PRODUCT_LOGO_32`, 32/64px), `product_logo_16`(16/32), `product_logo_name_22`와 `_white`(97×22/194×44), `components/resources/default_*_percent/chromium/`의 `product_logo`와 `_white`(`chrome://version`의 `IDR_PRODUCT_LOGO`, 어두운 화면이면 흰 것, 171×32/342×64), `favicon_product`(16/32). 정사각 아이콘은 `icon.swift`의 앱 아이콘과 같은 그림이다(옛 스크립트와 16·32·64·1024px 출력이 바이트까지 같음). 설정 화면 왼쪽 위와 메뉴의 단색 로고는 SVG(`chrome://resources/images/chrome_logo_dark.svg`)라 이번에 바꾸지 않았다.
+- 증분 빌드(떼어 돌림, `-j 8`): `apply.sh` 22초, 개발 2분 29초, 배포 2분 28초. 변형마다 `product_version.cc` 한 줄을 바꾼 개발 빌드는 26초.
+- 시험 기기 `e2e_branding`(시험 훅 개발 앱, Sparkle 포함): 13/13 통과. 새 시험 다섯: `dev_build_says_developer_build`, `release_plist_shows_the_release_version`(APFS 사본에 `PegboardVersion=<판>-pb.99`, 임시 서명; 한국어·영어), `a_malformed_plist_version_is_ignored`(`evil<b>`, 꼬리 뒤 글, 빈 번호, 숫자 다섯), `user_agent_is_unchanged`, `about_logo_is_pegboards`(제공된 그림과 커밋한 PNG를 같은 페이지에서 그려 픽셀 비교, 시험 기기는 1배 화면·어두운 모양이라 `current-channel-logo@1x`와 `IDR_PRODUCT_LOGO_WHITE`가 골라짐, 다른 픽셀 0).
+- 변형(시험 기기, 각각 다시 빌드): `VersionForUi`가 언제나 업스트림 값 + 생성 커밋의 로고 14개를 Chromium 것으로 되돌림 → `release_plist_shows_the_release_version`, `about_logo_is_pegboards` 실패(나머지 11 통과). `IsOfficialForUi`가 언제나 참 → `dev_build_says_developer_build`, `a_malformed_plist_version_is_ignored` 실패. 꼴 검사를 빈 값 아님으로 약하게 → `a_malformed_plist_version_is_ignored`만 실패. `copy-webui-logos.py`의 검사 제거 → 파이썬 시험 4개 실패, 크기 검사 제거 → `test_logo_copy_fails_on_a_size_mismatch` 실패, 복사 제거 → `test_logo_copy_replaces_only_listed_files` 실패.
+- 화면(시험 기기, 배포 꼴 사본, 한국어): 도움말 화면 "Pegboard" 옆에 Pegboard 아이콘, "버전 156.0.8078.109-pb.99(공식 빌드) (arm64)". `chrome://version` 오른쪽 위에 아이콘과 "Pegboard" 글자, "156.0.8078.109-pb.99 (공식 빌드) (arm64)". 개발 앱은 "(개발자 빌드)". 사용자 에이전트는 둘 다 `Chrome/156.0.0.0`.
+- 시험에서 겪은 것: 이미지 문서에서 `Image.decode()`가 끝나지 않아 `onload`로 기다린다. `chrome://version`의 글은 "( 공식 빌드 )"처럼 노드가 나뉘어 괄호째로 찾지 않는다. 도움말 화면 글에 보이지 않는 macOS 12 지원 종료 문구가 DOM에 있다(업스트림의 숨은 요소, 화면에는 없음).
+
+### 3d 작업 2: Chromium `156.0.8078.129`로 손으로 옮기기 (2026-12-02, 기준 측정)
+
+- 대상: chromiumdash `fetch_releases`(Extended, Mac)와 VersionHistory(mac/extended) 모두 가장 새 판이 `156.0.8078.129`(12-01 19:43 UTC, 25% 배포, 나머지 75%는 `.114`). `git ls-remote`의 태그 커밋 `1a2e4e6fe632…`이 chromiumdash `hashes.chromium`과 같다. 태그 `.142`, `.143`도 있지만 Extended(맥) 목록에는 없다(그 판들은 고르지 않는다).
+- 미리 보기(빌드 없이, 설계 5.3의 3번을 손으로): 태그만 받기(`git fetch --depth 1`) 8초. 임시 인덱스에 새 태그 읽기 0.9초, 패치 8개 모두 `git apply --cached --3way`로 깨끗이(각 0.33~0.41초, 합 약 4초).
+- `.109`→`.129` 차이: 파일 905개(그중 절반 넘게 `infra/config/generated`), `DEPS`의 v8, skia, angle, dawn, libvpx 등 7줄, `chrome/VERSION`.
+- `fetch.sh`(태그로 옮기기 + `gclient sync -D`, 다시 시도 없음) **55초**, 디스크 +0.6 GiB. `PEGBOARD_APPLY_FORCE=1 apply.sh` **21초**, 충돌 0, 3-way로 떨어진 패치 0. 패치 파일은 바꾸지 않았다(`export.sh` 불필요). `budget.sh` 그대로 139줄.
+- **개발 빌드 1시간 39분 10초**(5950초, `-j 8`): 패치 판 하나가 거의 빈 상태 빌드다. `out/Pegboard/obj`의 `.o` 46,895개 중 대부분을 다시 만들었다(`third_party`, `chrome`, `v8`, `content`, `skia` 순). `chrome/VERSION`과 v8·skia가 바뀌므로 증분의 이득이 거의 없다. 빈 상태 첫 빌드(3a, 2시간 23분)보다 44분 빨랐다. 바뀌지 않은 도구·생성 단계를 건너뛴 몫으로 보이지만 나눠 재지는 않았다 [미확인]. 설계 6절 위험 1의 답: 패치 판도 개발·배포 각 약 1시간 40분으로 계획한다.
+- **배포 빌드 1시간 25분 20초**(5120초, `-j 8`, 개발 빌드 뒤 차례로). 두 빌드 합 3시간 4분 30초, 받기·얹기까지 약 3시간 6분. `out/Pegboard` 9.5 GB, `out/Release` 7.5 GB. 배포 앱의 `CFBundleShortVersionString` `156.0.8078.129`.
+- 시험 기기(개발 앱 `.129`, Sparkle 포함): 포크 구성 `pegboard-core` 전체(`PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<앱> PEGBOARD_TEST_APP=<앱> cargo test -p pegboard-core --no-fail-fast -- --ignored --test-threads=1`) **238 통과, 0 실패**(`e2e_updater` 7/7, `e2e_branding` 13/13, `e2e_clipboard` 20/20 포함. `e2e_release`는 배포 앱이 아니라 건너뜀). 순정 구성(`cargo test --workspace --no-fail-fast -- --ignored --test-threads=1 --skip diag_`, Chrome for Testing이라 Chromium 판과 상관없음, 같은 날 같은 코드) **375 통과, 0 실패**. 끝난 뒤 남은 `agent-browser` 19개를 지웠다.
+- 배포 빌드 정적 확인(서명 전, 시험 기기 시험은 canary 4의 서명한 앱으로 `e2e_release`): 프레임워크에 시험 훅 이름이 없고(`PEGBOARD_TEST_` 접두어 하나만, 개발 빌드에는 `PEGBOARD_TEST_DIALOG_*`·`PEGBOARD_TEST_UPDATER_*` 등), "Pegboard Safe Storage" 있음, "Chromium Safe Storage" 없음, `PegboardVersion` 읽기 있음.
+- `test_release.sh`의 가짜 저장소가 실제 `CHROMIUM_VERSION`을 복사해 쓰던 탓에 판을 올리자 14개가 실패했다(시험 값이 `156.0.8078.109`로 적혀 있음). 가짜 저장소의 판을 시험 값으로 고정했다(63/63).
+- 되돌리기(선택 6단계)는 재지 않았다: 주 트리를 `.109`로 옮겼다가 돌아오면 `gclient sync`가 바뀐 의존을 다시 써서 두 산출 디렉터리를 또 거의 빈 상태로 빌드해야 한다(canary 4 직전이라 하지 않음). 되돌리는 명령은 `CHROMIUM_VERSION`을 옛 판으로, `fetch.sh`, `PEGBOARD_APPLY_FORCE=1 apply.sh`(또는 `git -C <src> checkout pegboard-work-prev` 뒤 `gclient sync -D`), 그리고 두 빌드(각 약 1시간 40분으로 본다).
+- 사람 시간: 손 절차 자체는 몇 분(태그 확인, 미리 보기, 명령 넷). 기계 시간은 빌드 둘이 거의 전부다.

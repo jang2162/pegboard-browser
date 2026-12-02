@@ -21,7 +21,12 @@ fake_repo() {
     mkdir -p "$T/repo/$(dirname "$rel")"
     cp "$REPO_ROOT/$rel" "$T/repo/$rel"
   done
+  # The tests' versions are written for this Chromium version, not the one pinned now.
+  if [ -f "$T/repo/browser/CHROMIUM_VERSION" ]; then
+    echo "$FIXTURE_CHROMIUM" > "$T/repo/browser/CHROMIUM_VERSION"
+  fi
 }
+FIXTURE_CHROMIUM=156.0.8078.109
 
 # A curl that serves $FAKE_CURL_FILE for any URL and logs its arguments to $T/curl.log.
 fake_curl() {
