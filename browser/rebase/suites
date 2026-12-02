@@ -2,7 +2,8 @@
 #   <name> | <time limit in seconds> | <environment> | <cargo test arguments>
 # {app} is the app under test on the test machine. Words may hold only A-Z a-z 0-9 _ = : { } . / -
 # fork-core: phase 3c task 12's fork regression (pegboard-core, with e2e_updater and e2e_branding:
-# the app must be packaged with PEGBOARD_DEV_SPARKLE=1). fork-cli: the daemon and MCP suites
-# with the fork as the daemon's browser.
+# the app must be packaged with PEGBOARD_DEV_SPARKLE=1). fork-cli: the CLI suite with the fork as
+# the daemon's browser. (The other pegboard-cli suites play the human through a stock Chrome's
+# DevToolsActivePort, which the fork does not write: they belong to the stock configuration.)
 fork-core | 7200 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} PEGBOARD_TEST_APP={app} | -p pegboard-core --no-fail-fast -- --ignored --test-threads=1
-fork-cli | 7200 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} | -p pegboard-cli --no-fail-fast -- --ignored --test-threads=1 --skip diag_
+fork-cli | 3600 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} | -p pegboard-cli --test e2e_cli --no-fail-fast -- --ignored --test-threads=1
