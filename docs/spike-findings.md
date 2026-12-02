@@ -1669,3 +1669,18 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 창은 다른 서명의 앱이 만든 항목을 처음 읽을 때만 뜬다(2단계: 개발 빌드가 만든 것을 배포 앱이). 사람이 처음부터 배포 앱만 쓰면 창이 없고(4단계와 같음), 업데이트 뒤에도 없다(5단계, R15 성립). 개발 빌드를 쓴 적 있는 기기에서는 첫 실행에 한 번 묻는다: README 첫 실행 안내에 적을 것(작업 14).
 - 다른 Chromium 이름 브라우저의 "Chromium Safe Storage" 항목은 그대로였다(Pegboard는 읽지도 만들지도 않음).
 - 매 종료(⌘Q) 뒤 코드 서명 사본 디렉터리는 비어 있었다(0개).
+
+### 3c 작업 13: 리허설 — 나쁜 업데이트 (2026-12-02, 멈춤)
+
+사용자 승인을 받아 리허설 프리릴리스 4개(`rehearsal-v156.0.8078.109-pb.2`~`pb.5`, 올린 자산의 SHA-256이 로컬 DMG와 같음)를 올리고, `gh-pages`의 `rehearsal/appcast.xml`을 경우마다 바꿔 푸시했다(`docs/plans/phase3c-notes/rehearsal.sh`). 시험 기기에는 리허설 앱 `R1`(`N=1`, 리허설 피드·리허설 키, 공증)을 설치하고 Sparkle의 자동 확인으로 재었다(`rehearsal-check.sh`: 마지막 확인 시각만 이틀 전으로, 보통 실행 90초, 종료, 45초 뒤 설치된 판).
+
+| 경우 | 결과 | Sparkle 기록 |
+|---|---|---|
+| wrongkey: `N=2` DMG의 EdDSA가 다른 키(운영 키) | **거부**, 8078.109.1 그대로 | 피드 서명은 맞음("EdDSA signature is correct for appcast"). 업데이트에 "EdDSA signature does not match", Apple 코드 서명으로 대신 검증하려다 "the public key shipped with the update doesn't match the signature" → "Update validation was a failure" |
+| adhoc: `N=3`, EdDSA는 맞고 안의 앱은 임시 서명 | **설치됨**(종료 뒤 8078.109.3, `codesign`: `Signature=adhoc`, 팀 없음) | "EdDSA signature is correct for appcast", "EdDSA signature is correct for update", 거부 없음 |
+| lower, badfeed, good | 돌리지 않음(adhoc에서 멈춤) | |
+
+- **원인(Sparkle 2.10.1 `SUUpdateValidator.m`)**: Sparkle 2는 "EdDSA가 맞거나, 또는 Apple 코드 서명이 옛 앱과 맞거나" 둘 중 하나면 받아들인다(키 바꾸기를 위한 설계, `validateUpdateForHost`: `if (passedDSACheck || passedCodeSigning) return YES`). `SUVerifyUpdateBeforeExtraction`으로 미리 검증한 경로는 새 앱의 코드 서명이 *유효한지*만 보고(임시 서명도 유효), 옛 앱과 같은 팀인지는 보지 않는다. 그래서 설계 2절의 실패 조건("맞는 EdDSA에 임시 서명 앱을 받아들인다")과 설계 8절의 "팀 서명 확인이 둘째 벽"은 Sparkle 2에서 성립하지 않는다: **EdDSA 비밀 키 하나가 업데이트의 유일한 신뢰 근거**다.
+- 결정할 것: (1) 그대로 두고 EdDSA 키를 유일한 근거로 문서화하고 키 보관을 강화한다, (2) Pegboard 쪽에서 설치 전에 새 앱의 팀을 확인하는 길을 찾는다(Sparkle 위임자에는 압축을 푼 뒤 설치를 거부하는 훅이 없다; 설치기는 별도 프로세스 `Autoupdate`), (3) Sparkle을 직접 빌드해 고친다(공급망이 바뀐다).
+- 정리: `rehearsal.sh clean`으로 리허설 프리릴리스 4개와 태그를 지우고 `gh-pages`에서 `rehearsal/`을 지웠다(운영 `appcast.xml`과 다른 릴리스는 손대지 않음). 시험 기기의 임시 서명 앱(켜지 않았다)과 Sparkle 내려받기 캐시를 지우고, `/Applications`를 운영 `N=2`로, 앱 기본값을 시험 전으로 되돌렸다.
+- 그 사이 한 번 시험 기기로의 SSH가 "REMOTE HOST IDENTIFICATION HAS CHANGED"(다른 ED25519 키)로 거부되었다. 몇 분 뒤 같은 이름이 원래 키로 다시 확인되어(엄격한 확인 그대로) 이어 갔다. 그 순간 이름이 다른 호스트로 풀렸던 것으로 보인다.
