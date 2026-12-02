@@ -21,6 +21,7 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../browser/scripts" && p
 # shellcheck disable=SC1091,SC2034 # release.sh is sourced for its functions; its settings are read there
 . "$SCRIPTS_DIR/release.sh"
 
+# shellcheck disable=SC2034 # read by release.sh functions
 FEED_KIND=rehearsal
 SLUG="$(repo_slug)"
 FEED="$(release_feed_url)"
@@ -123,8 +124,8 @@ case "${1:-}" in
     git -C "$PAGES_DIR" add rehearsal
     git -C "$PAGES_DIR" commit -q -m "rehearsal feed: $c (phase 3c task 13)"
     git -C "$PAGES_DIR" push -q origin "HEAD:refs/heads/$PAGES_BRANCH"
-    PAGES_POLL_SECS=10
-    WORK="$WORKS"
+    # shellcheck disable=SC2034 # read by wait_for_pages (release.sh)
+    PAGES_POLL_SECS=10 WORK="$WORKS"
     wait_for_pages "$FEED" "$PAGES_DIR/rehearsal/$APPCAST_FILE"
     ;;
   clean)

@@ -52,6 +52,10 @@
 
 `preflight`가 보는 것: Developer ID Application 서명 ID가 하나(여럿이면 `PEGBOARD_SIGN_IDENTITY`에 SHA-1), 그것으로 타임스탬프·hardened runtime 서명, 공증 프로필, 업데이트 키로 서명, 공개 키 파일이 키체인 키의 공개 키와 같음, `gh` 로그인, Pages 설정, 고정된 동봉물(Sparkle, agent-browser), `N`이 appcast의 가장 큰 `N`과 깃허브 릴리스(`gh release list`)의 가장 큰 `N`보다 큼. appcast가 없는데 그 피드의 릴리스가 있으면(피드를 잃음) 실패한다: `gh-pages`의 기록에서 피드를 되살리거나, 새 피드로 시작하려면 `--new-feed`를 준다. `--feed rehearsal`이면 리허설 키와 리허설 피드·릴리스를 본다. 안 되는 것마다 할 일을 한 줄씩 말한다.
 
+## 릴리스 내기
+
+명령과 단계, 다시 하기는 [../README.md](../README.md) "릴리스 (`release.sh`)". 순서: `preflight`를 터미널에서 → `release.sh canary <N>`(떼어 돌림) → 실제 기기에서 업데이트 확인 → `release.sh stable <N>`. 낸 릴리스는 공개 저장소에 영구히 남는다(첫 배포 빌드 `pb.1`~`pb.3`, 2026-12-02).
+
 ## 잘못 낸 canary 거두기
 
 낸 빌드 `N`에 문제가 있으면 appcast를 고치지 않고 다음처럼 한다(이미 받은 앱은 내려가지 않는다. 내리기는 Sparkle이 막는다).

@@ -31,7 +31,24 @@ browser/scripts/package-dev.sh <src> <out>/Pegboard.app   # pegboard, agent-brow
 
 ## 배포 빌드
 
-`browser/scripts/build.sh <src> release`는 `args.release.gn`으로 `<src>/out/Release/Pegboard.app`을 만든다(둘째 인자가 없거나 `dev`면 지금처럼 `args.gn` → `out/Pegboard`). 산출 디렉터리가 따로라 개발 빌드와 배포 빌드가 둘 다 증분으로 남는다. 빈 상태는 개발 빌드와 같이 약 2시간 45분이고 디스크를 약 10 GB 더 쓴다. 도구 시간 제한에 끊기지 않게 `nohup browser/scripts/build.sh <src> release > <로그> 2>&1 &`로 떼어 돌리고 로그 끝의 `== built in …`을 본다. `PEGBOARD_BUILD_JOBS`는 8보다 크면 거부한다. 배포 빌드는 브라우저 쪽 시험 훅이 빠져 있어 `PEGBOARD_TEST_HOOKS`를 줘도 확인 창이 자동으로 답하지 않는다. `is_official_build`는 켜지 않는다(3c 설계 R3). `bash browser/scripts/test_release_args.sh`가 두 인자 파일의 차이와 공통 설정을 확인한다.
+`browser/scripts/build.sh <src> release`는 `args.release.gn`으로 `<src>/out/Release/Pegboard.app`을 만든다(둘째 인자가 없거나 `dev`면 지금처럼 `args.gn` → `out/Pegboard`). 산출 디렉터리가 따로라 개발 빌드와 배포 빌드가 둘 다 증분으로 남는다. 빈 상태는 약 2시간 28분이었고(3c 작업 3: 2시간 2분에 컴파일 오류로 멈춘 뒤 이어서 25분 27초) 산출물이 약 7 GB 더 든다. 도구 시간 제한에 끊기지 않게 `nohup browser/scripts/build.sh <src> release > <로그> 2>&1 &`로 떼어 돌리고 로그 끝의 `== built in …`을 본다. `PEGBOARD_BUILD_JOBS`는 8보다 크면 거부한다. 배포 빌드는 브라우저 쪽 시험 훅이 빠져 있어 `PEGBOARD_TEST_HOOKS`를 줘도 확인 창이 자동으로 답하지 않는다. `is_official_build`는 켜지 않는다(3c 설계 R3). `bash browser/scripts/test_release_args.sh`가 두 인자 파일의 차이와 공통 설정을 확인한다.
+
+### 릴리스 (`release.sh`)
+
+배포 빌드를 서명·공증해 깃허브 릴리스와 appcast로 내는 것은 `browser/scripts/release.sh`다(3c 설계 4.1). 사람이 한 번 하는 일(공증 프로필, 업데이트 키, Pages, 키체인 허락)과 키 보관 규칙, 잘못 낸 canary 거두기는 [release/README.md](release/README.md).
+
+```sh
+browser/scripts/release.sh preflight            # 언제나 터미널에서 먼저(키체인 창에 답할 사람이 있게)
+nohup browser/scripts/release.sh canary <N> > <로그> 2>&1 &   # preflight build package notarize dmg publish
+browser/scripts/release.sh stable <N>           # 이미 canary로 낸 N을 stable로 올린다(promote)
+```
+
+- `N`은 빌드 번호다. 보이는 버전 `<Chromium>-pb.<N>`, `CFBundleVersion` `<BUILD>.<PATCH>.<N>`. `preflight`가 appcast와 깃허브 릴리스의 가장 큰 `N`보다 큰지 본다. 같은 Chromium으로 다시 내면 `build`는 할 일 없이 끝난다(8초).
+- 작업 디렉터리 `target/release-pegboard/<N>/`에 단계마다 `stages/<단계>.done`이 남는다. `PEGBOARD_RELEASE_FROM=<단계>`는 그 앞이 모두 끝났을 때 그 단계부터, `PEGBOARD_RELEASE_TO=<단계>`는 그 단계까지만 돈다. 같은 코드의 공증이 이미 `Accepted`면 다시 내지 않는다.
+- 게시 전에 `PEGBOARD_RELEASE_FROM=publish release.sh canary <N> --dry-run`(또는 `stable <N> --dry-run`)으로 만들 릴리스와 푸시할 appcast를 본다. 아무것도 바꾸지 않는다.
+- `publish`는 프리릴리스를 만들고 올린 자산을 공개 주소에서 다시 받아 SHA-256을 비교하고, `gh-pages`에 서명한 `appcast.xml`을 푸시한 뒤 Pages가 같은 바이트를 내보낼 때까지 기다린다. `stable`은 올린 자산이 canary 항목의 서명과 같은 바이트인지 본 뒤 그 항목의 채널 줄만 지워 다시 서명·푸시하고 릴리스를 정식·Latest로 바꾼다.
+- 걸린 시간(3c 작업 14): `package` 35~38초, 공증 약 1분 40초~2분, DMG(공증 포함) 약 2분, `publish` 1분 30초 안팎(Pages 45초 포함), `stable` 1분. DMG 약 186 MiB, 앱 568 MB.
+- 리허설(`--feed rehearsal`)은 리허설 피드와 리허설 키로 같은 일을 한다(3c 작업 13, `docs/plans/phase3c-notes/rehearsal.sh`).
 
 ## 패치 고치기
 
@@ -59,7 +76,7 @@ browser/scripts/package-dev.sh <src> <out>/Pegboard.app   # pegboard, agent-brow
 
 ## 아이콘
 
-주황색 둥근 판에 구멍 격자와 페그 하나(`branding/icon.swift`). macOS 아이콘 격자(1024 중 824 본체, 바깥 여백과 그림자)를 따르고, 64px 미만은 3×3 격자와 큰 구멍으로 16px에서도 형태가 보인다. 바꾸려면 `icon.swift`를 고치고 `branding/make-icons.sh`를 돌린 뒤 결과 파일(`mac/app.icns`, `mac/Assets.car`)을 커밋한다. 설정의 About 화면 등 웹 UI의 로고 그림은 Chromium 트리의 것 그대로다.
+주황색 둥근 판에 구멍 격자와 페그 하나(`branding/icon.swift`). macOS 아이콘 격자(1024 중 824 본체, 바깥 여백과 그림자)를 따르고, 64px 미만은 3×3 격자와 큰 구멍으로 16px에서도 형태가 보인다. 바꾸려면 `icon.swift`를 고치고 `branding/make-icons.sh`를 돌린 뒤 결과 파일(`mac/app.icns`, `mac/Assets.car`)을 커밋한다. 설정의 About 화면 등 웹 UI의 로고 그림은 Chromium 트리의 것 그대로다. About 화면과 `chrome://version`의 버전은 `156.0.8078.109 (개발자 빌드)`로 나오고 `-pb.<N>`이 없다(`is_official_build`를 켜지 않아서). 로고와 함께 canary 4에서 고친다(3c 설계 10절).
 
 ## 3b의 브라우저 화면
 
@@ -78,4 +95,4 @@ browser/scripts/package-dev.sh <src> <out>/Pegboard.app   # pegboard, agent-brow
 - 부트스트랩(앱이 데몬을 띄우고 파이프를 넘긴다, F8 재시작): `package-dev.sh`로 만든 앱으로 GUI 세션에서 `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_APP=<앱> cargo test -p pegboard-core --test e2e_bootstrap -- --ignored --test-threads=1`. `--pegboard-no-daemon`을 주거나 `--remote-debugging-pipe`로 켜면 앱은 데몬을 띄우지 않는다.
 - 업데이터: `PEGBOARD_DEV_SPARKLE=1 package-dev.sh`로 Sparkle을 넣은 앱으로 GUI 세션에서 `PEGBOARD_TEST_APP=<앱> cargo test -p pegboard-core --test e2e_updater -- --ignored --test-threads=1`. 시험은 앱의 APFS 사본에 배포 `Info.plist`의 Sparkle 키(피드는 `https://pegboard.invalid/appcast.xml`)를 넣고, 사용자 기본값 `app.pegboard.browser`를 시작 전에 저장했다가 끝에 되돌린다.
 - 기본 사용자 데이터 디렉터리는 `--user-data-dir`를 줘도 생긴다. 안에는 `Crashpad/`만 있다: 업스트림이 충돌 보고 위치(`DIR_CRASH_DUMPS`)를 기본 사용자 데이터 디렉터리 아래로 정한다.
-- 새로 빌드한 앱이 처음 쿠키 저장소를 열 때 키체인 항목 `Pegboard Safe Storage`를 만들며 사용자에게 묻는다. 답할 때까지 모든 HTTP 요청이 멈춘다. 사람이 없는 시험은 `--use-mock-keychain`을 준다.
+- 키체인 항목은 `Pegboard Safe Storage`, 계정 `Pegboard`다(`pegboard-keychain-name.patch`. 업스트림은 Chromium 이름 빌드끼리 같은 `Chromium Safe Storage`를 쓴다). 브라우저가 켜질 때 항목이 없으면 묻지 않고 만들고, 다른 서명의 앱이 만든 항목을 처음 읽을 때 묻는다. 답할 때까지 모든 HTTP 요청이 멈춘다. 사람이 없는 시험은 `--use-mock-keychain`을 준다.

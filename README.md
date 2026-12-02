@@ -12,7 +12,9 @@ AI 에이전트가 브라우저를 쓰되, 사람이 쓰는 브라우저 데이�
 
 **3a단계(Chromium 포크 뼈대).** Chromium `156.0.8078.109`에 패치 넷을 얹은 `Pegboard.app`을 빌드할 수 있다(`browser/`). 앱을 켜면 앱이 `pegboard` 데몬을 자식으로 띄우고 DevTools를 파이프로 넘긴다. TCP 디버깅 포트는 열리지 않는다. 탭그룹과 에이전트 프로필은 확장 프로그램 대신 브라우저 안의 `Pegboard` CDP 도메인이 다룬다. 1~2단계의 실제 브라우저 시험 전체가 포크 구성과 순정 구성 양쪽에서 통과했다(2026-11-24, 알려진 실패 둘 제외. 그 둘은 3b 끝에 통과했다: 아래 "시험"). 순정 Chrome 구성은 개발·시험용으로 남는다.
 
-**3b단계(브라우저 화면).** `upload`와 `state`(쿠키·저장소 쓰기)가 거부 대신 **사람에게 묻는다**(아래 "확인"). 포크에서는 그 세션의 에이전트 창에 브라우저 자체의 확인 창이 뜨고, 어느 구성에서든 코어 API(`confirm.*`)로 답할 수 있다. 에이전트 창은 짙은 호박색 테마와 창 제목 "Pegboard 에이전트"로 구분되고, 에이전트 프로필은 프로필 메뉴에 나오지 않는다. 구글 로그인과 내장 비밀번호 관리자는 기본으로 꺼져 있고, 메뉴와 설정의 제품 이름이 Pegboard이며 앱 아이콘이 생겼다. 데몬 다시 띄우기를 포기하면 알림이 뜬다. 실제 브라우저 시험 전체가 두 구성에서 통과했다(2026-11-25). 업스트림 손 패치는 3a와 같다(파일 15개, 120줄). 아직 개발용 빌드다: 임시 서명이고 설치 패키지와 자동 업데이트가 없다(3c). 사람이 직접 보는 확인은 [docs/plans/phase3b-notes/manual-check.md](docs/plans/phase3b-notes/manual-check.md)(아직 수행하지 않았다).
+**3b단계(브라우저 화면).** `upload`와 `state`(쿠키·저장소 쓰기)가 거부 대신 **사람에게 묻는다**(아래 "확인"). 포크에서는 그 세션의 에이전트 창에 브라우저 자체의 확인 창이 뜨고, 어느 구성에서든 코어 API(`confirm.*`)로 답할 수 있다. 에이전트 창은 짙은 호박색 테마와 창 제목 "Pegboard 에이전트"로 구분되고, 에이전트 프로필은 프로필 메뉴에 나오지 않는다. 구글 로그인과 내장 비밀번호 관리자는 기본으로 꺼져 있고, 메뉴와 설정의 제품 이름이 Pegboard이며 앱 아이콘이 생겼다. 데몬 다시 띄우기를 포기하면 알림이 뜬다. 실제 브라우저 시험 전체가 두 구성에서 통과했다(2026-11-25). 업스트림 손 패치는 3a와 같다(파일 15개, 120줄). 아직 개발용 빌드다: 임시 서명이고 설치 패키지와 자동 업데이트가 없다(3c). 사람이 직접 보는 확인은 [docs/plans/phase3b-notes/manual-check.md](docs/plans/phase3b-notes/manual-check.md)(2026-11-26에 수행했다. 확인 창의 기본 버튼과 잠금 모양이 보이지 않던 것은 3c 작업 11에서 고쳤다).
+
+**3c단계(배포).** 서명·공증한 `Pegboard.app`을 깃허브 릴리스의 DMG로 설치하고, 앱이 Sparkle로 스스로 업데이트한다(채널 `stable`, `canary`). 첫 배포 빌드 `156.0.8078.109-pb.1`~`pb.3`을 2026-12-02에 냈고 `pb.3`이 첫 안정판이다. 사람이 고르는 업데이트와 종료 때 설치되는 자동 업데이트를 실제 피드로 왕복해 확인했다. 업스트림 손 패치는 파일 18개, 129줄(3c에서 +9줄: 도움말 화면의 업데이트 줄, 키체인 항목 이름). 배포는 CI가 아니라 개발 기기의 `browser/scripts/release.sh`로 한다([browser/release/README.md](browser/release/README.md)).
 
 ## 준비
 
@@ -26,11 +28,40 @@ scripts/fetch-agent-browser.sh
 export PATH="$PWD/target/release:$PATH"
 ```
 
-데이터는 `~/Library/Application Support/Pegboard`에 쌓인다. 다른 곳을 쓰려면 `PEGBOARD_HOME`을 지정한다(소켓 경로 길이 때문에 짧아야 한다).
+데이터는 `~/Library/Application Support/Pegboard Agent`에 쌓인다(3c 전에는 `.../Pegboard`였고 처음 켤 때 옮겨진다). 다른 곳을 쓰려면 `PEGBOARD_HOME`을 지정한다(소켓 경로 길이 때문에 짧아야 한다).
+
+## 설치 (Pegboard.app)
+
+macOS 13 이상, Apple 실리콘(arm64)만 지원한다.
+
+1. 이 저장소의 깃허브 릴리스(Releases)에서 "Latest" 릴리스의 `Pegboard-<버전>.dmg`를 브라우저로 받는다. 버전은 `<Chromium 버전>-pb.<N>`이다.
+2. DMG를 열어 `Pegboard`를 `Applications`로 끌어다 놓고 DMG를 꺼낸다. **DMG 안에서 바로 켜지 않는다**: 그러면 macOS가 임시 경로에서 돌려(App Translocation) 업데이트가 되지 않는다.
+3. 응용 프로그램 폴더에서 켠다. "인터넷에서 다운로드한 앱" 확인이 한 번 뜬다(Developer ID 서명, Apple 공증).
+
+**CLI를 `PATH`에.** CLI는 앱 안에 있다. 셸이 이미 보는 디렉터리에 심볼릭 링크를 건다(sudo가 필요 없는 곳이면 아무 데나):
+
+```bash
+mkdir -p ~/.local/bin
+ln -s /Applications/Pegboard.app/Contents/Helpers/pegboard ~/.local/bin/pegboard   # ~/.local/bin이 PATH에 있어야 한다
+pegboard --version          # pegboard 156.0.8078.109-pb.<N>
+pegboard browser status     # 앱이 켜져 있으면 daemon 156.0.8078.109-pb.<N>
+```
+
+링크라서 앱이 업데이트되면 CLI도 같이 바뀐다(데몬과 판이 어긋나지 않는다). MCP 클라이언트 설정의 `command`에는 `PATH`를 보지 않는 클라이언트가 많으므로 절대 경로 `/Applications/Pegboard.app/Contents/Helpers/pegboard`를 쓴다(아래 "MCP").
+
+**업데이트.** 앱이 하루에 한 번(그리고 켤 때) 업데이트를 확인해 조용히 내려받고, 앱을 끌 때(Cmd-Q) 설치한다. 다음에 켜면 새 판이고 열려 있던 탭이 복원된다. 바로 받으려면 앱 메뉴 **Pegboard → 업데이트 확인…**에서 "설치 후 다시 시작"을 누른다. 업데이트는 개발자의 업데이트 키(EdDSA)로 서명된 것만 받고, 더 낮은 판으로 내려가지 않는다.
+
+**채널.** 앱 메뉴 **Pegboard → 업데이트 채널**에서 고른다. **안정**(기본)은 안정판만, **카나리**는 먼저 나오는 시험판(깃허브의 "Pre-release")까지 받는다. 카나리에서 안정으로 바꾸면 더 높은 안정판이 나올 때까지 지금 판에 머문다(내려가지 않는다).
+
+**키체인.** 처음 켜면 쿠키·비밀번호 암호화 키를 키체인 항목 `Pegboard Safe Storage`(계정 `Pegboard`)에 만든다. 새로 만들 때는 묻지 않는다. 직접 빌드한 개발 빌드(임시 서명)를 이 Mac에서 켠 적이 있으면 그 항목은 개발 빌드의 것이라, 배포 앱을 처음 켤 때 한 번 "Pegboard Safe Storage에 접근하려고 합니다" 창이 뜬다. 로그인 키체인 암호를 넣고 **항상 허용**을 누르면 그 뒤로는(업데이트 뒤에도) 묻지 않는다. 답할 때까지 모든 HTTP 요청이 멈춘다.
+
+**데이터 위치.** 브라우저 데이터(사람과 에이전트 프로필)는 `~/Library/Application Support/Pegboard`, pegboard 데이터(세션, 녹화, 설정 `config.toml`, `daemon.log`, 소켓)는 `~/Library/Application Support/Pegboard Agent`에 있다. 3c 전의 pegboard가 브라우저 데이터 디렉터리에 둔 것은 처음 켤 때 새 위치로 옮겨지고, 옛 자리에 `pegboard-home-moved.txt`가 남는다.
+
+**지우기.** Pegboard를 끄고 `/Applications/Pegboard.app`, 위 두 디렉터리, `~/.local/bin/pegboard` 링크, 키체인의 `Pegboard Safe Storage` 항목을 지운다.
 
 ## 포크 모드 (Pegboard.app)
 
-Chromium을 받아 패치를 얹고 빌드하는 방법은 [browser/README.md](browser/README.md). 디스크 100GB 이상, Xcode와 Metal 도구 모음이 있어야 하고, 빈 상태 빌드는 동시 작업 8개로 2시간 반 안팎이다.
+설치해서 쓰려면 위 "설치". 아래는 직접 빌드하는 개발용 구성이다. Chromium을 받아 패치를 얹고 빌드하는 방법은 [browser/README.md](browser/README.md), 배포 빌드와 릴리스는 [browser/release/README.md](browser/release/README.md). 디스크 100GB 이상, Xcode와 Metal 도구 모음이 있어야 하고, 빈 상태 빌드는 동시 작업 8개로 2시간 반 안팎이다.
 
 ```bash
 browser/scripts/fetch.sh <src>                            # Chromium 소스 받기 (<src>는 .../chromium/src)
@@ -40,7 +71,7 @@ browser/scripts/package-dev.sh <src> ~/Applications/Pegboard.app   # pegboard와
 ```
 
 - `package-dev.sh`는 이 저장소의 `pegboard`를 배포용으로 빌드해 `Contents/Helpers/pegboard`에, agent-browser를 `Contents/Helpers/agent-browser`에 넣는다. Rust만 고쳤으면 Chromium을 다시 빌드하지 않고 이것만 다시 돌린다.
-- 켜기: Dock이나 Finder, `open -a Pegboard`, 또는 `pegboard browser start`(앱이 `/Applications`나 `~/Applications`에 있으면 기본이 포크다. 아래 "설정"의 `[browser] kind`). 브라우저 데이터는 `~/Library/Application Support/Pegboard`에 있다.
+- 켜기: Dock이나 Finder, `open -a Pegboard`, 또는 `pegboard browser start`(앱이 `/Applications`나 `~/Applications`에 있으면 기본이 포크다. 아래 "설정"의 `[browser] kind`). 브라우저 데이터는 `~/Library/Application Support/Pegboard`, pegboard 데이터는 `.../Pegboard Agent`에 있다.
 - 앱이 켜지면 데몬(`pegboard daemon --cdp-pipe`)이 따라 뜬다. CLI와 MCP는 순정 모드와 똑같이 쓴다. CLI는 앱 안의 `Contents/Helpers/pegboard`를 쓰거나 같은 판으로 빌드한 것을 쓴다(데몬과 판이 다르면 세션 만들기가 거부될 수 있다).
 - 데몬이 죽으면 앱이 1초 뒤 다시 띄운다. 1분 안에 3번까지이고, 넘으면 다시 띄우지 않고 사람 창에 알림 "Pegboard 에이전트 데몬이 멈췄습니다"를 띄운다(초점을 가져가지 않는다). **다시 시작**을 누르면 횟수를 비우고 데몬을 띄운다. 닫기를 누르면 브라우저를 다시 켤 때까지 데몬 없이 간다. 다른 데몬(순정 모드 데몬 등)이 이미 같은 홈을 쥐고 있으면 앱의 데몬은 종료 코드 4로 끝나고 다시 띄우지 않는다.
 - 새 데몬은 시작할 때 에이전트 프로필에 남은 탭을 닫고 이전 세션의 녹화를 마감한다. 세션은 이어지지 않으므로 에이전트는 세션을 다시 만든다.
@@ -48,7 +79,7 @@ browser/scripts/package-dev.sh <src> ~/Applications/Pegboard.app   # pegboard와
 - 에이전트 프로필은 디렉터리 이름이 `PegboardAgent` 또는 `PegboardAgent-`로 시작하는 프로필이다. 그 밖의 모든 프로필(사람이 더 만든 프로필 포함)은 사람 것이고, 브라우저의 `Pegboard` 도메인이 그 컨텍스트와 탭을 거부한다.
 - 에이전트 프로필의 창은 짙은 호박색 테마이고 제목이 "Pegboard 에이전트"다(창 메뉴, Mission Control). 에이전트 프로필은 프로필 메뉴와 프로필 선택 화면에 나오지 않고, 그 때문에 시작할 때 선택 화면이 뜨지 않는다(사람 프로필이 둘 이상이면 업스트림대로 뜬다). 지난번에 열려 있던 에이전트 창은 다시 열리지 않고, 다른 앱에서 연 링크는 사람 프로필에서 열린다.
 - 구글 로그인 허용, 비밀번호 저장 제안, 자동 로그인, 패스키 저장은 모든 프로필에서 기본으로 꺼져 있다. 기본값만 바꾼 것이라 설정에서 다시 켤 수 있다. 비밀번호는 Bitwarden 같은 확장으로 관리한다.
-- **처음 켤 때 키체인 확인**: 새로 빌드(또는 다시 서명)한 앱은 쿠키 저장소를 처음 열 때 키체인 항목 `Pegboard Safe Storage`를 만들며 묻는다. 답할 때까지 모든 HTTP 요청이 멈춘다(에이전트 세션의 탐색도). 처음 한 번은 사람이 화면 앞에서 켜서 "항상 허용"으로 답한다. 시험은 `--use-mock-keychain`으로 피한다.
+- **키체인**: 브라우저는 키체인 항목 `Pegboard Safe Storage`(계정 `Pegboard`)를 쓴다(3c 전에는 다른 Chromium 이름 브라우저와 같은 `Chromium Safe Storage`였다). 항목을 새로 만들 때는 묻지 않고, 다른 서명의 앱이 만든 항목을 처음 읽을 때 한 번 묻는다(임시 서명한 개발 빌드는 다시 서명할 때마다 다른 앱이다). 답할 때까지 모든 HTTP 요청이 멈춘다(에이전트 세션의 탐색도). 사람이 화면 앞에서 "항상 허용"으로 답한다. 시험은 `--use-mock-keychain`으로 피한다.
 - 시험·개발용으로 데몬이 포크를 직접 띄우는 구성도 있다: `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app>`(아래 "시험").
 
 ## 빠른 시작
@@ -90,7 +121,7 @@ pegboard browser stop          # 포크(Pegboard.app)면 브라우저 전체를 
 
 ### MCP
 
-MCP 클라이언트 설정에 `pegboard mcp`를 stdio 서버로 넣는다. `args`의 옵션이 그 서버가 만드는 모든 세션의 정책이다(아래 "세션 정책"). `pegboard`가 `PATH`에 없으면 `command`에 절대 경로를 쓴다.
+MCP 클라이언트 설정에 `pegboard mcp`를 stdio 서버로 넣는다. `args`의 옵션이 그 서버가 만드는 모든 세션의 정책이다(아래 "세션 정책"). `pegboard`가 `PATH`에 없으면 `command`에 절대 경로를 쓴다(설치한 앱이면 `/Applications/Pegboard.app/Contents/Helpers/pegboard`).
 
 ```json
 {
