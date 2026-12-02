@@ -257,7 +257,7 @@ check_exit() {
   local rc=$?
   set +e
   if [ "$LOCK_OWNED" = 1 ]; then
-    rm -f "$BUILD_LOCK"
+    release_build_lock
     LOCK_OWNED=0
   fi
   [ -z "$CHECK_TMP" ] || rm -rf "$CHECK_TMP"
@@ -279,20 +279,26 @@ PY
 
 # Takes target/rebase/build.lock for the tree steps; false when someone else holds it.
 take_lock() {
-  if build_lock_held; then
-    return 1
-  fi
-  rm -f "$BUILD_LOCK"
-  if (set -o noclobber && printf 'version=%s\nstage=check\npid=%s\n' "$1" "$$" > "$BUILD_LOCK") 2> /dev/null; then
+  if acquire_build_lock "$1" check; then
     LOCK_OWNED=1
     return 0
   fi
   return 1
 }
 
+# launchd appends check's output to target/rebase/check.log: keep its last lines only (in
+# place: launchd holds the file open).
+cap_check_log() {
+  local log="$REBASE_DIR/check.log" kept
+  [ -f "$log" ] && [ "$(stat -f %z "$log")" -gt 1048576 ] || return 0
+  kept="$(tail -n 2000 "$log")"
+  printf '%s\n' "$kept" > "$log"
+}
+
 cmd_check() {
   local current tmp ok=1 v="" commit="" kind="" tree="none" tag_commit="" url
   trap check_exit EXIT
+  cap_check_log
   load_dev_env
   current="$(chromium_tag)"
   is_version "$current" || die "browser/CHROMIUM_VERSION is not a version"
@@ -352,7 +358,7 @@ PY
           watch_diff "$current" "$v" "$commit" "$tmp/watch.tsv" "$tmp/macos.tsv"
         fi
       fi
-      rm -f "$BUILD_LOCK"
+      release_build_lock
       LOCK_OWNED=0
     fi
   fi
@@ -584,24 +590,20 @@ free_gib() {
 
 # Takes the build lock for a stage of V, or stops.
 lock_stage() {
-  if build_lock_held; then
-    die "target/rebase/build.lock is held ($(tr '\n' ' ' < "$BUILD_LOCK")): one Chromium build at a time"
-  fi
-  rm -f "$BUILD_LOCK"
-  (set -o noclobber && printf 'version=%s\nstage=%s\npid=%s\n' "$RUN_V" "$1" "$$" > "$BUILD_LOCK") 2> /dev/null ||
-    die "could not take target/rebase/build.lock"
+  acquire_build_lock "$RUN_V" "$1" ||
+    die "target/rebase/build.lock is held ($(build_lock_owner)): one Chromium build at a time"
   LOCK_OWNED=1
 }
 
 unlock_stage() {
-  rm -f "$BUILD_LOCK"
+  release_build_lock
   LOCK_OWNED=0
 }
 
 run_exit() {
   local rc=$?
   if [ "$LOCK_OWNED" = 1 ]; then
-    rm -f "$BUILD_LOCK"
+    release_build_lock
   fi
   exit "$rc"
 }
@@ -634,7 +636,9 @@ stage_preflight() {
 stage_repo() {
   local name
   if [ ! -d "$RUN_REPO" ]; then
-    git -C "$REPO_ROOT" worktree add -q -B "rebase/$RUN_V" "$RUN_REPO" main
+    ! git -C "$REPO_ROOT" rev-parse -q --verify "refs/heads/rebase/$RUN_V" > /dev/null ||
+      die "the branch rebase/$RUN_V exists without its worktree: look at it, then delete it (git branch -D rebase/$RUN_V)"
+    git -C "$REPO_ROOT" worktree add -q -b "rebase/$RUN_V" "$RUN_REPO" main
   fi
   [ "$(git -C "$RUN_REPO" branch --show-current)" = "rebase/$RUN_V" ] ||
     die "$RUN_REPO is not on rebase/$RUN_V"
@@ -642,7 +646,7 @@ stage_repo() {
   for name in $(latest drop); do
     [[ "$name" =~ ^[A-Za-z0-9._-]+\.patch$ ]] || die "latest.json names a strange patch"
     rm -f "$RUN_REPO/browser/patches/$name"
-    grep -vx "$name" "$RUN_REPO/browser/patches/series" > "$RUN_REPO/browser/patches/series.new" || true
+    grep -vxF "$name" "$RUN_REPO/browser/patches/series" > "$RUN_REPO/browser/patches/series.new" || true
     mv "$RUN_REPO/browser/patches/series.new" "$RUN_REPO/browser/patches/series"
     awk -v n="$name" '$1 != n' "$RUN_REPO/browser/patches/temporary" > "$RUN_REPO/browser/patches/temporary.new"
     mv "$RUN_REPO/browser/patches/temporary.new" "$RUN_REPO/browser/patches/temporary"
@@ -682,13 +686,24 @@ stage_apply() {
   unlock_stage
 }
 
+# Whether tree $1 is pegboard-work on V's tag with the generated commit last (what apply.sh
+# makes); prints why not.
+tree_on_v() {
+  if [ "$(git -C "$1" branch --show-current 2> /dev/null)" != "$WORK_BRANCH" ]; then
+    echo "$1 is not on $WORK_BRANCH"
+  elif ! git -C "$1" merge-base --is-ancestor "refs/tags/$RUN_V^{commit}" HEAD 2> /dev/null; then
+    echo "$1's $WORK_BRANCH is not on $RUN_V"
+  elif [ "$(git -C "$1" log -1 --format=%s HEAD)" != "$GENERATED_SUBJECT" ]; then
+    echo "the last commit of $1 is not \"$GENERATED_SUBJECT\" (run apply.sh to the end)"
+  else
+    return 0
+  fi
+  return 1
+}
+
 stage_build-dev() {
-  [ "$(git -C "$RUN_TREE" branch --show-current)" = "$WORK_BRANCH" ] ||
-    die "$RUN_TREE is not on $WORK_BRANCH"
-  git -C "$RUN_TREE" merge-base --is-ancestor "refs/tags/$RUN_V^{commit}" HEAD ||
-    die "$RUN_TREE's $WORK_BRANCH is not on $RUN_V"
-  [ "$(git -C "$RUN_TREE" log -1 --format=%s HEAD)" = "$GENERATED_SUBJECT" ] ||
-    die "the last commit of $RUN_TREE is not \"$GENERATED_SUBJECT\" (run apply.sh to the end)"
+  local why
+  why="$(tree_on_v "$RUN_TREE")" || die "$why"
   lock_stage build-dev
   tool build.sh "$RUN_TREE" dev
   unlock_stage
@@ -753,6 +768,12 @@ stage_report() {
     echo
     echo "- \`browser/scripts/rebase.sh adopt $RUN_V\` once the tests pass (0 failures)"
     echo "- Then merge rebase/$RUN_V and release with release.sh: publishing needs the user's approval."
+    if [ "$RUN_KIND" = patch ]; then
+      echo "- To give up on $RUN_V and put the main tree back on $(chromium_tag) (main's CHROMIUM_VERSION;"
+      echo "  both builds then run again, about 1 h 40 min each):"
+      echo "  \`browser/scripts/fetch.sh $RUN_TREE && PEGBOARD_APPLY_FORCE=1 browser/scripts/apply.sh $RUN_TREE\`"
+      echo "  (from this repository's main checkout, not the rebase worktree)"
+    fi
   } > "$out"
   echo "report: $out"
 }
@@ -835,13 +856,32 @@ cmd_adopt() {
   run_setup "$1"
   [ -f "$RUN_WORK/stages/apply.done" ] || die "run $RUN_V has not applied the patches yet"
   [ -d "$RUN_REPO" ] || die "no worktree $RUN_REPO (run the repo stage)"
+  local swap=0 why
+  if [ "$RUN_KIND" = major ]; then
+    # Adopted before: the trees are already swapped (PEGBOARD_SRC is V's); not again.
+    if tree_on_v "$PEGBOARD_SRC" > /dev/null; then
+      RUN_TREE="$PEGBOARD_SRC"
+      echo "adopt: target/dev.env already has V's tree as PEGBOARD_SRC: the trees stay"
+    else
+      swap=1
+    fi
+  fi
+  why="$(tree_on_v "$RUN_TREE")" || die "$why: nothing is exported"
+  if [ -f "$RUN_WORK/test/summary.json" ]; then
+    if ! python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(1 if any(s["failed"] or s["timedOut"] or not s["passed"] for s in d.values()) else 0)' \
+      "$RUN_WORK/test/summary.json"; then
+      echo "!!! adopt: the test machine's suites did NOT all pass (target/rebase/$RUN_V/test/summary.txt): fix that before releasing !!!" >&2
+    fi
+  else
+    echo "!!! adopt: no test results for $RUN_V (target/rebase/$RUN_V/test/summary.json): run the suites before releasing !!!" >&2
+  fi
   tool export.sh "$RUN_TREE"
   git -C "$RUN_REPO" add -A browser
   if ! git -C "$RUN_REPO" diff --cached --quiet; then
     git -C "$RUN_REPO" -c user.name=Pegboard -c user.email=noreply@pegboard.invalid \
       -c commit.gpgsign=false commit -q -m "build(browser): Chromium $RUN_V"
   fi
-  if [ "$RUN_KIND" = major ]; then
+  if [ "$swap" = 1 ]; then
     swap_trees
     echo "adopt: target/dev.env now has PEGBOARD_SRC=$PEGBOARD_REBASE_SRC and PEGBOARD_REBASE_SRC=$PEGBOARD_SRC."
     echo "  The old tree's build directories can go (ask first): rm -rf $PEGBOARD_SRC/out/Pegboard $PEGBOARD_SRC/out/Release"
@@ -874,15 +914,23 @@ schedule_plist() {
   echo "$HOME/Library/LaunchAgents/$SCHEDULE_LABEL.plist"
 }
 
+# Whether REPO_ROOT is the repository's main checkout (not a linked worktree).
+main_worktree() {
+  [ "$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-dir 2> /dev/null)" = \
+    "$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)" ]
+}
+
 cmd_schedule() {
   local plist d path
   plist="$(schedule_plist)"
   case "$1" in
     install)
+      main_worktree || die "install from the repository's main checkout, not a worktree (the plist keeps this path)"
       [[ "$REPO_ROOT" =~ ^/[A-Za-z0-9\ ._/-]+$ ]] ||
         die "the repository's path has characters launchd's plist would need escaped: $REPO_ROOT"
-      # The system directories and the ones git and python3 are in: nothing else (no
-      # depot_tools, no signing or publishing tools on purpose).
+      # The system directories and the ones git and python3 are in, and nothing else (no
+      # depot_tools, no gh). /usr/bin does hold codesign and security: check calls neither
+      # (test_rebase.sh check_never_signs_builds_or_publishes).
       path="/usr/bin:/bin:/usr/sbin:/sbin"
       for d in "$(dirname "$(command -v git)")" "$(dirname "$(command -v python3)")"; do
         [[ "$d" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "a strange tool directory: $d"
@@ -903,6 +951,13 @@ cmd_schedule() {
       ;;
     status)
       [ -f "$plist" ] || echo "not installed ($plist is missing)"
+      if [ -f "$plist" ]; then
+        local runs
+        runs="$(plutil -extract ProgramArguments.0 raw -o - "$plist" 2> /dev/null || true)"
+        if [ "$runs" != "$SCRIPTS_DIR/rebase.sh" ] || ! main_worktree; then
+          echo "warning: the plist runs $runs, not this main checkout's $SCRIPTS_DIR/rebase.sh: install again from the main checkout"
+        fi
+      fi
       launchctl print "gui/$(id -u)/$SCHEDULE_LABEL" 2> /dev/null |
         grep -E '^[[:space:]]*(state|last exit code|runs) =' || echo "not loaded"
       if [ -f "$REBASE_DIR/check.log" ]; then

@@ -408,9 +408,10 @@ stage_preflight() {
 }
 
 stage_build() {
-  ! build_lock_held ||
-    die "target/rebase/build.lock is held (rebase.sh is building or changing the tree): one Chromium build at a time"
-  "$SCRIPTS_DIR/build.sh" "$PEGBOARD_SRC" release
+  acquire_build_lock "$(chromium_tag)" release-build ||
+    die "target/rebase/build.lock is held ($(build_lock_owner)): one Chromium build at a time"
+  "$SCRIPTS_DIR/build.sh" "$PEGBOARD_SRC" release || { release_build_lock; die "the release build failed"; }
+  release_build_lock
   [ -d "$PEGBOARD_SRC/$(out_dir_for release)/Pegboard.app" ] || die "the release build has no Pegboard.app"
 }
 
@@ -858,13 +859,24 @@ sign_feed() {
   echo "appcast signed and checked: $(feed_path)"
 }
 
-# push_feed <message>: commits the appcast in $WORK/pages and pushes it (a fast-forward only).
+# push_feed <message>: commits the appcast in $WORK/pages and pushes it (a fast-forward only),
+# then records the pushed commit and its status's signedAt (feed_record_file).
 push_feed() {
-  local dir="$WORK/pages"
+  local dir="$WORK/pages" signed
   git -C "$dir" add -- "$(feed_path)"
   git -C "$dir" commit -q -m "$1" || die "git commit on $PAGES_BRANCH failed"
   on_github git -C "$dir" push -q origin "HEAD:refs/heads/$PAGES_BRANCH" ||
     die "git push to $PAGES_BRANCH failed (did it change meanwhile? run the stage again)"
+  if [ "$DRY_RUN" != 1 ]; then
+    signed="${STATUS_SIGNED_AT:-}"
+    mkdir -p "$(dirname "$(feed_record_file)")"
+    printf '%s %s\n' "$(git -C "$dir" rev-parse HEAD)" "${signed:-none}" > "$(feed_record_file)"
+  fi
+}
+
+# Where the last pushed feed of this kind is recorded: "<gh-pages commit> <status signedAt>".
+feed_record_file() {
+  echo "$REPO_ROOT/target/release-pegboard/feed-${FEED_KIND:-production}.last"
 }
 
 # wait_for_pages <url> <file>: GitHub Pages serves exactly <file> at <url>, within PAGES_WAIT_SECS.
@@ -1199,7 +1211,28 @@ cmd_advisory() {
       die "the appcast on $PAGES_BRANCH is not signed by the update key (sign_update --verify): look at it first"
     appcast_tool check --appcast "$file" --feed-url "$feed" --slug "$slug" --signed ||
       die "the appcast on $PAGES_BRANCH breaks the appcast rules: look at it first"
+    # Not a rolled-back feed: it has every release GitHub has, and it descends from the last
+    # feed this machine pushed (whose status it signed later than).
+    local max_n rel last
+    max_n="$(appcast_tool max-n --appcast "$file")" || die "cannot read the appcast's N"
+    rel="$(released_max_n "$slug")" || die "gh release list failed"
+    [ "$max_n" -ge "$rel" ] ||
+      die "the appcast's highest N ($max_n) is below the GitHub releases' ($rel): a rolled-back feed? look at $PAGES_BRANCH first"
+    last="$(feed_record_file)"
+    if [ -f "$last" ]; then
+      local last_commit last_signed
+      read -r last_commit last_signed < "$last"
+      [[ "$last_commit" =~ ^[0-9a-f]{40}$ ]] || die "$last is not a feed record"
+      git -C "$WORK/pages" merge-base --is-ancestor "$last_commit" HEAD 2> /dev/null ||
+        die "$PAGES_BRANCH does not descend from the feed this machine last pushed ($last_commit): a rolled-back feed? look at it first"
+    fi
+    cp "$file" "$WORK/appcast.before.xml"
     refresh_status "$file"
+    if [ -f "$last" ] && [[ ! "$STATUS_SIGNED_AT" > "$last_signed" ]]; then
+      die "the new status ($STATUS_SIGNED_AT) is not later than the last one pushed ($last_signed)"
+    fi
+    appcast_tool only-status-differs --before "$WORK/appcast.before.xml" --after "$file" ||
+      die "refreshing the status changed more than the status lines: nothing is pushed"
     sign_feed "$file" "$feed" "$slug"
     push_feed "appcast: status $STATUS_SIGNED_AT"
     wait_for_pages "$feed" "$file"

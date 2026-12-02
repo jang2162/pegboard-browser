@@ -376,6 +376,38 @@ class AppcastTest(unittest.TestCase):
                          ("<b>", "JSON")):
             self.refused(["status", "--appcast", self.path, "--status", bad], why)
 
+    def test_status_shape_is_strict(self):
+        self.add(3)
+        for bad, why in (
+                (status("2026-12-04T00:00:00Z", ["156.0.8078.114", "2026-11-23T20:46:40Z"],
+                        ["156.0.8078.129", "2026-12-01T19:43:48Z"]), "newest first"),
+                (status("2026-12-04T00:00:00Z", ["156.0.8078.129", "2026-12-01T19:43:48Z"],
+                        ["156.0.8078.129", "2026-12-01T19:43:48Z"]), "newest first"),
+                (status("2026-12-04T00:00:00Z", ["156.0.8078.129", "2026-12-05T00:00:00Z"]),
+                 "later than signedAt"),
+                (status("2026-12-04T00:00:00Z", ["156.0.8078.0129", "2026-12-01T19:43:48Z"]),
+                 "upstream release")):
+            self.refused(["status", "--appcast", self.path, "--status", bad], why)
+
+    def test_status_refuses_a_lower_newest_upstream_release(self):
+        self.add(3)
+        self.assertEqual(self.set_status(S1)[0], 0)
+        lower = status("2026-12-02T12:00:00Z", ["156.0.8078.114", "2026-11-23T20:46:40Z"])
+        self.refused(["status", "--appcast", self.path, "--status", lower], "below the feed's")
+
+    def test_only_status_differs(self):
+        self.add(3)
+        self.add(4)
+        before = os.path.join(self.dir.name, "before.xml")
+        with open(before, "wb") as f:
+            f.write(read(self.path))
+        self.assertEqual(self.set_status(S1)[0], 0)
+        rc, _, err = run_cli("only-status-differs", "--before", before, "--after", self.path)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(run_cli("promote", "--appcast", self.path, "--n", "3")[0], 0)
+        rc, _, err = run_cli("only-status-differs", "--before", before, "--after", self.path)
+        self.assertEqual(rc, 1, err)
+
     def test_check_requires_the_same_valid_status_everywhere(self):
         self.add(3)
         self.add(4)

@@ -15,6 +15,7 @@
     appcast.py max-n   --appcast F              # the largest N ever added; 0 with no file
     appcast.py item    --appcast F --n N        # item N as JSON; exit 3 when there is none
     appcast.py status  --appcast F --status S   # every item's pegboard:status becomes S
+    appcast.py only-status-differs --before F --after G   # 0 when G is F with other statuses
                        (S: {"signedAt": ISO, "upstream": [[V, ISO], ...]}, upstream.py status;
                        its signedAt must be later than the feed's)
 
@@ -70,7 +71,7 @@ SIG_RE = re.compile(r"[A-Za-z0-9+/]{86}==")
 SIGNATURE_BLOCK_RE = re.compile(
     rb"<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/]{86}==)\nlength: ([0-9]+)\n-->\n?\Z")
 ENCLOSURE_TYPE = "application/octet-stream"
-UPSTREAM_VERSION_RE = re.compile(r"[0-9]{1,4}(\.[0-9]{1,6}){3}")
+UPSTREAM_VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,5})){3}")
 ISO_Z_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 STATUS_MAX_UPSTREAM = 20
 
@@ -185,6 +186,10 @@ def parse_iso_z(t, where):
         raise AppcastError(f"{where}: not a UTC time") from None
 
 
+def upstream_key(v):
+    return tuple(int(p) for p in v.split("."))
+
+
 def status_text(value):
     """The one canonical text of a status: signedAt, then upstream, no spaces."""
     return json.dumps({"signedAt": value["signedAt"], "upstream": value["upstream"]},
@@ -200,14 +205,21 @@ def check_status(text, where="pegboard:status"):
     if not isinstance(value, dict) or set(value) != {"signedAt", "upstream"}:
         raise AppcastError(f"{where} has keys other than signedAt and upstream")
     parse_iso_z(value["signedAt"], f"{where} signedAt")
+    signed = parse_iso_z(value["signedAt"], f"{where} signedAt")
     up = value["upstream"]
     if not isinstance(up, list) or not 1 <= len(up) <= STATUS_MAX_UPSTREAM:
         raise AppcastError(f"{where}: upstream is not a list of 1 to {STATUS_MAX_UPSTREAM} releases")
+    previous = None
     for r in up:
         if (not isinstance(r, list) or len(r) != 2 or not isinstance(r[0], str)
                 or not UPSTREAM_VERSION_RE.fullmatch(r[0])):
             raise AppcastError(f"{where}: an upstream release is not [version, time]")
-        parse_iso_z(r[1], f"{where} upstream time")
+        if parse_iso_z(r[1], f"{where} upstream time") > signed:
+            raise AppcastError(f"{where}: an upstream release is later than signedAt")
+        key = upstream_key(r[0])
+        if previous is not None and key >= previous:
+            raise AppcastError(f"{where}: upstream is not newest first without repeats")
+        previous = key
     if status_text(value) != text:
         raise AppcastError(f"{where} is not in its canonical form")
     return value
@@ -504,12 +516,26 @@ def cmd_status(a):
     if not feed["items"]:
         raise AppcastError(f"{a.appcast} has no items to carry the status")
     old = feed_status(feed)
-    if old is not None and signed <= parse_iso_z(check_status(old)["signedAt"], "the feed's"):
-        raise AppcastError(f"--status signedAt {value['signedAt']} is not later than the feed's "
-                           f"{check_status(old)['signedAt']}")
+    if old is not None:
+        old_value = check_status(old)
+        if signed <= parse_iso_z(old_value["signedAt"], "the feed's"):
+            raise AppcastError(f"--status signedAt {value['signedAt']} is not later than the feed's "
+                               f"{old_value['signedAt']}")
+        if upstream_key(value["upstream"][0][0]) < upstream_key(old_value["upstream"][0][0]):
+            raise AppcastError(f"--status's newest upstream release {value['upstream'][0][0]} is "
+                               f"below the feed's {old_value['upstream'][0][0]}")
     for item in feed["items"]:
         item["status"] = a.status
     write(a.appcast, feed)
+
+
+def cmd_only_status_differs(a):
+    before, after = load(a.before), load(a.after)
+    for feed in (before, after):
+        for item in feed["items"]:
+            item["status"] = None
+    if before != after:
+        raise AppcastError("the appcasts differ in more than their status")
 
 
 def cmd_remove(a):
@@ -614,6 +640,9 @@ def main(argv):
     c = sub.add_parser("status")
     c.add_argument("--appcast", required=True)
     c.add_argument("--status", required=True)
+    c = sub.add_parser("only-status-differs")
+    c.add_argument("--before", required=True)
+    c.add_argument("--after", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "version":
@@ -630,6 +659,8 @@ def main(argv):
             cmd_max_n(args)
         elif args.command == "status":
             cmd_status(args)
+        elif args.command == "only-status-differs":
+            cmd_only_status_differs(args)
         elif args.command == "item":
             return cmd_item(args)
     except (VersionError, AppcastError, OSError) as e:

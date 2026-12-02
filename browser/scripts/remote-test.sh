@@ -39,9 +39,12 @@ fail_setup() {
   exit 2
 }
 
+# Every connection, rsync's too: no prompt, and only a host key already known.
+SSH_CMD="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes"
+
 # Runs the remote script on stdin with the given (checked) arguments.
 remote() {
-  ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$HOST" bash -s -- "$@"
+  $SSH_CMD "$HOST" bash -s -- "$@"
 }
 
 # The suites file's lines: name, limit, environment, cargo arguments (tab separated).
@@ -76,7 +79,7 @@ main() {
   load_dev_env
   HOST="${PEGBOARD_TEST_HOST:-}"
   DIR="${PEGBOARD_TEST_DIR:-}"
-  [[ "$HOST" =~ ^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]] ||
+  [[ "$HOST" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] ||
     fail_setup "set PEGBOARD_TEST_HOST (user@host) in target/dev.env"
   [[ "$DIR" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] && [[ "/$DIR/" != */../* ]] && [[ "/$DIR/" != */./* ]] ||
     fail_setup "PEGBOARD_TEST_DIR must be a path relative to the remote home, without .."
@@ -123,14 +126,14 @@ SH
 
   # 2. Copy the repository's tracked files and the app.
   local rdir="$DIR/target/remote-test/$run_id"
-  remote "$rdir" << 'SH'
+  remote "$rdir" "$DIR" << 'SH'
 # op: prepare
 mkdir -p "$HOME/$1"
-pgrep -f vendor/agent-browser/agent-browser > "$HOME/$1/agent-browser.before" || true
+pgrep -f "$HOME/$2/vendor/agent-browser/agent-browser" > "$HOME/$1/agent-browser.before" || true
 SH
   (cd "$REPO_ROOT" && { git ls-files; echo Cargo.lock; }) |
-    rsync -a --files-from=- "$REPO_ROOT/" "$HOST:$DIR/"
-  rsync -a --delete "$app/" "$HOST:$rdir/Pegboard.app/"
+    rsync -a -e "$SSH_CMD" --files-from=- "$REPO_ROOT/" "$HOST:$DIR/"
+  rsync -a -e "$SSH_CMD" --delete "$app/" "$HOST:$rdir/Pegboard.app/"
 
   # 3-5. Each suite.
   local results="$out/results.tsv"
@@ -187,11 +190,12 @@ SH
 # op: fetch
 cat "$HOME/$1/$2.log" 2> /dev/null || true
 SH
-    remote "$rdir" << 'SH'
+    remote "$rdir" "$DIR" << 'SH'
 # op: cleanup
 # The clipboard tests leave rich content behind; the next preflight wants plain text.
 printf plain | pbcopy 2> /dev/null || true
-for p in $(pgrep -f vendor/agent-browser/agent-browser); do
+# Only this checkout's agent-browser, and only the ones that appeared during the run.
+for p in $(pgrep -f "$HOME/$2/vendor/agent-browser/agent-browser"); do
   grep -qx "$p" "$HOME/$1/agent-browser.before" || kill "$p" 2> /dev/null || true
 done
 SH

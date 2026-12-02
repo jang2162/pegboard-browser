@@ -134,6 +134,13 @@ json.dump([{"channel": "Extended", "platform": "Mac", "milestone": int(v.split("
 PY
 }
 
+# Someone (process $1, stage $2) holds the build lock.
+hold_lock() {
+  rm -rf "$T/repo/target/rebase/build.lock"
+  mkdir -p "$T/repo/target/rebase/build.lock"
+  printf 'version=x\nstage=%s\npid=%s\n' "${2:-build-dev}" "$1" > "$T/repo/target/rebase/build.lock/owner"
+}
+
 check() {
   "$T/repo/browser/scripts/rebase.sh" check > "$T/out" 2>&1 || fail "check failed: $(cat "$T/out")"
 }
@@ -252,12 +259,12 @@ test_watch_diff_is_reported() {
 test_build_lock_skips_the_tree_steps() {
   setup
   mkdir -p "$T/repo/target/rebase"
-  printf 'version=%s\nstage=build-dev\npid=%s\n' "$NEW" "$$" > "$T/repo/target/rebase/build.lock"
+  hold_lock "$$"
   check
   [ "$(state 'd["tree"], d["kind"]')" = "('locked', 'patch')" ] || fail "$(state 'd["tree"]')"
   ! g -C "$T/src" rev-parse -q --verify "refs/tags/$NEW" > /dev/null || fail "fetched while locked"
   # A lock whose process is gone does not count.
-  printf 'pid=999999\n' > "$T/repo/target/rebase/build.lock"
+  hold_lock 999999
   check
   [ "$(state 'd["tree"]')" = checked ] || fail "$(state 'd["tree"]')"
 }
@@ -381,13 +388,11 @@ test_the_report_quotes_no_received_text() {
 
 test_check_holds_the_lock_only_while_it_uses_the_tree() {
   setup
-  printf 'pid=999999\n' > "$T/repo/target/rebase.lock.tmp"
-  mkdir -p "$T/repo/target/rebase"
-  mv "$T/repo/target/rebase.lock.tmp" "$T/repo/target/rebase/build.lock"
+  hold_lock 999999
   # A git that records whether the lock is held while it runs on the tree.
   cat > "$T/bin/git" << SH
 #!/usr/bin/env bash
-case " \$* " in *" read-tree "*) cat "$T/repo/target/rebase/build.lock" >> "$T/lock-seen" ;; esac
+case " \$* " in *" read-tree "*) cat "$T/repo/target/rebase/build.lock/owner" >> "$T/lock-seen" ;; esac
 exec $(command -v git) "\$@"
 SH
   chmod +x "$T/bin/git"
@@ -395,6 +400,22 @@ SH
   grep -q "^pid=[0-9]" "$T/lock-seen" || fail "no lock during the tree steps"
   ! grep -q "pid=999999" "$T/lock-seen" || fail "used the stale lock"
   [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "the lock was left"
+}
+
+test_the_build_lock_is_taken_by_one_at_a_time() {
+  setup
+  local i
+  # Separate processes (a subshell's $$ is its parent's).
+  for i in 1 2 3 4 5 6; do
+    bash -c '. "$1/repo/browser/scripts/lib.sh"; if acquire_build_lock v "s$2"; then echo "$2" >> "$1/won"; sleep 2; fi' \
+      _ "$T" "$i" &
+  done
+  wait
+  [ "$(wc -l < "$T/won" | tr -d ' ')" = 1 ] || fail "winners: $(cat "$T/won")"
+  # The winner's process is gone: the next one takes it.
+  bash -c '. "$1/repo/browser/scripts/lib.sh"; acquire_build_lock v again && release_build_lock' _ "$T" ||
+    fail "a stale lock was not taken over"
+  [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "not released"
 }
 
 # ---- run and adopt ----
@@ -410,7 +431,7 @@ run_setup_fakes() {
     cat > "$T/tools/$name" << SH
 #!/usr/bin/env bash
 set -e
-echo "$name \$* lock=\$(sed -n 's/^stage=//p' "$T/repo/target/rebase/build.lock" 2> /dev/null) jobs=\${PEGBOARD_BUILD_JOBS:-} force=\${PEGBOARD_APPLY_FORCE:-} sparkle=\${PEGBOARD_DEV_SPARKLE:-}" >> "$T/tools.log"
+echo "$name \$* lock=\$(sed -n 's/^stage=//p' "$T/repo/target/rebase/build.lock/owner" 2> /dev/null) jobs=\${PEGBOARD_BUILD_JOBS:-} force=\${PEGBOARD_APPLY_FORCE:-} sparkle=\${PEGBOARD_DEV_SPARKLE:-}" >> "$T/tools.log"
 SH
   done
   cat >> "$T/tools/fetch.sh" << 'SH'
@@ -565,7 +586,7 @@ test_a_held_build_lock_stops() {
   setup
   run_setup_fakes
   check
-  printf 'version=x\nstage=build-dev\npid=%s\n' "$$" > "$T/repo/target/rebase/build.lock"
+  hold_lock "$$"
   ! rebase run "$NEW" || fail "ran"
   grep -q "build.lock is held" "$T/out" || fail "$(cat "$T/out")"
   [ -e "$T/repo/target/rebase/build.lock" ] || fail "removed someone else's lock"
@@ -654,6 +675,34 @@ test_adopt_major_swaps_the_trees_in_dev_env() {
     fail "$(cat "$T/repo/target/dev.env")"
   grep -q "rm -rf $T/src/out/Pegboard" "$T/out" || fail "$(cat "$T/out")"
   [ -d "$T/src/.git" ] || fail "removed the old tree"
+  # Again: the trees stay swapped and the export is from V's tree.
+  : > "$T/tools.log"
+  FAKE_EXPORT_REPO="$T/repo/target/rebase/$MAJOR/repo" rebase adopt "$MAJOR" || fail "$(cat "$T/out")"
+  [ "$(sort "$T/repo/target/dev.env" | tr '\n' ' ')" = "PEGBOARD_REBASE_SRC=$T/src PEGBOARD_SRC=$T/second/src " ] ||
+    fail "flipped back: $(cat "$T/repo/target/dev.env")"
+  grep -q "^export.sh $T/second/src " "$T/tools.log" || fail "$(cat "$T/tools.log")"
+}
+
+test_adopt_needs_the_tree_on_v_and_warns_without_tests() {
+  setup
+  run_setup_fakes
+  check
+  PEGBOARD_REBASE_TO=apply rebase run "$NEW" || fail "$(cat "$T/out")"
+  rebase adopt "$NEW" || fail "$(cat "$T/out")"
+  grep -q "no test results" "$T/out" || fail "no warning: $(cat "$T/out")"
+  g -C "$T/src" commit -q --allow-empty -m "on top"
+  : > "$T/tools.log"
+  ! rebase adopt "$NEW" || fail "adopted a tree off V's generated commit"
+  ! grep -q "^export.sh" "$T/tools.log" || fail "exported"
+}
+
+test_run_refuses_a_leftover_branch() {
+  setup
+  run_setup_fakes
+  check
+  g -C "$T/repo" branch "rebase/$NEW" main
+  ! PEGBOARD_REBASE_TO=repo rebase run "$NEW" || fail "reused a leftover branch"
+  grep -q "exists without its worktree" "$T/out" || fail "$(cat "$T/out")"
 }
 
 # ---- schedule ----
@@ -698,6 +747,28 @@ test_install_does_not_load() {
   [ ! -e "$T/launchctl.log" ] || fail "called launchctl"
   [ ! -e "$T/home/Library/LaunchAgents/app.pegboard.rebase-check.plist" ] || fail "left the plist"
   grep -q "launchctl bootout gui/$(id -u)/app.pegboard.rebase-check" "$T/out" || fail "$(cat "$T/out")"
+}
+
+test_install_only_from_the_main_checkout() {
+  schedule_setup
+  g -C "$T/repo" worktree add -q "$T/wt" -b other
+  mkdir -p "$T/wt/browser/rebase"
+  cp "$T/repo/browser/rebase/app.pegboard.rebase-check.plist.in" "$T/wt/browser/rebase/"
+  cp "$T/repo/browser/scripts/"*.sh "$T/repo/browser/scripts/"*.py "$T/wt/browser/scripts/"
+  ! "$T/wt/browser/scripts/rebase.sh" schedule install > "$T/out" 2>&1 || fail "installed from a worktree"
+  grep -q "main checkout" "$T/out" || fail "$(cat "$T/out")"
+  rebase schedule install || fail "$(cat "$T/out")"
+  "$T/wt/browser/scripts/rebase.sh" schedule status > "$T/out" 2>&1 || true
+  grep -q "warning: the plist runs" "$T/out" || fail "$(cat "$T/out")"
+}
+
+test_check_log_is_capped() {
+  setup
+  mkdir -p "$T/repo/target/rebase"
+  seq 1 300000 > "$T/repo/target/rebase/check.log"
+  check
+  [ "$(wc -l < "$T/repo/target/rebase/check.log" | tr -d ' ')" -le 2001 ] || fail "not capped"
+  tail -1 "$T/repo/target/rebase/check.log" | grep -q 300000 || fail "lost the last lines"
 }
 
 test_plist_lint() {

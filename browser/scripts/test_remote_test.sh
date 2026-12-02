@@ -48,11 +48,13 @@ SH
   cat > "$T/bin/rsync" << 'SH'
 #!/usr/bin/env bash
 args=()
-for a in "$@"; do
-  case "$a" in
-    *@*:*) args+=("$FAKE/rhome/${a#*:}") ;;
-    *) args+=("$a") ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -e) echo "$2" >> "$FAKE/rsync-e"; shift 2; continue ;;
+    *@*:*) args+=("$FAKE/rhome/${1#*:}") ;;
+    *) args+=("$1") ;;
   esac
+  shift
 done
 mkdir -p "$FAKE/rhome/work/pegboard"
 /usr/bin/rsync "${args[@]}"
@@ -94,6 +96,7 @@ SH
 echo "$(env | grep '^PEGBOARD_' | sort | tr '\n' ' ')| $*" >> "$FAKE/cargo.log"
 if [ "${FAKE_HANG:-}" = 1 ]; then sleep 4; fi
 [ -z "${FAKE_NEW_PROC:-}" ] || echo "$FAKE_NEW_PROC" >> "$FAKE/procs"
+[ -z "${FAKE_NEW_PROC2:-}" ] || echo "$FAKE_NEW_PROC2" >> "$FAKE/procs"
 case "$*" in
   *pegboard-core*) cat "$FAKE/core.out" 2> /dev/null ;;
   *) cat "$FAKE/cli.out" 2> /dev/null ;;
@@ -158,6 +161,8 @@ test_runs_through_the_gui_terminal() {
   [ -d "$T/rhome/work/pegboard/browser/rebase" ] || fail "the repository was not copied"
   [ -f "$T/rhome/work/pegboard/Cargo.lock" ] || fail "no Cargo.lock"
   [ "$(sort -u "$T/ssh-hosts")" = "tester@test.invalid" ] || fail "host"
+  # rsync's connections are as strict as ssh's.
+  [ "$(sort -u "$T/rsync-e")" = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes" ] || fail "$(cat "$T/rsync-e")"
   # Only the suites asked for.
   : > "$T/cargo.log"
   rt fork-cli
@@ -207,16 +212,22 @@ test_remote_dir_must_be_relative() {
   done
   PEGBOARD_TEST_HOST='-oProxyCommand=x' rt
   [ "$RC" = 2 ] || fail "accepted a host that is an option"
+  PEGBOARD_TEST_HOST='-o@host' rt
+  [ "$RC" = 2 ] || fail "accepted a user that is an option"
   [ ! -e "$T/ops" ] || fail "reached the machine: $(cat "$T/ops")"
 }
 
 test_cleans_only_its_own_agent_browser_processes() {
   setup
-  echo "100 /x/vendor/agent-browser/agent-browser daemon" > "$T/procs"
-  FAKE_NEW_PROC="200 /y/vendor/agent-browser/agent-browser daemon" rt fork-core
+  local mine="$T/rhome/work/pegboard/vendor/agent-browser/agent-browser"
+  echo "100 $mine daemon" > "$T/procs"
+  # During the run: one of this checkout's, and one of another checkout's.
+  FAKE_NEW_PROC="200 $mine daemon" FAKE_NEW_PROC2="300 /other/vendor/agent-browser/agent-browser daemon" \
+    rt fork-core
   [ "$RC" = 0 ] || fail "rc $RC: $(cat "$T/out")"
   grep -qx 200 "$T/killed" || fail "left its own: $(cat "$T/killed")"
   ! grep -qx 100 "$T/killed" || fail "killed one from before the run"
+  ! grep -qx 300 "$T/killed" || fail "killed another checkout's"
 }
 
 test_suites_file_words_are_checked() {

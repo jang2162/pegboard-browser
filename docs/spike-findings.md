@@ -1808,3 +1808,12 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 증분 빌드: 개발 2분 20초~2분 33초(`apply.sh` 뒤), 한 파일 변형 26초, 배포 2분 12초.
 - 함께 고침: 작업 1부터 생성 커밋에 로고 PNG가 들어가 `export.sh`가 "strings 아닌 파일"로 거부했다. `browser/branding/webui`의 파일만 더 허용한다.
 - 아직: 배포 빌드 리허설(5단계: 리허설 피드에 상태를 실어 설치본이 저장하는지, 서명 뒤 고친 피드·옛 `signedAt` 피드가 무시되는지)은 리허설 피드 게시가 필요해 하지 않았다.
+
+### 3d 작업 6~9 보안 검토 반영 (2026-12-03)
+
+- `advisory`: 피드의 최고 N이 깃허브 릴리스의 최고 N 이상이어야 하고, 이 기기가 마지막으로 푸시한 `gh-pages` 커밋(`target/release-pegboard/feed-<kind>.last`, 푸시마다 기록)의 자손이어야 하며, 새 `signedAt`이 그때 것보다 늦어야 한다. 상태를 다시 쓴 앞뒤 피드가 상태 말고는 같아야 한다(`appcast.py only-status-differs`).
+- 빌드 잠금: `lib.sh`의 `mkdir` 잠금(`target/rebase/build.lock/owner`), 주인이 없는 잠금은 지우고 한 번 다시. `rebase.sh`와 `release.sh build`가 같은 잠금을 잡는다. 여섯 프로세스가 한꺼번에 잡으면 하나만 이긴다(시험).
+- `adopt`: 주 버전을 다시 받아들여도 트리를 되돌리지 않고(이미 `PEGBOARD_SRC`가 V의 트리면 그대로), 내보내기 전에 트리가 V 위 `pegboard-work`이고 생성 커밋이 맨 끝인지 본다. 시험 결과가 없거나 실패가 있으면 크게 경고한다.
+- `remote-test.sh`: rsync도 `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes`, `-`로 시작하는 사용자 거부, agent-browser 정리는 그 체크아웃 경로의 것만.
+- 그 밖: 상태 꼴(새것부터·중복 없음·`signedAt` 이전·앞자리 0 없음), 가장 새 업스트림 판이 낮아지는 상태 거부, `worktree add -b`(남은 브랜치면 멈춤), `grep -vxF`, 실행 보고서에 주 트리 되돌리기 명령, launchd `PATH` 주석 바로잡음, `schedule install`은 main 체크아웃에서만·`status`가 경로를 확인, `check.log` 1 MB 넘으면 끝 2000줄만.
+- 시험: rebase 47, release 72, remote-test 9, appcast 29, upstream 16 통과, shellcheck 깨끗. 변형: advisory의 N 비교 제거·자손 검사 제거, 체크아웃 밖 agent-browser까지 정리 → 해당 시험 실패.

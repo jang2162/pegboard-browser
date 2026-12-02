@@ -861,10 +861,21 @@ test_release_build_waits_for_no_one_holding_the_build_lock() {
   # shellcheck source=release.sh
   . "$T/repo/browser/scripts/release.sh"
   mkdir -p "$T/repo/target/rebase"
-  printf 'version=1\nstage=build-dev\npid=%s\n' "$$" > "$T/repo/target/rebase/build.lock"
+  mkdir -p "$T/repo/target/rebase/build.lock"
+  printf 'version=1\nstage=build-dev\npid=%s\n' "$$" > "$T/repo/target/rebase/build.lock/owner"
   PEGBOARD_SRC="$T"
   if (stage_build) > "$T/out" 2>&1; then fail "built while the lock was held"; fi
   grep -q "build.lock is held" "$T/out" || fail "$(cat "$T/out")"
+  # Free: the release build holds it while it builds, and frees it after.
+  rm -rf "$T/repo/target/rebase/build.lock"
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\ncat "%s/repo/target/rebase/build.lock/owner" > "%s/owner-seen"\nmkdir -p "$1/out/Release/Pegboard.app"\n' "$T" "$T" \
+    > "$T/repo/browser/scripts/build.sh"
+  chmod +x "$T/repo/browser/scripts/build.sh"
+  PEGBOARD_SRC="$T/tree"
+  (stage_build) > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  grep -q "^stage=release-build" "$T/owner-seen" || fail "built without the lock"
+  [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "the lock was left"
 }
 
 test_release_stable_only_runs_promote() {
@@ -1646,6 +1657,36 @@ PY
   PAGES_WAIT_SECS=0 run_main advisory
   [ "$MAIN_RC" -ne 0 ] || fail "accepted an older status"
   grep -q "not later than the feed's" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+}
+
+test_release_advisory_refuses_a_rolled_back_feed() {
+  advisory_env
+  local four five head
+  four="$(pages_head)"
+  make_work 5
+  sleep 1
+  run_publish canary 5
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  five="$(pages_head)"
+  [ "$(cut -d' ' -f1 "$T/repo/target/release-pegboard/feed-production.last")" = "$five" ] || fail "not recorded"
+  # gh-pages goes back to the feed of canary 4 (rolled back): GitHub still has release 5.
+  git --git-dir="$T/origin.git" update-ref refs/heads/gh-pages "$four"
+  sleep 1
+  PAGES_WAIT_SECS=0 run_main advisory
+  [ "$MAIN_RC" -ne 0 ] || fail "refreshed a rolled-back feed"
+  grep -q "below the GitHub releases'" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$four" ] || fail "pushed"
+  # A feed with every release, but not descending from the last one this machine pushed.
+  local w="$T/side"
+  git clone -q -b gh-pages "$T/origin.git" "$w"
+  git -C "$w" checkout -q "$five" -- appcast.xml
+  git -C "$w" commit -qm "the same feed, another history"
+  git -C "$w" push -q origin gh-pages
+  head="$(pages_head)"
+  PAGES_WAIT_SECS=0 run_main advisory
+  [ "$MAIN_RC" -ne 0 ] || fail "refreshed a feed off the recorded history"
+  grep -q "does not descend from the feed this machine last pushed" "$T/out" || fail "$(cat "$T/out")"
   [ "$(pages_head)" = "$head" ] || fail "pushed"
 }
 

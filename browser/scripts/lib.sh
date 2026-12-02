@@ -100,17 +100,62 @@ load_dev_env() {
   done < "$file"
 }
 
-# rebase.sh's records (reports, stages) and the lock that keeps Chromium builds one at a time.
+# rebase.sh's records (reports, stages) and the lock that keeps Chromium builds one at a time:
+# a directory (mkdir is atomic) holding an "owner" file (version=, stage=, pid=).
 REBASE_DIR="$REPO_ROOT/target/rebase"
 BUILD_LOCK="$REBASE_DIR/build.lock"
+# A lock directory without an owner file younger than this is being taken right now.
+LOCK_SETUP_SECS=10
 
-# Whether a Chromium build or tree change holds the lock: the file names a pid (pid=<n>) that
-# still runs. A lock left by a process that is gone does not count.
+# The owner file's pid, or nothing.
+build_lock_pid() {
+  sed -n 's/^pid=//p' "$BUILD_LOCK/owner" 2> /dev/null | head -1
+}
+
+# Whether a Chromium build or tree change holds the lock: its owner process still runs (or the
+# lock is younger than LOCK_SETUP_SECS and its owner file not written yet). A lock left by a
+# process that is gone does not count.
 build_lock_held() {
-  local pid
-  [ -f "$BUILD_LOCK" ] || return 1
-  pid="$(sed -n 's/^pid=//p' "$BUILD_LOCK" | head -1)"
-  [[ "$pid" =~ ^[0-9]{1,9}$ ]] && kill -0 "$pid" 2> /dev/null
+  local pid age
+  [ -d "$BUILD_LOCK" ] || return 1
+  pid="$(build_lock_pid)"
+  if [[ "$pid" =~ ^[0-9]{1,9}$ ]]; then
+    kill -0 "$pid" 2> /dev/null
+    return
+  fi
+  age=$(($(date +%s) - $(stat -f %m "$BUILD_LOCK" 2> /dev/null || echo 0)))
+  [ "$age" -lt "$LOCK_SETUP_SECS" ]
+}
+
+# Takes the build lock for <version> <stage> (this process's pid): true, or false when someone
+# holds it. A lock whose owner is gone (or a lock file of the older form) is removed first.
+acquire_build_lock() {
+  local try
+  mkdir -p "$REBASE_DIR"
+  for try in 1 2; do
+    if mkdir "$BUILD_LOCK" 2> /dev/null; then
+      printf 'version=%s\nstage=%s\npid=%s\n' "$1" "$2" "$$" > "$BUILD_LOCK/owner"
+      return 0
+    fi
+    if build_lock_held; then
+      return 1
+    fi
+    [ "$try" = 1 ] || return 1
+    rm -rf "$BUILD_LOCK"
+  done
+  return 1
+}
+
+# Frees the lock if this process holds it.
+release_build_lock() {
+  if [ "$(build_lock_pid)" = "$$" ]; then
+    rm -rf "$BUILD_LOCK"
+  fi
+}
+
+# What the lock says, on one line.
+build_lock_owner() {
+  tr '\n' ' ' < "$BUILD_LOCK/owner" 2> /dev/null || echo "(no owner yet)"
 }
 
 # Whether $1 has the form of a Chromium version (as upstream.py checks it).
