@@ -32,7 +32,7 @@
 
 설계가 암시하지만 시험이 놓치기 쉬운 것. 각 줄의 시험은 괄호 안 작업에 넣었다.
 
-1. **나쁜 업데이트를 받아들인다.** 다른 키의 EdDSA, 맞는 EdDSA에 임시 서명 앱, 더 낮은 `sparkle:version`, 서명 틀린 피드, `http://` 주소 어느 것도 설치되지 않고, 게시 쪽도 그런 항목을 만들지 않는다(작업 8 `test_add_refuses_*`, 작업 13 네 리허설 항목).
+1. **나쁜 업데이트를 받아들인다.** 다른 키의 EdDSA, 더 낮은 `sparkle:version`, 서명 틀린 피드, `http://` 주소 어느 것도 설치되지 않고(맞는 EdDSA에 임시 서명한 앱은 설치된다: EdDSA 키가 유일한 신뢰 근거, 작업 13), 게시 쪽도 그런 항목을 만들지 않는다(작업 8 `test_add_refuses_*`, 작업 13 네 리허설 항목).
 2. **피드를 바꿀 수 있다.** `defaults write app.pegboard.browser SUFeedURL <다른 주소>`, 환경 변수, `--user-data-dir`로 띄운 인스턴스, CDP 어느 것으로도 업데이터가 다른 피드를 읽거나 업데이트를 시작하지 않는다(작업 9 `user_defaults_feed_url_is_ignored`, `no_updater_with_a_user_data_dir`).
 3. **배포 빌드에 시험 훅이 남는다.** 배포 앱에 `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_DIALOG_ANSWER=*=approve`와 데몬 훅(`PEGBOARD_TEST_IP_SPACE_OVERRIDES` 등)을 주어도 확인은 사람을 기다리고 사설망 차단은 그대로다(작업 2 `release_build_ignores_test_hooks`, 작업 11 `a_release_launcher_passes_no_test_env`, 작업 12 `e2e_release::release_app_has_no_dialog_hooks`).
 4. **업데이트 뒤 데몬이 없다.** "설치 후 다시 시작"과 종료 때 설치 둘 다에서, 새 앱이 뜬 뒤 20초 안에 새 판 데몬(`browser.status.version`)이 답하고 종료 코드 4가 없다(작업 14 단계, 작업 9 `relaunch_sets_session_restore`).
@@ -452,7 +452,7 @@ class Updater {
 - [ ] **Step 1: 리허설 앱 `R1`(`--feed rehearsal`, `N=1`)을 묶어 서명·공증하고 시험 기기에 설치한다(운영 `N=1`이 설치되어 있으면 지우고).** 채널 카나리.
 - [ ] **Step 2: 나쁜 항목을 하나씩 리허설 피드에 올리고**(각각 `appcast.py`로 만들되 나쁜 부분은 시험이 직접 만든다) "업데이트 확인…"(agent-desktop)으로 확인한다. 기대는 모두 **설치되지 않음**과 Sparkle 기록(`log show --predicate 'subsystem BEGINSWITH "org.sparkle-project"' --last 10m`)의 거부 이유:
   1. `N=2` DMG, EdDSA를 **다른 키**(`generate_keys --account pegboard-rehearsal`로 만든 시험용 키. 키체인 창은 사용자가 답한다)로 서명.
-  2. `N=3` DMG, 맞는 EdDSA, 안의 앱은 **임시 서명**(`codesign --force --deep -s -`로 다시 서명. `--deep`은 이 나쁜 시료를 만들 때만).
+  2. `N=3` DMG, 맞는 EdDSA, 안의 앱은 **임시 서명**(`codesign --force --deep -s -`로 다시 서명. `--deep`은 이 나쁜 시료를 만들 때만). **바뀐 기대(2026-12-02): 설치된다.** Sparkle 2는 EdDSA가 맞으면 팀을 보지 않는다(설계 2절·8절). 사용자 결정으로 EdDSA 키를 유일한 신뢰 근거로 두고 문서화했다; 이 경우는 그 사실을 기록하는 시험이다.
   3. 더 낮은 버전(`CFBundleVersion` `8078.109.0`) 항목, 맞는 서명 → "최신 판" 표시.
   4. 맞는 `N=4` 항목이지만 **appcast 서명이 틀림**(서명 뒤 한 글자 고침) → 업데이트를 보이지 않음.
   5. 대조: 맞는 `N=5`(모두 맞음) → 설치되고 다시 켜진다(리허설 피드에서 왕복이 된다는 것).
