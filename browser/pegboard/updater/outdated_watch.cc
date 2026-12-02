@@ -90,7 +90,7 @@ OutdatedWatch::OutdatedWatch(std::string baseline_json,
     : own_(std::string(version_info::GetVersionNumber())),
       check_(std::move(check)),
       read_io_(base::ThreadPool::CreateSequencedTaskRunner(
-          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
            base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN})),
       write_io_(base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
@@ -244,6 +244,7 @@ void OutdatedWatch::Judge() {
             .Set("days", verdict.days)
             .Set("shown", notice_ != nullptr)
             .Set("snoozed", snoozed)
+            .Set("loaded", loaded_)
             .Set("signedAt", status ? TimeText(status->signed_at) : ""));
   }
 }

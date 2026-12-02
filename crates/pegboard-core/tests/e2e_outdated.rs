@@ -281,9 +281,10 @@ impl Instance<'_> {
         }
     }
 
-    /// The last judgement of the start (the one after the statuses were taken).
+    /// The last judgement of the start (the one after the saved file was read and the
+    /// statuses were taken).
     fn judgement(&self) -> Value {
-        let e = self.wait("outdated", START, |_| true);
+        let e = self.wait("outdated", START, |e| e["loaded"] == true);
         // A moment for a second judgement (statuses after the saved file).
         std::thread::sleep(Duration::from_millis(500));
         self.session.dialog("outdated").pop().unwrap_or(e)

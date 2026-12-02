@@ -1817,3 +1817,10 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - `remote-test.sh`: rsync도 `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes`, `-`로 시작하는 사용자 거부, agent-browser 정리는 그 체크아웃 경로의 것만.
 - 그 밖: 상태 꼴(새것부터·중복 없음·`signedAt` 이전·앞자리 0 없음), 가장 새 업스트림 판이 낮아지는 상태 거부, `worktree add -b`(남은 브랜치면 멈춤), `grep -vxF`, 실행 보고서에 주 트리 되돌리기 명령, launchd `PATH` 주석 바로잡음, `schedule install`은 main 체크아웃에서만·`status`가 경로를 확인, `check.log` 1 MB 넘으면 끝 2000줄만.
 - 시험: rebase 47, release 72, remote-test 9, appcast 29, upstream 16 통과, shellcheck 깨끗. 변형: advisory의 N 비교 제거·자손 검사 제거, 체크아웃 밖 agent-browser까지 정리 → 해당 시험 실패.
+
+### 3d 작업 10 보안 검토 반영 (2026-12-03)
+
+- I-1: 저장 파일은 `O_NONBLOCK|O_NOFOLLOW`로 열어 `fstat`으로 작은 일반 파일일 때만 읽는다(FIFO·장치·링크 거부). 읽기 작업은 `SKIP_ON_SHUTDOWN`(쓰기는 `BLOCK_SHUTDOWN` 그대로), 우선순위 `USER_VISIBLE`(BEST_EFFORT는 시작 동안 미뤄져 판정이 늦었다). 판정과 한 시간 타이머는 생성자에서 기준값으로 바로 시작하고 파일 읽기와 상관없다.
+- I-2: 늦음은 기준값과 받아들인 모든 상태의 업스트림 판을 합친 것(판마다 가장 이른 때, 줄지 않음)으로 판정한다. 파일에서 읽은 상태는 `signedAt ≤ 지금`(여유 없음)이어야 한다.
+- 그 밖: 닫은 시각은 지금 이전만, 미룸은 `closed_at ≤ now < closed_at + 24h`, 시계가 뒤로 가도 저장된 앞선 값은 파일에 남기고 판정에서만 뺀다, 일수가 바뀌면 알림을 새 문구로 다시 띄운다, `kFutureSlack` 하나, 같은 키가 두 번 있는 상태 거부.
+- 시험 기기: `e2e_outdated` 17/17(새 시험 `a_fifo_in_place_of_the_saved_file_blocks_nothing`: FIFO가 있어도 기준값으로 판정하고 SIGTERM으로 끝남; `a_forged_saved_status_does_not_hide_a_known_release`), `e2e_updater` 7/7, `e2e_bootstrap` 13/13. 변형(한 번 빌드): 막히는 읽기 + 읽기를 `BLOCK_SHUTDOWN`으로, 그리고 합치기 대신 지금 상태만 → 새 두 시험만 실패. 배포 프레임워크의 시험 훅 이름은 접두어뿐. 업스트림 줄 0(139).
