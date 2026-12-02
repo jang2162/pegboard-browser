@@ -3,7 +3,7 @@
 #
 #   rehearsal.sh prepare        the ad hoc signed N=3 DMG (from the rehearsal-3 package)
 #   rehearsal.sh plan           prints what upload and each case would publish (changes nothing)
-#   rehearsal.sh upload         GitHub pre-releases rehearsal-v<display> for N=2..5 with their DMGs
+#   rehearsal.sh upload [N...]  GitHub pre-releases rehearsal-v<display> (N=2..5 by default) with their DMGs
 #   rehearsal.sh feed <case>    rehearsal/appcast.xml on gh-pages holding only that case's item
 #                               (wrongkey, adhoc, lower, badfeed, good), pushed, served by Pages
 #   rehearsal.sh clean          deletes the rehearsal pre-releases and tags and rehearsal/ on gh-pages
@@ -103,7 +103,10 @@ case "${1:-}" in
     done
     ;;
   upload)
-    for n in 2 3 4 5; do
+    shift
+    ns=("$@")
+    [ ${#ns[@]} -gt 0 ] || ns=(2 3 4 5)
+    for n in "${ns[@]}"; do
       gh release view "$(tag_of "$n")" > /dev/null 2>&1 && { echo "$(tag_of "$n") exists"; continue; }
       gh release create "$(tag_of "$n")" "$(dmg_of "$n")" --prerelease --title "rehearsal $(display_of "$n")" \
         --notes "Phase 3c rehearsal sample (a bad or test update for the rehearsal feed only). Deleted after the rehearsal; never install it." \
