@@ -231,6 +231,65 @@ class UpstreamTest(unittest.TestCase):
             f.write(text.replace('"signedAt":"2026-12-02T03:00:00Z"', '"signedAt":"soon"'))
         self.assertEqual(run("feed", "--url", url, "--fixtures", self.fx.dir)[0], 2)
 
+    def test_errors_name_no_received_text(self):
+        vh = self.fx.load("versionhistory.json")
+        vh["versions"][0]["version"] = "<script>evil</script>"
+        self.fx.save("versionhistory.json", vh)
+        code, out, err = self.releases()
+        self.assertEqual(code, 2)
+        self.assertNotIn("evil", err)
+        self.assertNotIn("script", err)
+
+    def test_xml_declarations_and_deep_nesting_are_refused(self):
+        path = os.path.join(self.fx.dir, "blog.xml")
+        with open(path, "w") as f:
+            f.write('<?xml version="1.0"?><!DOCTYPE f [<!ENTITY a "aaaa">]><feed>&a;</feed>')
+        code, out, err = run("advisory", "--version", "156.0.8078.129", "--fixtures", self.fx.dir)
+        self.assertEqual(code, 2)
+        self.assertIn("declarations", err)
+        with open(os.path.join(self.fx.dir, "versionhistory.json"), "w") as f:
+            f.write("[" * 200000 + "]" * 200000)
+        code, out, err = self.releases()
+        self.assertEqual(code, 2, err)
+
+    def test_feed_status_from_the_future_is_refused(self):
+        url = "https://some-owner.github.io/pegboard-browser/appcast.xml"
+        path = os.path.join(self.fx.dir, "appcast.xml")
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.write(text.replace("<pegboard:n>", '<pegboard:status>{"signedAt":"2099-01-01T00:00:00Z"}'
+                                                  "</pegboard:status><pegboard:n>", 1))
+        code, out, err = run("feed", "--url", url, "--fixtures", self.fx.dir)
+        self.assertEqual(code, 2)
+        self.assertIn("future", err)
+
+    def test_a_slow_answer_is_cut_off(self):
+        class Trickle(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                return b"a"
+
+        clock = [0.0]
+
+        def monotonic():
+            clock[0] += 7  # each read seems to take 7 s
+            return clock[0]
+
+        saved = upstream.time.monotonic
+        upstream.time.monotonic = monotonic
+        try:
+            with self.assertRaises(upstream.Unchecked) as e:
+                upstream.fetch("https://x.example/", limit=1000, urlopen=lambda *a, **k: Trickle())
+            self.assertIn("too long", str(e.exception))
+        finally:
+            upstream.time.monotonic = saved
+
     def test_only_https_and_size_limit(self):
         with self.assertRaises(upstream.Unchecked):
             upstream.fetch("http://chromiumdash.appspot.com/fetch_releases",

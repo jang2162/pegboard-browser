@@ -14,7 +14,8 @@
         -1, 0 or 1
     upstream.py feed     --url U [--fixtures DIR]
         {"maxN": n, "signedAt": ISO or null}   (our appcast: its pegboard:highest and the
-        latest pegboard:status signedAt; for reports, nothing is decided from it here)
+        latest pegboard:status signedAt; for reports only: the feed's EdDSA signature is NOT
+        verified here, so nothing is decided from it)
 
 Sources (HTTPS only, 20 s, at most 4 MB; the blog 8 MB; redirects only to the same host):
 - VersionHistory (versionhistory.googleapis.com/v1/chrome/platforms/<p>/channels/<c>/versions,
@@ -39,6 +40,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,6 +52,8 @@ VERSION_RE = re.compile(r"^\d{1,4}(\.\d{1,6}){3}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 PLATFORM_RE = re.compile(r"^[a-z]{1,16}$")
 TIMEOUT = 20
+# The longest one answer may take to arrive, however slowly it trickles in.
+DEADLINE = 60
 LIMIT = 4 * 1024 * 1024
 BLOG_LIMIT = 8 * 1024 * 1024
 NEWEST = 20
@@ -76,7 +80,7 @@ class Unchecked(Exception):
 
 def version_key(v):
     if not isinstance(v, str) or not VERSION_RE.match(v):
-        raise Unchecked(f"not a version: {v!r:.80}")
+        raise Unchecked("a value is not a version")
     return tuple(int(p) for p in v.split("."))
 
 
@@ -94,12 +98,12 @@ def parse_iso(s):
     """An ISO 8601 time with a zone (Z or +hh:mm), as an aware datetime."""
     if not isinstance(s, str) or len(s) > 40 or not re.match(
             r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$", s):
-        raise Unchecked(f"not an ISO time: {s!r:.80}")
+        raise Unchecked("a value is not an ISO time")
     s = re.sub(r"\.(\d{1,6})\d*", r".\1", s).replace("Z", "+00:00")
     try:
         return datetime.datetime.fromisoformat(s)
     except ValueError as e:
-        raise Unchecked(f"not an ISO time: {e}") from None
+        raise Unchecked("a value is not an ISO time") from None
 
 
 def now():
@@ -110,7 +114,7 @@ def check_redirect(old_url, new_url):
     """Raises unless new_url is HTTPS on old_url's host."""
     old, new = urllib.parse.urlsplit(old_url), urllib.parse.urlsplit(new_url)
     if new.scheme != "https" or new.hostname != old.hostname:
-        raise Unchecked(f"redirect from {old.hostname} to {new.scheme}://{new.hostname}")
+        raise Unchecked("a redirect left HTTPS or the host")
 
 
 class SameHostRedirects(urllib.request.HTTPRedirectHandler):
@@ -122,19 +126,30 @@ class SameHostRedirects(urllib.request.HTTPRedirectHandler):
 def fetch(url, limit=LIMIT, urlopen=None):
     """The body of an HTTPS GET of url, at most limit bytes."""
     if urllib.parse.urlsplit(url).scheme != "https":
-        raise Unchecked(f"not HTTPS: {url:.80}")
+        raise Unchecked("not an HTTPS address")
     if urlopen is None:
         urlopen = urllib.request.build_opener(SameHostRedirects).open
+    source = urllib.parse.urlsplit(url).hostname
     req = urllib.request.Request(url, headers={"User-Agent": "pegboard-upstream/1"})
+    deadline = time.monotonic() + DEADLINE
     try:
         with urlopen(req, timeout=TIMEOUT) as r:
-            body = r.read(limit + 1)
+            chunks, size = [], 0
+            while size <= limit:
+                if time.monotonic() > deadline:
+                    raise Unchecked(f"{source}: the answer took too long")
+                chunk = r.read(min(65536, limit + 1 - size))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+            body = b"".join(chunks)
     except Unchecked:
         raise
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        raise Unchecked(f"{urllib.parse.urlsplit(url).hostname}: {e}") from None
+    except (urllib.error.URLError, OSError, ValueError):
+        raise Unchecked(f"{source}: the request failed") from None
     if len(body) > limit:
-        raise Unchecked(f"{urllib.parse.urlsplit(url).hostname}: more than {limit} bytes")
+        raise Unchecked(f"{source}: the answer is too large")
     return body
 
 
@@ -151,7 +166,7 @@ class Sources:
             with open(os.path.join(self.fixtures, name), "rb") as f:
                 return f.read(limit + 1)
         except OSError as e:
-            raise Unchecked(f"{name}: {e.strerror}") from None
+            raise Unchecked(f"{name}: cannot read the fixture") from None
 
     def versionhistory(self, platform, channel):
         return self._get("versionhistory.json",
@@ -169,6 +184,16 @@ class Sources:
 
     def feed(self, url):
         return self._get("appcast.xml", url, LIMIT)
+
+
+def xml_root(body, what):
+    """The parsed XML of body; no DOCTYPE or ENTITY declarations (no entity expansion)."""
+    if b"<!DOCTYPE" in body or b"<!ENTITY" in body:
+        raise Unchecked(f"{what}: declarations are not accepted")
+    try:
+        return ET.fromstring(body)
+    except ET.ParseError:
+        raise Unchecked(f"{what}: not XML") from None
 
 
 def json_body(body, what):
@@ -206,24 +231,24 @@ def chromiumdash_releases(body, channel, platform):
         version_key(v)
         if str(item.get("channel", "")).lower() != channel or \
                 str(item.get("platform", "")).lower() != platform:
-            raise Unchecked(f"chromiumdash: {v} is not {channel}/{platform}")
+            raise Unchecked("chromiumdash: a release of another channel or platform")
         if item.get("milestone") != version_key(v)[0]:
-            raise Unchecked(f"chromiumdash: {v} has milestone {item.get('milestone')!r:.20}")
+            raise Unchecked("chromiumdash: a milestone does not match its version")
         commit = (item.get("hashes") or {}).get("chromium") \
             if isinstance(item.get("hashes"), dict) else None
         if not isinstance(commit, str) or not COMMIT_RE.match(commit):
-            raise Unchecked(f"chromiumdash: {v} has commit {commit!r:.60}")
+            raise Unchecked("chromiumdash: a commit is not 40 hex digits")
         ms = item.get("time")
         if not isinstance(ms, int) or isinstance(ms, bool):
-            raise Unchecked(f"chromiumdash: {v} has time {ms!r:.40}")
+            raise Unchecked("chromiumdash: a time is not a number")
         try:
             released = datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc)
         except (OverflowError, OSError, ValueError):
-            raise Unchecked(f"chromiumdash: {v} has time {ms}") from None
+            raise Unchecked("chromiumdash: a time is out of range") from None
         if not EARLIEST <= released <= latest:
-            raise Unchecked(f"chromiumdash: {v} has time {iso(released)}")
+            raise Unchecked("chromiumdash: a time is out of range")
         if v in out and out[v][1] != commit:
-            raise Unchecked(f"chromiumdash: {v} is listed with two commits")
+            raise Unchecked("chromiumdash: a version is listed with two commits")
         out.setdefault(v, (released, commit))
     newest = sorted(out, key=version_key, reverse=True)[:NEWEST]
     return {v: out[v] for v in newest}
@@ -257,10 +282,7 @@ def status(sources, signed_at, keep=10):
 def advisory(sources, version):
     """The blog post of an Extended Stable release: its address and CVE counts, or {}."""
     version_key(version)
-    try:
-        root = ET.fromstring(sources.blog())
-    except ET.ParseError:
-        raise Unchecked("blog: not XML") from None
+    root = xml_root(sources.blog(), "blog")
     exact = re.compile(r"(?<![\d.])" + re.escape(version) + r"(?![\d.]*\d)")
     for entry in root.iter(ATOM + "entry"):
         title = entry.findtext(ATOM + "title") or ""
@@ -274,7 +296,8 @@ def advisory(sources, version):
         for link in entry.findall(ATOM + "link"):
             if link.get("rel") == "alternate":
                 parts = urllib.parse.urlsplit(link.get("href") or "")
-                if parts.hostname == BLOG_HOST and re.match(r"^/[\w/.-]{1,200}$", parts.path):
+                if parts.hostname == BLOG_HOST and \
+                        re.match(r"^/[\w/.-]{1,200}$", parts.path, re.ASCII):
                     url = f"https://{BLOG_HOST}{parts.path}"
         cves = {}
         for s in SEVERITIES:
@@ -288,16 +311,13 @@ def advisory(sources, version):
 def feed(sources, url):
     """Our appcast's highest N and the latest signedAt of its items' pegboard:status."""
     if not FEED_RE.match(url):
-        raise Unchecked(f"not our feed's address: {url:.100}")
-    try:
-        root = ET.fromstring(sources.feed(url))
-    except ET.ParseError:
-        raise Unchecked("feed: not XML") from None
+        raise Unchecked("not our feed's address")
+    root = xml_root(sources.feed(url), "feed")
     max_n = 0
     for highest in root.iter(PEGBOARD_NS + "highest"):
         n = highest.get("n", "")
         if not re.match(r"^\d{1,9}$", n):
-            raise Unchecked(f"feed: pegboard:highest n={n!r:.20}")
+            raise Unchecked("feed: pegboard:highest is not a number")
         max_n = max(max_n, int(n))
     signed = None
     for st in root.iter(PEGBOARD_NS + "status"):
@@ -306,6 +326,8 @@ def feed(sources, url):
         except ValueError:
             raise Unchecked("feed: pegboard:status is not JSON") from None
         t = parse_iso(value.get("signedAt") if isinstance(value, dict) else None)
+        if t > now() + datetime.timedelta(days=1):
+            raise Unchecked("feed: a status is signed in the future")
         if signed is None or t > signed:
             signed = t
     return {"maxN": max_n, "signedAt": iso(signed) if signed else None}
@@ -358,6 +380,9 @@ def main(argv):
                 out = advisory(sources, a.version)
     except Unchecked as e:
         print(f"upstream: {e}", file=sys.stderr)
+        return 2
+    except RecursionError:
+        print("upstream: an answer is nested too deeply", file=sys.stderr)
         return 2
     print(json.dumps(out, separators=(",", ":")))
     return 0

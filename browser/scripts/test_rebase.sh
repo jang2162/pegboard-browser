@@ -323,6 +323,75 @@ test_dev_env_is_read_not_sourced() {
   ! "$T/repo/browser/scripts/rebase.sh" check > "$T/out" 2>&1 || fail "accepted an unknown key"
 }
 
+test_a_failure_leaves_an_error_record_and_notifies() {
+  setup
+  echo 'bad;name crbug.com/1 >=156' > "$T/repo/browser/patches/temporary"
+  ! "$T/repo/browser/scripts/rebase.sh" check > "$T/out" 2>&1 || fail "check passed"
+  [ "$(state 'd["tree"], d["sourcesOk"]')" = "('error', False)" ] || fail "$(state 'd')"
+  grep -q "rebase check failed" "$T/osascript.log" || fail "not notified"
+  [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "the lock was left"
+  [ -z "$(find "$T/repo/target/rebase" -name '.check.*')" ] || fail "scratch left"
+}
+
+test_a_tag_that_is_not_a_commit_is_a_mismatch() {
+  setup
+  local tree_tag=156.0.8078.140
+  g -C "$T/origin.git" tag "$tree_tag" "$NEW^{tree}"
+  releases "$tree_tag:$(g -C "$T/origin.git" rev-parse "$NEW^{commit}"):1"
+  check
+  [ "$(state 'd["tree"], d["patches"]')" = "('tag-mismatch', [])" ] || fail "$(state 'd["tree"]')"
+}
+
+test_pending_is_reported_and_notified_after_two_days() {
+  setup
+  releases "$OLD:$(g -C "$T/origin.git" rev-parse "$OLD^{commit}"):3"
+  python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["versions"].insert(0, {"version": "156.0.8078.150"}); json.dump(d, open(p, "w"))' \
+    "$T/fixtures/versionhistory.json"
+  check
+  report "$OLD" | grep -q "Pending" || fail "$(report "$OLD")"
+  ! report "$OLD" | grep -q "No new release" || fail "$(report "$OLD")"
+  [ ! -s "$T/osascript.log" ] || fail "notified on the first day"
+  python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["pendingSince"] = "2020-01-01T00:00:00Z"; json.dump(d, open(p, "w"))' \
+    "$T/repo/target/rebase/latest.json"
+  check
+  grep -q "Pending upstream release for .* days: 156.0.8078.150" "$T/osascript.log" || fail "not notified"
+}
+
+test_a_frozen_channel_is_reported() {
+  setup
+  releases "$OLD:$(g -C "$T/origin.git" rev-parse "$OLD^{commit}"):30"
+  check
+  report "$OLD" | grep -q "30 days old" || fail "$(report "$OLD")"
+  grep -q "No Extended release for 30 days" "$T/osascript.log" || fail "not notified"
+}
+
+test_the_report_quotes_no_received_text() {
+  setup
+  # shellcheck disable=SC2016
+  echo '{"versions": [{"version": "<b>`evil`</b>"}]}' > "$T/fixtures/versionhistory.json"
+  check
+  ! grep -q 'evil\|<b>' "$T/repo/target/rebase/unchecked/report.md" || fail "$(report unchecked)"
+  report unchecked | grep -qx '```' || fail "no code block"
+}
+
+test_check_holds_the_lock_only_while_it_uses_the_tree() {
+  setup
+  printf 'pid=999999\n' > "$T/repo/target/rebase.lock.tmp"
+  mkdir -p "$T/repo/target/rebase"
+  mv "$T/repo/target/rebase.lock.tmp" "$T/repo/target/rebase/build.lock"
+  # A git that records whether the lock is held while it runs on the tree.
+  cat > "$T/bin/git" << SH
+#!/usr/bin/env bash
+case " \$* " in *" read-tree "*) cat "$T/repo/target/rebase/build.lock" >> "$T/lock-seen" ;; esac
+exec $(command -v git) "\$@"
+SH
+  chmod +x "$T/bin/git"
+  check
+  grep -q "^pid=[0-9]" "$T/lock-seen" || fail "no lock during the tree steps"
+  ! grep -q "pid=999999" "$T/lock-seen" || fail "used the stale lock"
+  [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "the lock was left"
+}
+
 # ---- runner ----
 
 filter="${1:-}"
