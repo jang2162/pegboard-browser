@@ -665,7 +665,8 @@ async fn release_plist_shows_the_release_version() {
     let (help, version) = version_pages(&copy.app, "en").await;
     for (page, text) in [("help", &help), ("version", &version)] {
         assert!(text.contains(&release), "{page}: {text}");
-        assert!(text.contains("(Official Build)"), "{page}: {text}");
+        // (chrome://version's text reads "( Official Build )": its parts are separate nodes.)
+        assert!(text.contains("Official Build"), "{page}: {text}");
         assert!(!text.contains("Developer Build"), "{page}: {text}");
     }
 }
@@ -730,16 +731,14 @@ async fn user_agent_is_unchanged() {
     assert!(!dev.contains("-pb"), "{dev}");
 }
 
-/// The `<img>` URL a page shows as its logo (`currentSrc` of the first image whose `src` or
-/// `srcset` has `needle`, shadow roots included), once it has loaded.
-fn logo_src_script(needle: &str) -> String {
+/// The URL of the image a page shows as its logo (`currentSrc` of the first `<img>` matching
+/// the CSS `selector`, shadow roots included), once it has loaded.
+fn logo_src_script(selector: &str) -> String {
     format!(
         r#"(() => {{
   const walk = (n) => {{
-    if (n.nodeName === 'IMG' && n.complete && n.naturalWidth > 0 &&
-        ((n.getAttribute('src') || '') + (n.getAttribute('srcset') || '') +
-         (n.parentNode && n.parentNode.nodeName === 'PICTURE'
-            ? n.parentNode.innerHTML : '')).includes({needle:?})) return n.currentSrc;
+    if (n.nodeType === 1 && n.matches({selector:?}))
+      return n.complete && n.naturalWidth > 0 ? n.currentSrc : null;
     if (n.shadowRoot) {{ const r = walk(n.shadowRoot); if (r) return r; }}
     for (const c of n.childNodes) {{ const r = walk(c); if (r) return r; }}
     return null;
@@ -816,11 +815,11 @@ async fn about_logo_is_pegboards() {
     let tab = link.first_page().await;
     let s = link.attach(&tab).await;
     let mut checked = Vec::new();
-    for (page, needle) in [
-        ("chrome://settings/help", "current-channel-logo"),
-        ("chrome://version", "IDR_PRODUCT_LOGO"),
+    for (page, selector) in [
+        ("chrome://settings/help", "img#productLogo"),
+        ("chrome://version", "#logo img"),
     ] {
-        let src = link.eval_at(&s, page, &logo_src_script(needle)).await;
+        let src = link.eval_at(&s, page, &logo_src_script(selector)).await;
         let src = src.as_str().unwrap().to_string();
         let file = webui_logo_file(&src);
         let data_url = format!(
