@@ -1779,7 +1779,7 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ### 3d 작업 7: `remote-test.sh` (2026-12-03)
 
 - 시험(가짜 ssh가 원격 스크립트를 이 기기에서 가짜 `ioreg`·`osascript`·`pgrep`·`open`·`cargo`로 돌림) 9개. 변형: 사전 확인 멈춤 제거 → 3개, 이전부터 있던 agent-browser까지 죽임 → 1개, 시간 상한 표시 제거 → 1개, 터미널 대신 바로 실행 → 1개, 언제나 통과 → 2개.
-- 시험 기기에서 실제로(작업 2의 `.129` 개발 앱, 원격 디렉터리는 따로 둔 새 체크아웃): 사전 확인 `locked=0 running=0 clipboard=plain`. `fork-core` 238 통과 0 실패 849초(작업 2 손 실행과 같은 수). 처음 정한 `fork-cli`(pegboard-cli 전체)는 94 통과 43 실패였다: 실패는 모두 `Human`이 스톡 Chrome의 `DevToolsActivePort`로 붙는 시험(포크는 파이프라 그 파일이 없음)이라 묶음을 `e2e_cli`로 줄였다.
+- 시험 기기에서 실제로(작업 2의 `.129` 개발 앱, 원격 디렉터리는 따로 둔 새 체크아웃): 사전 확인 `locked=0 running=0 clipboard=plain`. `fork-core` 238 통과 0 실패 849초(작업 2 손 실행과 같은 수). 처음 정한 `fork-cli`(pegboard-cli 전체)는 94 통과 43 실패였다: 실패는 모두 `Human`이 스톡 Chrome의 `DevToolsActivePort`로 붙는 시험(포크는 파이프라 그 파일이 없음)이라 묶음을 `e2e_cli`로 줄였다. 줄인 `fork-cli`: 15 통과 0 실패 61초. 그 사이 사전 확인이 클립보드에 HTML이 남은 것(앞 묶음의 클립보드 시험이 남김)을 보고 한 번 멈췄다(종료 3, 맞는 동작). 그래서 정리 단계가 끝에 서식 없는 글을 다시 넣는다.
 - 화면 잠김: `ioreg -n Root -d1 -a`에 잠기지 않았을 때는 `CGSSessionScreenIsLocked` 키가 없다. 잠긴 화면에서 멈추는지는 사용자가 잠가 준 때 한 번 볼 일로 남긴다 [미확인].
 - 시험 기기의 cargo는 `~/.cargo/bin/cargo`(있을 때)를 쓴다. 원격 체크아웃에 고정한 agent-browser가 없으면 명령 파일이 `scripts/fetch-agent-browser.sh`로 받는다(잠금 파일로 확인).
 

@@ -13,7 +13,8 @@
 #   4. fetches each suite's log to target/rebase/<version>/test/<suite>.log and sums its
 #      "test result:" lines into summary.json ({suite: {passed, failed, ignored, seconds,
 #      timedOut}}) and summary.txt
-#   5. stops the agent-browser processes that appeared during the run (and only those)
+#   5. stops the agent-browser processes that appeared during the run (and only those) and
+#      puts plain text on the clipboard again (the clipboard tests leave rich content)
 # Exit code: 0 every suite passed, 1 failures or a time limit, 3 preflight, 2 usage or setup.
 #
 # Settings (environment or target/dev.env): PEGBOARD_TEST_HOST, the SSH target (user@host; its
@@ -188,6 +189,8 @@ cat "$HOME/$1/$2.log" 2> /dev/null || true
 SH
     remote "$rdir" << 'SH'
 # op: cleanup
+# The clipboard tests leave rich content behind; the next preflight wants plain text.
+printf plain | pbcopy 2> /dev/null || true
 for p in $(pgrep -f vendor/agent-browser/agent-browser); do
   grep -qx "$p" "$HOME/$1/agent-browser.before" || kill "$p" 2> /dev/null || true
 done
