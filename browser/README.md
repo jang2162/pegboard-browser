@@ -76,7 +76,10 @@ browser/scripts/release.sh stable <N>           # 이미 canary로 낸 N을 stab
 
 ## 아이콘
 
-주황색 둥근 판에 구멍 격자와 페그 하나(`branding/icon.swift`). macOS 아이콘 격자(1024 중 824 본체, 바깥 여백과 그림자)를 따르고, 64px 미만은 3×3 격자와 큰 구멍으로 16px에서도 형태가 보인다. 바꾸려면 `icon.swift`를 고치고 `branding/make-icons.sh`를 돌린 뒤 결과 파일(`mac/app.icns`, `mac/Assets.car`)을 커밋한다. 설정의 About 화면 등 웹 UI의 로고 그림은 Chromium 트리의 것 그대로다. About 화면과 `chrome://version`의 버전은 `156.0.8078.109 (개발자 빌드)`로 나오고 `-pb.<N>`이 없다(`is_official_build`를 켜지 않아서). 로고와 함께 canary 4에서 고친다(3c 설계 10절).
+주황색 둥근 판에 구멍 격자와 페그 하나(`branding/icon.swift`). macOS 아이콘 격자(1024 중 824 본체, 바깥 여백과 그림자)를 따르고, 64px 미만은 3×3 격자와 큰 구멍으로 16px에서도 형태가 보인다. 바꾸려면 `icon.swift`를 고치고 `branding/make-icons.sh`를 돌린 뒤 결과 파일(`mac/app.icns`, `mac/Assets.car`, `webui/`)을 커밋한다.
+
+- 웹 UI 로고(3d 작업 1): `make-icons.sh`(웹 UI만은 `make-icons.sh webui`)가 Chromium 브랜딩의 제품 로고와 같은 경로·크기의 PNG를 `branding/webui/<트리 상대 경로>`에 만든다: `chrome/app/theme/default_{100,200}_percent/chromium/`의 `product_logo_32`(About 화면 `chrome://theme/current-channel-logo`), `product_logo_16`, `product_logo_name_22(_white)`와 `components/resources/default_{100,200}_percent/chromium/`의 `product_logo(_white)`(`chrome://version`, 밝은·어두운 화면), `favicon_product`. 이름이 든 로고는 아이콘 옆에 시스템 글꼴의 "Pegboard"다. `apply.sh`가 `rebrand-strings.py` 뒤에 `scripts/copy-webui-logos.py`로 트리의 같은 경로 파일을 덮어써 생성 커밋에 넣는다. 트리에 그 경로가 없거나 픽셀 크기가 다르면 아무것도 복사하지 않고 실패한다(업스트림이 파일을 옮기면 알아챈다). 시험: `python3 browser/scripts/test_copy_webui_logos.py`.
+- 버전 표시(3d 작업 1, `pegboard-version-ui.patch`): About 화면과 `chrome://version`은 앱 `Info.plist`의 `PegboardVersion`(`release.sh`가 넣는다)이 `<네 숫자>-pb.<숫자>` 꼴이면 그 값과 "공식 빌드"를, 없거나 꼴이 다르면 Chromium 판과 "개발자 빌드"를 보인다(`//pegboard/common/product_version`). 개발 빌드(`package-dev.sh`)에는 그 키가 없다. `version_info`와 사용자 에이전트는 그대로다. 설정 화면 왼쪽 위와 메뉴의 단색 로고(`chrome://resources/images/chrome_logo_dark.svg`)는 아직 Chromium 것이다.
 
 ## 3b의 브라우저 화면
 
