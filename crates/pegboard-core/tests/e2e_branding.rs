@@ -5,13 +5,18 @@
 //! (`//pegboard/browser_parts/profile_defaults.h`), in every profile, from the first window.
 //! Phase 3c task 10: the help page shows no Chromium update status (Sparkle updates the app;
 //! Chromium's own updater is not in the app, so its check could only fail).
+//! Phase 3d task 1: chrome://version and the help page show the release version
+//! (`<Chromium>-pb.<N>`, "Official Build") only when the app's `Info.plist` has a well-formed
+//! `PegboardVersion` (release builds; the tests put it in an APFS clone of the app), the user
+//! agent is the same either way, and the web UI's product logos are Pegboard's
+//! (`browser/branding/webui`).
 //!
 //! Fork only: `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p
 //! pegboard-core --test e2e_branding -- --ignored --test-threads=1`. Without a fork the tests
 //! print a line and pass. The browser is launched with its DevTools on a pipe, no daemon, a
 //! temporary profile and the mock keychain; the UI language comes from `-AppleLanguages`
 //! (on macOS the browser takes its locale from Cocoa, not from `--lang`).
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -125,7 +130,7 @@ impl PipeLink {
                 .call(
                     Some(session),
                     "Runtime.evaluate",
-                    json!({ "expression": script, "returnByValue": true }),
+                    json!({ "expression": script, "returnByValue": true, "awaitPromise": true }),
                 )
                 .await;
             let v = r["result"]["value"].clone();
@@ -221,57 +226,66 @@ async fn page_text_settled(
     let binary = test_fork_binary()?;
     let profile = tempfile::tempdir().unwrap();
     let (_child, mut link) = PipeLink::launch(&binary, profile.path(), lang);
-    let target = link
-        .call(None, "Target.createTarget", json!({ "url": url }))
-        .await["targetId"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let session = link
-        .call(
-            None,
-            "Target.attachToTarget",
-            json!({ "targetId": target, "flatten": true }),
-        )
-        .await["sessionId"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let deadline = Instant::now() + LIMIT;
-    let mut text = String::new();
-    while Instant::now() < deadline {
-        let r = link
-            .call(
-                Some(&session),
-                "Runtime.evaluate",
-                json!({ "expression": DEEP_TEXT, "returnByValue": true }),
-            )
-            .await;
-        text = r["result"]["value"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        if text.contains(wait_for) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    if !settle.is_zero() {
-        tokio::time::sleep(settle).await;
-        let r = link
-            .call(
-                Some(&session),
-                "Runtime.evaluate",
-                json!({ "expression": DEEP_TEXT, "returnByValue": true }),
-            )
-            .await;
-        text = r["result"]["value"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-    }
+    let text = link.text_of(url, wait_for, settle).await;
     let _ = link.call(None, "Browser.close", json!({})).await;
     Some(text)
+}
+
+impl PipeLink {
+    /// Opens `url` in a new tab and returns the page's text once it contains `wait_for` (or
+    /// whatever it has after the time limit), read again `settle` later when that is not zero.
+    async fn text_of(&mut self, url: &str, wait_for: &str, settle: Duration) -> String {
+        let target = self
+            .call(None, "Target.createTarget", json!({ "url": url }))
+            .await["targetId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let session = self
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({ "targetId": target, "flatten": true }),
+            )
+            .await["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let deadline = Instant::now() + LIMIT;
+        let mut text = String::new();
+        while Instant::now() < deadline {
+            let r = self
+                .call(
+                    Some(&session),
+                    "Runtime.evaluate",
+                    json!({ "expression": DEEP_TEXT, "returnByValue": true }),
+                )
+                .await;
+            text = r["result"]["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            if text.contains(wait_for) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        if !settle.is_zero() {
+            tokio::time::sleep(settle).await;
+            let r = self
+                .call(
+                    Some(&session),
+                    "Runtime.evaluate",
+                    json!({ "expression": DEEP_TEXT, "returnByValue": true }),
+                )
+                .await;
+            text = r["result"]["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+        }
+        text
+    }
 }
 
 /// "Chromium" left on the page as the product name: everything except the copyright holder
@@ -540,4 +554,287 @@ async fn a_chosen_value_wins_over_the_default() {
         json!(false),
         "{values:?}"
     );
+}
+
+/// The help page's and chrome://version's text in `lang`, for the app (or app copy) `app`:
+/// read once both show the app's Chromium version.
+async fn version_pages(app: &Path, lang: &str) -> (String, String) {
+    let chromium = chromium_version(app);
+    let profile = tempfile::tempdir().unwrap();
+    let (_child, mut link) = PipeLink::launch(app, profile.path(), lang);
+    let help = link
+        .text_of("chrome://settings/help", &chromium, Duration::ZERO)
+        .await;
+    let version = link
+        .text_of("chrome://version", &chromium, Duration::ZERO)
+        .await;
+    let _ = link.call(None, "Browser.close", json!({})).await;
+    println!("OBSERVED {lang} {}: help: {}", app.display(), head(&help));
+    println!(
+        "OBSERVED {lang} {}: version: {}",
+        app.display(),
+        head(&version)
+    );
+    (help, version)
+}
+
+/// The app's Chromium version (`CFBundleShortVersionString`, "156.0.8078.109").
+fn chromium_version(app: &Path) -> String {
+    let out = std::process::Command::new("plutil")
+        .args(["-extract", "CFBundleShortVersionString", "raw"])
+        .arg(app.join("Contents/Info.plist"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", app.display());
+    let v = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    assert!(v.split('.').count() == 4, "{v}");
+    v
+}
+
+/// An APFS clone of the app whose `Info.plist` has `PegboardVersion` = `value`, signed again
+/// ad hoc (the bundle's own seal; what is inside stays signed), as release.sh writes it.
+struct ReleaseCopy {
+    _dir: tempfile::TempDir,
+    app: PathBuf,
+}
+
+impl ReleaseCopy {
+    fn new(src: &Path, value: &str) -> ReleaseCopy {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Pegboard.app");
+        let run = |cmd: &mut std::process::Command| {
+            let out = cmd.output().unwrap();
+            assert!(
+                out.status.success(),
+                "{cmd:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(std::process::Command::new("cp")
+            .arg("-cRp")
+            .arg(src)
+            .arg(&app));
+        run(std::process::Command::new("plutil")
+            .args(["-replace", "PegboardVersion", "-string", value])
+            .arg(app.join("Contents/Info.plist")));
+        run(std::process::Command::new("codesign")
+            .args(["--force", "-s", "-"])
+            .arg(&app));
+        ReleaseCopy { _dir: dir, app }
+    }
+}
+
+/// The text chrome://version and the help page say for a Developer Build.
+const DEV_KO: &str = "개발자 빌드";
+const OFFICIAL_KO: &str = "공식 빌드";
+
+/// D14: a development app (no `PegboardVersion`) shows Chromium's version as a Developer
+/// Build, with no `-pb.` anywhere.
+#[tokio::test]
+#[ignore]
+async fn dev_build_says_developer_build() {
+    let Some(app) = test_fork_binary() else {
+        return skip();
+    };
+    let chromium = chromium_version(&app);
+    let (help, version) = version_pages(&app, "ko").await;
+    for (page, text) in [("help", &help), ("version", &version)] {
+        assert!(text.contains(&chromium), "{page}: {text}");
+        assert!(text.contains(DEV_KO), "{page}: {text}");
+        assert!(!text.contains(OFFICIAL_KO), "{page}: {text}");
+        assert!(!text.contains("-pb."), "{page}: {text}");
+    }
+}
+
+/// D14: with the release `Info.plist` value, both pages show `<Chromium>-pb.<N>` and
+/// "Official Build", in Korean and in English.
+#[tokio::test]
+#[ignore]
+async fn release_plist_shows_the_release_version() {
+    let Some(app) = test_fork_binary() else {
+        return skip();
+    };
+    let release = format!("{}-pb.99", chromium_version(&app));
+    let copy = ReleaseCopy::new(&app, &release);
+    let (help, version) = version_pages(&copy.app, "ko").await;
+    for (page, text) in [("help", &help), ("version", &version)] {
+        assert!(text.contains(&release), "{page}: {text}");
+        assert!(text.contains(OFFICIAL_KO), "{page}: {text}");
+        assert!(!text.contains(DEV_KO), "{page}: {text}");
+    }
+    let (help, version) = version_pages(&copy.app, "en").await;
+    for (page, text) in [("help", &help), ("version", &version)] {
+        assert!(text.contains(&release), "{page}: {text}");
+        assert!(text.contains("(Official Build)"), "{page}: {text}");
+        assert!(!text.contains("Developer Build"), "{page}: {text}");
+    }
+}
+
+/// D14: a `PegboardVersion` without the release form is not shown: the pages stay those of a
+/// Developer Build.
+#[tokio::test]
+#[ignore]
+async fn a_malformed_plist_version_is_ignored() {
+    let Some(app) = test_fork_binary() else {
+        return skip();
+    };
+    let chromium = chromium_version(&app);
+    for value in [
+        "evil<b>".to_string(),
+        format!("{chromium}-pb.4 extra"),
+        format!("{chromium}-pb."),
+        format!("{chromium}.1-pb.4"),
+    ] {
+        let copy = ReleaseCopy::new(&app, &value);
+        let (help, version) = version_pages(&copy.app, "ko").await;
+        for (page, text) in [("help", &help), ("version", &version)] {
+            assert!(text.contains(&chromium), "{value} {page}: {text}");
+            assert!(text.contains(DEV_KO), "{value} {page}: {text}");
+            assert!(!text.contains(OFFICIAL_KO), "{value} {page}: {text}");
+            assert!(!text.contains("-pb."), "{value} {page}: {text}");
+            assert!(!text.contains("evil"), "{value} {page}: {text}");
+        }
+    }
+}
+
+/// The user agent a page sees in the app at `app`.
+async fn user_agent(app: &Path) -> String {
+    let profile = tempfile::tempdir().unwrap();
+    let (_child, mut link) = PipeLink::launch(app, profile.path(), "en");
+    let tab = link.first_page().await;
+    let s = link.attach(&tab).await;
+    let ua = link
+        .eval_at(&s, "about:blank", "navigator.userAgent")
+        .await
+        .as_str()
+        .unwrap()
+        .to_string();
+    let _ = link.call(None, "Browser.close", json!({})).await;
+    ua
+}
+
+/// D14: the release version is for the two pages only: the user agent is the same with and
+/// without it and has no `-pb`.
+#[tokio::test]
+#[ignore]
+async fn user_agent_is_unchanged() {
+    let Some(app) = test_fork_binary() else {
+        return skip();
+    };
+    let copy = ReleaseCopy::new(&app, &format!("{}-pb.99", chromium_version(&app)));
+    let dev = user_agent(&app).await;
+    let release = user_agent(&copy.app).await;
+    println!("OBSERVED dev UA {dev}");
+    println!("OBSERVED release UA {release}");
+    assert_eq!(dev, release);
+    assert!(!dev.contains("-pb"), "{dev}");
+}
+
+/// The `<img>` URL a page shows as its logo (`currentSrc` of the first image whose `src` or
+/// `srcset` has `needle`, shadow roots included), once it has loaded.
+fn logo_src_script(needle: &str) -> String {
+    format!(
+        r#"(() => {{
+  const walk = (n) => {{
+    if (n.nodeName === 'IMG' && n.complete && n.naturalWidth > 0 &&
+        ((n.getAttribute('src') || '') + (n.getAttribute('srcset') || '') +
+         (n.parentNode && n.parentNode.nodeName === 'PICTURE'
+            ? n.parentNode.innerHTML : '')).includes({needle:?})) return n.currentSrc;
+    if (n.shadowRoot) {{ const r = walk(n.shadowRoot); if (r) return r; }}
+    for (const c of n.childNodes) {{ const r = walk(c); if (r) return r; }}
+    return null;
+  }};
+  return walk(document);
+}})()"#
+    )
+}
+
+/// In an image document, whether the image's pixels equal those of the PNG `data_url`
+/// (both drawn at their natural size): `{{w, h, rw, rh, differing}}`.
+fn same_pixels_script(data_url: &str) -> String {
+    format!(
+        r#"(async () => {{
+  const pixels = (img) => {{
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    return g.getImageData(0, 0, c.width, c.height).data;
+  }};
+  const page = document.images[0];
+  if (!page || !page.complete || page.naturalWidth === 0) return null;
+  const ref = new Image();
+  ref.src = {data_url:?};
+  await ref.decode();
+  const a = pixels(page), b = pixels(ref);
+  let differing = 0;
+  if (a.length === b.length) {{
+    for (let i = 0; i < a.length; i += 4) {{
+      if (Math.abs(a[i] - b[i]) > 2 || Math.abs(a[i + 1] - b[i + 1]) > 2 ||
+          Math.abs(a[i + 2] - b[i + 2]) > 2 || Math.abs(a[i + 3] - b[i + 3]) > 2) differing++;
+    }}
+  }}
+  return {{ w: page.naturalWidth, h: page.naturalHeight, rw: ref.naturalWidth,
+           rh: ref.naturalHeight, differing }};
+}})()"#
+    )
+}
+
+/// The committed web UI logo for a `chrome://theme/<resource>[@2x]` URL.
+fn webui_logo_file(url: &str) -> PathBuf {
+    let path = url.strip_prefix("chrome://theme/").unwrap_or(url);
+    let (resource, scale) = match path.strip_suffix("@2x") {
+        Some(r) => (r, "200"),
+        None => (path.strip_suffix("@1x").unwrap_or(path), "100"),
+    };
+    let file = match resource {
+        "current-channel-logo" | "IDR_PRODUCT_LOGO_32" => {
+            "chrome/app/theme/default_{s}_percent/chromium/product_logo_32.png"
+        }
+        "IDR_PRODUCT_LOGO" => "components/resources/default_{s}_percent/chromium/product_logo.png",
+        "IDR_PRODUCT_LOGO_WHITE" => {
+            "components/resources/default_{s}_percent/chromium/product_logo_white.png"
+        }
+        other => panic!("no committed logo for {other} ({url})"),
+    };
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../browser/branding/webui")
+        .join(file.replace("{s}", scale))
+}
+
+/// D15: the logo the help page (`chrome://theme/current-channel-logo`) and chrome://version
+/// (`IDR_PRODUCT_LOGO`, or its white form in dark mode) show is the committed Pegboard logo:
+/// the served image and the committed PNG, drawn in the same page, have the same pixels.
+#[tokio::test]
+#[ignore]
+async fn about_logo_is_pegboards() {
+    let Some(app) = test_fork_binary() else {
+        return skip();
+    };
+    let profile = tempfile::tempdir().unwrap();
+    let (_child, mut link) = PipeLink::launch(&app, profile.path(), "en");
+    let tab = link.first_page().await;
+    let s = link.attach(&tab).await;
+    let mut checked = Vec::new();
+    for (page, needle) in [
+        ("chrome://settings/help", "current-channel-logo"),
+        ("chrome://version", "IDR_PRODUCT_LOGO"),
+    ] {
+        let src = link.eval_at(&s, page, &logo_src_script(needle)).await;
+        let src = src.as_str().unwrap().to_string();
+        let file = webui_logo_file(&src);
+        let data_url = format!(
+            "data:image/png;base64,{}",
+            data_encoding::BASE64.encode(&std::fs::read(&file).unwrap())
+        );
+        let r = link.eval_at(&s, &src, &same_pixels_script(&data_url)).await;
+        println!("OBSERVED {page}: {src} vs {}: {r}", file.display());
+        checked.push((page, src, r));
+    }
+    let _ = link.call(None, "Browser.close", json!({})).await;
+    for (page, src, r) in checked {
+        assert_eq!(r["w"], r["rw"], "{page} {src}: {r}");
+        assert_eq!(r["h"], r["rh"], "{page} {src}: {r}");
+        assert_eq!(r["differing"], json!(0), "{page} {src}: {r}");
+    }
 }
