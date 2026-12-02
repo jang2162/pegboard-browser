@@ -12,6 +12,9 @@
         {"url": U, "cves": {"Critical": n, ...}} or {} when no post names V (information only)
     upstream.py compare  A B
         -1, 0 or 1
+    upstream.py feed     --url U [--fixtures DIR]
+        {"maxN": n, "signedAt": ISO or null}   (our appcast: its pegboard:highest and the
+        latest pegboard:status signedAt; for reports, nothing is decided from it here)
 
 Sources (HTTPS only, 20 s, at most 4 MB; the blog 8 MB; redirects only to the same host):
 - VersionHistory (versionhistory.googleapis.com/v1/chrome/platforms/<p>/channels/<c>/versions,
@@ -27,7 +30,7 @@ left out and named in "pending" (a rollout that one source has not caught up wit
 
 Output is one JSON line on stdout. Failure is exit code 2 with one line on stderr: the reason
 the releases could not be checked. --fixtures DIR reads versionhistory.json, chromiumdash.json
-and blog.xml from DIR instead of the network (tests).
+blog.xml and appcast.xml from DIR instead of the network (tests).
 """
 
 import argparse
@@ -59,6 +62,10 @@ BLOG = "https://chromereleases.googleblog.com/feeds/posts/default?redirect=false
 BLOG_HOST = "chromereleases.googleblog.com"
 ATOM = "{http://www.w3.org/2005/Atom}"
 SEVERITIES = ("Critical", "High", "Medium", "Low")
+PEGBOARD_NS = "{https://pegboard.invalid/appcast}"
+# Our appcast on GitHub Pages: https://<owner>.github.io/<repo>/appcast.xml (or rehearsal/).
+FEED_RE = re.compile(r"^https://[a-z0-9-]{1,39}\.github\.io/[A-Za-z0-9._-]{1,100}"
+                     r"(/rehearsal)?/appcast\.xml$")
 # chromiumdash times before this are not Extended Stable releases of a tracked milestone.
 EARLIEST = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
 
@@ -159,6 +166,9 @@ class Sources:
 
     def blog(self):
         return self._get("blog.xml", BLOG, BLOG_LIMIT)
+
+    def feed(self, url):
+        return self._get("appcast.xml", url, LIMIT)
 
 
 def json_body(body, what):
@@ -275,6 +285,32 @@ def advisory(sources, version):
     return {}
 
 
+def feed(sources, url):
+    """Our appcast's highest N and the latest signedAt of its items' pegboard:status."""
+    if not FEED_RE.match(url):
+        raise Unchecked(f"not our feed's address: {url:.100}")
+    try:
+        root = ET.fromstring(sources.feed(url))
+    except ET.ParseError:
+        raise Unchecked("feed: not XML") from None
+    max_n = 0
+    for highest in root.iter(PEGBOARD_NS + "highest"):
+        n = highest.get("n", "")
+        if not re.match(r"^\d{1,9}$", n):
+            raise Unchecked(f"feed: pegboard:highest n={n!r:.20}")
+        max_n = max(max_n, int(n))
+    signed = None
+    for st in root.iter(PEGBOARD_NS + "status"):
+        try:
+            value = json.loads(st.text or "")
+        except ValueError:
+            raise Unchecked("feed: pegboard:status is not JSON") from None
+        t = parse_iso(value.get("signedAt") if isinstance(value, dict) else None)
+        if signed is None or t > signed:
+            signed = t
+    return {"maxN": max_n, "signedAt": iso(signed) if signed else None}
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="upstream.py")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -295,6 +331,9 @@ def main(argv):
     c = sub.add_parser("compare")
     c.add_argument("a")
     c.add_argument("b")
+    c = sub.add_parser("feed")
+    c.add_argument("--url", required=True)
+    c.add_argument("--fixtures")
     a = parser.parse_args(argv)
     try:
         if a.command == "compare":
@@ -313,6 +352,8 @@ def main(argv):
                 if not 1 <= a.keep <= NEWEST:
                     raise Unchecked(f"--keep must be 1 to {NEWEST}")
                 out = status(sources, a.signed_at, a.keep)
+            elif a.command == "feed":
+                out = feed(sources, a.url)
             else:
                 out = advisory(sources, a.version)
     except Unchecked as e:

@@ -209,6 +209,28 @@ class UpstreamTest(unittest.TestCase):
                              self.fx.dir)
         self.assertEqual(json.loads(out)["url"], "")
 
+    def test_feed_reads_highest_and_status(self):
+        url = "https://some-owner.github.io/pegboard-browser/appcast.xml"
+        code, out, err = run("feed", "--url", url, "--fixtures", self.fx.dir)
+        self.assertEqual((code, json.loads(out)), (0, {"maxN": 4, "signedAt": None}), err)
+        path = os.path.join(self.fx.dir, "appcast.xml")
+        with open(path) as f:
+            text = f.read()
+        status = ('<pegboard:status>{"signedAt":"%s","upstream":[]}</pegboard:status>'
+                  "<pegboard:n>")
+        text = text.replace("<pegboard:n>", status % "2026-12-02T03:00:00Z", 1)
+        text = text.replace("<pegboard:n>3<", status % "2026-12-04T03:00:00+09:00" + "3<", 1)
+        with open(path, "w") as f:
+            f.write(text)
+        code, out, err = run("feed", "--url", url, "--fixtures", self.fx.dir)
+        self.assertEqual(json.loads(out)["signedAt"], "2026-12-03T18:00:00Z", err)
+        for bad in ["http://some-owner.github.io/p/appcast.xml", "https://evil.example/appcast.xml",
+                    "https://some-owner.github.io/p/appcast.xml?x", "https://a.github.io/p/x.xml"]:
+            self.assertEqual(run("feed", "--url", bad, "--fixtures", self.fx.dir)[0], 2, bad)
+        with open(path, "w") as f:
+            f.write(text.replace('"signedAt":"2026-12-02T03:00:00Z"', '"signedAt":"soon"'))
+        self.assertEqual(run("feed", "--url", url, "--fixtures", self.fx.dir)[0], 2)
+
     def test_only_https_and_size_limit(self):
         with self.assertRaises(upstream.Unchecked):
             upstream.fetch("http://chromiumdash.appspot.com/fetch_releases",

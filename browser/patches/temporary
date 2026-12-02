@@ -1,0 +1,4 @@
+# Temporary patches: <patch> <upstream source> <when to drop it>. rebase.sh check marks one to
+# drop only when the condition holds AND the patch applies in reverse to the new tag (upstream has
+# the same change); a condition that holds without that asks a person to look.
+clipboard-mac-seqno.patch crbug.com/568453825 >=157

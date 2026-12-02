@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:pegboard="https://pegboard.invalid/appcast">
+  <channel>
+    <title>Pegboard</title>
+    <link>https://some-owner.github.io/pegboard-browser/appcast.xml</link>
+    <description>Pegboard updates</description>
+    <language>en</language>
+    <pegboard:highest n="4" version="8078.129.4"/>
+    <item>
+      <title>Pegboard 156.0.8078.129-pb.4</title>
+      <pubDate>Wed, 02 Dec 2026 19:44:15 GMT</pubDate>
+      <pegboard:n>4</pegboard:n>
+      <sparkle:version>8078.129.4</sparkle:version>
+      <sparkle:shortVersionString>156.0.8078.129-pb.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:channel>canary</sparkle:channel>
+      <description>&lt;p&gt;Pegboard 156.0.8078.129-pb.4 (Chromium 156.0.8078.129).&lt;/p&gt;&lt;p&gt;&lt;a href="https://github.com/some-owner/pegboard-browser/releases/tag/v156.0.8078.129-pb.4"&gt;Release notes and the SHA-256 of the download&lt;/a&gt;&lt;/p&gt;</description>
+      <enclosure url="https://github.com/some-owner/pegboard-browser/releases/download/v156.0.8078.129-pb.4/Pegboard-156.0.8078.129-pb.4.dmg" length="195577137" type="application/octet-stream" sparkle:edSignature="c2lnbmF0dXJl"/>
+    </item>
+    <item>
+      <title>Pegboard 156.0.8078.109-pb.3</title>
+      <pubDate>Wed, 02 Dec 2026 05:54:29 GMT</pubDate>
+      <pegboard:n>3</pegboard:n>
+      <sparkle:version>8078.109.3</sparkle:version>
+      <sparkle:shortVersionString>156.0.8078.109-pb.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description>&lt;p&gt;Pegboard 156.0.8078.109-pb.3 (Chromium 156.0.8078.109).&lt;/p&gt;&lt;p&gt;&lt;a href="https://github.com/some-owner/pegboard-browser/releases/tag/v156.0.8078.109-pb.3"&gt;Release notes and the SHA-256 of the download&lt;/a&gt;&lt;/p&gt;</description>
+      <enclosure url="https://github.com/some-owner/pegboard-browser/releases/download/v156.0.8078.109-pb.3/Pegboard-156.0.8078.109-pb.3.dmg" length="195501074" type="application/octet-stream" sparkle:edSignature="c2lnbmF0dXJl"/>
+    </item>
+    <item>
+      <title>Pegboard 156.0.8078.109-pb.2</title>
+      <pubDate>Wed, 02 Dec 2026 05:47:57 GMT</pubDate>
+      <pegboard:n>2</pegboard:n>
+      <sparkle:version>8078.109.2</sparkle:version>
+      <sparkle:shortVersionString>156.0.8078.109-pb.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:channel>canary</sparkle:channel>
+      <description>&lt;p&gt;Pegboard 156.0.8078.109-pb.2 (Chromium 156.0.8078.109).&lt;/p&gt;&lt;p&gt;&lt;a href="https://github.com/some-owner/pegboard-browser/releases/tag/v156.0.8078.109-pb.2"&gt;Release notes and the SHA-256 of the download&lt;/a&gt;&lt;/p&gt;</description>
+      <enclosure url="https://github.com/some-owner/pegboard-browser/releases/download/v156.0.8078.109-pb.2/Pegboard-156.0.8078.109-pb.2.dmg" length="195509273" type="application/octet-stream" sparkle:edSignature="c2lnbmF0dXJl"/>
+    </item>
+    <item>
+      <title>Pegboard 156.0.8078.109-pb.1</title>
+      <pubDate>Wed, 02 Dec 2026 02:02:23 GMT</pubDate>
+      <pegboard:n>1</pegboard:n>
+      <sparkle:version>8078.109.1</sparkle:version>
+      <sparkle:shortVersionString>156.0.8078.109-pb.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:channel>canary</sparkle:channel>
+      <description>&lt;p&gt;Pegboard 156.0.8078.109-pb.1 (Chromium 156.0.8078.109).&lt;/p&gt;&lt;p&gt;&lt;a href="https://github.com/some-owner/pegboard-browser/releases/tag/v156.0.8078.109-pb.1"&gt;Release notes and the SHA-256 of the download&lt;/a&gt;&lt;/p&gt;</description>
+      <enclosure url="https://github.com/some-owner/pegboard-browser/releases/download/v156.0.8078.109-pb.1/Pegboard-156.0.8078.109-pb.1.dmg" length="195523978" type="application/octet-stream" sparkle:edSignature="c2lnbmF0dXJl"/>
+    </item>
+  </channel>
+</rss>

@@ -1,0 +1,442 @@
+#!/usr/bin/env bash
+# rebase.sh: follows Chromium Extended Stable (phase 3d design 5.3, 5.4).
+#
+#   rebase.sh check     looks for a newer Extended Stable release and tries the patches on it
+#                       without building; writes target/rebase/<V>/{report.md,state.json} and
+#                       target/rebase/latest.json, and a macOS notification when it matters.
+#
+# check only reads: upstream.py (two public sources, every value checked there and again here),
+# a fetch of the release tag into the main tree's git (no checkout: the work tree, HEAD and the
+# branches stay as they are), a temporary index under target/rebase/<V>/, git diffs, and our
+# appcast. It never builds, signs, touches the keychain or publishes: launchd may run it daily.
+#
+# Machine settings (target/dev.env or the environment): PEGBOARD_SRC, the main Chromium tree.
+# Without it check only looks the releases up. While target/rebase/build.lock is held (a build
+# or a tree change runs), the tree steps are skipped.
+set -euo pipefail
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPTS_DIR/lib.sh"
+
+# Days after an upstream release that our own schedule aims to ship it in (2026-11-10).
+TARGET_DAYS=7
+# Days after which the feed's status should be signed again (release.sh advisory).
+ADVISE_FEED_DAYS=10
+# Days of failed lookups in a row before a notification says so.
+UNCHECKED_NOTIFY_DAYS=3
+
+usage() {
+  die "usage: rebase.sh check"
+}
+
+# upstream.py with the tests' fixtures when PEGBOARD_UPSTREAM_FIXTURES is set.
+upstream() {
+  local cmd="$1"
+  shift
+  if [ -n "${PEGBOARD_UPSTREAM_FIXTURES:-}" ]; then
+    python3 -I "$SCRIPTS_DIR/upstream.py" "$cmd" "$@" --fixtures "$PEGBOARD_UPSTREAM_FIXTURES"
+  else
+    python3 -I "$SCRIPTS_DIR/upstream.py" "$cmd" "$@"
+  fi
+}
+
+# The appcast's address, from this repository's GitHub remote (no gh: check calls nothing that
+# can publish). Empty when the remote is not on GitHub.
+feed_url() {
+  local remote owner repo
+  remote="$(git -C "$REPO_ROOT" remote get-url origin 2> /dev/null || true)"
+  if [[ "$remote" =~ ^(https://github\.com/|git@github\.com:)([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})$ ]]; then
+    owner="$(printf '%s' "${BASH_REMATCH[2]}" | tr '[:upper:]' '[:lower:]')"
+    repo="${BASH_REMATCH[3]%.git}"
+    echo "https://$owner.github.io/$repo/appcast.xml"
+  fi
+}
+
+# The patch names in patches/series, in order.
+series_names() {
+  sed -e 's/#.*//' -e 's/[[:space:]]//g' "$BROWSER_DIR/patches/series" | grep -v '^$' || true
+}
+
+# The files a patch file changes (its "diff --git a/<f> b/<f>" lines).
+patch_files() {
+  sed -n 's|^diff --git a/\([^ ]*\) b/.*$|\1|p' "$1"
+}
+
+# Text from git or a file name, made safe for a report line: printable ASCII, at most 200.
+clean() {
+  LC_ALL=C tr -cd '[:print:]' <<< "$1" | cut -c1-200
+}
+
+# Step 4: the temporary patches. Writes <name>\t<verdict>\t<source> lines: drop (the condition
+# holds and the tag already has the change: the patch applies in reverse), review (the condition
+# holds but the change is not there as it is: upstream may have fixed it another way), keep.
+temporary_verdicts() {
+  local src="$1" v="$2" out="$3" line name source cond file milestone verdict idx
+  : > "$out"
+  [ -f "$BROWSER_DIR/patches/temporary" ] || return 0
+  milestone="${v%%.*}"
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    [ -n "${line//[[:space:]]/}" ] || continue
+    read -r name source cond _ <<< "$line"
+    [[ "$name" =~ ^[A-Za-z0-9._-]+\.patch$ ]] || die "patches/temporary: bad patch name: $(clean "$name")"
+    [[ "$cond" =~ ^\>=([0-9]{1,4})$ ]] || die "patches/temporary: $name: the condition must be >=<milestone>"
+    file="$BROWSER_DIR/patches/$name"
+    [ -f "$file" ] || die "patches/temporary names $name, which is not in patches/"
+    if [ "$milestone" -lt "${BASH_REMATCH[1]}" ]; then
+      verdict=keep
+    else
+      idx="$WORK/index.reverse"
+      rm -f "$idx"
+      GIT_INDEX_FILE="$idx" git -C "$src" read-tree "refs/tags/$v^{commit}"
+      git mailinfo -k "$WORK/msg" "$WORK/diff" < "$file" > /dev/null
+      if GIT_INDEX_FILE="$idx" git -C "$src" apply --cached -R --check "$WORK/diff" 2> /dev/null; then
+        verdict=drop
+      else
+        verdict=review
+      fi
+      rm -f "$idx"
+    fi
+    printf '%s\t%s\t%s\n' "$name" "$verdict" "$(clean "$source")" >> "$out"
+  done < "$BROWSER_DIR/patches/temporary"
+}
+
+# Step 3: each patch of the series on the tag, in a temporary index (the tree's own index and
+# work tree are not used). Writes <name>\t<result>\t<files> lines: clean, merged (3-way),
+# conflict (that patch is then left out and the next one tried), dropped (a temporary patch
+# step 4 found in the tag).
+dry_run() {
+  local src="$1" v="$2" verdicts="$3" out="$4" idx="$WORK/index" name file result files log
+  : > "$out"
+  rm -f "$idx" "$idx.prev"
+  GIT_INDEX_FILE="$idx" git -C "$src" read-tree "refs/tags/$v^{commit}"
+  while IFS= read -r name; do
+    file="$BROWSER_DIR/patches/$name"
+    [ -f "$file" ] || die "series names $name but patches/$name does not exist"
+    if awk -F'\t' -v n="$name" '$1 == n && $2 == "drop" { f = 1 } END { exit !f }' "$verdicts"; then
+      printf '%s\tdropped\t\n' "$name" >> "$out"
+      continue
+    fi
+    git mailinfo -k "$WORK/msg" "$WORK/diff" < "$file" > /dev/null
+    files="$(patch_files "$WORK/diff" | tr '\n' ' ')"
+    if GIT_INDEX_FILE="$idx" git -C "$src" apply --cached --check "$WORK/diff" 2> /dev/null; then
+      GIT_INDEX_FILE="$idx" git -C "$src" apply --cached "$WORK/diff"
+      result=clean
+      files=""
+    else
+      cp "$idx" "$idx.prev"
+      if log="$(GIT_INDEX_FILE="$idx" git -C "$src" apply --cached --3way "$WORK/diff" 2>&1)"; then
+        result=merged
+      else
+        result=conflict
+        files="$(sed -n "s/^Applied patch to '\(.*\)' with conflicts\.$/\1/p" <<< "$log" | tr '\n' ' ')"
+        [ -n "$files" ] || files="$(sed -n 's/^error: \(.*\)$/\1/p' <<< "$log" | head -3 | tr '\n' ' ')"
+        mv "$idx.prev" "$idx"
+      fi
+      rm -f "$idx.prev"
+    fi
+    printf '%s\t%s\t%s\n' "$name" "$result" "$(clean "$files")" >> "$out"
+  done < <(series_names)
+  rm -f "$idx"
+}
+
+# Step 5: what changed between the current tag and V in the files we rely on: those the patches
+# change and those browser/rebase/watch names. Writes <file>\t<added>\t<deleted> lines (changed
+# files only) and the minimum macOS of both versions.
+watch_diff() {
+  local src="$1" old="$2" v="$3" out="$4" macos="$5" files=() name line f
+  : > "$out"
+  while IFS= read -r name; do
+    while IFS= read -r f; do files+=("$f"); done < <(patch_files "$BROWSER_DIR/patches/$name")
+  done < <(series_names)
+  if [ -f "$BROWSER_DIR/rebase/watch" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%%#*}"
+      line="${line//[[:space:]]/}"
+      [ -n "$line" ] && files+=("$line")
+    done < "$BROWSER_DIR/rebase/watch"
+  fi
+  if git -C "$src" rev-parse -q --verify "refs/tags/$old^{commit}" > /dev/null; then
+    git -C "$src" diff --numstat "refs/tags/$old" "refs/tags/$v" -- "${files[@]}" |
+      awk -F'\t' '{ print $3 "\t" $1 "\t" $2 }' > "$out"
+  else
+    echo "-	old tag $old is not in the tree" > "$out"
+  fi
+  {
+    echo "$old	$(min_macos "$src" "$old")"
+    echo "$v	$(min_macos "$src" "$v")"
+  } > "$macos"
+}
+
+# mac_min_system_version of a tag ("" when the tag or the line is missing).
+min_macos() {
+  git -C "$1" show "refs/tags/$2:build/config/mac/mac_sdk.gni" 2> /dev/null |
+    sed -n 's/^[[:space:]]*mac_min_system_version[[:space:]]*=[[:space:]]*"\([0-9.]\{1,10\}\)".*$/\1/p' |
+    head -1
+}
+
+# Shows a macOS notification once a day per message (target/rebase/notified).
+notify() {
+  local msg="$1" today stamp
+  [ -n "$msg" ] || return 0
+  today="$(date +%F)"
+  stamp="$today	$(printf '%s' "$msg" | shasum -a 256 | cut -c1-16)"
+  if [ -f "$REBASE_DIR/notified" ] && grep -qxF "$stamp" "$REBASE_DIR/notified"; then
+    return 0
+  fi
+  # The message goes in as an argument, never into the script text.
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Pegboard rebase"' \
+    -e 'end run' "$msg" > /dev/null 2>&1 || true
+  { grep "^$today	" "$REBASE_DIR/notified" 2> /dev/null || true; echo "$stamp"; } > "$REBASE_DIR/notified.new"
+  mv "$REBASE_DIR/notified.new" "$REBASE_DIR/notified"
+}
+
+cmd_check() {
+  local current tmp ok=1 v="" commit="" kind="" tree="none" tag_commit="" url
+  load_dev_env
+  current="$(chromium_tag)"
+  is_version "$current" || die "browser/CHROMIUM_VERSION is not a version: $current"
+  mkdir -p "$REBASE_DIR"
+  tmp="$(mktemp -d "$REBASE_DIR/.check.XXXXXX")"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+
+  # 1. The releases (upstream.py checks every value; the fields are checked again here).
+  if upstream releases --channel extended --platform mac > "$tmp/releases.json" 2> "$tmp/releases.err"; then
+    read -r v commit kind < <(python3 -I - "$tmp/releases.json" "$current" << 'PY'
+import json, sys
+rel = json.load(open(sys.argv[1]))["releases"]
+cur = tuple(int(p) for p in sys.argv[2].split("."))
+top = rel[0]
+key = tuple(int(p) for p in top["version"].split("."))
+kind = "none" if key <= cur else ("patch" if key[0] == cur[0] else "major")
+print(top["version"], top["commit"], kind)
+PY
+    )
+    is_version "$v" && [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$kind" =~ ^(none|patch|major)$ ]] ||
+      die "upstream.py gave an unexpected answer"
+  else
+    ok=0
+  fi
+  if [ "$ok" = 1 ]; then
+    WORK="$REBASE_DIR/$v"
+  else
+    WORK="$REBASE_DIR/unchecked"
+  fi
+  mkdir -p "$WORK"
+
+  # 2-5. The tree steps, for a newer release.
+  : > "$tmp/patches.tsv"
+  : > "$tmp/temporary.tsv"
+  : > "$tmp/watch.tsv"
+  : > "$tmp/macos.tsv"
+  if [ "$ok" = 1 ] && [ "$kind" != none ]; then
+    if [ -z "${PEGBOARD_SRC:-}" ] || [ ! -d "${PEGBOARD_SRC:-}/.git" ]; then
+      tree=no-tree
+    elif build_lock_held; then
+      tree=locked
+    else
+      local src="$PEGBOARD_SRC"
+      if ! git -C "$src" rev-parse -q --verify "refs/tags/$v^{commit}" > /dev/null; then
+        git -C "$src" fetch -q --no-tags --depth 1 origin "refs/tags/$v:refs/tags/$v" 2> "$tmp/fetch.err" ||
+          tree=fetch-failed
+      fi
+      if [ "$tree" = none ]; then
+        tag_commit="$(git -C "$src" rev-parse "refs/tags/$v^{commit}")"
+        if [ "$tag_commit" != "$commit" ]; then
+          tree=tag-mismatch
+        else
+          tree=checked
+          temporary_verdicts "$src" "$v" "$tmp/temporary.tsv"
+          dry_run "$src" "$v" "$tmp/temporary.tsv" "$tmp/patches.tsv"
+          watch_diff "$src" "$current" "$v" "$tmp/watch.tsv" "$tmp/macos.tsv"
+        fi
+      fi
+    fi
+  fi
+
+  # 6. Our feed and, for a newer release, its blog post (information only).
+  : > "$tmp/feed.json"
+  url="$(feed_url)"
+  if [ -n "$url" ]; then
+    upstream feed --url "$url" > "$tmp/feed.json" 2> /dev/null || : > "$tmp/feed.json"
+  fi
+  : > "$tmp/advisory.json"
+  if [ "$ok" = 1 ] && [ "$kind" != none ]; then
+    upstream advisory --version "$v" > "$tmp/advisory.json" 2> /dev/null || : > "$tmp/advisory.json"
+  fi
+
+  # 7, 8. The records, the report and the notification text.
+  python3 -I - "$tmp" "$WORK" "$REBASE_DIR" "$current" "$ok" "$tree" "$TARGET_DAYS" \
+    "$ADVISE_FEED_DAYS" "$UNCHECKED_NOTIFY_DAYS" "$kind" << 'PY'
+import datetime, json, os, sys
+
+tmp, work, rebase_dir, current, ok, tree = sys.argv[1:7]
+target_days, advise_days, unchecked_days = (int(x) for x in sys.argv[7:10])
+kind = sys.argv[10]
+ok = ok == "1"
+now = datetime.datetime.now(datetime.timezone.utc)
+
+
+def key(v):
+    return tuple(int(p) for p in v.split("."))
+
+
+def parse(t):
+    return datetime.datetime.fromisoformat(t.replace("Z", "+00:00"))
+
+
+def tsv(name):
+    with open(os.path.join(tmp, name)) as f:
+        return [line.rstrip("\n").split("\t") for line in f if line.strip()]
+
+
+def load(name):
+    try:
+        with open(os.path.join(tmp, name)) as f:
+            text = f.read().strip()
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
+
+
+def printable(s):
+    return "".join(c for c in str(s) if c.isprintable())[:200]
+
+
+latest_path = os.path.join(rebase_dir, "latest.json")
+try:
+    with open(latest_path) as f:
+        previous = json.load(f)
+except (OSError, ValueError):
+    previous = {}
+
+state = {"current": current, "checkedAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "sourcesOk": ok,
+         "tree": tree}
+lines = [f"# Pegboard rebase check ({state['checkedAt']})", ""]
+notes = []
+if ok:
+    rel = load("releases.json")
+    newest = rel["releases"][0]
+    v = newest["version"]
+    late = [r for r in rel["releases"] if key(r["version"]) > key(current)]
+    late.sort(key=lambda r: key(r["version"]))
+    oldest = (now - parse(late[0]["released"])).days if late else 0
+    state.update({"latest": v, "kind": kind, "late": [[r["version"], r["released"]] for r in late],
+                  "oldestLateDays": oldest, "pending": rel.get("pending", []),
+                  "commit": newest["commit"]})
+    lines += [f"- Current: `{current}`", f"- Newest Extended Stable (mac): `{v}` ({newest['released']}, "
+              f"commit `{newest['commit']}`)", f"- Kind: **{kind}**"]
+    if late:
+        lines.append(f"- Behind by {len(late)}: " + ", ".join(
+            f"`{r['version']}` ({r['released'][:10]})" for r in late)
+            + f"; the oldest came out {oldest} days ago (our target: {target_days})")
+    if state["pending"]:
+        lines.append("- Not in both sources yet (looked at again tomorrow): "
+                     + ", ".join(f"`{p}`" for p in state["pending"]))
+    adv = load("advisory.json")
+    if adv:
+        state["advisory"] = adv
+        counts = ", ".join(f"{k} {n}" for k, n in adv.get("cves", {}).items()) or "no CVE lines"
+        lines.append(f"- Release post: {adv.get('url') or '(no address)'} ({counts})")
+    if kind == "none":
+        lines.append("")
+        lines.append("No new release.")
+    else:
+        notes.append(f"New Extended Stable {v} ({kind})")
+else:
+    try:
+        with open(os.path.join(tmp, "releases.err")) as f:
+            reason = printable(f.readline().strip())
+    except OSError:
+        reason = ""
+    state.update({"latest": None, "kind": None, "reason": reason})
+    since = previous.get("uncheckedSince") if previous.get("sourcesOk") is False else None
+    state["uncheckedSince"] = since or state["checkedAt"]
+    lines += [f"- Current: `{current}`", f"- **Unchecked**: {reason or 'the sources did not answer'}"]
+    if (now - parse(state["uncheckedSince"])).days >= unchecked_days:
+        notes.append(f"Upstream releases unchecked for {unchecked_days}+ days")
+
+tree_words = {
+    "none": None,
+    "no-tree": "no main tree (PEGBOARD_SRC): only the lookup was done",
+    "locked": "skipped: a build or tree change holds target/rebase/build.lock",
+    "fetch-failed": "could not fetch the tag into the main tree",
+    "tag-mismatch": "**tag mismatch**: the tree's tag is not the commit chromiumdash names; nothing was tried",
+    "checked": None,
+}
+if tree_words.get(tree):
+    lines += ["", f"Tree: {tree_words[tree]}"]
+    if tree == "tag-mismatch":
+        notes.append(f"Tag mismatch for {state.get('latest')}")
+
+patches = [{"name": r[0], "result": r[1], "files": (r[2].split() if len(r) > 2 else [])}
+           for r in tsv("patches.tsv")]
+temporary = [{"name": r[0], "verdict": r[1], "source": r[2] if len(r) > 2 else ""}
+             for r in tsv("temporary.tsv")]
+watch = {r[0]: f"+{r[1]} -{r[2]}" for r in tsv("watch.tsv") if len(r) == 3}
+macos = {r[0]: (r[1] if len(r) > 1 else "") for r in tsv("macos.tsv")}
+state.update({"patches": patches, "temporary": temporary, "watch": watch, "minMacos": macos})
+if tree == "checked":
+    lines += ["", "## Patches (dry run on the tag, temporary index)", "", "| patch | result | files |",
+              "|---|---|---|"]
+    lines += [f"| {p['name']} | {p['result']} | {' '.join(p['files'])} |" for p in patches]
+    if any(p["result"] == "conflict" for p in patches):
+        notes.append("Patch conflict: " + ", ".join(p["name"] for p in patches
+                                                    if p["result"] == "conflict"))
+    if temporary:
+        words = {"drop": "drop (the tag has the change)",
+                 "review": "review (the condition holds, the change is not there as is)",
+                 "keep": "keep (below the condition)"}
+        lines += ["", "## Temporary patches", ""]
+        lines += [f"- {t['name']} ({t['source']}): {words[t['verdict']]}" for t in temporary]
+    lines += ["", "## Upstream files we rely on that changed", ""]
+    lines += [f"- {f}: {s}" for f, s in sorted(watch.items())] or ["- none"]
+    lines += ["", "Minimum macOS: " + ", ".join(f"`{v}` {m or '?'}" for v, m in macos.items())]
+
+feed = load("feed.json")
+if feed is not None:
+    state["feed"] = feed
+    lines += ["", f"Feed: highest N {feed.get('maxN')}, status signed {feed.get('signedAt') or 'never'}"]
+    if feed.get("signedAt"):
+        age = (now - parse(feed["signedAt"])).days
+        if age > advise_days:
+            notes.append(f"Feed status is {age} days old")
+else:
+    lines += ["", "Feed: not read"]
+
+if ok and state.get("oldestLateDays", 0) > target_days:
+    notes.append(f"{state['oldestLateDays']} days behind {state['late'][0][0]}")
+
+lines += ["", "## Next", ""]
+if ok and state["kind"] != "none":
+    lines.append(f"- `browser/scripts/rebase.sh run {state['latest']}` (detached; builds for hours)")
+if feed is not None and (ok and state["kind"] != "none" or any("Feed status" in n for n in notes)):
+    lines.append("- `browser/scripts/release.sh advisory` (the feed's upstream status)")
+lines.append("- Publishing a release needs the user's approval each time.")
+
+text = "\n".join(lines) + "\n"
+os.makedirs(work, exist_ok=True)
+with open(os.path.join(work, "report.md"), "w") as f:
+    f.write(text)
+data = json.dumps(state, indent=1) + "\n"
+with open(os.path.join(work, "state.json"), "w") as f:
+    f.write(data)
+with open(latest_path + ".new", "w") as f:
+    f.write(data)
+os.replace(latest_path + ".new", latest_path)
+with open(os.path.join(tmp, "notify.txt"), "w") as f:
+    f.write("; ".join(notes))
+print(f"check: {state.get('latest') or 'unchecked'} ({state.get('kind') or '-'}), tree {tree}; "
+      f"report {os.path.join(work, 'report.md')}")
+PY
+  notify "$(cat "$tmp/notify.txt")"
+}
+
+[ $# -ge 1 ] || usage
+case "$1" in
+  check)
+    [ $# -eq 1 ] || usage
+    cmd_check
+    ;;
+  *) usage ;;
+esac

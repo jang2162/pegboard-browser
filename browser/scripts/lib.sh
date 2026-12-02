@@ -73,3 +73,47 @@ args_for() {
     *) die "unknown build kind: $1 (dev or release)" ;;
   esac
 }
+
+# Machine settings kept out of the repository (phase 3d D13): target/dev.env, one KEY=value per
+# line for the keys below ("#" comments and empty lines allowed; a value may start with ~/).
+# The file is read, never sourced, and a variable already in the environment wins.
+DEV_ENV_KEYS="PEGBOARD_SRC PEGBOARD_REBASE_SRC PEGBOARD_TEST_HOST PEGBOARD_TEST_DIR"
+load_dev_env() {
+  local file="$REPO_ROOT/target/dev.env" line key value
+  [ -f "$file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in '' | '#'*) continue ;; esac
+    key="${line%%=*}"
+    value="${line#*=}"
+    [ "$key" != "$line" ] || die "target/dev.env: not KEY=value: $line"
+    case " $DEV_ENV_KEYS " in
+      *" $key "*) ;;
+      *) die "target/dev.env: unknown key $key (known: $DEV_ENV_KEYS)" ;;
+    esac
+    [[ "$value" =~ ^[A-Za-z0-9@._/~:+-]*$ ]] ||
+      die "target/dev.env: $key may hold only letters, digits and @._/~:+-"
+    # shellcheck disable=SC2088
+    case "$value" in "~/"*) value="$HOME/${value#\~/}" ;; esac
+    if [ -z "${!key:-}" ]; then
+      export "$key=$value"
+    fi
+  done < "$file"
+}
+
+# rebase.sh's records (reports, stages) and the lock that keeps Chromium builds one at a time.
+REBASE_DIR="$REPO_ROOT/target/rebase"
+BUILD_LOCK="$REBASE_DIR/build.lock"
+
+# Whether a Chromium build or tree change holds the lock: the file names a pid (pid=<n>) that
+# still runs. A lock left by a process that is gone does not count.
+build_lock_held() {
+  local pid
+  [ -f "$BUILD_LOCK" ] || return 1
+  pid="$(sed -n 's/^pid=//p' "$BUILD_LOCK" | head -1)"
+  [[ "$pid" =~ ^[0-9]{1,9}$ ]] && kill -0 "$pid" 2> /dev/null
+}
+
+# Whether $1 has the form of a Chromium version (as upstream.py checks it).
+is_version() {
+  [[ "$1" =~ ^[0-9]{1,4}(\.[0-9]{1,6}){3}$ ]]
+}

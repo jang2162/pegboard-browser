@@ -1,0 +1,22 @@
+# Upstream files Pegboard relies on outside its patches (phase 3d design D8). rebase.sh check
+# reports how each changed between the current tag and a new one; the files the patches change
+# are added to this list by check itself. One path per line.
+chrome/installer/mac/signing/parts.py          # the signed parts and their options (release-sign.sh)
+chrome/installer/mac/signing/config.py         # signing identifiers
+chrome/app/app-entitlements.plist              # the app's entitlements
+chrome/app/helper-renderer-entitlements.plist  # helper entitlements (allow-jit)
+chrome/app/helper-gpu-entitlements.plist
+build/config/mac/mac_sdk.gni                   # mac_min_system_version, the SDK
+chrome/common/pref_names.h                     # profile_defaults: the preferences it sets
+components/signin/public/base/signin_pref_names.h
+components/password_manager/core/common/password_manager_pref_names.h
+chrome/browser/profiles/profile_attributes_entry.h  # agent_profiles: SetIsOmitted
+chrome/browser/themes/theme_service.h               # agent_profiles: browser colour
+chrome/browser/ui/browser_window/public/browser_window_interface.h
+chrome/browser/chrome_browser_main_extra_parts.h    # MainParts
+chrome/app/chrome_main_mac.mm
+chrome/browser/resources/settings/about_page/about_page.html.ts  # the help page's logo
+chrome/app/theme/theme_resources.grd                # the web UI logos (copy-webui-logos.py)
+components/resources/version_ui_scaled_resources.grdp
+chrome/app/chromium_strings.grd                     # rebrand-strings.py
+components/components_chromium_strings.grd
