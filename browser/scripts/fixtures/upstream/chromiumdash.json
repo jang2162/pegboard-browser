@@ -1,0 +1,74 @@
+[
+ {
+  "channel": "Extended",
+  "hashes": {
+   "chromium": "1a2e4e6fe632976b81792a677a258fff32de7c05",
+   "v8": "1e0dfc8fd4d004631d09f93281e39a96b57aa9c3"
+  },
+  "milestone": 156,
+  "platform": "Mac",
+  "previous_version": "156.0.8078.114",
+  "time": 1796154228516,
+  "version": "156.0.8078.129"
+ },
+ {
+  "channel": "Extended",
+  "hashes": {
+   "chromium": "ea19f9737303a76e07b53c6a1eec43355aca3b1d",
+   "v8": "0c5649e53a4c48bb6e2f4c901404e4d5842f2fc4"
+  },
+  "milestone": 156,
+  "platform": "Mac",
+  "previous_version": "156.0.8078.109",
+  "time": 1795466800348,
+  "version": "156.0.8078.114"
+ },
+ {
+  "channel": "Extended",
+  "hashes": {
+   "chromium": "f8ec2e9b4054b80e455132faba2ce1a3548be61b",
+   "v8": "0c5649e53a4c48bb6e2f4c901404e4d5842f2fc4"
+  },
+  "milestone": 156,
+  "platform": "Mac",
+  "previous_version": "156.0.8078.100",
+  "time": 1794933796379,
+  "version": "156.0.8078.109"
+ },
+ {
+  "channel": "Extended",
+  "hashes": {
+   "chromium": "46876a0c2df3492ed67a8846950ba6d37170b58c",
+   "v8": "5e51e9c6079c7fa65ca75e7919c81ea50734302e"
+  },
+  "milestone": 156,
+  "platform": "Mac",
+  "previous_version": "156.0.8078.96",
+  "time": 1794426775501,
+  "version": "156.0.8078.100"
+ },
+ {
+  "channel": "Extended",
+  "hashes": {
+   "chromium": "2ad9b7f5a86846e0b264090723a6a78964bb84c4",
+   "v8": "6500240d220d9eaba51ea0012f60e926fe4b6472"
+  },
+  "milestone": 156,
+  "platform": "Mac",
+  "previous_version": "156.0.8078.88",
+  "time": 1794256689073,
+  "version": "156.0.8078.96"
+ },
+ {
+  "channel": "Extended",
+  "hashes": {
+   "chromium": "8954d18543712dc11b97c3aca0a6e714aa2d7dcd",
+   "v8": "d72e817d59894a332093c48beae5749fde6f320f"
+  },
+  "milestone": 156,
+  "platform": "Mac",
+  "previous_version": "156.0.8078.80",
+  "time": 1793731408457,
+  "version": "156.0.8078.88"
+ }
+]
