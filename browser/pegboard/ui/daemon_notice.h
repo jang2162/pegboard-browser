@@ -48,10 +48,31 @@ namespace pegboard {
 // "attention"} line 200 ms after it shows, a {"kind":"daemon_notice_closed",
 // "pressed", "by", "closed"} line when it closes, and the answer hook
 // (PEGBOARD_TEST_DIALOG_ANSWER "*=restart" or "*=close") presses a button.
+//
+// The outdated-version notice (outdated_notice.h) is the same window with its
+// own words, buttons and log kinds (NoticeText).
+struct NoticeText {
+  std::u16string title;
+  std::u16string body;
+  // The button that acts (다시 시작); the other one closes (닫기, the default).
+  std::u16string accept;
+  // The answer hook's word for the acting button ("restart").
+  std::string accept_answer;
+  // Test hooks: the kinds of the shown and the closed lines.
+  std::string shown_kind;
+  std::string closed_kind;
+};
+
 class DaemonNotice : public BrowserCollectionObserver,
                      public views::WidgetObserver {
  public:
   explicit DaemonNotice(base::OnceClosure restart);
+  // A notice of the same kind with other words. `accept` runs when the acting
+  // button is pressed, `closed` when 닫기 is (each in a task of its own, after
+  // the notice closed; either may delete the notice).
+  DaemonNotice(NoticeText text,
+               base::OnceClosure accept,
+               base::OnceClosure closed);
   DaemonNotice(const DaemonNotice&) = delete;
   DaemonNotice& operator=(const DaemonNotice&) = delete;
   // Closes the notice (without running `restart`).
@@ -74,8 +95,8 @@ class DaemonNotice : public BrowserCollectionObserver,
   // person's window.
   void WaitAgain();
   void Unlock();
-  void Press(bool restart, std::string_view by);
-  void Finish(bool restart);
+  void Press(bool accept, std::string_view by);
+  void Finish(bool accept);
   void Close(std::string_view why);
   void SampleFocus();
   // The daemon_stopped line, once per showing (from SampleFocus, or before the
@@ -84,7 +105,9 @@ class DaemonNotice : public BrowserCollectionObserver,
   void LogClosed(std::string_view pressed, std::string_view by,
                  std::string_view why);
 
+  NoticeText text_;
   base::OnceClosure restart_;
+  base::OnceClosure closed_;
   State state_ = State::kWaiting;
   std::string profile_;
   std::unique_ptr<views::DialogDelegate> delegate_;

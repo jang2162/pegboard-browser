@@ -27,6 +27,8 @@ source_set("ui") {
     "daemon_notice.h",
     "display_text.cc",
     "display_text.h",
+    "outdated_notice.cc",
+    "outdated_notice.h",
     "platform.h",
     "test_hooks.cc",
     "test_hooks.h",

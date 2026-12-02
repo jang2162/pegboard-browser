@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
@@ -96,6 +97,9 @@ void PrepareRelaunch() {
 @property(nonatomic, weak) NSMenuItem* canaryItem;
 // Called after the channel changed (test hooks builds log it).
 @property(nonatomic, copy) void (^channelChanged)(void);
+// Called with the pegboard:status texts of an appcast whose signature Sparkle
+// verified.
+@property(nonatomic, copy) void (^statusesReceived)(std::vector<std::string>);
 - (void)chooseStable:(id)sender;
 - (void)chooseCanary:(id)sender;
 @end
@@ -107,6 +111,7 @@ void PrepareRelaunch() {
 @synthesize stableItem = _stableItem;
 @synthesize canaryItem = _canaryItem;
 @synthesize channelChanged = _channelChanged;
+@synthesize statusesReceived = _statusesReceived;
 
 - (NSSet<NSString*>*)allowedChannelsForUpdater:(SPUUpdater*)updater {
   return CanaryChosen() ? [NSSet setWithObject:kCanary] : [NSSet set];
@@ -118,6 +123,34 @@ void PrepareRelaunch() {
 
 - (void)updaterWillRelaunchApplication:(SPUUpdater*)updater {
   PrepareRelaunch();
+}
+
+- (void)updater:(SPUUpdater*)updater
+    didFinishLoadingAppcast:(SUAppcast*)appcast {
+  const bool verified = [appcast respondsToSelector:@selector(
+                            signingValidationStatus)] &&
+                        appcast.signingValidationStatus ==
+                            SPUAppcastSigningValidationStatusSucceeded;
+  std::vector<std::string> statuses;
+  if (verified) {
+    for (SUAppcastItem* item in appcast.items) {
+      NSString* status = base::apple::ObjCCast<NSString>(
+          [item.propertiesDictionary objectForKey:@"pegboard:status"]);
+      if (status) {
+        statuses.push_back(base::SysNSStringToUTF8(status));
+      }
+    }
+  }
+  pegboard::test_hooks::LogUpdater(base::DictValue()
+                                       .Set("kind", "updater")
+                                       .Set("stage", "appcast")
+                                       .Set("verified", verified)
+                                       .Set("statuses", static_cast<int>(
+                                                            statuses.size())));
+  // An appcast whose signature was not verified gives nothing.
+  if (verified && _statusesReceived) {
+    _statusesReceived(std::move(statuses));
+  }
 }
 
 - (void)chooseStable:(id)sender {
@@ -318,7 +351,20 @@ std::unique_ptr<Updater> Updater::MaybeStart() {
   }
   objects->main_menu = NSApp.mainMenu;
 
+  // The outdated-version judge: the baseline is the Info.plist's (never the
+  // user defaults').
+  NSString* baseline = base::apple::ObjCCast<NSString>(
+      [app objectForInfoDictionaryKey:@"PegboardUpdateStatus"]);
   std::unique_ptr<Updater> updater(new Updater(std::move(objects)));
+  updater->watch_ = std::make_unique<OutdatedWatch>(
+      baseline ? base::SysNSStringToUTF8(baseline) : std::string(),
+      base::BindRepeating(&Updater::CheckForUpdates,
+                          updater->weak_factory_.GetWeakPtr()));
+  OutdatedWatch* watch = updater->watch_.get();
+  updater->objects_->bridge.statusesReceived =
+      ^(std::vector<std::string> statuses) {
+        watch->OfferFromSignedFeed(statuses);
+      };
   Objects* logged = updater->objects_.get();
   SPUUpdater* sparkle_updater = logged->controller.updater;
   LogState(*logged, "start", sparkle_updater);
@@ -346,9 +392,18 @@ Updater::Updater(std::unique_ptr<Objects> objects)
 
 Updater::~Updater() {
   objects_->bridge.channelChanged = nil;
+  objects_->bridge.statusesReceived = nil;
   for (NSMenuItem* item in @[ objects_->check_item, objects_->channel_item ]) {
     [item.menu removeItem:item];
   }
+}
+
+void Updater::CheckForUpdates() {
+  test_hooks::LogUpdater(base::DictValue()
+                             .Set("kind", "updater")
+                             .Set("stage", "check")
+                             .Set("by", "outdated_notice"));
+  [objects_->controller checkForUpdates:nil];
 }
 
 void Updater::LogLater() {

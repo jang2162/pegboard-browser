@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "base/memory/weak_ptr.h"
+#include "pegboard/updater/outdated_watch.h"
 
 namespace pegboard {
 
@@ -38,6 +39,11 @@ namespace pegboard {
 // Before Sparkle relaunches the app after an update, Local State's
 // was.restarted is set (what chrome::AttemptRestart sets), so the relaunched
 // browser restores the last session.
+//
+// It holds the outdated-version notice's judge (outdated_watch.h): the
+// Info.plist's PegboardUpdateStatus, and the pegboard:status of every appcast
+// Sparkle read whose signature it verified (signingValidationStatus
+// Succeeded; any other appcast gives nothing and changes nothing).
 class Updater {
  public:
   // The running updater, or nullptr when it does not start (see above).
@@ -56,8 +62,11 @@ class Updater {
 
   // Test hooks builds: logs the menu again a while after the start.
   void LogLater();
+  // What "Check for Updates…" does (the outdated notice's 업데이트 확인).
+  void CheckForUpdates();
 
   std::unique_ptr<Objects> objects_;
+  std::unique_ptr<OutdatedWatch> watch_;
   base::WeakPtrFactory<Updater> weak_factory_{this};
 };
 

@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/time/time.h"
@@ -61,6 +62,18 @@ bool UpdaterRelaunch();
 // PEGBOARD_TEST_UPDATER_CHOOSE=<stable|canary>: once started, the updater
 // presses that item of its channel menu (the item's own action, as a click).
 std::optional<std::string> UpdaterChoose();
+
+// The outdated-version notice's hooks (//pegboard/updater/update_status.h).
+// PEGBOARD_TEST_UPDATE_STATUS=<file>: once the updater started, each line of
+// that file is taken as a status read from the signed feed, in order.
+std::vector<std::string> UpdateStatusLines();
+
+// PEGBOARD_TEST_NOW=<YYYY-MM-DDTHH:MM:SSZ>: the time the judgement uses.
+std::optional<base::Time> Now();
+
+// PEGBOARD_TEST_OUTDATED_DAYS=<W>,<S>: the days after which a missing upstream
+// release (W) and an old feed status (S) count.
+std::optional<std::pair<int, int>> OutdatedDays();
 
 }  // namespace pegboard::test_hooks
 

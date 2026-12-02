@@ -47,6 +47,30 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class SPUUpdater;
 
+// SPUAppcastSigningValidationStatus.h.
+typedef NS_ENUM(NSInteger, SPUAppcastSigningValidationStatus) {
+  SPUAppcastSigningValidationStatusSkipped = 0,
+  SPUAppcastSigningValidationStatusSucceeded,
+  SPUAppcastSigningValidationStatusFailed,
+};
+
+// SUAppcastItem.h (only what the updater reads).
+@interface SUAppcastItem : NSObject
+// Every element of the item: an element Sparkle does not know is there under
+// its qualified name ("pegboard:status") with its text, trimmed.
+@property(nonatomic, readonly, copy) NSDictionary* propertiesDictionary;
+@end
+
+// SUAppcast.h (only what the updater reads).
+@interface SUAppcast : NSObject
+@property(readonly, nonatomic, copy) NSArray<SUAppcastItem*>* items;
+// Succeeded only when the feed's EdDSA signature was verified. Failed when
+// verification failed but Sparkle went on anyway (its recovery after
+// SUSignedFeedFailureExpirationInterval, for a key rotation).
+@property(nonatomic, readonly)
+    SPUAppcastSigningValidationStatus signingValidationStatus;
+@end
+
 // SPUUpdaterDelegate.h (only the methods the updater implements).
 @protocol SPUUpdaterDelegate <NSObject>
 @optional
@@ -58,6 +82,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Called right before Sparkle terminates the app to relaunch it after an
 // update.
 - (void)updaterWillRelaunchApplication:(SPUUpdater*)updater;
+// Called with the appcast Sparkle read, before it looks for an update in it
+// (and before it filters the items by channel).
+- (void)updater:(SPUUpdater*)updater
+    didFinishLoadingAppcast:(SUAppcast*)appcast;
 @end
 
 // SPUUpdater.h.

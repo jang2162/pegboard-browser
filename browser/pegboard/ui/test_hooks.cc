@@ -39,6 +39,9 @@ constexpr char kUpdater[] = "PEGBOARD_TEST_UPDATER";
 constexpr char kUpdaterLog[] = "PEGBOARD_TEST_UPDATER_LOG";
 constexpr char kUpdaterRelaunch[] = "PEGBOARD_TEST_UPDATER_RELAUNCH";
 constexpr char kUpdaterChoose[] = "PEGBOARD_TEST_UPDATER_CHOOSE";
+constexpr char kUpdateStatus[] = "PEGBOARD_TEST_UPDATE_STATUS";
+constexpr char kNow[] = "PEGBOARD_TEST_NOW";
+constexpr char kOutdatedDays[] = "PEGBOARD_TEST_OUTDATED_DAYS";
 
 // The value of the test variable `name`, only with test hooks on.
 std::optional<std::string> Var(base::cstring_view name) {
@@ -146,6 +149,45 @@ std::optional<std::string> UpdaterChoose() {
   return Var(kUpdaterChoose);
 }
 
+std::vector<std::string> UpdateStatusLines() {
+  std::optional<std::string> path = Var(kUpdateStatus);
+  std::string text;
+  if (!path || path->empty()) {
+    return {};
+  }
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  if (!base::ReadFileToString(base::FilePath(*path), &text)) {
+    return {};
+  }
+  return base::SplitString(text, "\n", base::TRIM_WHITESPACE,
+                           base::SPLIT_WANT_NONEMPTY);
+}
+
+std::optional<base::Time> Now() {
+  std::optional<std::string> value = Var(kNow);
+  base::Time t;
+  if (!value || !base::Time::FromUTCString(value->c_str(), &t)) {
+    return std::nullopt;
+  }
+  return t;
+}
+
+std::optional<std::pair<int, int>> OutdatedDays() {
+  std::optional<std::string> value = Var(kOutdatedDays);
+  if (!value) {
+    return std::nullopt;
+  }
+  std::vector<std::string_view> parts = base::SplitStringPiece(
+      *value, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+  int late = 0;
+  int stale = 0;
+  if (parts.size() != 2 || !base::StringToInt(parts[0], &late) ||
+      !base::StringToInt(parts[1], &stale) || late < 0 || stale < 0) {
+    return std::nullopt;
+  }
+  return std::make_pair(late, stale);
+}
+
 #else  // BUILDFLAG(PEGBOARD_TEST_HOOKS)
 
 // A build without test hooks (the release build): no hook's name and no
@@ -180,6 +222,18 @@ bool UpdaterRelaunch() {
 }
 
 std::optional<std::string> UpdaterChoose() {
+  return std::nullopt;
+}
+
+std::vector<std::string> UpdateStatusLines() {
+  return {};
+}
+
+std::optional<base::Time> Now() {
+  return std::nullopt;
+}
+
+std::optional<std::pair<int, int>> OutdatedDays() {
   return std::nullopt;
 }
 

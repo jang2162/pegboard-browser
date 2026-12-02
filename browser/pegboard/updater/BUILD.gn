@@ -6,7 +6,13 @@
 
 source_set("updater") {
   visibility = [ "//pegboard/browser_parts:*" ]
-  sources = [ "updater.h" ]
+  sources = [
+    "outdated_watch.cc",
+    "outdated_watch.h",
+    "update_status.cc",
+    "update_status.h",
+    "updater.h",
+  ]
   if (is_mac) {
     sources += [
       "sparkle_interface.h",
@@ -29,6 +35,7 @@ source_set("updater") {
     "//chrome/common:constants",
     "//chrome/common:non_code_constants",
     "//components/prefs",
+    "//components/version_info",
     "//pegboard/ui",
   ]
 }

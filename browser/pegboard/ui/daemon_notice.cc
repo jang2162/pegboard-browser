@@ -77,7 +77,17 @@ bool IsOnScreen(BrowserWindowInterface* browser) {
 }  // namespace
 
 DaemonNotice::DaemonNotice(base::OnceClosure restart)
-    : restart_(std::move(restart)) {
+    : DaemonNotice(NoticeText{kTitle, kBody, kRestartLabel, "restart",
+                              "daemon_stopped", "daemon_notice_closed"},
+                   std::move(restart),
+                   base::OnceClosure()) {}
+
+DaemonNotice::DaemonNotice(NoticeText text,
+                           base::OnceClosure accept,
+                           base::OnceClosure closed)
+    : text_(std::move(text)),
+      restart_(std::move(accept)),
+      closed_(std::move(closed)) {
   browsers_observation_.Observe(GlobalBrowserCollection::GetInstance());
   TryShow();
 }
@@ -156,12 +166,12 @@ bool DaemonNotice::ShowOver(BrowserWindowInterface* browser) {
   delegate_->SetOwnershipOfNewWidget(
       views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   delegate_->SetModalType(ui::mojom::ModalType::kNone);
-  delegate_->SetTitle(kTitle);
+  delegate_->SetTitle(text_.title);
   delegate_->SetShowCloseButton(false);
   delegate_->set_fixed_width(width);
   delegate_->set_margins(margins);
   auto body = std::make_unique<views::Label>(
-      kBody, views::style::CONTEXT_DIALOG_BODY_TEXT,
+      text_.body, views::style::CONTEXT_DIALOG_BODY_TEXT,
       views::style::STYLE_PRIMARY);
   body->SetMultiLine(true);
   body->SetHorizontalAlignment(gfx::ALIGN_LEFT);
@@ -169,7 +179,7 @@ bool DaemonNotice::ShowOver(BrowserWindowInterface* browser) {
   delegate_->SetContentsView(std::move(body));
   delegate_->SetButtons(static_cast<int>(DialogButton::kOk) |
                         static_cast<int>(DialogButton::kCancel));
-  delegate_->SetButtonLabel(DialogButton::kOk, kRestartLabel);
+  delegate_->SetButtonLabel(DialogButton::kOk, text_.accept);
   delegate_->SetButtonLabel(DialogButton::kCancel, kCloseLabel);
   // Return closes it; restarting takes the button. 닫기 is also drawn as the
   // default button (prominent): on macOS views never makes a cancel button the
@@ -238,17 +248,17 @@ bool DaemonNotice::ShowOver(BrowserWindowInterface* browser) {
     sample_timer_.Start(FROM_HERE, kFocusSample,
                         base::BindOnce(&DaemonNotice::SampleFocus,
                                        base::Unretained(this)));
-    // The answer hook: "*=restart" or "*=close" (any other name does not
-    // fit: the notice is of no session).
+    // The answer hook: "*=<accept answer>" or "*=close" (any other name does
+    // not fit: the notice is of no session).
     std::optional<std::string> answer = test_hooks::AnswerFor(std::string());
-    if (answer == "restart" || answer == "close") {
+    if (answer == text_.accept_answer || answer == "close") {
       // After the focus sample (and, for 다시 시작, the lock).
       hook_timer_.Start(FROM_HERE,
                         std::max(test_hooks::AnswerAfter(),
                                  kFocusSample + base::Milliseconds(100)),
                         base::BindOnce(&DaemonNotice::Press,
                                        base::Unretained(this),
-                                       *answer == "restart", "hook"));
+                                       *answer == text_.accept_answer, "hook"));
     }
   }
   return true;
@@ -276,7 +286,7 @@ void DaemonNotice::LogStopped() {
   }
   stopped_logged_ = true;
   base::DictValue entry;
-  entry.Set("kind", "daemon_stopped");
+  entry.Set("kind", text_.shown_kind);
   entry.Set("profile", profile_);
   base::ListValue look;
   if (delegate_) {
@@ -299,12 +309,13 @@ void DaemonNotice::Press(bool restart, std::string_view by) {
   if (restart && locked_) {
     return;
   }
+  const std::string pressed = restart ? text_.accept_answer : "close";
   state_ = State::kClosed;
   LogStopped();
   sample_timer_.Stop();
   hook_timer_.Stop();
   unlock_timer_.Stop();
-  LogClosed(restart ? "restart" : "close", by, "answered");
+  LogClosed(pressed, by, "answered");
   // Not from inside the widget's own event handling: `restart` may delete
   // this.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -316,10 +327,10 @@ void DaemonNotice::Finish(bool restart) {
   widget_observation_.Reset();
   widget_.reset();
   delegate_.reset();
-  if (!restart || !restart_) {
+  base::OnceClosure run = restart ? std::move(restart_) : std::move(closed_);
+  if (!run) {
     return;
   }
-  base::OnceClosure run = std::move(restart_);
   // May delete this.
   std::move(run).Run();
 }
@@ -336,6 +347,7 @@ void DaemonNotice::Close(std::string_view why) {
   hook_timer_.Stop();
   unlock_timer_.Stop();
   restart_.Reset();
+  closed_.Reset();
   browsers_observation_.Reset();
   widget_observation_.Reset();
   widget_.reset();
@@ -388,7 +400,7 @@ void DaemonNotice::LogClosed(std::string_view pressed,
     return;
   }
   base::DictValue entry;
-  entry.Set("kind", "daemon_notice_closed");
+  entry.Set("kind", text_.closed_kind);
   entry.Set("profile", profile_);
   if (pressed.empty()) {
     entry.Set("pressed", base::Value());
