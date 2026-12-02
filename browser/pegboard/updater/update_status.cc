@@ -16,8 +16,6 @@ namespace {
 constexpr size_t kMaxUpstream = 20;
 // A status is a few hundred bytes; anything far larger is not one.
 constexpr size_t kMaxJson = 8192;
-// How far in the future a status may be signed (clocks differ a little).
-constexpr base::TimeDelta kFutureSlack = base::Days(1);
 
 bool Digits(std::string_view s, int* out) {
   for (char c : s) {
@@ -84,6 +82,15 @@ std::optional<UpdateStatus> UpdateStatus::Parse(std::string_view json) {
   if (json.size() > kMaxJson) {
     return std::nullopt;
   }
+  // Each key once (the reader would keep the last of a repeated key). Neither
+  // name can be inside a value: values are versions and times.
+  for (std::string_view key : {"\"signedAt\"", "\"upstream\""}) {
+    const size_t at = json.find(key);
+    if (at == std::string_view::npos ||
+        json.find(key, at + key.size()) != std::string_view::npos) {
+      return std::nullopt;
+    }
+  }
   std::optional<base::Value> value =
       base::JSONReader::Read(json, base::JSON_PARSE_RFC);
   if (!value || !value->is_dict() || value->GetDict().size() != 2) {
@@ -145,24 +152,46 @@ Verdict Evaluate(const UpdateStatus& status,
 UpdateStatusStore::UpdateStatusStore() = default;
 UpdateStatusStore::~UpdateStatusStore() = default;
 
-bool UpdateStatusStore::Offer(const UpdateStatus& status, base::Time now) {
-  if (status.signed_at > now + kFutureSlack) {
+bool UpdateStatusStore::Offer(const UpdateStatus& status,
+                              base::Time now,
+                              base::TimeDelta slack) {
+  if (status.signed_at > now + slack) {
     return false;
   }
   if (current_ && status.signed_at <= current_->signed_at) {
     return false;
   }
   current_ = status;
+  for (const auto& [version, released] : status.upstream) {
+    auto [it, added] = known_.emplace(version, released);
+    if (!added && released < it->second) {
+      it->second = released;
+    }
+  }
   return true;
 }
 
-bool UpdateStatusStore::OfferJson(std::string_view json, base::Time now) {
+bool UpdateStatusStore::OfferJson(std::string_view json,
+                                  base::Time now,
+                                  base::TimeDelta slack) {
   std::optional<UpdateStatus> status = UpdateStatus::Parse(json);
-  if (!status || !Offer(*status, now)) {
+  if (!status || !Offer(*status, now, slack)) {
     return false;
   }
   current_json_ = std::string(json);
   return true;
+}
+
+std::optional<UpdateStatus> UpdateStatusStore::ForJudging() const {
+  if (!current_) {
+    return std::nullopt;
+  }
+  UpdateStatus judged;
+  judged.signed_at = current_->signed_at;
+  for (const auto& [version, released] : known_) {
+    judged.upstream.emplace_back(version, released);
+  }
+  return judged;
 }
 
 }  // namespace pegboard

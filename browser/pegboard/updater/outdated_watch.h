@@ -36,8 +36,13 @@ class DaemonNotice;
 //
 // It keeps the status and when the notice was closed in the user data
 // directory's "Pegboard Update Status" file (not a preference: nothing a page,
-// an agent or the DevTools protocol can set; a status read back from it is
-// checked again and still has to be the newest).
+// an agent or the DevTools protocol can set). That file is read without
+// blocking and only when it is a small regular file; the judge does not wait
+// for it (it judges from the baseline at once and every hour). A status read
+// back from it is checked again, must be the newest and not ahead of the
+// clock, and cannot hide an upstream release taken before (lateness is judged
+// over every release of every status taken). Times ahead of the clock (it went
+// back) are kept in the file but not judged with.
 class OutdatedWatch {
  public:
   // `baseline_json`: the Info.plist's status (may be empty). `check` runs
@@ -60,14 +65,21 @@ class OutdatedWatch {
   const base::Version own_;
   base::RepeatingClosure check_;
   base::FilePath file_;
-  scoped_refptr<base::SequencedTaskRunner> io_;
+  // Reading may be skipped at shutdown; writing is not.
+  scoped_refptr<base::SequencedTaskRunner> read_io_;
+  scoped_refptr<base::SequencedTaskRunner> write_io_;
   UpdateStatusStore store_;
   std::optional<base::Time> closed_at_;
+  // What the saved file held that is ahead of the clock (the clock went back):
+  // not judged with, but written back so it is not lost.
+  std::string kept_status_;
+  std::string kept_closed_at_;
   bool loaded_ = false;
   // Statuses that came before the saved file was read.
   std::vector<std::string> early_;
   std::unique_ptr<DaemonNotice> notice_;
   int notice_kind_ = -1;
+  int notice_days_ = -1;
   base::RepeatingTimer hourly_;
   base::WeakPtrFactory<OutdatedWatch> weak_factory_{this};
 };

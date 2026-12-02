@@ -482,6 +482,111 @@ fn malformed_status_is_ignored() {
     }
 }
 
+/// Opens one instance whose user data directory already holds `prepare`'s doing, with the
+/// baseline and statuses given; returns the session, the instance's last judgement.
+fn judge_prepared(
+    statuses: &[String],
+    baseline: Option<&str>,
+    prepare: impl FnOnce(&Path),
+) -> Option<(Session, Value)> {
+    let src = app_under_test()?;
+    let _defaults = Defaults::save();
+    let copy = AppCopy::new(&src, baseline);
+    let session = Session::new();
+    prepare(session.udd.path());
+    let app = session.open(
+        &copy,
+        NOW,
+        statuses,
+        &[("PEGBOARD_TEST_DIALOG_ANSWER", "*=none")],
+        &[],
+        true,
+    );
+    let j = app.judgement();
+    app.quit();
+    Some((session, j))
+}
+
+/// Something that is not a regular file where the saved status goes (a FIFO nobody writes):
+/// the judge does not wait on it; it judges from the baseline, and the browser still quits.
+#[test]
+#[ignore]
+fn a_fifo_in_place_of_the_saved_file_blocks_nothing() {
+    let Some(src) = app_under_test() else { return };
+    let v = own_version(&src);
+    let _defaults = Defaults::save();
+    let copy = AppCopy::new(&src, Some(&status(1, &[(&newer(&v, 5), 20)])));
+    let session = Session::new();
+    run(Command::new("mkfifo").arg(session.udd.path().join("Pegboard Update Status")));
+    let app = session.open(
+        &copy,
+        NOW,
+        &[],
+        &[("PEGBOARD_TEST_DIALOG_ANSWER", "*=none")],
+        &[],
+        true,
+    );
+    let j = app.judgement();
+    assert_eq!(
+        (&j["state"], &j["days"], &j["shown"]),
+        (&json!("late"), &json!(20), &json!(true)),
+        "{j}"
+    );
+    // A normal quit (SIGTERM) ends the browser.
+    let flag = format!("--user-data-dir={}", session.udd.path().display());
+    let _ = Command::new("pkill")
+        .args(["-TERM", "-f", "--"])
+        .arg(&flag)
+        .output();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Command::new("pgrep")
+        .args(["-f", "--"])
+        .arg(&flag)
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        assert!(Instant::now() < deadline, "the browser did not quit");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    app.quit();
+}
+
+/// A saved file someone else wrote (same user) with a later status that leaves out the release
+/// the baseline knows of does not hide it: lateness is judged over every release taken. And a
+/// saved status ahead of the clock is not judged with.
+#[test]
+#[ignore]
+fn a_forged_saved_status_does_not_hide_a_known_release() {
+    let Some(v) = own() else { return };
+    let baseline = status(2, &[(&newer(&v, 5), 20), (&v, 40)]);
+    let forged = status(0, &[(&v, 40)]);
+    let write = |text: String| {
+        move |udd: &Path| {
+            let file = json!({"status": text}).to_string();
+            std::fs::write(udd.join("Pegboard Update Status"), file).unwrap();
+        }
+    };
+    let (_, j) = judge_prepared(&[], Some(&baseline), write(forged)).unwrap();
+    assert_eq!(
+        (&j["state"], &j["days"], &j["shown"]),
+        (&json!("late"), &json!(20), &json!(true)),
+        "{j}"
+    );
+    assert_eq!(
+        j["signedAt"],
+        days_ago(0),
+        "the forged status is the current one: {j}"
+    );
+    // Signed ahead of the clock: the baseline is judged.
+    let ahead = status(-1, &[(&v, 40)]);
+    let (_, j) = judge_prepared(&[], Some(&baseline), write(ahead)).unwrap();
+    assert_eq!(
+        (&j["state"], &j["signedAt"]),
+        (&json!("late"), &json!(days_ago(2))),
+        "{j}"
+    );
+}
+
 /// Sparkle's recovery mode hands over a feed whose signature did not verify
 /// (signingValidationStatus Failed): its status is ignored, so an old verified status still
 /// turns stale after S days, and a shown notice stays.
