@@ -90,8 +90,11 @@ setup() {
     cp "$SCRIPTS_DIR/$name" "$T/repo/browser/scripts/$name"
   done
   echo "$OLD" > "$T/repo/browser/CHROMIUM_VERSION"
+  echo "target/" > "$T/repo/.gitignore"
   g init -q "$T/repo"
   g -C "$T/repo" remote add origin https://github.com/Some-Owner/pegboard-browser.git
+  g -C "$T/repo" add -A
+  g -C "$T/repo" commit -qm main
   echo "PEGBOARD_SRC=$T/src" > "$T/repo/target/dev.env"
   # Fixtures: NEW is the newest, with NEW's commit, out 9 days ago.
   cp "$SCRIPTS_DIR/fixtures/upstream/blog.xml" "$SCRIPTS_DIR/fixtures/upstream/appcast.xml" "$T/fixtures/"
@@ -291,8 +294,10 @@ test_check_never_signs_builds_or_publishes() {
   check
   [ ! -e "$T/forbidden.log" ] || fail "called: $(cat "$T/forbidden.log")"
   [ "$(g -C "$T/origin.git" show-ref)" = "$refs" ] || fail "upstream changed"
+  # The script up to run and adopt (check's part) names no such tool.
   ! grep -nE '\b(codesign|security|sign_update|gh|git push|build\.sh|autoninja|ninja|notarytool|release\.sh [a-z]+ [0-9])\b' \
-    <(grep -v '^[[:space:]]*#' "$SCRIPTS_DIR/rebase.sh" | grep -v 'release.sh advisory' | grep -v '^- ') ||
+    <(sed '/^# ---- run and adopt/,$d' "$SCRIPTS_DIR/rebase.sh" | grep -v '^[[:space:]]*#' |
+      grep -v 'release.sh advisory' | grep -v '^- ') ||
     fail "rebase.sh names a signing, building or publishing tool"
 }
 
@@ -390,6 +395,250 @@ SH
   grep -q "^pid=[0-9]" "$T/lock-seen" || fail "no lock during the tree steps"
   ! grep -q "pid=999999" "$T/lock-seen" || fail "used the stale lock"
   [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "the lock was left"
+}
+
+# ---- run and adopt ----
+
+# Fake fetch/apply/build/package-dev/export/budget scripts (PEGBOARD_REBASE_TOOLS_DIR): each logs
+# its name, arguments and which stage holds the build lock to $T/tools.log. apply.sh makes
+# pegboard-work on $FAKE_V in the tree (FAKE_APPLY_FAIL=1: a conflict); fetch.sh makes a missing
+# tree; export.sh changes a patch in $FAKE_EXPORT_REPO. A fake df reports $FAKE_FREE_GIB free.
+run_setup_fakes() {
+  local name
+  mkdir -p "$T/tools"
+  for name in fetch.sh apply.sh build.sh package-dev.sh export.sh budget.sh; do
+    cat > "$T/tools/$name" << SH
+#!/usr/bin/env bash
+set -e
+echo "$name \$* lock=\$(sed -n 's/^stage=//p' "$T/repo/target/rebase/build.lock" 2> /dev/null) jobs=\${PEGBOARD_BUILD_JOBS:-} force=\${PEGBOARD_APPLY_FORCE:-} sparkle=\${PEGBOARD_DEV_SPARKLE:-}" >> "$T/tools.log"
+SH
+  done
+  cat >> "$T/tools/fetch.sh" << 'SH'
+if [ ! -d "$1/.git" ]; then
+  git init -q "$1"
+  git -C "$1" remote add origin "$FAKE_ORIGIN"
+  git -C "$1" fetch -q --no-tags --depth 1 origin "refs/tags/$FAKE_V:refs/tags/$FAKE_V"
+fi
+SH
+  cat >> "$T/tools/apply.sh" << 'SH'
+[ "${FAKE_APPLY_FAIL:-}" != 1 ] || { echo "error: p-conflict.patch does not apply"; exit 1; }
+c() { git -C "$1" -c user.name=t -c user.email=t@t.invalid "${@:2}"; }
+c "$1" checkout -q -B pegboard-work "refs/tags/$FAKE_V^{commit}"
+c "$1" commit -q --allow-empty -m pegboard
+c "$1" commit -q --allow-empty -m "rebrand-strings (generated)"
+SH
+  cat >> "$T/tools/export.sh" << 'SH'
+echo "# exported" >> "$FAKE_EXPORT_REPO/browser/patches/p-merged.patch"
+SH
+  cat >> "$T/tools/budget.sh" << 'SH'
+echo "patches: upstream files 4, added 4, deleted 4, total 8"
+SH
+  cat > "$T/bin/df" << 'SH'
+#!/usr/bin/env bash
+echo "Filesystem 1024-blocks Used Available Capacity Mounted"
+echo "fake 999999999 1 $((${FAKE_FREE_GIB:-500} * 1048576)) 1% /"
+SH
+  chmod +x "$T/tools/"* "$T/bin/df"
+  export PEGBOARD_REBASE_TOOLS_DIR="$T/tools" FAKE_ORIGIN="$T/origin.git" FAKE_V="$NEW" \
+    FAKE_EXPORT_REPO="$T/repo/target/rebase/$NEW/repo"
+}
+
+rebase() {
+  "$T/repo/browser/scripts/rebase.sh" "$@" > "$T/out" 2>&1
+}
+
+tools() {
+  sed 's/ .*lock=/ lock=/; s/ jobs=.*//' "$T/tools.log" | tr '\n' ',' 
+}
+
+test_stage_order_and_resume() {
+  setup
+  run_setup_fakes
+  check
+  PEGBOARD_REBASE_TO=apply rebase run "$NEW" || fail "$(cat "$T/out")"
+  [ "$(tools)" = "fetch.sh lock=tree,apply.sh lock=apply," ] || fail "$(cat "$T/tools.log")"
+  [ "$(find "$T/repo/target/rebase/$NEW/stages" -type f -exec basename {} \; | LC_ALL=C sort | tr '\n' ' ')" = \
+    "apply.done preflight.done repo.done tree.done " ] || fail "stages done"
+  : > "$T/tools.log"
+  PEGBOARD_REBASE_FROM=build-dev rebase run "$NEW" || fail "$(cat "$T/out")"
+  [ "$(tools)" = "build.sh lock=build-dev,package-dev.sh lock=,build.sh lock=build-release,budget.sh lock=," ] ||
+    fail "$(cat "$T/tools.log")"
+  grep -q "build.sh $T/src dev" "$T/tools.log" || fail "dev"
+  grep -q "build.sh $T/src release" "$T/tools.log" || fail "release"
+  grep -q "package-dev.sh $T/src $T/repo/target/rebase/$NEW/Pegboard.app .*sparkle=1" "$T/tools.log" || fail "package"
+  grep -q "test: skipped" "$T/out" || fail "$(cat "$T/out")"
+  [ -f "$T/repo/target/rebase/$NEW/run-report.md" ] || fail "no report"
+  grep -q "rebase.sh adopt $NEW" "$T/repo/target/rebase/$NEW/run-report.md" || fail "$(cat "$T/repo/target/rebase/$NEW/run-report.md")"
+  [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "lock left"
+}
+
+test_from_needs_the_earlier_stages() {
+  setup
+  run_setup_fakes
+  check
+  ! PEGBOARD_REBASE_FROM=build-dev rebase run "$NEW" || fail "ran"
+  grep -q "needs the preflight stage done first" "$T/out" || fail "$(cat "$T/out")"
+  ! PEGBOARD_REBASE_FROM=sign rebase run "$NEW" || fail "a stage that is not one"
+  ! PEGBOARD_REBASE_FROM=apply PEGBOARD_REBASE_TO=tree rebase run "$NEW" || fail "TO before FROM"
+  [ ! -e "$T/tools.log" ] || fail "ran a tool"
+}
+
+test_run_needs_the_checked_version() {
+  setup
+  run_setup_fakes
+  check
+  ! rebase run 156.0.8078.140 || fail "ran a version check did not find"
+  grep -q "is not the newest release" "$T/out" || fail "$(cat "$T/out")"
+  [ ! -e "$T/tools.log" ] || fail "ran a tool: $(cat "$T/tools.log")"
+  ! rebase run "$OLD" || fail "ran the current version"
+  ! rebase run "1;x" || fail "ran a strange version"
+}
+
+test_patch_uses_the_main_tree() {
+  setup
+  run_setup_fakes
+  check
+  PEGBOARD_REBASE_TO=tree rebase run "$NEW" || fail "$(cat "$T/out")"
+  grep -q "^fetch.sh $T/src " "$T/tools.log" || fail "$(cat "$T/tools.log")"
+}
+
+test_major_uses_the_second_tree() {
+  setup
+  run_setup_fakes
+  releases "$MAJOR:$(g -C "$T/origin.git" rev-parse "$MAJOR^{commit}"):2"
+  echo "PEGBOARD_REBASE_SRC=$T/second/src" >> "$T/repo/target/dev.env"
+  check
+  FAKE_V="$MAJOR" PEGBOARD_REBASE_TO=tree rebase run "$MAJOR" || fail "$(cat "$T/out")"
+  grep -q "^fetch.sh $T/second/src " "$T/tools.log" || fail "$(cat "$T/tools.log")"
+  g -C "$T/second/src" rev-parse -q --verify "refs/tags/$OLD" > /dev/null || fail "no old tag for --3way"
+  [ "$(g -C "$T/src" rev-parse HEAD)" = "$(g -C "$T/src" rev-parse pegboard-work)" ] || fail "main tree moved"
+}
+
+test_major_without_a_second_tree_stops() {
+  setup
+  run_setup_fakes
+  releases "$MAJOR:$(g -C "$T/origin.git" rev-parse "$MAJOR^{commit}"):2"
+  check
+  ! rebase run "$MAJOR" || fail "ran"
+  grep -q "PEGBOARD_REBASE_SRC" "$T/out" || fail "$(cat "$T/out")"
+  [ ! -e "$T/tools.log" ] || fail "ran a tool"
+}
+
+test_low_disk_stops() {
+  setup
+  run_setup_fakes
+  check
+  ! FAKE_FREE_GIB=29 rebase run "$NEW" || fail "ran with 29 GiB"
+  grep -q "only 29 GiB free" "$T/out" || fail "$(cat "$T/out")"
+  # A second tree made from nothing needs 100 GiB.
+  releases "$MAJOR:$(g -C "$T/origin.git" rev-parse "$MAJOR^{commit}"):2"
+  echo "PEGBOARD_REBASE_SRC=$T/second/src" >> "$T/repo/target/dev.env"
+  check
+  ! FAKE_FREE_GIB=99 rebase run "$MAJOR" || fail "made a second tree with 99 GiB"
+  [ ! -e "$T/tools.log" ] || fail "ran a tool"
+}
+
+test_build_jobs_above_8_are_refused() {
+  setup
+  run_setup_fakes
+  check
+  ! PEGBOARD_BUILD_JOBS=9 rebase run "$NEW" || fail "ran"
+  grep -q "at most 8" "$T/out" || fail "$(cat "$T/out")"
+}
+
+test_a_held_build_lock_stops() {
+  setup
+  run_setup_fakes
+  check
+  printf 'version=x\nstage=build-dev\npid=%s\n' "$$" > "$T/repo/target/rebase/build.lock"
+  ! rebase run "$NEW" || fail "ran"
+  grep -q "build.lock is held" "$T/out" || fail "$(cat "$T/out")"
+  [ -e "$T/repo/target/rebase/build.lock" ] || fail "removed someone else's lock"
+}
+
+test_repo_worktree_changes_only_the_branch() {
+  setup
+  run_setup_fakes
+  check
+  local main_head status
+  main_head="$(g -C "$T/repo" rev-parse main)"
+  status="$(g -C "$T/repo" status --porcelain)"
+  PEGBOARD_REBASE_TO=repo rebase run "$NEW" || fail "$(cat "$T/out")"
+  [ "$(g -C "$T/repo" rev-parse main)" = "$main_head" ] || fail "main moved"
+  [ "$(g -C "$T/repo" status --porcelain)" = "$status" ] || fail "the work tree changed"
+  [ "$(cat "$T/repo/browser/CHROMIUM_VERSION")" = "$OLD" ] || fail "CHROMIUM_VERSION changed here"
+  [ "$(g -C "$T/repo" show "rebase/$NEW:browser/CHROMIUM_VERSION")" = "$NEW" ] || fail "branch"
+  [ "$(g -C "$T/repo" log -1 --format=%s "rebase/$NEW")" = "build(browser): Chromium $NEW (rebase.sh run)" ] || fail "subject"
+  # Again (resume): the same worktree, no second commit.
+  PEGBOARD_REBASE_TO=repo rebase run "$NEW" || fail "$(cat "$T/out")"
+  [ "$(g -C "$T/repo" rev-list --count "main..rebase/$NEW")" = 1 ] || fail "commits"
+}
+
+test_temporary_patch_marked_drop_leaves_series() {
+  setup
+  run_setup_fakes
+  check
+  PEGBOARD_REBASE_TO=repo rebase run "$NEW" || fail "$(cat "$T/out")"
+  local wt="$T/repo/target/rebase/$NEW/repo"
+  ! grep -qx temp.patch "$wt/browser/patches/series" || fail "still in series"
+  [ ! -e "$wt/browser/patches/temp.patch" ] || fail "file left"
+  ! grep -q temp.patch "$wt/browser/patches/temporary" || fail "still in temporary"
+  grep -qx temp.patch "$T/repo/browser/patches/series" || fail "main's series changed"
+}
+
+test_apply_conflict_stops_with_the_resume_commands() {
+  setup
+  run_setup_fakes
+  check
+  ! FAKE_APPLY_FAIL=1 rebase run "$NEW" || fail "went on"
+  grep -q "PEGBOARD_APPLY_FROM=<next patch>" "$T/out" || fail "$(cat "$T/out")"
+  grep -q "PEGBOARD_REBASE_FROM=build-dev browser/scripts/rebase.sh run $NEW" "$T/out" || fail "$(cat "$T/out")"
+  [ ! -e "$T/repo/target/rebase/$NEW/stages/apply.done" ] || fail "apply marked done"
+  [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "lock left"
+  ! grep -q "^build.sh" "$T/tools.log" || fail "built"
+}
+
+test_build_dev_checks_the_tree_head() {
+  setup
+  run_setup_fakes
+  check
+  PEGBOARD_REBASE_TO=apply rebase run "$NEW" || fail "$(cat "$T/out")"
+  g -C "$T/src" commit -q --allow-empty -m "a fix on top"
+  ! PEGBOARD_REBASE_FROM=build-dev rebase run "$NEW" || fail "built"
+  grep -q "is not \"rebrand-strings (generated)\"" "$T/out" || fail "$(cat "$T/out")"
+  g -C "$T/src" checkout -q --detach
+  ! PEGBOARD_REBASE_FROM=build-dev rebase run "$NEW" || fail "built off the branch"
+  ! grep -q "^build.sh" "$T/tools.log" || fail "built"
+}
+
+test_adopt_commits_exported_patches() {
+  setup
+  run_setup_fakes
+  check
+  ! rebase adopt "$NEW" || fail "adopted before apply"
+  PEGBOARD_REBASE_TO=apply rebase run "$NEW" || fail "$(cat "$T/out")"
+  rebase adopt "$NEW" || fail "$(cat "$T/out")"
+  [ "$(g -C "$T/repo" log -1 --format=%s "rebase/$NEW")" = "build(browser): Chromium $NEW" ] || fail "no commit"
+  g -C "$T/repo" show "rebase/$NEW" -- browser/patches/p-merged.patch | grep -q "^+# exported" || fail "not the export"
+  grep -q "release.sh preflight 5" "$T/out" || fail "$(cat "$T/out")"
+  grep -q "approval" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(g -C "$T/repo" rev-parse main)" = "$(g -C "$T/repo" rev-parse "rebase/$NEW~2")" ] || fail "main moved"
+  [ ! -e "$T/forbidden.log" ] || fail "$(cat "$T/forbidden.log")"
+}
+
+test_adopt_major_swaps_the_trees_in_dev_env() {
+  setup
+  run_setup_fakes
+  releases "$MAJOR:$(g -C "$T/origin.git" rev-parse "$MAJOR^{commit}"):2"
+  echo "PEGBOARD_REBASE_SRC=$T/second/src" >> "$T/repo/target/dev.env"
+  check
+  FAKE_V="$MAJOR" FAKE_EXPORT_REPO="$T/repo/target/rebase/$MAJOR/repo" PEGBOARD_REBASE_TO=apply rebase run "$MAJOR" ||
+    fail "$(cat "$T/out")"
+  FAKE_EXPORT_REPO="$T/repo/target/rebase/$MAJOR/repo" rebase adopt "$MAJOR" || fail "$(cat "$T/out")"
+  [ "$(sort "$T/repo/target/dev.env" | tr '\n' ' ')" = "PEGBOARD_REBASE_SRC=$T/src PEGBOARD_SRC=$T/second/src " ] ||
+    fail "$(cat "$T/repo/target/dev.env")"
+  grep -q "rm -rf $T/src/out/Pegboard" "$T/out" || fail "$(cat "$T/out")"
+  [ -d "$T/src/.git" ] || fail "removed the old tree"
 }
 
 # ---- runner ----

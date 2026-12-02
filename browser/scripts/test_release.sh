@@ -838,6 +838,33 @@ test_release_stage_order_and_resume() {
   done
 }
 
+test_release_reads_dev_env_when_src_is_unset() {
+  release_env
+  source_release_with_fake_stages
+  unset PEGBOARD_SRC
+  mkdir -p "$T/repo/target" "$T/tree"
+  echo "PEGBOARD_SRC=$T/tree" > "$T/repo/target/dev.env"
+  PEGBOARD_RELEASE_TO=build run_main canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  # The environment wins over the file.
+  echo "PEGBOARD_SRC=$T/nowhere" > "$T/repo/target/dev.env"
+  PEGBOARD_SRC="$T/tree" PEGBOARD_RELEASE_TO=build run_main canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  PEGBOARD_RELEASE_TO=build run_main canary 4
+  [ "$MAIN_RC" -ne 0 ] || fail "used a tree that does not exist"
+}
+
+test_release_build_waits_for_no_one_holding_the_build_lock() {
+  release_env
+  # shellcheck source=release.sh
+  . "$T/repo/browser/scripts/release.sh"
+  mkdir -p "$T/repo/target/rebase"
+  printf 'version=1\nstage=build-dev\npid=%s\n' "$$" > "$T/repo/target/rebase/build.lock"
+  PEGBOARD_SRC="$T"
+  if (stage_build) > "$T/out" 2>&1; then fail "built while the lock was held"; fi
+  grep -q "build.lock is held" "$T/out" || fail "$(cat "$T/out")"
+}
+
 test_release_stable_only_runs_promote() {
   release_env
   source_release_with_fake_stages

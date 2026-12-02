@@ -25,7 +25,8 @@
 # Without it every stage runs again from the first. PEGBOARD_RELEASE_TO=<stage> stops after
 # that stage (e.g. dmg: everything but publishing).
 #
-# Environment: PEGBOARD_SRC (the Chromium src directory; canary needs it), PEGBOARD_SIGN_IDENTITY
+# Environment: PEGBOARD_SRC (the Chromium src directory; canary needs it; else target/dev.env's),
+# PEGBOARD_SIGN_IDENTITY
 # (the SHA-1 of the Developer ID Application identity, needed only when the keychain has more
 # than one), PEGBOARD_BUILD_JOBS (at most MAX_BUILD_JOBS).
 #
@@ -405,6 +406,8 @@ stage_preflight() {
 }
 
 stage_build() {
+  ! build_lock_held ||
+    die "target/rebase/build.lock is held (rebase.sh is building or changing the tree): one Chromium build at a time"
   "$SCRIPTS_DIR/build.sh" "$PEGBOARD_SRC" release
   [ -d "$PEGBOARD_SRC/$(out_dir_for release)/Pegboard.app" ] || die "the release build has no Pegboard.app"
 }
@@ -1142,6 +1145,8 @@ run_release() {
 
 main() {
   check_build_jobs
+  # PEGBOARD_SRC from target/dev.env when the environment has none (phase 3d D13).
+  load_dev_env
   [ $# -ge 1 ] || usage
   case "$1" in
     preflight)

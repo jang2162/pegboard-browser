@@ -4,6 +4,34 @@
 #   rebase.sh check     looks for a newer Extended Stable release and tries the patches on it
 #                       without building; writes target/rebase/<V>/{report.md,state.json} and
 #                       target/rebase/latest.json, and a macOS notification when it matters.
+#   rebase.sh run <V>   moves a Chromium tree to V and builds it, in stages (below). Runs for
+#                       hours: start it detached (nohup ... &) and watch target/rebase/<V>/run.log.
+#   rebase.sh adopt <V> writes the patches back from the tree onto the branch rebase/<V> and
+#                       commits; says what to merge and the release.sh command. Publishes nothing.
+#
+# run's stages: preflight repo tree apply build-dev package-dev test build-release report.
+# Each one that finishes leaves target/rebase/<V>/stages/<stage>.done. PEGBOARD_REBASE_FROM=<stage>
+# starts at that stage when every stage before it is done; PEGBOARD_REBASE_TO=<stage> stops after
+# it. Without FROM every stage runs again from preflight.
+#   preflight      V is latest.json's newest release and above the current one; the tree for it
+#                  (patch: PEGBOARD_SRC, major: PEGBOARD_REBASE_SRC) has the disk (30 GiB free; a
+#                  second tree not made yet: 100 GiB); no build lock; PEGBOARD_BUILD_JOBS <= 8
+#   repo           a git worktree target/rebase/<V>/repo on a new branch rebase/<V> from main,
+#                  with CHROMIUM_VERSION = V and the temporary patches check marked "drop" removed
+#                  (one commit). This repository's own work tree and main are not changed.
+#   tree           fetch.sh (the worktree's) on the tree; a major version's tree also gets the
+#                  current tag (the patches' original blobs for --3way)
+#   apply          PEGBOARD_APPLY_FORCE=1 apply.sh; a conflict stops with the commands to go on
+#   build-dev      build.sh <tree> dev, once the tree is pegboard-work on V with the generated
+#                  commit last
+#   package-dev    package-dev.sh (with Sparkle) to target/rebase/<V>/Pegboard.app
+#   test           the test machine's suites (remote-test.sh, when it is there; else skipped and
+#                  the commands are in the report)
+#   build-release  build.sh <tree> release
+#   report         target/rebase/<V>/run-report.md: stage times, the patch budget before and
+#                  after, the generated commit's counts, disk
+# tree, apply, build-dev and build-release hold target/rebase/build.lock (release.sh build and
+# check respect it): one Chromium build at a time.
 #
 # check only reads: upstream.py (two public sources, every value checked there and again here),
 # a fetch of the release tag into the main tree's git (no checkout: the work tree, HEAD and the
@@ -42,8 +70,13 @@ CHECK_DONE=0
 LOCK_OWNED=0
 SRC_TREE=""
 
+RUN_STAGES="preflight repo tree apply build-dev package-dev test build-release report"
+# Free disk the tree needs before a run, in GiB: the main tree; a second tree made from nothing.
+MIN_FREE_GIB=30
+MIN_FREE_NEW_TREE_GIB=100
+
 usage() {
-  die "usage: rebase.sh check"
+  die "usage: rebase.sh check | run <version> | adopt <version>"
 }
 
 # upstream.py with the tests' fixtures when PEGBOARD_UPSTREAM_FIXTURES is set.
@@ -513,11 +546,328 @@ PY
   notify "$(cat "$tmp/notify.txt")"
 }
 
+# ---- run and adopt (design 5.4) ----
+
+# The scripts run and adopt call: the worktree's own (its CHROMIUM_VERSION is V), or the tests'
+# fakes (PEGBOARD_REBASE_TOOLS_DIR).
+tool() {
+  local name="$1"
+  shift
+  "${PEGBOARD_REBASE_TOOLS_DIR:-$RUN_REPO/browser/scripts}/$name" "$@"
+}
+
+# A field of latest.json (python expression over d), or "" when it has none.
+latest() {
+  python3 -I - "$REBASE_DIR/latest.json" "$1" << 'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    sys.exit(0)
+v = {"latest": d.get("latest"), "kind": d.get("kind"), "maxN": (d.get("feed") or {}).get("maxN"),
+     "drop": " ".join(t["name"] for t in d.get("temporary", []) if t.get("verdict") == "drop")
+     }[sys.argv[2]]
+print("" if v is None else v)
+PY
+}
+
+# Free GiB on the file system of $1 (or of its nearest existing parent).
+free_gib() {
+  local dir="$1"
+  while [ ! -e "$dir" ]; do dir="$(dirname "$dir")"; done
+  df -k "$dir" | awk 'NR == 2 { printf "%d\n", $4 / 1048576 }'
+}
+
+# Takes the build lock for a stage of V, or stops.
+lock_stage() {
+  if build_lock_held; then
+    die "target/rebase/build.lock is held ($(tr '\n' ' ' < "$BUILD_LOCK")): one Chromium build at a time"
+  fi
+  rm -f "$BUILD_LOCK"
+  (set -o noclobber && printf 'version=%s\nstage=%s\npid=%s\n' "$RUN_V" "$1" "$$" > "$BUILD_LOCK") 2> /dev/null ||
+    die "could not take target/rebase/build.lock"
+  LOCK_OWNED=1
+}
+
+unlock_stage() {
+  rm -f "$BUILD_LOCK"
+  LOCK_OWNED=0
+}
+
+run_exit() {
+  local rc=$?
+  if [ "$LOCK_OWNED" = 1 ]; then
+    rm -f "$BUILD_LOCK"
+  fi
+  exit "$rc"
+}
+
+stage_preflight() {
+  local latest_v kind current free need
+  current="$(chromium_tag)"
+  latest_v="$(latest latest)"
+  kind="$(latest kind)"
+  [ "$latest_v" = "$RUN_V" ] ||
+    die "$RUN_V is not the newest release rebase.sh check found (${latest_v:-none}); run check first"
+  [ "$(python3 -I "$SCRIPTS_DIR/upstream.py" compare "$RUN_V" "$current")" = 1 ] ||
+    die "$RUN_V is not above the current version $current"
+  case "$kind" in
+    patch | major) ;;
+    *) die "latest.json has no kind for $RUN_V" ;;
+  esac
+  [ "$kind" = "$RUN_KIND" ] || die "the kind changed: run check again"
+  local jobs="${PEGBOARD_BUILD_JOBS:-$MAX_BUILD_JOBS}"
+  [[ "$jobs" =~ ^[1-9][0-9]*$ ]] && [ "$jobs" -le "$MAX_BUILD_JOBS" ] ||
+    die "PEGBOARD_BUILD_JOBS=$jobs: at most $MAX_BUILD_JOBS (more has hung the build machine)"
+  ! build_lock_held || die "target/rebase/build.lock is held: one Chromium build at a time"
+  need="$MIN_FREE_GIB"
+  [ -d "$RUN_TREE/.git" ] || need="$MIN_FREE_NEW_TREE_GIB"
+  free="$(free_gib "$RUN_TREE")"
+  [ "$free" -ge "$need" ] || die "only $free GiB free for $RUN_TREE; $RUN_KIND needs $need GiB"
+  echo "preflight: $RUN_V ($RUN_KIND) on $RUN_TREE, $free GiB free"
+}
+
+stage_repo() {
+  local name
+  if [ ! -d "$RUN_REPO" ]; then
+    git -C "$REPO_ROOT" worktree add -q -B "rebase/$RUN_V" "$RUN_REPO" main
+  fi
+  [ "$(git -C "$RUN_REPO" branch --show-current)" = "rebase/$RUN_V" ] ||
+    die "$RUN_REPO is not on rebase/$RUN_V"
+  echo "$RUN_V" > "$RUN_REPO/browser/CHROMIUM_VERSION"
+  for name in $(latest drop); do
+    [[ "$name" =~ ^[A-Za-z0-9._-]+\.patch$ ]] || die "latest.json names a strange patch"
+    rm -f "$RUN_REPO/browser/patches/$name"
+    grep -vx "$name" "$RUN_REPO/browser/patches/series" > "$RUN_REPO/browser/patches/series.new" || true
+    mv "$RUN_REPO/browser/patches/series.new" "$RUN_REPO/browser/patches/series"
+    awk -v n="$name" '$1 != n' "$RUN_REPO/browser/patches/temporary" > "$RUN_REPO/browser/patches/temporary.new"
+    mv "$RUN_REPO/browser/patches/temporary.new" "$RUN_REPO/browser/patches/temporary"
+    echo "repo: dropped the temporary patch $name (the tag has its change)"
+  done
+  git -C "$RUN_REPO" add -A browser
+  if ! git -C "$RUN_REPO" diff --cached --quiet; then
+    git -C "$RUN_REPO" -c user.name=Pegboard -c user.email=noreply@pegboard.invalid \
+      -c commit.gpgsign=false commit -q -m "build(browser): Chromium $RUN_V (rebase.sh run)"
+  fi
+  echo "repo: $RUN_REPO on rebase/$RUN_V"
+}
+
+stage_tree() {
+  local current
+  current="$(chromium_tag)"
+  lock_stage tree
+  tool fetch.sh "$RUN_TREE"
+  if [ "$RUN_KIND" = major ] && ! git -C "$RUN_TREE" rev-parse -q --verify "refs/tags/$current" > /dev/null; then
+    git -C "$RUN_TREE" fetch -q --no-tags --depth 1 origin "refs/tags/$current:refs/tags/$current"
+  fi
+  unlock_stage
+}
+
+stage_apply() {
+  lock_stage apply
+  if ! PEGBOARD_APPLY_FORCE=1 tool apply.sh "$RUN_TREE"; then
+    unlock_stage
+    {
+      echo "apply: a patch does not apply on $RUN_V. To go on:"
+      echo "  1. resolve it in $RUN_TREE and commit it with the patch name as subject"
+      echo "  2. PEGBOARD_APPLY_FROM=<next patch> $RUN_REPO/browser/scripts/apply.sh $RUN_TREE"
+      echo "  3. PEGBOARD_REBASE_FROM=build-dev browser/scripts/rebase.sh run $RUN_V"
+    } | tee -a "$RUN_WORK/conflict.txt" >&2
+    die "apply stopped"
+  fi
+  unlock_stage
+}
+
+stage_build-dev() {
+  [ "$(git -C "$RUN_TREE" branch --show-current)" = "$WORK_BRANCH" ] ||
+    die "$RUN_TREE is not on $WORK_BRANCH"
+  git -C "$RUN_TREE" merge-base --is-ancestor "refs/tags/$RUN_V^{commit}" HEAD ||
+    die "$RUN_TREE's $WORK_BRANCH is not on $RUN_V"
+  [ "$(git -C "$RUN_TREE" log -1 --format=%s HEAD)" = "$GENERATED_SUBJECT" ] ||
+    die "the last commit of $RUN_TREE is not \"$GENERATED_SUBJECT\" (run apply.sh to the end)"
+  lock_stage build-dev
+  tool build.sh "$RUN_TREE" dev
+  unlock_stage
+}
+
+stage_package-dev() {
+  PEGBOARD_DEV_SPARKLE=1 tool package-dev.sh "$RUN_TREE" "$RUN_WORK/Pegboard.app"
+}
+
+stage_test() {
+  local rt="${PEGBOARD_REBASE_TOOLS_DIR:-$RUN_REPO/browser/scripts}/remote-test.sh"
+  if [ -x "$rt" ]; then
+    "$rt" "$RUN_WORK/Pegboard.app" || echo "test: failures (see the report): fix them before adopting"
+  else
+    {
+      echo "test: skipped (no remote-test.sh). On the test machine, in its GUI session:"
+      echo "  PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<app> PEGBOARD_TEST_APP=<app> cargo test -p pegboard-core --no-fail-fast -- --ignored --test-threads=1"
+    } | tee "$RUN_WORK/test-skipped.txt"
+  fi
+}
+
+stage_build-release() {
+  lock_stage build-release
+  tool build.sh "$RUN_TREE" release
+  unlock_stage
+}
+
+stage_report() {
+  local out="$RUN_WORK/run-report.md"
+  {
+    echo "# rebase.sh run $RUN_V ($RUN_KIND)"
+    echo
+    echo "Tree: $RUN_TREE. Branch: rebase/$RUN_V ($RUN_REPO)."
+    echo
+    echo "## Stages"
+    echo
+    grep -E '^== [a-z-]+ done' "$RUN_WORK/run.log" | sed 's/^== /- /' || true
+    echo
+    echo "## Patch budget"
+    echo
+    echo "- before (main): $(cat "$RUN_WORK/budget-before.txt" 2> /dev/null | tr '\n' ' ')"
+    echo "- after: $(tool budget.sh "$RUN_TREE" 2>&1 | tr '\n' ' ')"
+    echo
+    echo "## Generated commit"
+    echo
+    grep -E 'messages changed|replaced [0-9]+ files' "$RUN_WORK/run.log" | sed 's/^/- /' || true
+    echo
+    echo "## Tests"
+    echo
+    cat "$RUN_WORK/test-skipped.txt" "$RUN_WORK/test/summary.txt" 2> /dev/null || echo "(none)"
+    echo
+    echo "Disk: $(free_gib "$RUN_TREE") GiB free."
+    echo
+    echo "## Next"
+    echo
+    echo "- \`browser/scripts/rebase.sh adopt $RUN_V\` once the tests pass (0 failures)"
+    echo "- Then merge rebase/$RUN_V and release with release.sh: publishing needs the user's approval."
+  } > "$out"
+  echo "report: $out"
+}
+
+run_stages() {
+  local from="$1" to="$2" s running=0 t0
+  # This runs in the pipeline's subshell: the lock it takes is freed here.
+  trap run_exit EXIT
+  for s in $RUN_STAGES; do
+    [ "$s" = "$from" ] && running=1
+    [ "$running" -eq 1 ] || continue
+    t0="$(date +%s)"
+    echo "== $s ($(date '+%Y-%m-%d %H:%M:%S'))"
+    "stage_$s"
+    : > "$RUN_WORK/stages/$s.done"
+    echo "== $s done ($(date '+%Y-%m-%d %H:%M:%S'), $(($(date +%s) - t0)) s)"
+    if [ "$s" = "$to" ]; then
+      echo "== stopping after $s (PEGBOARD_REBASE_TO)"
+      return 0
+    fi
+  done
+}
+
+# Sets RUN_V, RUN_KIND, RUN_TREE, RUN_REPO, RUN_WORK for version $1.
+run_setup() {
+  is_version "$1" || die "not a version: $1"
+  RUN_V="$1"
+  load_dev_env
+  RUN_KIND="$(latest kind)"
+  RUN_WORK="$REBASE_DIR/$RUN_V"
+  RUN_REPO="$RUN_WORK/repo"
+  case "$RUN_KIND" in
+    patch)
+      [ -n "${PEGBOARD_SRC:-}" ] || die "set PEGBOARD_SRC (target/dev.env): the main tree"
+      RUN_TREE="$PEGBOARD_SRC"
+      ;;
+    major)
+      [ -n "${PEGBOARD_REBASE_SRC:-}" ] ||
+        die "a major version is built in a second tree: set PEGBOARD_REBASE_SRC in target/dev.env (a path ending in /src; fetch.sh makes it)"
+      RUN_TREE="$PEGBOARD_REBASE_SRC"
+      ;;
+    *) die "latest.json says no newer release (run check)" ;;
+  esac
+}
+
+cmd_run() {
+  local from to s seen=0 before=1
+  run_setup "$1"
+  from="${PEGBOARD_REBASE_FROM:-preflight}"
+  to="${PEGBOARD_REBASE_TO:-}"
+  for s in $RUN_STAGES; do [ "$s" = "$from" ] && seen=1; done
+  [ "$seen" -eq 1 ] || die "PEGBOARD_REBASE_FROM=$from is not a stage ($RUN_STAGES)"
+  if [ -n "$to" ]; then
+    seen=0
+    for s in $RUN_STAGES; do
+      [ "$s" = "$from" ] && seen=2
+      [ "$s" = "$to" ] && [ "$seen" -eq 2 ] && seen=3
+    done
+    [ "$seen" -eq 3 ] || die "PEGBOARD_REBASE_TO=$to is not a stage at or after $from"
+  fi
+  mkdir -p "$RUN_WORK/stages"
+  for s in $RUN_STAGES; do
+    [ "$s" = "$from" ] && before=0
+    if [ "$before" -eq 1 ]; then
+      [ -f "$RUN_WORK/stages/$s.done" ] ||
+        die "PEGBOARD_REBASE_FROM=$from needs the $s stage done first"
+    else
+      rm -f "$RUN_WORK/stages/$s.done"
+    fi
+  done
+  if [ "$from" = preflight ]; then
+    "$SCRIPTS_DIR/budget.sh" "${PEGBOARD_SRC:-/nonexistent}" > "$RUN_WORK/budget-before.txt" 2>&1 || true
+  fi
+  echo "== rebase.sh run $RUN_V ($RUN_KIND) from $from${to:+ to $to}" | tee -a "$RUN_WORK/run.log"
+  run_stages "$from" "$to" 2>&1 | tee -a "$RUN_WORK/run.log"
+}
+
+cmd_adopt() {
+  local next
+  run_setup "$1"
+  [ -f "$RUN_WORK/stages/apply.done" ] || die "run $RUN_V has not applied the patches yet"
+  [ -d "$RUN_REPO" ] || die "no worktree $RUN_REPO (run the repo stage)"
+  tool export.sh "$RUN_TREE"
+  git -C "$RUN_REPO" add -A browser
+  if ! git -C "$RUN_REPO" diff --cached --quiet; then
+    git -C "$RUN_REPO" -c user.name=Pegboard -c user.email=noreply@pegboard.invalid \
+      -c commit.gpgsign=false commit -q -m "build(browser): Chromium $RUN_V"
+  fi
+  if [ "$RUN_KIND" = major ]; then
+    swap_trees
+    echo "adopt: target/dev.env now has PEGBOARD_SRC=$PEGBOARD_REBASE_SRC and PEGBOARD_REBASE_SRC=$PEGBOARD_SRC."
+    echo "  The old tree's build directories can go (ask first): rm -rf $PEGBOARD_SRC/out/Pegboard $PEGBOARD_SRC/out/Release"
+  fi
+  next="$(latest maxN)"
+  next=$((${next:-0} + 1))
+  echo "adopt: merge and push rebase/$RUN_V ($(git -C "$RUN_REPO" log -1 --format=%h))."
+  echo "  Then: browser/scripts/release.sh preflight $next (in a terminal), nohup browser/scripts/release.sh canary $next ..."
+  echo "  Publishing needs the user's approval."
+}
+
+# A major version's tree becomes the main tree: swaps the two in target/dev.env.
+swap_trees() {
+  local file="$REPO_ROOT/target/dev.env"
+  [ -f "$file" ] || die "no target/dev.env to change"
+  awk -v a="$PEGBOARD_SRC" -v b="$PEGBOARD_REBASE_SRC" '
+    /^PEGBOARD_SRC=/ { print "PEGBOARD_SRC=" b; next }
+    /^PEGBOARD_REBASE_SRC=/ { print "PEGBOARD_REBASE_SRC=" a; next }
+    { print }' "$file" > "$file.new"
+  grep -q '^PEGBOARD_REBASE_SRC=' "$file.new" || echo "PEGBOARD_REBASE_SRC=$PEGBOARD_SRC" >> "$file.new"
+  grep -q '^PEGBOARD_SRC=' "$file.new" || echo "PEGBOARD_SRC=$PEGBOARD_REBASE_SRC" >> "$file.new"
+  mv "$file.new" "$file"
+}
+
 [ $# -ge 1 ] || usage
 case "$1" in
   check)
     [ $# -eq 1 ] || usage
     cmd_check
+    ;;
+  run)
+    [ $# -eq 2 ] || usage
+    cmd_run "$2"
+    ;;
+  adopt)
+    [ $# -eq 2 ] || usage
+    cmd_adopt "$2"
     ;;
   *) usage ;;
 esac
