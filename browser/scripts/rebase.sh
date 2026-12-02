@@ -8,6 +8,10 @@
 #                       hours: start it detached (nohup ... &) and watch target/rebase/<V>/run.log.
 #   rebase.sh adopt <V> writes the patches back from the tree onto the branch rebase/<V> and
 #                       commits; says what to merge and the release.sh command. Publishes nothing.
+#   rebase.sh schedule install|status|uninstall
+#                       the daily check as a launchd agent (09:30 and at login). install only
+#                       writes ~/Library/LaunchAgents/app.pegboard.rebase-check.plist and prints
+#                       the launchctl command a person runs; uninstall prints the one to unload.
 #
 # run's stages: preflight repo tree apply build-dev package-dev test build-release report.
 # Each one that finishes leaves target/rebase/<V>/stages/<stage>.done. PEGBOARD_REBASE_FROM=<stage>
@@ -76,7 +80,7 @@ MIN_FREE_GIB=30
 MIN_FREE_NEW_TREE_GIB=100
 
 usage() {
-  die "usage: rebase.sh check | run <version> | adopt <version>"
+  die "usage: rebase.sh check | run <version> | adopt <version> | schedule install|status|uninstall"
 }
 
 # upstream.py with the tests' fixtures when PEGBOARD_UPSTREAM_FIXTURES is set.
@@ -862,6 +866,59 @@ swap_trees() {
   mv "$file.new" "$file"
 }
 
+# ---- schedule (design 5.6) ----
+
+SCHEDULE_LABEL="app.pegboard.rebase-check"
+
+schedule_plist() {
+  echo "$HOME/Library/LaunchAgents/$SCHEDULE_LABEL.plist"
+}
+
+cmd_schedule() {
+  local plist d path
+  plist="$(schedule_plist)"
+  case "$1" in
+    install)
+      [[ "$REPO_ROOT" =~ ^/[A-Za-z0-9\ ._/-]+$ ]] ||
+        die "the repository's path has characters launchd's plist would need escaped: $REPO_ROOT"
+      # The system directories and the ones git and python3 are in: nothing else (no
+      # depot_tools, no signing or publishing tools on purpose).
+      path="/usr/bin:/bin:/usr/sbin:/sbin"
+      for d in "$(dirname "$(command -v git)")" "$(dirname "$(command -v python3)")"; do
+        [[ "$d" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "a strange tool directory: $d"
+        case "$d" in *depot_tools*) continue ;; esac
+        case ":$path:" in *":$d:"*) ;; *) path="$path:$d" ;; esac
+      done
+      mkdir -p "$(dirname "$plist")" "$REBASE_DIR"
+      sed -e "s|@REBASE_SH@|$SCRIPTS_DIR/rebase.sh|" -e "s|@REPO@|$REPO_ROOT|" \
+        -e "s|@PATH@|$path|" -e "s|@LOG@|$REBASE_DIR/check.log|" \
+        "$BROWSER_DIR/rebase/$SCHEDULE_LABEL.plist.in" > "$plist.new"
+      plutil -lint -s "$plist.new" || die "the plist does not lint"
+      mv "$plist.new" "$plist"
+      echo "wrote $plist (rebase.sh check at 09:30 and at login)."
+      echo "To turn it on, run in a terminal:"
+      echo "  launchctl bootstrap gui/$(id -u) $plist"
+      echo "and allow the notifications when macOS asks. Run it once now with:"
+      echo "  launchctl kickstart gui/$(id -u)/$SCHEDULE_LABEL"
+      ;;
+    status)
+      [ -f "$plist" ] || echo "not installed ($plist is missing)"
+      launchctl print "gui/$(id -u)/$SCHEDULE_LABEL" 2> /dev/null |
+        grep -E '^[[:space:]]*(state|last exit code|runs) =' || echo "not loaded"
+      if [ -f "$REBASE_DIR/check.log" ]; then
+        echo "last check: $(grep '^check: ' "$REBASE_DIR/check.log" | tail -1)"
+      fi
+      ;;
+    uninstall)
+      echo "To turn it off, run in a terminal:"
+      echo "  launchctl bootout gui/$(id -u)/$SCHEDULE_LABEL"
+      rm -f "$plist"
+      echo "removed $plist"
+      ;;
+    *) usage ;;
+  esac
+}
+
 [ $# -ge 1 ] || usage
 case "$1" in
   check)
@@ -875,6 +932,10 @@ case "$1" in
   adopt)
     [ $# -eq 2 ] || usage
     cmd_adopt "$2"
+    ;;
+  schedule)
+    [ $# -eq 2 ] || usage
+    cmd_schedule "$2"
     ;;
   *) usage ;;
 esac

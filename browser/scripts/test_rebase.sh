@@ -656,6 +656,56 @@ test_adopt_major_swaps_the_trees_in_dev_env() {
   [ -d "$T/src/.git" ] || fail "removed the old tree"
 }
 
+# ---- schedule ----
+
+schedule_setup() {
+  setup
+  cp "$SCRIPTS_DIR/../rebase/app.pegboard.rebase-check.plist.in" "$T/repo/browser/rebase/"
+  mkdir -p "$T/home"
+  printf '#!/usr/bin/env bash\necho "launchctl $*" >> "%s/launchctl.log"\n' "$T" > "$T/bin/launchctl"
+  chmod +x "$T/bin/launchctl"
+  export HOME="$T/home"
+}
+
+plist() {
+  plutil -extract "$1" "${2:-json}" -o - "$T/home/Library/LaunchAgents/app.pegboard.rebase-check.plist"
+}
+
+test_plist_runs_only_check() {
+  schedule_setup
+  rebase schedule install || fail "$(cat "$T/out")"
+  [ "$(plist ProgramArguments | python3 -I -c 'import json,sys; print(json.load(sys.stdin))')" = \
+    "['$T/repo/browser/scripts/rebase.sh', 'check']" ] || fail "$(plist ProgramArguments)"
+  [ "$(plist EnvironmentVariables | python3 -I -c 'import json,sys; print(sorted(json.load(sys.stdin)))')" = "['PATH']" ] ||
+    fail "$(plist EnvironmentVariables)"
+  local path
+  path="$(plist EnvironmentVariables.PATH raw)"
+  case "$path" in /usr/bin:/bin:/usr/sbin:/sbin*) ;; *) fail "PATH $path" ;; esac
+  case "$path" in *depot_tools* | *"$T/bin"*) fail "PATH has $path" ;; esac
+  [ "$(plist StartCalendarInterval.Hour raw):$(plist StartCalendarInterval.Minute raw)" = "9:30" ] || fail "time"
+  [ "$(plist StandardOutPath raw)" = "$T/repo/target/rebase/check.log" ] || fail "log"
+  ! grep -q "PEGBOARD_SIGN\|PEGBOARD_RELEASE\|sign_update\|release.sh" \
+    "$T/home/Library/LaunchAgents/app.pegboard.rebase-check.plist" || fail "release settings in the plist"
+}
+
+test_install_does_not_load() {
+  schedule_setup
+  rebase schedule install || fail "$(cat "$T/out")"
+  [ ! -e "$T/launchctl.log" ] || fail "called launchctl: $(cat "$T/launchctl.log")"
+  grep -q "launchctl bootstrap gui/$(id -u) $T/home/Library/LaunchAgents/app.pegboard.rebase-check.plist" "$T/out" ||
+    fail "$(cat "$T/out")"
+  rebase schedule uninstall || fail "$(cat "$T/out")"
+  [ ! -e "$T/launchctl.log" ] || fail "called launchctl"
+  [ ! -e "$T/home/Library/LaunchAgents/app.pegboard.rebase-check.plist" ] || fail "left the plist"
+  grep -q "launchctl bootout gui/$(id -u)/app.pegboard.rebase-check" "$T/out" || fail "$(cat "$T/out")"
+}
+
+test_plist_lint() {
+  schedule_setup
+  rebase schedule install || fail "$(cat "$T/out")"
+  plutil -lint "$T/home/Library/LaunchAgents/app.pegboard.rebase-check.plist" > /dev/null || fail "lint"
+}
+
 # ---- runner ----
 
 filter="${1:-}"
