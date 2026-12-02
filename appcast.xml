@@ -5,7 +5,18 @@
     <link>https://jang2162.github.io/pegboard-browser/appcast.xml</link>
     <description>Pegboard updates</description>
     <language>en</language>
-    <pegboard:highest n="3" version="8078.109.3"/>
+    <pegboard:highest n="4" version="8078.129.4"/>
+    <item>
+      <title>Pegboard 156.0.8078.129-pb.4</title>
+      <pubDate>Wed, 02 Dec 2026 19:44:15 GMT</pubDate>
+      <pegboard:n>4</pegboard:n>
+      <sparkle:version>8078.129.4</sparkle:version>
+      <sparkle:shortVersionString>156.0.8078.129-pb.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:channel>canary</sparkle:channel>
+      <description>&lt;p&gt;Pegboard 156.0.8078.129-pb.4 (Chromium 156.0.8078.129).&lt;/p&gt;&lt;p&gt;&lt;a href="https://github.com/jang2162/pegboard-browser/releases/tag/v156.0.8078.129-pb.4"&gt;Release notes and the SHA-256 of the download&lt;/a&gt;&lt;/p&gt;</description>
+      <enclosure url="https://github.com/jang2162/pegboard-browser/releases/download/v156.0.8078.129-pb.4/Pegboard-156.0.8078.129-pb.4.dmg" length="195577137" type="application/octet-stream" sparkle:edSignature="BAqQieAfEQpa5BXRAFmsMf2aADHCVvrzyyRZc6koCR8woCK9wuSbGANqojaGfXV2f9amXCgNbIDQ5BegcZQfCg=="/>
+    </item>
     <item>
       <title>Pegboard 156.0.8078.109-pb.3</title>
       <pubDate>Wed, 02 Dec 2026 05:54:29 GMT</pubDate>
@@ -41,6 +52,6 @@
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 4VX6O+1A4Sk2kQUDYXEvRShQwprb7cdH4TmC+JXjcuVpd2wA6TqTdQqfpj6bPaTzKErhFY4TkViBAWAb5QkpAw==
-length: 3380
+edSignature: aWu7Vzl7BYG/JlU7o+1KXvZfwhiCwJAJRFaYLnORKoniiFSYMzp9Fb4exel1Zaxwc3aiS8Zq4e/MPkLtXYwuCg==
+length: 4377
 -->
