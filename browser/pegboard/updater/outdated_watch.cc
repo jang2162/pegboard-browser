@@ -109,11 +109,7 @@ void OutdatedWatch::Loaded(std::optional<std::string> saved) {
     }
   }
   loaded_ = true;
-  // Test hooks builds: statuses "read from the signed feed", in order.
   std::vector<std::string> statuses = std::move(early_);
-  for (std::string& line : test_hooks::UpdateStatusLines()) {
-    statuses.push_back(std::move(line));
-  }
   if (!statuses.empty()) {
     OfferFromSignedFeed(statuses);
   } else {

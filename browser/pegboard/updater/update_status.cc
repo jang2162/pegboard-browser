@@ -38,7 +38,9 @@ bool IsChromiumVersion(std::string_view v) {
                                                 ? std::string_view::npos
                                                 : dot - start);
     int ignored = 0;
-    if (part.size() > (parts == 0 ? 4u : 6u) || !Digits(part, &ignored)) {
+    // No leading zeros ("0" itself is a number).
+    if (part.size() > (parts == 0 ? 4u : 6u) || !Digits(part, &ignored) ||
+        (part.size() > 1 && part[0] == '0')) {
       return false;
     }
     ++parts;
@@ -109,7 +111,9 @@ std::optional<UpdateStatus> UpdateStatus::Parse(std::string_view json) {
     const std::string& v = release.GetList()[0].GetString();
     std::optional<base::Time> at = ParseUtcTime(release.GetList()[1].GetString());
     base::Version version(v);
-    if (!IsChromiumVersion(v) || !version.IsValid() || !at) {
+    // An upstream release cannot have come out after the status was signed.
+    if (!IsChromiumVersion(v) || !version.IsValid() || !at ||
+        *at > status.signed_at) {
       return std::nullopt;
     }
     status.upstream.emplace_back(std::move(version), *at);

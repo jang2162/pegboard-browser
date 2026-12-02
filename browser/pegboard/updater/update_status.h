@@ -22,8 +22,9 @@ namespace pegboard {
 //   {"signedAt":"2026-12-02T03:00:00Z","upstream":[["156.0.8078.129",
 //    "2026-12-01T19:43:48Z"],...]}
 // Only this form is accepted: exactly those two keys, a UTC time
-// YYYY-MM-DDTHH:MM:SSZ, 1 to 20 upstream releases of a four-number version and
-// a UTC time.
+// YYYY-MM-DDTHH:MM:SSZ, 1 to 20 upstream releases of a four-number version
+// (no leading zeros) and a UTC time no later than signedAt. Nothing depends on
+// the releases' order.
 struct UpdateStatus {
   UpdateStatus();
   UpdateStatus(const UpdateStatus&);

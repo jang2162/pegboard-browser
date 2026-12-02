@@ -97,9 +97,10 @@ void PrepareRelaunch() {
 @property(nonatomic, weak) NSMenuItem* canaryItem;
 // Called after the channel changed (test hooks builds log it).
 @property(nonatomic, copy) void (^channelChanged)(void);
-// Called with the pegboard:status texts of an appcast whose signature Sparkle
-// verified.
-@property(nonatomic, copy) void (^statusesReceived)(std::vector<std::string>);
+// Called with each appcast's pegboard:status texts and whether Sparkle
+// verified its signature (signingValidationStatus Succeeded).
+@property(nonatomic, copy) void (^statusesReceived)
+    (bool verified, std::vector<std::string> statuses);
 - (void)chooseStable:(id)sender;
 - (void)chooseCanary:(id)sender;
 @end
@@ -127,6 +128,9 @@ void PrepareRelaunch() {
 
 - (void)updater:(SPUUpdater*)updater
     didFinishLoadingAppcast:(SUAppcast*)appcast {
+  // Only Succeeded: Failed is Sparkle's recovery mode (a feed whose signature
+  // did not verify, taken after SUSignedFeedFailureExpirationInterval) and
+  // Skipped a feed it did not have to verify.
   const bool verified = [appcast respondsToSelector:@selector(
                             signingValidationStatus)] &&
                         appcast.signingValidationStatus ==
@@ -141,15 +145,8 @@ void PrepareRelaunch() {
       }
     }
   }
-  pegboard::test_hooks::LogUpdater(base::DictValue()
-                                       .Set("kind", "updater")
-                                       .Set("stage", "appcast")
-                                       .Set("verified", verified)
-                                       .Set("statuses", static_cast<int>(
-                                                            statuses.size())));
-  // An appcast whose signature was not verified gives nothing.
-  if (verified && _statusesReceived) {
-    _statusesReceived(std::move(statuses));
+  if (_statusesReceived) {
+    _statusesReceived(verified, std::move(statuses));
   }
 }
 
@@ -360,11 +357,20 @@ std::unique_ptr<Updater> Updater::MaybeStart() {
       baseline ? base::SysNSStringToUTF8(baseline) : std::string(),
       base::BindRepeating(&Updater::CheckForUpdates,
                           updater->weak_factory_.GetWeakPtr()));
-  OutdatedWatch* watch = updater->watch_.get();
+  Updater* self_ptr = updater.get();
   updater->objects_->bridge.statusesReceived =
-      ^(std::vector<std::string> statuses) {
-        watch->OfferFromSignedFeed(statuses);
+      ^(bool verified, std::vector<std::string> statuses) {
+        self_ptr->OnAppcast(verified, std::move(statuses));
       };
+  // Test hooks builds: each line of PEGBOARD_TEST_UPDATE_STATUS as the status
+  // of an appcast, verified, or "unverified <status>" for one whose signature
+  // did not verify (Sparkle's recovery mode).
+  for (std::string& line : test_hooks::UpdateStatusLines()) {
+    constexpr std::string_view kUnverified = "unverified ";
+    const bool verified = !line.starts_with(kUnverified);
+    self_ptr->OnAppcast(verified,
+                        {verified ? line : line.substr(kUnverified.size())});
+  }
   Objects* logged = updater->objects_.get();
   SPUUpdater* sparkle_updater = logged->controller.updater;
   LogState(*logged, "start", sparkle_updater);
@@ -404,6 +410,20 @@ void Updater::CheckForUpdates() {
                              .Set("stage", "check")
                              .Set("by", "outdated_notice"));
   [objects_->controller checkForUpdates:nil];
+}
+
+void Updater::OnAppcast(bool verified, std::vector<std::string> statuses) {
+  test_hooks::LogUpdater(base::DictValue()
+                             .Set("kind", "updater")
+                             .Set("stage", "appcast")
+                             .Set("verified", verified)
+                             .Set("statuses", static_cast<int>(statuses.size())));
+  // An appcast whose signature was not verified gives nothing and changes
+  // nothing (an earlier verdict, a shown notice, stay).
+  if (!verified || !watch_) {
+    return;
+  }
+  watch_->OfferFromSignedFeed(statuses);
 }
 
 void Updater::LogLater() {

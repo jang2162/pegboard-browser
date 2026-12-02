@@ -6,6 +6,8 @@
 #define PEGBOARD_UPDATER_UPDATER_H_
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "base/memory/weak_ptr.h"
 #include "pegboard/updater/outdated_watch.h"
@@ -64,6 +66,9 @@ class Updater {
   void LogLater();
   // What "Check for Updates…" does (the outdated notice's 업데이트 확인).
   void CheckForUpdates();
+  // The pegboard:status texts of an appcast Sparkle read: given to the judge
+  // only when `verified` (its signingValidationStatus is Succeeded).
+  void OnAppcast(bool verified, std::vector<std::string> statuses);
 
   std::unique_ptr<Objects> objects_;
   std::unique_ptr<OutdatedWatch> watch_;

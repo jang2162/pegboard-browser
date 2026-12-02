@@ -145,7 +145,10 @@ impl AppCopy {
         let mut keys = vec![
             ("SUFeedURL", "-string", FEED.to_string()),
             ("SUPublicEDKey", "-string", key.trim().to_string()),
-            ("SUEnableAutomaticChecks", "-bool", "NO".to_string()),
+            ("SUEnableAutomaticChecks", "-bool", "YES".to_string()),
+            ("SUAutomaticallyUpdate", "-bool", "YES".to_string()),
+            ("SUScheduledCheckInterval", "-integer", "86400".to_string()),
+            ("SUVerifyUpdateBeforeExtraction", "-bool", "YES".to_string()),
             ("SURequireSignedFeed", "-bool", "YES".to_string()),
         ];
         if let Some(b) = baseline {
@@ -465,6 +468,9 @@ fn malformed_status_is_ignored() {
         good.replace("Z\"", "+09:00\""),
         good.replace("]]}", "]],\"extra\":1}"),
         "not json".to_string(),
+        // A leading zero; an upstream release after the status was signed.
+        status(1, &[(&format!("0{}", newer(&v, 5)), 20)]),
+        status(5, &[(&newer(&v, 5), 1)]),
         "[".repeat(50_000),
     ] {
         let j = judge(std::slice::from_ref(&bad), None).unwrap();
@@ -474,6 +480,40 @@ fn malformed_status_is_ignored() {
             "{bad:.80}: {j}"
         );
     }
+}
+
+/// Sparkle's recovery mode hands over a feed whose signature did not verify
+/// (signingValidationStatus Failed): its status is ignored, so an old verified status still
+/// turns stale after S days, and a shown notice stays.
+#[test]
+#[ignore]
+fn unverified_feeds_are_ignored_and_stale_still_shows() {
+    let Some(v) = own() else { return };
+    let fresh_ok = status(0, &[(&v, 10)]);
+    let j = judge(
+        &[format!("unverified {fresh_ok}")],
+        Some(&status(22, &[(&v, 30)])),
+    )
+    .unwrap();
+    assert_eq!(
+        (&j["state"], &j["days"], &j["shown"]),
+        (&json!("stale"), &json!(22), &json!(true)),
+        "{j}"
+    );
+    // A verified late status, then an unverified one that would say ok: still late.
+    let j = judge(
+        &[
+            status(1, &[(&newer(&v, 5), 20)]),
+            format!("unverified {fresh_ok}"),
+        ],
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        (&j["state"], &j["shown"]),
+        (&json!("late"), &json!(true)),
+        "{j}"
+    );
 }
 
 #[test]
