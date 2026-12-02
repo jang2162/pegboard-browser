@@ -478,7 +478,9 @@ fake_identities() {
 # logs its arguments to $T/<name>.log; the FAKE_* variables make one fail.
 release_env() {
   fake_repo browser/scripts/release.sh browser/scripts/lib.sh browser/release/config.sh \
-    scripts/fetch-sparkle.sh browser/scripts/appcast.py
+    scripts/fetch-sparkle.sh browser/scripts/appcast.py browser/scripts/upstream.py
+  # upstream.py answers from the committed fixtures (no network).
+  export PEGBOARD_UPSTREAM_FIXTURES="$SCRIPTS_DIR/fixtures/upstream"
   mkdir -p "$T/bin" "$T/repo/vendor/sparkle/bin" "$T/repo/vendor/sparkle/Sparkle.framework" \
     "$T/repo/vendor/agent-browser"
   fake_identities "$FAKE_SHA1_A"
@@ -1501,6 +1503,7 @@ test_release_promote_makes_stable_from_the_same_bytes() {
   run_publish canary 4
   [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
   origin_feed > "$T/canary.xml"
+  sleep 1 # the status's signedAt (whole seconds) only moves forward
   FROM=promote run_publish stable 4
   [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
   feed_check || fail "check"
@@ -1508,16 +1511,160 @@ test_release_promote_makes_stable_from_the_same_bytes() {
   [ "$(cat "$T/releases/v156.0.8078.109-pb.4/edit")" = "--prerelease=false --latest" ] || fail "release edit"
   [ "$(git --git-dir="$T/origin.git" log -1 --format=%s gh-pages)" = "appcast: 156.0.8078.109-pb.4 (stable)" ] ||
     fail "commit message"
-  # Only the channel line changed (the signature block apart).
+  # Only the channel line and the status changed (the signature block apart), and the status is
+  # signed later.
   diff <(sed -n '/<rss/,/<\/rss>/p' "$T/canary.xml") <(origin_feed | sed -n '/<rss/,/<\/rss>/p') |
-    grep '^[<>]' > "$T/diff" || true
-  [ "$(cat "$T/diff")" = "<       <sparkle:channel>canary</sparkle:channel>" ] || fail "diff: $(cat "$T/diff")"
+    grep '^[<>]' | sed 's/signedAt":"[^"]*"/signedAt":T/' | LC_ALL=C sort > "$T/diff" || true
+  [ "$(grep -c . "$T/diff")" = 3 ] || fail "diff: $(cat "$T/diff")"
+  grep -qx "<       <sparkle:channel>canary</sparkle:channel>" "$T/diff" || fail "diff: $(cat "$T/diff")"
+  [ "$(grep -c '^[<>]       <pegboard:status>{"signedAt":T,' "$T/diff")" = 2 ] || fail "diff: $(cat "$T/diff")"
+  [[ "$(origin_feed | grep -o 'signedAt":"[^"]*' | head -1)" > "$(grep -o 'signedAt":"[^"]*' "$T/canary.xml" | head -1)" ]] ||
+    fail "the status was not signed later"
   # Again: already stable, nothing pushed, the release edited again (no harm).
   local head
   head="$(pages_head)"
   FROM=promote run_publish stable 4
   [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
   [ "$(pages_head)" = "$head" ] || fail "pushed again"
+}
+
+test_release_package_writes_the_update_status_plist() {
+  release_env
+  fake_repo browser/scripts/release_check.py browser/CHROMIUM_VERSION
+  # shellcheck source=release.sh
+  . "$T/repo/browser/scripts/release.sh"
+  fake_info_plist
+  mkdir -p "$T/app/Contents"
+  /usr/libexec/PlistBuddy -c "Delete :PegboardUpdateStatus" "$T/Info.plist"
+  cp "$T/Info.plist" "$T/app/Contents/Info.plist"
+  BUNDLE_VERSION=8078.109.4 DISPLAY_VERSION=156.0.8078.109-pb.4
+  (write_info_plist "$T/app" "$PAGES_URL/appcast.xml") > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  local st
+  st="$(/usr/libexec/PlistBuddy -c "Print :PegboardUpdateStatus" "$T/app/Contents/Info.plist")"
+  python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["upstream"][0] == ["156.0.8078.129", "2026-12-01T19:43:48Z"], d' "$st" ||
+    fail "status: $st"
+  (check_info_plist "$T/app" "$PAGES_URL/appcast.xml") > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  /usr/libexec/PlistBuddy -c "Delete :PegboardUpdateStatus" "$T/app/Contents/Info.plist"
+  ! (check_info_plist "$T/app" "$PAGES_URL/appcast.xml") > "$T/out" 2>&1 || fail "passed without a status"
+  grep -q "PegboardUpdateStatus is missing" "$T/out" || fail "$(cat "$T/out")"
+}
+
+test_release_package_stops_when_upstream_is_unreachable() {
+  release_env
+  # shellcheck source=release.sh
+  . "$T/repo/browser/scripts/release.sh"
+  fake_info_plist
+  mkdir -p "$T/app/Contents" "$T/nofixtures"
+  cp "$T/Info.plist" "$T/app/Contents/Info.plist"
+  BUNDLE_VERSION=8078.109.4 DISPLAY_VERSION=156.0.8078.109-pb.4
+  PEGBOARD_UPSTREAM_FIXTURES="$T/nofixtures"
+  ! (write_info_plist "$T/app" "$PAGES_URL/appcast.xml") > "$T/out" 2>&1 || fail "packaged without a status"
+  grep -q "cannot look the upstream releases up" "$T/out" || fail "$(cat "$T/out")"
+}
+
+test_release_publish_refreshes_the_status_before_signing() {
+  publish_env
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  origin_feed > "$T/feed.xml"
+  [ "$(grep -c '<pegboard:status>' "$T/feed.xml")" = 1 ] || fail "$(cat "$T/feed.xml")"
+  grep -q '"upstream":\[\["156.0.8078.129","2026-12-01T19:43:48Z"\]' "$T/feed.xml" || fail "upstream"
+  feed_check || fail "the feed with its status fails the check"
+  # Without the upstream lookup nothing is pushed.
+  local head
+  head="$(pages_head)"
+  make_work 5
+  mkdir -p "$T/nofixtures"
+  PEGBOARD_UPSTREAM_FIXTURES="$T/nofixtures" run_publish canary 5
+  [ "$MAIN_RC" -ne 0 ] || fail "published without a status"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+}
+
+# A published feed whose status was signed <seconds> ago (canary 4 published, then its status
+# moved back so a new one is later).
+advisory_env() {
+  publish_env
+  run_publish canary 4
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+}
+
+test_release_advisory_dry_run_pushes_nothing() {
+  advisory_env
+  local head
+  head="$(pages_head)"
+  sleep 1
+  PEGBOARD_RELEASE_FROM='' run_main advisory --dry-run
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  grep -q "dry-run: would run: git .* push" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+  local gh_lines
+  gh_lines="$(wc -l < "$T/gh.log")"
+  # For real: one commit, only the status changed, signed and checked, Pages compared.
+  sleep 1
+  PAGES_WAIT_SECS=0 PAGES_POLL_SECS=0 run_main advisory
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ "$(git --git-dir="$T/origin.git" rev-list --count "$head..gh-pages")" = 1 ] || fail "commits"
+  git --git-dir="$T/origin.git" log -1 --format=%s gh-pages | grep -q "^appcast: status 20" || fail "message"
+  feed_check || fail "check"
+  [ "$(git --git-dir="$T/origin.git" diff "$head" gh-pages -- appcast.xml | grep '^[-+] ' | grep -vc 'pegboard:status\|sparkle-signatures\|edSignature:\|^[-+]length:')" = 0 ] ||
+    fail "$(git --git-dir="$T/origin.git" diff "$head" gh-pages)"
+  ! tail -n +"$((gh_lines + 1))" "$T/gh.log" | grep -q "release create\|release edit" || fail "touched a release"
+}
+
+test_release_advisory_needs_a_newer_signed_at() {
+  advisory_env
+  local head
+  head="$(pages_head)"
+  # The same second as the published status: refused, nothing pushed.
+  PAGES_WAIT_SECS=0 run_main advisory > /dev/null 2>&1 || true
+  if [ "$(pages_head)" != "$head" ]; then
+    # It ran a second later than publish: the feed's status must now be later still.
+    head="$(pages_head)"
+  fi
+  # A feed whose status is signed in the (near) future: a status now is not later.
+  python3 -I - "$T" << 'PY'
+import datetime, json, re, subprocess, sys
+t = sys.argv[1]
+feed = subprocess.run(["git", "--git-dir=" + t + "/origin.git", "show", "gh-pages:appcast.xml"],
+                      capture_output=True, text=True).stdout
+later = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+open(t + "/future-status", "w").write(later)
+PY
+  local w="$T/fut"
+  git clone -q -b gh-pages "$T/origin.git" "$w"
+  python3 -I - "$w/appcast.xml" "$(cat "$T/future-status")" << 'PY'
+import re, sys
+p, later = sys.argv[1], sys.argv[2]
+s = open(p).read()
+s = re.sub(r"<!-- sparkle-signatures:.*", "", s, flags=re.S)
+s = re.sub(r'"signedAt":"[^"]*"', '"signedAt":"%s"' % later, s)
+open(p, "w").write(s)
+PY
+  "$T/repo/vendor/sparkle/bin/sign_update" --disable-signing-warning "$w/appcast.xml" > /dev/null
+  git -C "$w" commit -qam "future status" && git -C "$w" push -q origin gh-pages
+  head="$(pages_head)"
+  PAGES_WAIT_SECS=0 run_main advisory
+  [ "$MAIN_RC" -ne 0 ] || fail "accepted an older status"
+  grep -q "not later than the feed's" "$T/out" || fail "$(cat "$T/out")"
+  [ "$(pages_head)" = "$head" ] || fail "pushed"
+}
+
+test_release_advisory_rehearsal_uses_the_rehearsal_key_and_feed() {
+  publish_env
+  make_work 2 "$PAGES_URL/rehearsal/appcast.xml" rehearsal-2
+  run_publish canary 2 --feed rehearsal
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  : > "$T/sign_update.log"
+  sleep 1
+  PAGES_WAIT_SECS=0 PAGES_POLL_SECS=0 run_main advisory --feed rehearsal
+  [ "$MAIN_RC" -eq 0 ] || fail "$(cat "$T/out")"
+  [ -z "$(origin_feed)" ] || fail "wrote the real feed"
+  feed_check "$PAGES_URL/rehearsal/appcast.xml" rehearsal/appcast.xml || fail "rehearsal feed"
+  grep -q -- "--account pegboard-rehearsal" "$T/sign_update.log" || fail "not the rehearsal key: $(cat "$T/sign_update.log")"
+  ! grep -v -- "--account pegboard-rehearsal" "$T/sign_update.log" | grep -q . || fail "the real key was used"
+  # Without a real feed, the real advisory has nothing to refresh.
+  PAGES_WAIT_SECS=0 run_main advisory
+  [ "$MAIN_RC" -ne 0 ] || fail "made a real feed"
 }
 
 test_release_promote_needs_a_canary_item() {
@@ -1560,6 +1707,7 @@ fake_info_plist() {
 <key>CFBundleIdentifier</key><string>app.pegboard.browser</string>
 <key>CFBundleShortVersionString</key><string>156.0.8078.109</string>
 <key>CFBundleVersion</key><string>8078.109</string>
+<key>PegboardUpdateStatus</key><string>{"signedAt":"2026-12-01T00:00:00Z","upstream":[["156.0.8078.109","2026-11-17T16:43:16Z"]]}</string>
 <key>SUAllowsDowngrades</key><true/>
 <key>SUEnableJavaScript</key><true/>
 <key>SUAllowedURLSchemes</key><array><string>http</string></array>

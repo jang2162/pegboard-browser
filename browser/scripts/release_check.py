@@ -4,6 +4,9 @@ stage (phase 3c design 4.2, 4.3). Standard library only; run with python3 -I.
 
     plist-write   <Info.plist> <bundle-version> <display> <feed-url> <public-key>
     plist-check   <Info.plist> <bundle-version> <display> <feed-url> <public-key> <chromium>
+                  (also: PegboardUpdateStatus is there and is a status in its canonical form)
+    plist-status-write <Info.plist> <status>   PegboardUpdateStatus: the upstream status when the
+                  app was packaged (upstream.py status), the outdated notice's baseline
     entitlements  <tree-plist> <out-plist>     prints the dropped keys, one per line
     machos        <app>                        prints every Mach-O file, relative, one per line
     signatures    <app> <team-file>            checks every Mach-O's signature (below)
@@ -13,11 +16,18 @@ The team is read from a file (never from the command line or printed): the calle
 identity's team ID there in a private temporary directory.
 """
 
+import importlib.util
 import os
 import plistlib
 import re
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location(
+    "appcast", os.path.join(os.path.dirname(os.path.abspath(__file__)), "appcast.py"))
+appcast = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(appcast)
 
 # design 4.2: exactly these Sparkle keys, with these values (feed and key filled in).
 SPARKLE_KEYS = {
@@ -116,6 +126,20 @@ def plist_write(path, bundle_version, display, feed, key):
     os.replace(tmp, path)
 
 
+def plist_status_write(path, status):
+    try:
+        appcast.check_status(status, "the status")
+    except appcast.AppcastError as e:
+        fail(str(e))
+    with open(path, "rb") as f:
+        plist = plistlib.load(f)
+    plist["PegboardUpdateStatus"] = status
+    tmp = path + ".new"
+    with open(tmp, "wb") as f:
+        plistlib.dump(plist, f, fmt=plistlib.FMT_XML)
+    os.replace(tmp, path)
+
+
 def plist_check(path, bundle_version, display, feed, key, chromium):
     check_values(bundle_version, display, feed, key)
     with open(path, "rb") as f:
@@ -138,6 +162,14 @@ def plist_check(path, bundle_version, display, feed, key, chromium):
         problems.append(f"CFBundleVersion is {plist.get('CFBundleVersion')!r}, not {bundle_version!r}")
     if plist.get("PegboardVersion") != display:
         problems.append(f"PegboardVersion is {plist.get('PegboardVersion')!r}, not {display!r}")
+    status = plist.get("PegboardUpdateStatus")
+    if not isinstance(status, str):
+        problems.append("PegboardUpdateStatus is missing")
+    else:
+        try:
+            appcast.check_status(status, "PegboardUpdateStatus")
+        except appcast.AppcastError as e:
+            problems.append(str(e))
     if plist.get("CFBundleShortVersionString") != chromium:
         problems.append(f"CFBundleShortVersionString is {plist.get('CFBundleShortVersionString')!r}, "
                         f"not the Chromium version {chromium!r}")
@@ -342,6 +374,7 @@ def main(argv):
     table = {
         "plist-write": (plist_write, 5),
         "plist-check": (plist_check, 6),
+        "plist-status-write": (plist_status_write, 2),
         "entitlements": (entitlements, 2),
         "signatures": (signatures, 2),
         "bundle-layout": (bundle_layout, 1),

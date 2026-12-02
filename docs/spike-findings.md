@@ -1775,3 +1775,24 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - `adopt <V>`: `apply`가 끝난 뒤에만. worktree의 `export.sh`로 패치를 되돌려 쓰고 `build(browser): Chromium <V>` 커밋. 주 버전이면 `target/dev.env`의 두 트리를 바꾸고, 옛 트리 산출 디렉터리 지우기는 명령만 보여 준다(지우지 않음). 다음 N과 `release.sh` 명령, 게시는 승인 뒤라는 줄을 낸다. 푸시·병합·게시는 하지 않는다.
 - 시험: `test_rebase.sh` 38개(작업 6 15개, 가짜 `fetch/apply/build/package-dev/export/budget.sh`와 `df`), `test_release.sh` 65개(dev.env 읽기, 잠금 둘 더함). 변형: build-dev 잠금 제거, 디스크 검사 제거, 트리 머리 검사 제거, "지움" 무시, 주 버전을 주 트리로, 트리 바꾸기 제거, 확인한 판이 아닌 것 허용 → 각각 해당 시험 실패(마지막은 시험을 보강한 뒤).
 - 개발 기기에서 실제로: `latest.json`이 새 판 없음이라 `run 156.0.8078.129`, `run 156.0.8078.140` 모두 preflight 전에 거부, worktree·브랜치 생기지 않음. 새 판이 나오면 `PEGBOARD_REBASE_TO=repo`로 worktree를 한 번 본다(작업 11).
+
+### 3d 작업 7: `remote-test.sh` (2026-12-03)
+
+- 시험(가짜 ssh가 원격 스크립트를 이 기기에서 가짜 `ioreg`·`osascript`·`pgrep`·`open`·`cargo`로 돌림) 9개. 변형: 사전 확인 멈춤 제거 → 3개, 이전부터 있던 agent-browser까지 죽임 → 1개, 시간 상한 표시 제거 → 1개, 터미널 대신 바로 실행 → 1개, 언제나 통과 → 2개.
+- 시험 기기에서 실제로(작업 2의 `.129` 개발 앱, 원격 디렉터리는 따로 둔 새 체크아웃): 사전 확인 `locked=0 running=0 clipboard=plain`. `fork-core` 238 통과 0 실패 849초(작업 2 손 실행과 같은 수). 처음 정한 `fork-cli`(pegboard-cli 전체)는 94 통과 43 실패였다: 실패는 모두 `Human`이 스톡 Chrome의 `DevToolsActivePort`로 붙는 시험(포크는 파이프라 그 파일이 없음)이라 묶음을 `e2e_cli`로 줄였다.
+- 화면 잠김: `ioreg -n Root -d1 -a`에 잠기지 않았을 때는 `CGSSessionScreenIsLocked` 키가 없다. 잠긴 화면에서 멈추는지는 사용자가 잠가 준 때 한 번 볼 일로 남긴다 [미확인].
+- 시험 기기의 cargo는 `~/.cargo/bin/cargo`(있을 때)를 쓴다. 원격 체크아웃에 고정한 agent-browser가 없으면 명령 파일이 `scripts/fetch-agent-browser.sh`로 받는다(잠금 파일로 확인).
+
+### 3d 작업 8: launchd (2026-12-03)
+
+- `rebase.sh schedule install`이 `~/Library/LaunchAgents/app.pegboard.rebase-check.plist`를 쓰고 `launchctl bootstrap gui/<uid> <plist>`를 출력만 한다. 프로그램은 `rebase.sh check` 하나, 환경은 `PATH`(시스템 디렉터리와 git·python3의 디렉터리)뿐, 09:30과 로그인 때, 기록 `target/rebase/check.log`. 시험 3개. 등록은 main 병합 뒤 main 체크아웃에서 사용자가 한다(지금 worktree 경로로 등록하면 병합 뒤 엉뚱한 곳을 가리킴).
+
+### 3d 작업 9: 피드 상태와 `advisory` (2026-12-03, 보안 검토 전)
+
+- 0단계, Sparkle 2.10.1 소스(`Sparkle/SUAppcastDriver.m`, `SUAppcast.m`, 태그 2.10.1):
+  1. `SURequireSignedFeed`면 받은 피드의 EdDSA 확인(`SUAppcastDriver.m` 95~181행)이 해석(`SUAppcast initWithXMLData`, 185행)과 `didFinishLoadingAppcast:`(201행)보다 먼저다. **단 예외**: 확인 실패가 `SUSignedFeedFailureExpirationInterval`(없으면 20일, 39행) 넘게 이어지면 키 바꾸기 대비 "안전 모드"로 서명 없는 피드를 해석해 위임자에게 넘기고, 그때 `SUAppcast.signingValidationStatus`가 `Failed`다(공개 헤더 `SUAppcast.h` 48행, `SUAppcastItem.h` 293행). 그래서 브라우저(작업 10)는 `signingValidationStatus == SPUAppcastSigningValidationStatusSucceeded`인 appcast에서만 상태를 읽는다. 대안: `Info.plist`에 `SUSignedFeedFailureExpirationInterval = 0`(안전 모드 끔; 키 바꾸기 길도 막혀 사용자 결정이 필요).
+  2. 이름공간 요소는 접두어째 이름(`[node name]` = `pegboard:status`, 호환을 위해 URI가 아닌 접두어)으로, 값은 앞뒤 공백을 뺀 글(`stringValue`)로 `propertiesDictionary`에 들어간다(`SUAppcast.m` 60~70, 205~211행). `appcast.py`는 언제나 `xmlns:pegboard`로 쓴다.
+  3. 위임자는 채널로 거르기(221행) 전의 appcast 전체를 받는다(채널이 다른 항목도 옴).
+- `appcast.py status`: 모든 항목에 같은 상태(정해진 JSON 한 꼴, 업스트림 1~20개, UTC 시각), 새 `signedAt`은 지금 것보다 늦고 하루 넘는 미래가 아니어야 한다. `check`는 모든 항목이 같은 상태이거나 아무도 없을 때(3d 전 피드)만 통과. `add`는 지금 상태를 새 항목에 복사. 상태는 요소의 글이라 `render`가 그대로 쓰고 서명은 그 바이트를 덮는다.
+- `release.sh`: `package`가 `PegboardUpdateStatus`를 넣고(`plist-check`가 있는지·꼴을 봄), `publish`·`promote`가 서명 전에 상태를 새로 쓰고, `advisory [--feed rehearsal] [--dry-run]`가 상태만 새로 써 서명·검사·푸시·Pages 확인. 시험: `test_appcast.py` 26개(새 6), `test_release.sh` 71개(새 6, promote 시험은 "채널과 상태만"으로). 변형: publish의 상태 갱신 제거, `signedAt` 단조 검사 제거, 같은 상태 검사 제거 → 각각 해당 시험 실패.
+- 리허설 피드에서 실제 한 번(4단계)은 아직: 리허설 피드도 공개 Pages라 게시다. `advisory`는 미리 허락됐지만 리허설은 보안 검토 뒤에 한다.

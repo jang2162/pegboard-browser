@@ -4,6 +4,8 @@
 #   release.sh preflight [<N>] [--feed rehearsal]   checks what a release needs, in the foreground
 #   release.sh canary <N> [--feed rehearsal] [--dry-run] [--new-feed]   preflight build package notarize dmg publish
 #   release.sh stable <N> [--dry-run]   promote: build N, already out as canary, becomes stable
+#   release.sh advisory [--feed rehearsal] [--dry-run]   the feed's upstream status only: written
+#                       again into every item, signed, checked, pushed (phase 3d design 5.8)
 #
 # --dry-run (publish and promote only; canary needs PEGBOARD_RELEASE_FROM=publish): does every
 # local step for real (checks, signing the DMG and the appcast, a local commit in the work
@@ -53,7 +55,7 @@ REHEARSAL_PUBLIC_KEY_FILE="$BROWSER_DIR/release/sparkle-public-ed-key.rehearsal"
 PAGES_BRANCH="gh-pages"
 
 usage() {
-  die "usage: release.sh preflight [<N>] [--feed rehearsal] | release.sh canary <N> [--feed rehearsal] [--dry-run] [--new-feed] | release.sh stable <N> [--dry-run]"
+  die "usage: release.sh preflight [<N>] [--feed rehearsal] | release.sh canary <N> [--feed rehearsal] [--dry-run] [--new-feed] | release.sh stable <N> [--dry-run] | release.sh advisory [--feed rehearsal] [--dry-run]"
 }
 
 # The public key file of the feed kind's update key (FEED_KIND: production or rehearsal).
@@ -448,12 +450,39 @@ identity_team_to() {
   printf '%s\n' "$team" > "$file"
 }
 
-# Info.plist of the app (design 4.2): versions and exactly the Sparkle keys of the table.
+# Info.plist of the app (design 4.2): versions and exactly the Sparkle keys of the table, and
+# PegboardUpdateStatus: the upstream releases now (phase 3d design 5.8), the outdated notice's
+# baseline until the app reads a newer signed feed. No lookup, no package.
 write_info_plist() {
-  local app="$1" feed="$2" key
+  local app="$1" feed="$2" key status
   key="$(update_public_key)" || exit 1
   python3 -I "$SCRIPTS_DIR/release_check.py" plist-write "$app/Contents/Info.plist" \
     "$BUNDLE_VERSION" "$DISPLAY_VERSION" "$feed" "$key"
+  status="$(upstream_status_now)" ||
+    die "cannot look the upstream releases up (upstream.py): the app's update status would be missing"
+  python3 -I "$SCRIPTS_DIR/release_check.py" plist-status-write "$app/Contents/Info.plist" "$status"
+}
+
+# The feed status now: {"signedAt": <now>, "upstream": [...]} (upstream.py status).
+upstream_status_now() {
+  local now
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ -n "${PEGBOARD_UPSTREAM_FIXTURES:-}" ]; then
+    python3 -I "$SCRIPTS_DIR/upstream.py" status --signed-at "$now" --fixtures "$PEGBOARD_UPSTREAM_FIXTURES"
+  else
+    python3 -I "$SCRIPTS_DIR/upstream.py" status --signed-at "$now"
+  fi
+}
+
+# Writes the feed status now into every item of the appcast (before it is signed).
+refresh_status() {
+  local status
+  status="$(upstream_status_now)" ||
+    die "cannot look the upstream releases up (upstream.py): the feed's status cannot be refreshed; nothing is pushed"
+  appcast_tool status --appcast "$1" --status "$status" ||
+    die "appcast.py refused the status: nothing is pushed"
+  STATUS_SIGNED_AT="$(json_get signedAt <<< "$status")"
+  echo "feed status signed at $STATUS_SIGNED_AT"
 }
 
 check_info_plist() {
@@ -995,6 +1024,7 @@ stage_publish() {
       --ed-signature "$sig" --min-system "$min_sys" --channel "$CANARY_CHANNEL" \
       --app-feed-url "$app_feed" --feed-url "$feed" --slug "$slug" --keep "$APPCAST_KEEP" ||
       die "appcast.py refused the item: nothing is published"
+    refresh_status "$file"
     sign_feed "$file" "$feed" "$slug"
   else
     die "cannot read the appcast on $PAGES_BRANCH"
@@ -1044,6 +1074,7 @@ stage_promote() {
   rm -rf "$tmp"
   if [ "$channel" = "$CANARY_CHANNEL" ]; then
     appcast_tool promote --appcast "$file" --n "$N" || die "appcast.py refused to promote N=$N"
+    refresh_status "$file"
     sign_feed "$file" "$feed" "$slug"
     push_feed "appcast: $display (stable)"
   elif [ -z "$channel" ]; then
@@ -1143,6 +1174,43 @@ run_release() {
   run_stages "$from" "$stages" "$to" 2>&1 | tee -a "$WORK/release.log"
 }
 
+# ---- advisory (phase 3d design 5.8) ----
+
+# The appcast's pegboard:status written again with the upstream releases now, signed and pushed:
+# what the installed apps' outdated notice reads. Nothing else in the feed changes (appcast.py
+# status refuses a signedAt that is not later). It publishes: the user's approval comes first.
+cmd_advisory() {
+  local slug feed file stamp
+  slug="$(repo_slug)" || exit 1
+  feed="$(release_feed_url)" || exit 1
+  stamp="$(date -u +%Y%m%d-%H%M%S)"
+  if [ "${FEED_KIND:-production}" = rehearsal ]; then
+    WORK="$REPO_ROOT/target/release-pegboard/advisory-rehearsal-$stamp"
+  else
+    WORK="$REPO_ROOT/target/release-pegboard/advisory-$stamp"
+  fi
+  mkdir -p "$WORK"
+  echo "advisory: the ${FEED_KIND:-production} feed $feed$(dry_run_note)" | tee -a "$WORK/release.log"
+  {
+    pages_checkout
+    file="$WORK/pages/$(feed_path)"
+    [ -f "$file" ] || die "no $(feed_path) on $PAGES_BRANCH: nothing to refresh"
+    update_key_tool sign_update --verify "$file" > /dev/null 2>&1 ||
+      die "the appcast on $PAGES_BRANCH is not signed by the update key (sign_update --verify): look at it first"
+    appcast_tool check --appcast "$file" --feed-url "$feed" --slug "$slug" --signed ||
+      die "the appcast on $PAGES_BRANCH breaks the appcast rules: look at it first"
+    refresh_status "$file"
+    sign_feed "$file" "$feed" "$slug"
+    push_feed "appcast: status $STATUS_SIGNED_AT"
+    wait_for_pages "$feed" "$file"
+    if [ "$DRY_RUN" = 1 ]; then
+      echo "dry run done: nothing changed on GitHub; the appcast it would push is $file"
+    else
+      echo "advisory: pushed the feed status"
+    fi
+  } 2>&1 | tee -a "$WORK/release.log"
+}
+
 main() {
   check_build_jobs
   # PEGBOARD_SRC from target/dev.env when the environment has none (phase 3d D13).
@@ -1174,6 +1242,26 @@ main() {
         esac
       done
       preflight "$pn"
+      ;;
+    advisory)
+      shift
+      FEED_KIND=production
+      [ -z "${PEGBOARD_RELEASE_FROM:-}" ] || die "PEGBOARD_RELEASE_FROM is for release.sh <canary|stable> <N>"
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --feed)
+            [ "${2:-}" = rehearsal ] || usage
+            FEED_KIND=rehearsal
+            shift 2
+            ;;
+          --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+          *) usage ;;
+        esac
+      done
+      cmd_advisory
       ;;
     canary | stable)
       local channel="$1" n="${2:-}" feed=production

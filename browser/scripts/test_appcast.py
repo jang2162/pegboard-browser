@@ -160,6 +160,17 @@ def fake_sign(path, warning=False):
         f.write(data + block)
 
 
+def status(signed_at, *upstream):
+    """A status in its canonical text (as upstream.py status writes it)."""
+    ups = list(upstream) or [["156.0.8078.129", "2026-12-01T19:43:48Z"],
+                             ["156.0.8078.114", "2026-11-23T20:46:40Z"]]
+    return json.dumps({"signedAt": signed_at, "upstream": ups}, separators=(",", ":"))
+
+
+S1 = status("2026-12-02T03:00:00Z")
+S2 = status("2026-12-03T03:00:00Z")
+
+
 class AppcastTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -328,6 +339,97 @@ class AppcastTest(unittest.TestCase):
         self.assertEqual(diff, ["-       <sparkle:channel>canary</sparkle:channel>"])
         self.assertEqual(self.items()[3]["channel"], None)
         self.assertEqual(self.items()[4]["channel"], "canary")
+
+    def set_status(self, text):
+        return run_cli("status", "--appcast", self.path, "--status", text)
+
+    def test_status_is_written_into_every_item(self):
+        self.add(3, channel="stable")
+        self.add(4)
+        rc, _, err = self.set_status(S1)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual({n: i["status"] for n, i in self.items().items()}, {3: S1, 4: S1})
+        root = ET.parse(self.path).getroot()
+        texts = [i.findtext("{%s}status" % appcast.PEGBOARD_NS) for i in root.iter("item")]
+        self.assertEqual(texts, [S1, S1])
+        self.assertEqual(self.check()[0], 0)
+        # Not in an empty feed.
+        os.remove(self.path)
+        self.add(3)
+        os.remove(self.path)
+        self.refused(["status", "--appcast", self.path, "--status", S1], "no items")
+
+    def test_status_refuses_an_older_or_equal_signed_at(self):
+        self.add(3)
+        self.assertEqual(self.set_status(S2)[0], 0)
+        for older in (S2, S1, status("2026-12-03T02:59:59Z")):
+            self.refused(["status", "--appcast", self.path, "--status", older], "not later")
+        self.refused(["status", "--appcast", self.path, "--status", status("2099-01-01T00:00:00Z")],
+                     "future")
+        for bad, why in ((S2.replace(":", ": ", 1), "canonical"),
+                         ('{"signedAt":"2026-12-04T00:00:00Z"}', "keys"),
+                         (status("2026-12-04T00:00:00+09:00"), "UTC"),
+                         (status("2026-12-04T00:00:00Z", ["156.0.8078.129;x", "2026-12-01T19:43:48Z"]),
+                          "upstream release"),
+                         (status("2026-12-04T00:00:00Z", ["156.0.8078.129"]), "upstream release"),
+                         ("[" * 100000, "JSON"),
+                         ("<b>", "JSON")):
+            self.refused(["status", "--appcast", self.path, "--status", bad], why)
+
+    def test_check_requires_the_same_valid_status_everywhere(self):
+        self.add(3)
+        self.add(4)
+        self.assertEqual(self.set_status(S1)[0], 0)
+        good = read(self.path).decode()
+        cases = [good.replace(f"      <pegboard:status>{S1}</pegboard:status>\n", "", 1),
+                 good.replace("2026-12-02T03:00:00Z", "2026-12-02T03:00:01Z", 1),
+                 good.replace("156.0.8078.129", "156.0.8078.129x", 1),
+                 good.replace('"signedAt"', '"signedat"', 1)]
+        for bad in cases:
+            self.assertNotEqual(bad, good)
+            with open(self.path, "w") as f:
+                f.write(bad)
+            self.assertEqual(self.check()[0], 1, bad)
+        # A feed from before 3d (no status anywhere) still checks.
+        os.remove(self.path)
+        self.add(3)
+        self.assertEqual(self.check()[0], 0)
+
+    def test_add_copies_the_status(self):
+        self.add(3)
+        self.assertEqual(self.set_status(S1)[0], 0)
+        self.add(4)
+        self.assertEqual(self.items()[4]["status"], S1)
+        self.assertEqual(self.check()[0], 0)
+
+    def test_promote_changes_only_the_channel_and_the_status(self):
+        self.add(3)
+        self.add(4)
+        self.assertEqual(self.set_status(S1)[0], 0)
+        before = read(self.path)
+        self.assertEqual(run_cli("promote", "--appcast", self.path, "--n", "3")[0], 0)
+        self.assertEqual(self.set_status(S2)[0], 0)
+        after = read(self.path)
+        diff = [l for l in difflib.ndiff(before.decode().splitlines(), after.decode().splitlines())
+                if l[:1] in "+-"]
+        q1, q2 = S1, S2
+        self.assertEqual(sorted(diff), sorted(
+            ["-       <sparkle:channel>canary</sparkle:channel>"]
+            + [f"-       <pegboard:status>{q1}</pegboard:status>"] * 2
+            + [f"+       <pegboard:status>{q2}</pegboard:status>"] * 2))
+
+    def test_status_survives_signing_byte_for_byte(self):
+        self.add(3)
+        self.assertEqual(self.set_status(S1)[0], 0)
+        written = read(self.path)
+        fake_sign(self.path)
+        rc, _, err = self.check(FEED, "--signed")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(read(self.path).startswith(written))
+        # The status as Sparkle reads it: the element's text.
+        root = ET.fromstring(written)
+        self.assertEqual(json.loads(next(root.iter("{%s}status" % appcast.PEGBOARD_NS)).text)["signedAt"],
+                         "2026-12-02T03:00:00Z")
 
     def test_promote_needs_a_canary_item(self):
         self.add(3, channel="stable")

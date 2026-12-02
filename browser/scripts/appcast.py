@@ -14,6 +14,9 @@
                        be exactly what this tool writes; --expect: and exactly F2's bytes)
     appcast.py max-n   --appcast F              # the largest N ever added; 0 with no file
     appcast.py item    --appcast F --n N        # item N as JSON; exit 3 when there is none
+    appcast.py status  --appcast F --status S   # every item's pegboard:status becomes S
+                       (S: {"signedAt": ISO, "upstream": [[V, ISO], ...]}, upstream.py status;
+                       its signedAt must be later than the feed's)
 
 N is the build number (1, 2, ...; every channel shares it and it only grows). The display
 version is <Chromium>-pb.<N>, the tag v<display>, and CFBundleVersion (what Sparkle compares)
@@ -33,11 +36,15 @@ signed file must not be changed again without signing it again. The rules (phase
   SUFeedURL must be that same feed: a rehearsal build never enters the real appcast.
 - Items have exactly the elements and attributes below: nothing that changes how Sparkle
   installs (criticalUpdate, installationType, releaseNotesLink, deltas, ...).
+- pegboard:status (phase 3d design 5.8), the upstream releases when the feed was signed, for the
+  app's outdated-version notice: inside the signed feed, the same in every item (or in none: a
+  feed from before 3d), in one canonical JSON form, and its signedAt only moves forward.
 """
 
 import argparse
 import base64
 import binascii
+import datetime
 import email.utils
 import json
 import os
@@ -63,6 +70,9 @@ SIG_RE = re.compile(r"[A-Za-z0-9+/]{86}==")
 SIGNATURE_BLOCK_RE = re.compile(
     rb"<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/]{86}==)\nlength: ([0-9]+)\n-->\n?\Z")
 ENCLOSURE_TYPE = "application/octet-stream"
+UPSTREAM_VERSION_RE = re.compile(r"[0-9]{1,4}(\.[0-9]{1,6}){3}")
+ISO_Z_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+STATUS_MAX_UPSTREAM = 20
 
 
 class VersionError(ValueError):
@@ -161,6 +171,56 @@ def check_item(item, slug, kind):
         raise AppcastError(f"{where}: the description is not the one add writes")
     if email.utils.parsedate_tz(item["date"] or "") is None:
         raise AppcastError(f"{where}: pubDate {item['date']!r}")
+    if item.get("status") is not None:
+        check_status(item["status"], f"{where}: pegboard:status")
+
+
+def parse_iso_z(t, where):
+    if not isinstance(t, str) or not ISO_Z_RE.fullmatch(t):
+        raise AppcastError(f"{where}: not a UTC time YYYY-MM-DDTHH:MM:SSZ")
+    try:
+        return datetime.datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc)
+    except ValueError:
+        raise AppcastError(f"{where}: not a UTC time") from None
+
+
+def status_text(value):
+    """The one canonical text of a status: signedAt, then upstream, no spaces."""
+    return json.dumps({"signedAt": value["signedAt"], "upstream": value["upstream"]},
+                      separators=(",", ":"), ensure_ascii=True)
+
+
+def check_status(text, where="pegboard:status"):
+    """The status's value when text is a status in its canonical form; else AppcastError."""
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        raise AppcastError(f"{where} is not JSON") from None
+    if not isinstance(value, dict) or set(value) != {"signedAt", "upstream"}:
+        raise AppcastError(f"{where} has keys other than signedAt and upstream")
+    parse_iso_z(value["signedAt"], f"{where} signedAt")
+    up = value["upstream"]
+    if not isinstance(up, list) or not 1 <= len(up) <= STATUS_MAX_UPSTREAM:
+        raise AppcastError(f"{where}: upstream is not a list of 1 to {STATUS_MAX_UPSTREAM} releases")
+    for r in up:
+        if (not isinstance(r, list) or len(r) != 2 or not isinstance(r[0], str)
+                or not UPSTREAM_VERSION_RE.fullmatch(r[0])):
+            raise AppcastError(f"{where}: an upstream release is not [version, time]")
+        parse_iso_z(r[1], f"{where} upstream time")
+    if status_text(value) != text:
+        raise AppcastError(f"{where} is not in its canonical form")
+    return value
+
+
+def feed_status(feed):
+    """The feed's status text (every item has the same one) or None (no item has one)."""
+    texts = {i.get("status") for i in feed["items"]}
+    if not texts:
+        return None
+    if len(texts) != 1:
+        raise AppcastError("the items' pegboard:status differ (or some have none)")
+    return texts.pop()
 
 
 def check_signature(sig, where):
@@ -191,6 +251,7 @@ def check_feed(feed, slug, kind):
         if version_key(newer["version"]) <= version_key(older["version"]):
             raise AppcastError(f"item N={newer['n']} ({newer['version']}) is not above "
                                f"N={older['n']} ({older['version']}): a downgrade")
+    feed_status(feed)
     hn, hv = feed["highest_n"], feed["highest_version"]
     if by_n:
         if hn < by_n[-1]["n"] or version_key(hv) < version_key(by_n[-1]["version"]):
@@ -241,7 +302,8 @@ def parse(data):
 
 
 def parse_item(el, s, p):
-    names = {"title": "title", "pubDate": "date", p + "n": "n", s + "version": "version",
+    names = {"title": "title", "pubDate": "date", p + "n": "n", p + "status": "status",
+             s + "version": "version",
              s + "shortVersionString": "display", s + "minimumSystemVersion": "min_system",
              s + "channel": "channel", "description": "description"}
     item = {v: None for v in names.values()}
@@ -311,7 +373,10 @@ def render(feed):
         out += ["    <item>",
                 f"      <title>{t(i['title'])}</title>",
                 f"      <pubDate>{t(i['date'])}</pubDate>",
-                f"      <pegboard:n>{i['n']}</pegboard:n>",
+                f"      <pegboard:n>{i['n']}</pegboard:n>"]
+        if i.get("status") is not None:
+            out.append(f"      <pegboard:status>{t(i['status'])}</pegboard:status>")
+        out += [
                 f"      <sparkle:version>{t(i['version'])}</sparkle:version>",
                 f"      <sparkle:shortVersionString>{t(i['display'])}</sparkle:shortVersionString>",
                 f"      <sparkle:minimumSystemVersion>{t(i['min_system'])}</sparkle:minimumSystemVersion>"]
@@ -399,7 +464,8 @@ def cmd_add(a):
             "n": n, "version": v["bundle_version"], "display": a.display,
             "min_system": a.min_system, "channel": CANARY if a.channel == CANARY else None,
             "description": description(a.slug, a.display, kind),
-            "url": a.url, "length": int(a.length), "signature": a.ed_signature}
+            "url": a.url, "length": int(a.length), "signature": a.ed_signature,
+            "status": feed_status(feed)}
     check_item(item, a.slug, kind)
     feed["items"] = trim(feed["items"] + [item], a.keep)
     feed["highest_n"] = n
@@ -426,6 +492,23 @@ def cmd_promote(a):
         if other["channel"] is None and version_key(other["version"]) > version_key(item["version"]):
             raise AppcastError(f"a newer stable item (N={other['n']}) is already out")
     item["channel"] = None
+    write(a.appcast, feed)
+
+
+def cmd_status(a):
+    value = check_status(a.status, "--status")
+    signed = parse_iso_z(value["signedAt"], "--status signedAt")
+    if signed > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1):
+        raise AppcastError("--status is signed more than a day in the future")
+    feed = load(a.appcast)
+    if not feed["items"]:
+        raise AppcastError(f"{a.appcast} has no items to carry the status")
+    old = feed_status(feed)
+    if old is not None and signed <= parse_iso_z(check_status(old)["signedAt"], "the feed's"):
+        raise AppcastError(f"--status signedAt {value['signedAt']} is not later than the feed's "
+                           f"{check_status(old)['signedAt']}")
+    for item in feed["items"]:
+        item["status"] = a.status
     write(a.appcast, feed)
 
 
@@ -528,6 +611,9 @@ def main(argv):
     c.add_argument("--expect")
     c = sub.add_parser("max-n")
     c.add_argument("--appcast", required=True)
+    c = sub.add_parser("status")
+    c.add_argument("--appcast", required=True)
+    c.add_argument("--status", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "version":
@@ -542,6 +628,8 @@ def main(argv):
             cmd_check(args)
         elif args.command == "max-n":
             cmd_max_n(args)
+        elif args.command == "status":
+            cmd_status(args)
         elif args.command == "item":
             return cmd_item(args)
     except (VersionError, AppcastError, OSError) as e:

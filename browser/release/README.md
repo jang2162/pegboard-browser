@@ -56,7 +56,22 @@
 
 명령과 단계, 다시 하기는 [../README.md](../README.md) "릴리스 (`release.sh`)". 순서: `preflight`를 터미널에서 → `release.sh canary <N>`(떼어 돌림) → 실제 기기에서 업데이트 확인 → `release.sh stable <N>`. 낸 릴리스는 공개 저장소에 영구히 남는다(첫 배포 빌드 `pb.1`~`pb.3`, 2026-12-02).
 
-## 잘못 낸 canary 거두기
+## 피드 상태 갱신 (`advisory`, 3d)
+
+appcast의 모든 항목에는 `pegboard:status`(피드를 서명한 때와 업스트림 Extended Stable 최근 판들, `upstream.py status`)가 같은 값으로 들어 있다. 설치된 앱의 구버전 경고는 이것을 서명된 피드 안에서만 읽는다. `publish`와 `stable`(promote)은 서명 전에 이 값을 새로 쓰고, 배포 앱의 `Info.plist` `PegboardUpdateStatus`에는 묶을 때의 값이 들어간다(조회가 안 되면 `package`가 멈춘다).
+
+새 판을 내지 않는 동안 상태만 새로 하려면(`rebase.sh check`가 권할 때: 새 업스트림 판, 또는 서명이 10일을 넘음):
+
+```sh
+browser/scripts/release.sh advisory --dry-run   # 무엇을 푸시할지 본다(아무것도 바꾸지 않음)
+browser/scripts/release.sh advisory             # 상태 쓰기 → 서명 → 검사 → gh-pages 푸시 → Pages 확인
+```
+
+- 피드의 다른 것은 바뀌지 않는다. 새 `signedAt`이 지금 피드의 것보다 늦지 않으면 거부한다.
+- 이것도 게시다. 사용자가 `advisory`는 미리 허락했다(2026-12-02, 3d 설계 4절 "사용자 답"). 돌릴 때마다 보고한다. 새 판의 릴리스는 여전히 매번 승인을 받는다.
+- `--feed rehearsal`은 리허설 피드와 리허설 키로 한다.
+
+
 
 낸 빌드 `N`에 문제가 있으면 appcast를 고치지 않고 다음처럼 한다(이미 받은 앱은 내려가지 않는다. 내리기는 Sparkle이 막는다).
 
