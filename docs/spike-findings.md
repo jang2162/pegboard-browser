@@ -1744,3 +1744,11 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - `test_release.sh`의 가짜 저장소가 실제 `CHROMIUM_VERSION`을 복사해 쓰던 탓에 판을 올리자 14개가 실패했다(시험 값이 `156.0.8078.109`로 적혀 있음). 가짜 저장소의 판을 시험 값으로 고정했다(63/63).
 - 되돌리기(선택 6단계)는 재지 않았다: 주 트리를 `.109`로 옮겼다가 돌아오면 `gclient sync`가 바뀐 의존을 다시 써서 두 산출 디렉터리를 또 거의 빈 상태로 빌드해야 한다(canary 4 직전이라 하지 않음). 되돌리는 명령은 `CHROMIUM_VERSION`을 옛 판으로, `fetch.sh`, `PEGBOARD_APPLY_FORCE=1 apply.sh`(또는 `git -C <src> checkout pegboard-work-prev` 뒤 `gclient sync -D`), 그리고 두 빌드(각 약 1시간 40분으로 본다).
 - 사람 시간: 손 절차 자체는 몇 분(태그 확인, 미리 보기, 명령 넷). 기계 시간은 빌드 둘이 거의 전부다.
+
+### 3d 작업 3: canary 4 준비 (2026-12-03, 게시 전)
+
+- `release.sh preflight 4`: 6초, PASS, 키체인 창 없음(3c에서 "항상 허용").
+- `PEGBOARD_RELEASE_TO=dmg release.sh canary 4`(떼어 돌림, 브랜치 `phase3d-rebase` 커밋 `b82d9b2`): preflight 4초, build 8초(작업 2의 `out/Release` 그대로), package 45초(서명 21개), notarize 98초(`Accepted`, 문제 0), dmg 141초(DMG 공증 `Accepted`, 문제 0). 합 약 5분.
+- DMG `Pegboard-156.0.8078.129-pb.4.dmg` 195,577,137바이트, SHA-256 `4b356bd73ffa0ce8efc94dfd268b9ae19885f353bb538a02a1af1c08bcea444e`. 안의 앱: `PegboardVersion` `156.0.8078.129-pb.4`, `CFBundleVersion` `8078.129.4`, 운영 피드 `SUFeedURL`, 운영 공개 키. 앱과 DMG 모두 `spctl` "Notarized Developer ID", 스테이플 확인.
+- 시험 기기 `e2e_release`(DMG에서 꺼낸 서명 앱): 6/6 통과(79초). 데몬 판 `156.0.8078.129-pb.4`, `Chrome/156.0.8078.129`, 데몬 환경에 `PEGBOARD_HOME`·`PEGBOARD_AGENT_BROWSER`만, 확인 창 시험 훅 없음(60초 뒤 `timed_out`), 사설 주소 거부, 고지, 키체인 이름.
+- `PEGBOARD_RELEASE_FROM=publish release.sh canary 4 --dry-run`: GitHub에 아무것도 바꾸지 않음. 만들 것: 프리릴리스 `v156.0.8078.129-pb.4`(제목 `156.0.8078.129-pb.4`, 대상 커밋 `b82d9b2`, 자산은 위 DMG 하나), appcast에 항목 4(`canary` 채널, `8078.129.4`)를 더하고 `pegboard:highest`를 3 → 4로. 항목 1~3은 그대로(3은 stable).
