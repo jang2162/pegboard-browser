@@ -2,16 +2,38 @@
 // Follows the macOS icon grid (an 824/1024 body with an outer margin and a soft shadow).
 // Small sizes (under 64 px) use a 3 x 3 grid and larger holes so the shape still reads at 16 px.
 // Usage: swift icon.swift <size> <out.png>
+//        swift icon.swift logo <width> <height> <dark|white> <out.png>
+// The second form draws a logo with the name, for the web UI (make-icons.sh): the icon at
+// <height> px on the left and "Pegboard" after it, in dark grey (light pages) or white (dark
+// pages), fitted into <width>.
 import AppKit
 
 let args = CommandLine.arguments
-guard args.count == 3, let size = Int(args[1]) else {
-    FileHandle.standardError.write("usage: icon.swift <size> <out.png>\n".data(using: .utf8)!)
+func usage() -> Never {
+    FileHandle.standardError.write(
+        "usage: icon.swift <size> <out.png> | logo <width> <height> <dark|white> <out.png>\n"
+            .data(using: .utf8)!)
     exit(2)
 }
+let width: Int
+let height: Int
+var nameColor: NSColor? = nil
+let out: String
+if args.count == 3, let size = Int(args[1]) {
+    (width, height, out) = (size, size, args[2])
+} else if args.count == 6, args[1] == "logo", let w = Int(args[2]), let h = Int(args[3]),
+    args[4] == "dark" || args[4] == "white"
+{
+    (width, height, out) = (w, h, args[5])
+    nameColor = args[4] == "dark"
+        ? NSColor(srgbRed: 95 / 255, green: 99 / 255, blue: 104 / 255, alpha: 1) : .white
+} else {
+    usage()
+}
+let size = height
 let s = CGFloat(size)
 guard let rep = NSBitmapImageRep(
-    bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
+    bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
     samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
     bytesPerRow: 0, bitsPerPixel: 0)
 else { exit(1) }
@@ -99,6 +121,26 @@ if !small {
     headPath.stroke()
 }
 
+
+// The name, after the icon: as large as fits, centred on the icon's height.
+if let color = nameColor {
+    let gap = s * 0.2
+    let room = CGFloat(width) - s - gap
+    var fontSize = s * 0.62
+    func name(_ size: CGFloat) -> NSAttributedString {
+        NSAttributedString(string: "Pegboard", attributes: [
+            .font: NSFont.systemFont(ofSize: size, weight: .regular),
+            .foregroundColor: color,
+        ])
+    }
+    while name(fontSize).size().width > room && fontSize > 1 { fontSize -= 0.25 }
+    let text = name(fontSize)
+    let font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+    // Centre the x-height band, as a wordmark's lower-case letters sit.
+    let baseline = (s - font.xHeight) / 2
+    text.draw(at: NSPoint(x: s + gap, y: baseline + font.descender))
+}
+
 NSGraphicsContext.restoreGraphicsState()
 guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
-try png.write(to: URL(fileURLWithPath: args[2]))
+try png.write(to: URL(fileURLWithPath: out))

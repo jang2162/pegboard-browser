@@ -5,3 +5,4 @@ pegboard-bootstrap.patch
 clipboard-mac-seqno.patch
 pegboard-about-update.patch
 pegboard-keychain-name.patch
+pegboard-version-ui.patch

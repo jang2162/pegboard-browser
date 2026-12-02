@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pegboard <noreply@pegboard.invalid>
+Date: Wed, 2 Dec 2026 15:45:56 +0900
+Subject: [PATCH] pegboard-version-ui.patch
+
+chrome://version and the help page show the release version from the app's Info.plist (PegboardVersion, "<Chromium>-pb.<N>", written by release.sh) and say "Official Build" when it is there; development builds have none and show Chromium's version as a Developer Build. The user agent and version_info are untouched. Touches chrome/browser/ui/webui/version/{version_ui.cc,BUILD.gn}.
+---
+ chrome/browser/ui/webui/version/BUILD.gn      | 1 +
+ chrome/browser/ui/webui/version/version_ui.cc | 9 +++++----
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/ui/webui/version/BUILD.gn b/chrome/browser/ui/webui/version/BUILD.gn
+index 8c207f69b19c..4316f357e513 100644
+--- a/chrome/browser/ui/webui/version/BUILD.gn
++++ b/chrome/browser/ui/webui/version/BUILD.gn
+@@ -30,6 +30,7 @@ source_set("version") {
+     "//components/webui/version",
+     "//components/webui/version/resources",
+     "//content/public/common",
++    "//pegboard/common:product_version",
+     "//ui/base",
+     "//v8:v8_version",
+   ]
+diff --git a/chrome/browser/ui/webui/version/version_ui.cc b/chrome/browser/ui/webui/version/version_ui.cc
+index 4c523d48d8f8..b9767ddcf395 100644
+--- a/chrome/browser/ui/webui/version/version_ui.cc
++++ b/chrome/browser/ui/webui/version/version_ui.cc
+@@ -40,6 +40,7 @@
+ #include "content/public/browser/url_data_source.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_data_source.h"
++#include "pegboard/common/product_version.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/resource/resource_bundle.h"
+ #include "ui/base/webui/web_ui_util.h"
+@@ -240,7 +241,7 @@ scoped_refptr<base::RefCountedMemory> VersionUI::GetFaviconResourceBytes(
+ // static
+ void VersionUI::AddVersionDetailStrings(content::WebUIDataSource* html_source) {
+   html_source->AddLocalizedString(version_ui::kOfficial,
+-                                  version_info::IsOfficialBuild()
++                                  pegboard::IsOfficialForUi()
+                                       ? IDS_VERSION_UI_OFFICIAL
+                                       : IDS_VERSION_UI_UNOFFICIAL);
+   html_source->AddLocalizedString(version_ui::kVersionProcessorVariation,
+@@ -248,7 +249,7 @@ void VersionUI::AddVersionDetailStrings(content::WebUIDataSource* html_source) {
+ 
+   // Data strings.
+   html_source->AddString(version_ui::kVersion,
+-                         version_info::GetVersionNumber());
++                         pegboard::VersionForUi());
+   html_source->AddString(version_ui::kVersionSuffix,
+                          GetVersionInformationalSuffix());
+ 
+@@ -340,9 +341,9 @@ void VersionUI::AddVersionDetailStrings(content::WebUIDataSource* html_source) {
+ std::u16string VersionUI::GetAnnotatedVersionStringForUi() {
+   return l10n_util::GetStringFUTF16(
+       IDS_SETTINGS_ABOUT_PAGE_BROWSER_VERSION,
+-      base::UTF8ToUTF16(version_info::GetVersionNumber()),
++      base::UTF8ToUTF16(pegboard::VersionForUi()),
+       base::UTF8ToUTF16(GetVersionInformationalSuffix()),
+-      l10n_util::GetStringUTF16(version_info::IsOfficialBuild()
++      l10n_util::GetStringUTF16(pegboard::IsOfficialForUi()
+                                     ? IDS_VERSION_UI_OFFICIAL
+                                     : IDS_VERSION_UI_UNOFFICIAL),
+       base::UTF8ToUTF16(GetProductModifier()),

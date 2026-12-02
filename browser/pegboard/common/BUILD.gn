@@ -8,3 +8,25 @@ source_set("common") {
   ]
   deps = [ "//base" ]
 }
+
+# The release version chrome://version and the help page show
+# (pegboard-version-ui.patch): the app's Info.plist PegboardVersion, which
+# release builds have and development builds do not.
+source_set("product_version") {
+  visibility = [
+    "//chrome/browser/ui/webui/version:*",
+    "//pegboard/*",
+  ]
+  sources = [
+    "product_version.cc",
+    "product_version.h",
+  ]
+  if (is_mac) {
+    sources += [ "product_version_mac.mm" ]
+    frameworks = [ "Foundation.framework" ]
+  }
+  deps = [
+    "//base",
+    "//components/version_info",
+  ]
+}
