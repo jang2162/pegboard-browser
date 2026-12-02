@@ -13,7 +13,6 @@
       <sparkle:version>8078.109.3</sparkle:version>
       <sparkle:shortVersionString>156.0.8078.109-pb.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <sparkle:channel>canary</sparkle:channel>
       <description>&lt;p&gt;Pegboard 156.0.8078.109-pb.3 (Chromium 156.0.8078.109).&lt;/p&gt;&lt;p&gt;&lt;a href="https://github.com/jang2162/pegboard-browser/releases/tag/v156.0.8078.109-pb.3"&gt;Release notes and the SHA-256 of the download&lt;/a&gt;&lt;/p&gt;</description>
       <enclosure url="https://github.com/jang2162/pegboard-browser/releases/download/v156.0.8078.109-pb.3/Pegboard-156.0.8078.109-pb.3.dmg" length="195501074" type="application/octet-stream" sparkle:edSignature="jtodvMzQOSCM/2bBtmXlXf/vDxY/ffehlX/9keLtImAswEParP9ekuGNAoVIqTbToiAitQEv0Q1F65vpjCIwCQ=="/>
     </item>
@@ -42,6 +41,6 @@
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: eqiFRaMman59n44rXU/iXLxdtw6V9+1RNW+ghb+9vLtwfy0PBQrZTQz/4nonoOAIwWeC3AYGuJVx8L0wmjyWBg==
-length: 3428
+edSignature: 4VX6O+1A4Sk2kQUDYXEvRShQwprb7cdH4TmC+JXjcuVpd2wA6TqTdQqfpj6bPaTzKErhFY4TkViBAWAb5QkpAw==
+length: 3380
 -->
