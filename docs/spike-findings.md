@@ -1678,9 +1678,13 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 |---|---|---|
 | wrongkey: `N=2` DMG의 EdDSA가 다른 키(운영 키) | **거부**, 8078.109.1 그대로 | 피드 서명은 맞음("EdDSA signature is correct for appcast"). 업데이트에 "EdDSA signature does not match", Apple 코드 서명으로 대신 검증하려다 "the public key shipped with the update doesn't match the signature" → "Update validation was a failure" |
 | adhoc: `N=3`, EdDSA는 맞고 안의 앱은 임시 서명 | **설치됨**(종료 뒤 8078.109.3, `codesign`: `Signature=adhoc`, 팀 없음) | "EdDSA signature is correct for appcast", "EdDSA signature is correct for update", 거부 없음 |
-| lower, badfeed, good | 돌리지 않음(adhoc에서 멈춤) | |
+| lower: 항목의 `sparkle:version` 8078.109.0(맞는 서명, enclosure는 `N=5` DMG) | **업데이트로 보지 않음**, 8078.109.1 그대로 | "EdDSA signature is correct for appcast"뿐, 내려받기 없음 |
+| badfeed: 맞는 `N=4` 항목, 서명 뒤 피드의 한 글자를 고침 | **거부**, 8078.109.1 그대로 | "EdDSA signature does not match. Data of the appcast being checked is different than data that has been signed", "The update feed is improperly signed and could not be validated" |
+| good: 맞는 `N=5`(모두 맞음, Developer ID·공증) | **설치됨**(대조): 내려받아 두었다가 종료 때 설치, 8078.109.5, `spctl` "Notarized Developer ID" | "EdDSA signature is correct for appcast", "EdDSA signature is correct for update" |
 
 - **원인(Sparkle 2.10.1 `SUUpdateValidator.m`)**: Sparkle 2는 "EdDSA가 맞거나, 또는 Apple 코드 서명이 옛 앱과 맞거나" 둘 중 하나면 받아들인다(키 바꾸기를 위한 설계, `validateUpdateForHost`: `if (passedDSACheck || passedCodeSigning) return YES`). `SUVerifyUpdateBeforeExtraction`으로 미리 검증한 경로는 새 앱의 코드 서명이 *유효한지*만 보고(임시 서명도 유효), 옛 앱과 같은 팀인지는 보지 않는다. 그래서 설계 2절의 실패 조건("맞는 EdDSA에 임시 서명 앱을 받아들인다")과 설계 8절의 "팀 서명 확인이 둘째 벽"은 Sparkle 2에서 성립하지 않는다: **EdDSA 비밀 키 하나가 업데이트의 유일한 신뢰 근거**다.
-- 결정할 것: (1) 그대로 두고 EdDSA 키를 유일한 근거로 문서화하고 키 보관을 강화한다, (2) Pegboard 쪽에서 설치 전에 새 앱의 팀을 확인하는 길을 찾는다(Sparkle 위임자에는 압축을 푼 뒤 설치를 거부하는 훅이 없다; 설치기는 별도 프로세스 `Autoupdate`), (3) Sparkle을 직접 빌드해 고친다(공급망이 바뀐다).
-- 정리: `rehearsal.sh clean`으로 리허설 프리릴리스 4개와 태그를 지우고 `gh-pages`에서 `rehearsal/`을 지웠다(운영 `appcast.xml`과 다른 릴리스는 손대지 않음). 시험 기기의 임시 서명 앱(켜지 않았다)과 Sparkle 내려받기 캐시를 지우고, `/Applications`를 운영 `N=2`로, 앱 기본값을 시험 전으로 되돌렸다.
+- **결정(사용자, 2026-12-02)**: EdDSA 비밀 키를 업데이트의 유일한 신뢰 근거로 받아들인다. 설계 2절·8절, 계획 작업 13의 기대(adhoc은 "설치된다"), `browser/release/README.md` "업데이트 키 보관"(보관 규칙, 잃었을 때, 새었을 때의 키 바꾸기 절차), architecture.md 위험 4를 고쳤다. 남은 세 경우(lower, badfeed, good)는 같은 승인 범위로 `pb.4`, `pb.5` 프리릴리스만 다시 올려 이어서 재었다.
+- 정리(두 번 모두): `rehearsal.sh clean`으로 리허설 프리릴리스와 태그를 지우고 `gh-pages`에서 `rehearsal/`을 지웠다(운영 `appcast.xml`과 다른 릴리스는 손대지 않음). 시험 기기의 임시 서명 앱(켜지 않았다)과 Sparkle 내려받기 캐시를 지우고, `/Applications`를 운영 `N=2`로, 앱 기본값을 시험 전으로 되돌렸다.
 - 그 사이 한 번 시험 기기로의 SSH가 "REMOTE HOST IDENTIFICATION HAS CHANGED"(다른 ED25519 키)로 거부되었다. 몇 분 뒤 같은 이름이 원래 키로 다시 확인되어(엄격한 확인 그대로) 이어 갔다. 그 순간 이름이 다른 호스트로 풀렸던 것으로 보인다.
+- 두 번째 묶음 뒤에도 정리했다: 프리릴리스 `pb.4`, `pb.5`와 태그 삭제(`gh release list` 비어 있음, 원격 리허설 태그 0), `gh-pages`는 `index.html`만, 시험 기기는 운영 `N=2`(운영 피드)와 시험 전 앱 기본값, Sparkle 캐시 삭제. 두 번째 묶음에서는 SSH 호스트 키 문제가 다시 나지 않았다(엄격한 확인으로 접속).
+- 다섯 경우 종합: 다른 키의 EdDSA, 낮은 버전, 서명이 틀린 피드는 받아들이지 않았고, 모두 맞는 업데이트는 같은 앱이 설치했다(검증이 꺼져서 통과한 것이 아님). 맞는 EdDSA에 임시 서명한 앱은 설치되며, 이는 문서화한 신뢰 모델(EdDSA 키 하나)이다.
