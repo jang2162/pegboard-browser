@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:pegboard="https://pegboard.invalid/appcast">
   <channel>
-    <title>Pegboarc</title>
+    <title>Pegboard</title>
     <link>https://jang2162.github.io/pegboard-browser/rehearsal/appcast.xml</link>
     <description>Pegboard updates</description>
     <language>en</language>
-    <pegboard:highest n="4" version="8078.109.4"/>
+    <pegboard:highest n="5" version="8078.109.5"/>
     <item>
-      <title>Pegboard 156.0.8078.109-pb.4</title>
-      <pubDate>Wed, 02 Dec 2026 01:36:38 GMT</pubDate>
-      <pegboard:n>4</pegboard:n>
-      <sparkle:version>8078.109.4</sparkle:version>
-      <sparkle:shortVersionString>156.0.8078.109-pb.4</sparkle:shortVersionString>
+      <title>Pegboard 156.0.8078.109-pb.5</title>
+      <pubDate>Wed, 02 Dec 2026 01:39:57 GMT</pubDate>
+      <pegboard:n>5</pegboard:n>
+      <sparkle:version>8078.109.5</sparkle:version>
+      <sparkle:shortVersionString>156.0.8078.109-pb.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description>&lt;p&gt;Pegboard 156.0.8078.109-pb.4 (Chromium 156.0.8078.109).&lt;/p&gt;&lt;p&gt;&lt;a href="https://github.com/jang2162/pegboard-browser/releases/tag/rehearsal-v156.0.8078.109-pb.4"&gt;Release notes and the SHA-256 of the download&lt;/a&gt;&lt;/p&gt;</description>
-      <enclosure url="https://github.com/jang2162/pegboard-browser/releases/download/rehearsal-v156.0.8078.109-pb.4/Pegboard-156.0.8078.109-pb.4.dmg" length="195450201" type="application/octet-stream" sparkle:edSignature="1FuQSgMtqZEaVaNfbL3/DTmaxTim+XA7LF48B4eJ1PLQDhQQwc9esQFJxZZhteXS43BsAmHDFkJAN/SWGZFADg=="/>
+      <description>&lt;p&gt;Pegboard 156.0.8078.109-pb.5 (Chromium 156.0.8078.109).&lt;/p&gt;&lt;p&gt;&lt;a href="https://github.com/jang2162/pegboard-browser/releases/tag/rehearsal-v156.0.8078.109-pb.5"&gt;Release notes and the SHA-256 of the download&lt;/a&gt;&lt;/p&gt;</description>
+      <enclosure url="https://github.com/jang2162/pegboard-browser/releases/download/rehearsal-v156.0.8078.109-pb.5/Pegboard-156.0.8078.109-pb.5.dmg" length="195507649" type="application/octet-stream" sparkle:edSignature="DUrg2+QpGmUEP70tYBJWEhh6Y3ubuEE39GDJr6oMN3Lq6aEfu9POkTxKC+pOgVQNk67ROh5opZMcnv3JNLf9Dw=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: e1wE1kggqMYXsVPV7MOYZYgp5hU8te16DjHte5J+MWAX/IBt03xyBKxgHFlieNlT08kaVouLKxN2cLwu13+ZBw==
+edSignature: ftZwGZS/mo5xQnBBGDD2kvoxs01O1xLlDqZsjT6i/586FxctTYZjkEnRCkXd+Lag6JDLN6hCd634Dj04if8aCQ==
 length: 1416
 -->
