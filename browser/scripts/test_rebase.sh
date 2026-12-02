@@ -472,6 +472,21 @@ test_stage_order_and_resume() {
   [ ! -e "$T/repo/target/rebase/build.lock" ] || fail "lock left"
 }
 
+test_test_stage_runs_remote_test_and_goes_on() {
+  setup
+  run_setup_fakes
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\necho "remote-test.sh $* out=$PEGBOARD_REMOTE_TEST_OUT" >> "%s/tools.log"\nexit 1\n' "$T" \
+    > "$T/tools/remote-test.sh"
+  chmod +x "$T/tools/remote-test.sh"
+  check
+  rebase run "$NEW" || fail "$(cat "$T/out")"
+  grep -q "^remote-test.sh $T/repo/target/rebase/$NEW/Pegboard.app out=$T/repo/target/rebase/$NEW/test$" "$T/tools.log" ||
+    fail "$(cat "$T/tools.log")"
+  grep -q "test: failures" "$T/out" || fail "$(cat "$T/out")"
+  grep -q "build.sh $T/src release" "$T/tools.log" || fail "stopped at the tests"
+}
+
 test_from_needs_the_earlier_stages() {
   setup
   run_setup_fakes

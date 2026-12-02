@@ -1,0 +1,8 @@
+# The test machine's standard suites (remote-test.sh, phase 3d design 5.5): one per line,
+#   <name> | <time limit in seconds> | <environment> | <cargo test arguments>
+# {app} is the app under test on the test machine. Words may hold only A-Z a-z 0-9 _ = : { } . / -
+# fork-core: phase 3c task 12's fork regression (pegboard-core, with e2e_updater and e2e_branding:
+# the app must be packaged with PEGBOARD_DEV_SPARKLE=1). fork-cli: the daemon and MCP suites
+# with the fork as the daemon's browser.
+fork-core | 7200 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} PEGBOARD_TEST_APP={app} | -p pegboard-core --no-fail-fast -- --ignored --test-threads=1
+fork-cli | 7200 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} | -p pegboard-cli --no-fail-fast -- --ignored --test-threads=1 --skip diag_

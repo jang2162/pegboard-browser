@@ -696,8 +696,15 @@ stage_package-dev() {
 
 stage_test() {
   local rt="${PEGBOARD_REBASE_TOOLS_DIR:-$RUN_REPO/browser/scripts}/remote-test.sh"
+  local rc=0
   if [ -x "$rt" ]; then
-    "$rt" "$RUN_WORK/Pegboard.app" || echo "test: failures (see the report): fix them before adopting"
+    PEGBOARD_REMOTE_TEST_OUT="$RUN_WORK/test" "$rt" "$RUN_WORK/Pegboard.app" || rc=$?
+    case "$rc" in
+      0) echo "test: every suite passed" ;;
+      3) echo "test: not run: the test machine needs a person (above); run the test stage again after" ;;
+      *) echo "test: failures or a time limit (exit $rc): fix them before adopting" ;;
+    esac
+    # The release build goes on either way (overnight); adopting waits for 0 failures.
   else
     {
       echo "test: skipped (no remote-test.sh). On the test machine, in its GUI session:"
