@@ -1824,3 +1824,22 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - I-2: 늦음은 기준값과 받아들인 모든 상태의 업스트림 판을 합친 것(판마다 가장 이른 때, 줄지 않음)으로 판정한다. 파일에서 읽은 상태는 `signedAt ≤ 지금`(여유 없음)이어야 한다.
 - 그 밖: 닫은 시각은 지금 이전만, 미룸은 `closed_at ≤ now < closed_at + 24h`, 시계가 뒤로 가도 저장된 앞선 값은 파일에 남기고 판정에서만 뺀다, 일수가 바뀌면 알림을 새 문구로 다시 띄운다, `kFutureSlack` 하나, 같은 키가 두 번 있는 상태 거부.
 - 시험 기기: `e2e_outdated` 17/17(새 시험 `a_fifo_in_place_of_the_saved_file_blocks_nothing`: FIFO가 있어도 기준값으로 판정하고 SIGTERM으로 끝남; `a_forged_saved_status_does_not_hide_a_known_release`), `e2e_updater` 7/7, `e2e_bootstrap` 13/13. 변형(한 번 빌드): 막히는 읽기 + 읽기를 `BLOCK_SHUTDOWN`으로, 그리고 합치기 대신 지금 상태만 → 새 두 시험만 실패. 배포 프레임워크의 시험 훅 이름은 접두어뿐. 업스트림 줄 0(139).
+
+### 3d 작업 9 4단계 + 작업 10 5단계: 리허설 (2026-12-03, 사용자 승인)
+
+리허설 피드와 리허설 키만 썼다. 운영 appcast와 운영 릴리스는 그대로(`pegboard:highest` n 4).
+
+- `release.sh preflight 6 --feed rehearsal` PASS, 키체인 창 없음. `canary 6 --feed rehearsal`을 dmg까지: build 12초(산출물 그대로), 공증 포함 약 7분, DMG 203M.
+- 게시: 프리릴리스 `rehearsal-v156.0.8078.129-pb.6`(자산 SHA-256 확인), `rehearsal/appcast.xml` 새 피드(항목 6, `pegboard:status` 00:41:06Z), Pages 75초.
+- 시험 기기(GUI 세션, 기본 사용자 데이터 디렉터리, 앞선 Pegboard 데이터와 `defaults`는 옮겨 두었다가 되돌림): 단계마다 `SULastCheckTime`을 이틀 전으로 두고 실행 → 75초 → 종료. 3c와 같은 방식이라 사람이 누를 것이 없었다. Terminal의 `open -a … --args`는 스크립트에 인자를 넘기지 않아 단계마다 `.command` 감싸개를 썼다.
+
+| 단계 | 피드 | Sparkle | `Pegboard Update Status` |
+|---|---|---|---|
+| 3 첫 확인 | 게시한 피드(00:41:06Z, 앱 기준값 00:30:45Z) | 서명 OK | 없음 → 00:41:06Z |
+| 4 advisory | `release.sh advisory --feed rehearsal`(dry-run 뒤 실행) → 00:58:12Z | 서명 OK | → 00:58:12Z |
+| 5 서명 뒤 고침 | 상태의 `signedAt`을 00:59:12Z로 바꾼 피드(`sign_update --verify` 실패 확인 뒤 푸시) | "EdDSA signature does not match", 피드 거부 | 00:58:12Z 그대로 |
+| 6 옛 상태 | 리허설 키로 올바르게 서명한, `signedAt` 00:50:00Z인 피드(`appcast.py check --signed` 통과) | 서명 OK | 00:58:12Z 그대로 |
+| 7 되돌림 | advisory → 01:05:44Z | 서명 OK | → 01:05:44Z |
+
+- 알림 창은 뜨지 않았다(.129가 가장 새 판이라 늦음 아님). 5단계의 서명 실패도 자동 확인이라 창이 없었다.
+- 정리: 프리릴리스와 태그 삭제, `rehearsal/`을 지우는 `gh-pages` 커밋(트리가 시작 커밋 `eb56f25`과 같음), 리허설 피드 404 확인, 시험 기기의 리허설 앱·데이터·`defaults`·스크립트 삭제와 원래 데이터 복원, 로컬 `feed-rehearsal.last` 삭제. `gh-pages` 커밋은 게시 1 + advisory 2 + 손으로 만든 피드 2 + 정리 1 = 6개.
