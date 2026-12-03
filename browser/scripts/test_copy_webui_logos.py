@@ -153,7 +153,7 @@ class CopyWebuiLogosTest(unittest.TestCase):
                     continue
                 with open(os.path.join(root, name), "rb") as f:
                     sizes[rel] = struct.unpack(">II", f.read(24)[16:24])
-        self.assertEqual(len(sizes), 14, sorted(sizes))
+        self.assertEqual(len(sizes), 16, sorted(sizes))
         for rel, (w, h) in sizes.items():
             if "default_200_percent" in rel:
                 one = rel.replace("default_200_percent", "default_100_percent")
