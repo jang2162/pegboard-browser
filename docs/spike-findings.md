@@ -1843,3 +1843,10 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 - 알림 창은 뜨지 않았다(.129가 가장 새 판이라 늦음 아님). 5단계의 서명 실패도 자동 확인이라 창이 없었다.
 - 정리: 프리릴리스와 태그 삭제, `rehearsal/`을 지우는 `gh-pages` 커밋(트리가 시작 커밋 `eb56f25`과 같음), 리허설 피드 404 확인, 시험 기기의 리허설 앱·데이터·`defaults`·스크립트 삭제와 원래 데이터 복원, 로컬 `feed-rehearsal.last` 삭제. `gh-pages` 커밋은 게시 1 + advisory 2 + 손으로 만든 피드 2 + 정리 1 = 6개.
+
+### 3d: canary 4를 stable로 (2026-12-03, 사용자 승인)
+
+- `release.sh stable 4 --dry-run` 뒤 `release.sh stable 4`(worktree, 작업 디렉터리 `target/release-pegboard/4/`): 56초(Pages 45초 포함). 올린 자산이 canary 항목 서명과 같은 바이트(SHA-256 `4b356bd7…a444e`, 공개 주소에서 다시 받아 같음).
+- 내보내는 appcast(`gh-pages` `7fb91d2`): `check --signed`와 `sign_update --verify` 통과, `pegboard:highest` n 4. 바뀐 것은 항목 4의 `<sparkle:channel>canary` 줄 삭제, 네 항목에 같은 `pegboard:status`(signedAt 03:58:07Z, 운영 피드에 처음 들어감), 서명뿐. 항목 1~3은 그대로(3 stable, 1·2 canary).
+- 릴리스 `v156.0.8078.129-pb.4`: 프리릴리스 아님, Latest. pb.3은 Latest가 아니게 됨.
+- pb.4 자체는 작업 9·10 전 코드라 구버전 경고가 없고 피드의 `pegboard:status`를 읽지 않는다. 경고는 다음 판(pb.5)부터.
