@@ -1861,3 +1861,60 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 새 시험 관찰: 어두운 화면 설정 도구 막대가 `chrome://resources/images/chrome_logo_dark.svg`를 고르고, 그것과 `picker_logo.svg`(`IDR_PRODUCT_LOGO_SVG`)가 커밋한 SVG와 96×96에서 픽셀 차이 0. 변형(시험 기기 사본의 커밋 SVG만 구멍 반지름 1.7 → 1.2, 다시 빌드 없음): `differing` 93으로 실패.
 - 화면 사진(어두운 화면, 새 프로필)에서 **새 탭의 탭 아이콘이 아직 Chromium 바퀴**인 것을 찾았다: `IDR_NTP_FAVICON` = `chrome/app/theme/default_{100,200}_percent/common/favicon_ntp.png`(브랜딩과 상관없는 `common/`, 단색이고 테마 색으로 다시 칠해진다). `icon.swift mono`로 단색 Pegboard 로고 16·32px을 만들어 같은 경로에 두었다(트리 검사 통과, 27개). 적용과 빌드는 phase 3-2가 Chromium 트리를 쓰고 있어 다음 `apply.sh` 때다(생성 커밋 파일 187 → 189). 그때 눈으로 확인할 것: 새 탭의 탭 아이콘. 같은 사진의 주소창 아이콘은 검색 아이콘이었고(새 탭), 설정 화면은 인자로 열리지 않아 사진이 없다.
 - 시험 기기 정리: 실행 디렉터리 둘과 앱 사본 삭제, 남은 프로세스 0, 클립보드 서식 없는 글.
+
+## 3-2단계 측정
+
+주 트리 `156.0.8078.129`, 개발 기기 빌드(`-j 8`, 떼어 돌림), 시험 기기 GUI 세션(`remote-test.sh`, 3-2의 원격 체크아웃은 3d 시험과 따로 두었다). 시험 묶음 `bookmark-sets`(`e2e_bookmark_sets`만)는 3-2 동안 손으로 더해 쓴 임시 줄이고 저장소의 `browser/rebase/suites`에는 넣지 않았다(`fork-core`가 이미 포함한다).
+
+### 3-2 작업 1 0단계: 조사 (2026-12-03)
+
+- 제안자의 부작용 [확인]: `BookmarkClientBase`는 제안한 폴더에 새 북마크가 들어오면 그 폴더에 메타 정보 `was_folder_suggested: true`를 붙이고(`bookmark_client_base.cc` 159행), 제안이 없을 때의 규칙은 이 표시가 있는 폴더를 건너뛴다. `bookmark_codec.cc`는 고정 폴더를 포함해 모든 노드의 메타 정보를 쓰고 읽는다(204, 388행). 그래서 기본일 때 언제나 폴더를 돌려주면 세트를 만들기 전에도 북마크바 폴더에 표시가 붙어 "세트 전에는 데이터가 한 바이트도 바뀌지 않는다"를 어긴다. 설계 5.2의 대안을 좁혀 썼다: 기본일 때는 묶음이 없거나 업스트림 규칙이 고를 폴더가 묶음 밖이면 `nullptr`(업스트림에 맡김), 묶음 안을 고를 때만 묶음 밖의 가장 최근 폴더.
+- CDP [확인]: 156의 `protocol.json`에 북마크 메서드·이벤트가 없다(`Page.TransitionType`의 `auto_bookmark` 값 하나). `Pegboard` 도메인에도 없다. 3-2는 아무것도 더하지 않았다.
+- "모든 탭 북마크"(`ShowBookmarkAllTabsDialog`)는 `GetParentForNewNodes(model)`(빈 URL)로 같은 제안자를 거친다 [확인].
+- 설계와 다른 소스 사실: 컨텍스트 메뉴의 "북마크바에 추가/삭제"(`IDC_BOOKMARK_BAR_ADD_TO_BOOKMARKS_BAR` 등)는 북마크바의 오른쪽 클릭 메뉴(`BuildMenu`)에 없고 북마크 **사이드 패널**(`bookmarks_page_handler.cc` 613, 620행)만 쓴다 [확인]. 아래 작업 2.
+
+### 3-2 작업 1: 세트 규칙과 서비스 (2026-12-03)
+
+- `//pegboard/bookmarks`(`sets_model`, `bookmark_sets`, `strings.h`, `test_commands`), `MainParts`가 `PreProfileInit`에서 factory를 만든다. 업스트림 줄 0(`budget.sh` 139 그대로).
+- factory는 `BuildRedirectedInIncognito`(게스트·시스템 없음), 에이전트 디렉터리면 서비스 `nullptr`, `DependsOn(BookmarkModelFactory, BookmarkMergedSurfaceServiceFactory)`(막대의 데이터 층이 이 서비스보다 늦게 사라지게), `ServiceIsCreatedWithBrowserContext`. 조회는 만들지 않는 조회(`create=false`)라 끝날 때도 안전하다.
+- 바뀜 알림은 상태 없이 다시 푼 결과(보이는 세트 UUID와 이름)를 지난번 알린 값과 비교해 다를 때만 보낸다. 다른 북마크 바뀜(파비콘, 메타 정보, 순서)에는 알리지 않는다. 보이는 세트나 그 조상이 지워지기 직전(`OnWillRemoveBookmarks`)에는 설정을 먼저 비우고(설정 관찰이 알림) 노드가 살아 있는 동안 막대를 비운다.
+- 시험 기기 `e2e_bookmark_sets` 작업 1의 21개: 처음 바퀴에서 시험 쪽 잘못 셋(창 상태를 기록 전체에서 찾음, 에이전트 탭을 `Target.createTarget`으로 엶 → 에이전트 프로필은 `Pegboard.createGroup`으로, 가장 최근 사람 창이 두 번째 프로필인데 프로필을 적지 않음)을 고친 뒤 통과.
+- 증분 빌드: 생성 커밋을 뺀 첫 빌드가 문자열 되돌림까지 다시 만들어 약 10분(컴파일 오류 넷으로 네 번 나눠짐), 그 뒤 `//pegboard`만 고친 빌드 44~91초.
+
+### 3-2 작업 2: `pegboard-bookmark-sets.patch` (2026-12-03)
+
+- 패치: `bookmark_bar_view.cc`의 17자리를 `pegboard::BarFolder(browser_)`(1459행은 `BarNodeId`, 1594행은 람다 안이라 `bar->browser()`)로, `Layout`에 갈고리 한 줄, `#include` 한 줄, `views/bookmarks/BUILD.gn` 의존 한 줄. clang-format을 따르니 1681행과 2023행이 2줄씩 늘었다. **+21 −21, 42줄**. `budget.sh`: 업스트림 파일 22개, +129 −52, **181줄**(139에서 +42, 예산 60 안).
+- 설계와 다름: `bookmark_context_menu_controller.cc`는 고치지 않았다(설계 K13의 4자리 + 2줄). 그 명령을 쓰는 곳이 사이드 패널뿐이고 사이드 패널은 K14로 업스트림 그대로다. 고치면 세트가 보이는 동안 사이드 패널이 보이는 "북마크바에서 삭제"가 아무 일도 하지 않는다(사이드 패널 TS가 실제 부모로 보이기를 정하고, 핸들러는 꺼진 명령을 실행하지 않음). 시험 `add_to_bar_stays_upstream`이 업스트림 동작을 고정한다. 그래서 "별표와 북마크바에 추가"(roadmap 할 일 4) 중 "북마크바에 추가"는 바꾸지 않았다.
+- 대상: `//pegboard/bookmarks:bar_hooks`(`bar_hooks`, `set_selector`)를 막대 타깃만 의존한다. 서비스·시험 훅과 순환이 없게 타깃을 셋(`bookmarks`, `bar_hooks`, `test_commands`)으로 나눴다.
+- 빌드: 두 `BUILD.gn`을 바꾼 첫 빌드(`apply.sh` 뒤, main의 로고 작업 포함) **14분 8초**, 그 뒤 패치·`//pegboard` 변형 빌드 44초~1분 31초, `package-dev.sh` 약 45초.
+- 시험 기기 `e2e_bookmark_sets` 37개(작업 1·2): 작업 1 앱으로 작업 2 시험 16개가 실패함을 먼저 봤고(계획 2단계), 작업 2 앱으로 36 통과 1 실패(에이전트 별표가 활성 탭이 아닌 탭을 북마크, 시험이 그 탭을 활성화하게 고침) 뒤 전부 통과.
+- 변형(업스트림 줄을 원래 식으로, 묶음마다 한 번 빌드, 시험 기기):
+
+| 묶음 | 되돌린 줄 | 실패한 시험 |
+|---|---|---|
+| A | 754(배치) | `bar_shows_selected_set` 외 9개(막대가 기본만 보임) |
+| B | 1782, 1804~1805, 1245, 1830 | `added_bookmark_appears_in_place`, `moved_within_set_reorders`, `removed_bookmark_disappears`, `renamed_bookmark_updates` 외 4개 |
+| C | 1291, 1681, 2023, 543, 550 | `sorted_set_reorders_bar`, `overflow_menu_starts_at_first_hidden`, `folder_menu_of_a_set_folder` (정확히 이 셋) |
+| E | 갈고리 한 줄 | `selector_is_leftmost_and_first_in_focus`, `removing_the_shown_set_falls_back` 외 17개(선택기가 없음) |
+| 사람 확인 | 524, 1045, 1459, 1594, 1864, 2004, 2236 | `docs/plans/phase3-2-notes/manual-check.md` 1~4번 |
+
+- **잡히지 않은 변형**: `OnWillRemoveBookmarks`의 알림을 없애도(지운 뒤 `BookmarkNodeRemoved`의 다시 풀기만 남김) 50개가 모두 통과했다. 지운 뒤 막대가 받는 `BookmarkNodesRemoved(묶음)`은 막대 폴더가 아니라 무시되고, 알림이 오면 `RemoveAllBookmarkButtons`가 해제된 노드를 읽지 않고 버튼만 지우기 때문으로 본다 [미확인]. 그 사이 막대가 동기 배치를 하거나 버튼의 노드를 읽는 길이 생기면 해제된 노드를 읽는다. 지우기 전 알림은 그 틈을 없애는 방어이고, 시험으로는 고정하지 못했다: 안전 검토가 볼 것.
+
+### 3-2 작업 3: 선택기 메뉴와 창 (2026-12-03)
+
+- 메뉴(`ui::SimpleMenuModel`, 기본과 세트는 체크 항목), 이름 창·삭제 창(`views::DialogDelegate`를 직접 가진 `SetDialog`, `CLIENT_OWNS_WIDGET`, 브라우저 모달: 맥에서는 사람 창의 시트). `DialogDelegateView`는 이 판에서 새 사용처를 막아 두었다. 업스트림 줄 0.
+- 삭제 창의 "함께 삭제"는 보조 버튼(`MdTextButton`)이고 주의 색은 넣지 않았다(3b `button_look`에 주의 모양이 없음).
+- 시험 기기 `e2e_bookmark_sets` **50 통과, 0 실패**(약 2분). 변형(한 번 빌드, 작업 1·3 변형 7개를 함께): 해석의 "묶음 바로 아래" 검사 제거, 묶음을 이름으로 찾기, 에이전트에도 서비스, 저장 위치 언제나 업스트림, 삭제의 옮기기를 자식만 옮기고 폴더 삭제로, 메뉴 체크를 언제나 기본, 이름 창이 규칙을 건너뜀 → 16개 실패, 변형마다 계획이 적은 시험이 그 안에 있다(`moved_out_set_is_not_a_set`, `nested_folder_is_not_a_set`, `container_found_after_rename_and_move`, `agent_profile_has_no_service`, `agent_window_has_no_selector`, `star_ignores_recent_folder_in_other_set`, `delete_move_keeps_every_bookmark`, `delete_dialog_moves_by_default`, `menu_lists_default_and_sets_in_order`, `dialog_rejects_bad_names`). `star_saves_into_selected_set`은 저장 위치 변형에서도 통과했다(최근 폴더가 마침 그 세트라서).
+- 설정을 동기화 표시로 등록하는 변형은 시험 대신 코드로 본다: `RegisterStringPref(kSelectedSetPref, "")`에 플래그가 없다.
+
+### 3-2 작업 4: 전체 확인과 배포 빌드 (2026-12-03)
+
+- 배포 빌드 증분 **13분 33초**. 정적 확인: 프레임워크에 `PEGBOARD_TEST_BOOKMARK_`·명령 이름(`sets.create` 등) 없음, `PEGBOARD_TEST_` 접두어 하나뿐(3d와 같음), `pegboard.bookmark_sets.selected`와 묶음 UUID 있음, "Pegboard Safe Storage" 있고 "Chromium Safe Storage" 없음. 개발 빌드에는 `PEGBOARD_TEST_BOOKMARK_` 이름 둘.
+- 표준 묶음(`remote-test.sh`, 작업 3 끝의 Sparkle 포함 개발 앱, main의 로고 작업 포함): `fork-core` **306 통과, 0 실패**(1,131초, `e2e_bookmark_sets` 50 포함), `fork-cli` **15 통과, 0 실패**(63초).
+- 사람 확인: `docs/plans/phase3-2-notes/manual-check.md`(사람 확인 전).
+
+### 3-2 작업 5: 감시와 159 미리 보기 (2026-12-03)
+
+- `browser/rebase/watch`에 3-2가 기대는 업스트림 파일 14개. `rebase.sh check`가 패치를 얹은 막대 파일에 남은 자리 수를 `state.json`의 `barSitesLeft`와 보고서 한 줄로 내고, 0이 아니면 알린다. `test_rebase.sh` 48개(새 `bar_sites_left_reported`; 세기를 없애거나 알림을 없애는 변형이 실패), shellcheck 깨끗.
+- 미리 보기: Extended(맥)는 아직 156(`.129`)이고 가장 새 Stable(맥)은 `159.0.8154.59`(태그 커밋 `feb46ee8…`이 chromiumdash와 같음). 태그만 받기 36초. 임시 인덱스에 차례로 얹은 결과: `branding` clean, `pegboard-cdp-domain` merged, `devtools-pipe-fds` clean, `pegboard-bootstrap` **conflict**(`chrome/browser/BUILD.gn`), `clipboard-mac-seqno` **conflict**(`clipboard_mac.mm`, 157 이상이면 지울 임시 패치), `pegboard-about-update` clean, `pegboard-keychain-name` clean, `pegboard-version-ui` clean, `pegboard-bookmark-sets` **conflict**.
+- `pegboard-bookmark-sets`의 충돌은 한 자리: 159가 `ShowFolderMenuForFolder`를 `ShowFolderMenu(const bookmark_bar_api::mojom::NodeId&)`에 합쳤다(막대 파일 2,337 → 2,501줄). 손으로 3-way 합친 결과 남은 자리는 그 함수의 `kBookmarkBarNode` 하나(같은 한 줄 바꿈으로 풀린다). 함께 볼 것: `ShowFolderMenu`의 인자가 mojom 형이 되어 시험 훅 `test_commands_bar.cc`의 `ShowFolderMenu(node->id())`가 159에서 컴파일되지 않는다(배경 메뉴 대상 1459행은 159에서도 `bookmarks::BookmarkNodeId`라 `BarNodeId` 그대로). 고치지 않았다(실제 옮기기는 3d 작업 12).

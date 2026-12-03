@@ -9,7 +9,7 @@ Chromium 소스는 이 저장소에 넣지 않는다. 여기에는 버전, 패�
 | `args.release.gn` | 배포 빌드 GN 인자(`<src>/out/Release/args.gn`으로 복사된다). `args.gn`과 다른 줄은 `pegboard_test_hooks = false` 하나 |
 | `patches/series` | 패치 적용 순서. 한 줄에 패치 파일 이름 하나 |
 | `patches/*.patch` | 업스트림 파일 수정. 패치 하나 = 작업 브랜치의 커밋 하나. 머리말에 목적과 건드리는 파일 |
-| `pegboard/` | 트리의 `//pegboard/`로 복사되는 새 소스: `devtools/`(Pegboard CDP 도메인, 확인 메서드), `bootstrap/`(데몬 띄우기, 다시 띄우기, 포기 알림 띄우기), `ui/`(확인 창 `confirm_dialog`, 데몬 포기 알림 `daemon_notice`, 글 거르기 `display_text`, 키 창 기록 `window_focus`, 브라우저 쪽 시험 훅 `test_hooks`와 그 GN 인자 `test_hooks.gni`), `updater/`(Sparkle 업데이터: 실행 중에 앱의 `Sparkle.framework`를 읽고 앱 메뉴에 "업데이트 확인…"·"업데이트 채널"을 더한다. `--user-data-dir`로 띄운 인스턴스에서는 시작하지 않는다), `browser_parts/`(부트스트랩 패치가 넣는 `MainParts`, 에이전트 프로필 표시·숨기기 `AgentProfiles`와 맥의 마지막 프로필 되돌리기, 로그인·비밀번호 기본값 `ProfileDefaults`), `common/`(에이전트 프로필 규칙 하나) |
+| `pegboard/` | 트리의 `//pegboard/`로 복사되는 새 소스: `devtools/`(Pegboard CDP 도메인, 확인 메서드), `bootstrap/`(데몬 띄우기, 다시 띄우기, 포기 알림 띄우기), `ui/`(확인 창 `confirm_dialog`, 데몬 포기 알림 `daemon_notice`, 글 거르기 `display_text`, 키 창 기록 `window_focus`, 브라우저 쪽 시험 훅 `test_hooks`와 그 GN 인자 `test_hooks.gni`), `updater/`(Sparkle 업데이터: 실행 중에 앱의 `Sparkle.framework`를 읽고 앱 메뉴에 "업데이트 확인…"·"업데이트 채널"을 더한다. `--user-data-dir`로 띄운 인스턴스에서는 시작하지 않는다), `bookmarks/`(북마크 세트, 아래 "북마크 세트"), `browser_parts/`(부트스트랩 패치가 넣는 `MainParts`, 에이전트 프로필 표시·숨기기 `AgentProfiles`와 맥의 마지막 프로필 되돌리기, 로그인·비밀번호 기본값 `ProfileDefaults`), `common/`(에이전트 프로필 규칙 하나) |
 | `branding/` | 아이콘(`mac/app.icns`, `mac/Assets.car`)과 그 생성 스크립트. 트리의 `//pegboard/branding/`으로 복사된다 |
 | `scripts/` | 아래 스크립트와 `rebrand-strings.py`(제품 이름 문자열), 그 시험 `test_rebrand_strings.py` |
 
@@ -113,6 +113,22 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 ## 구버전 경고 (3d)
 
 `//pegboard/updater/outdated_watch`가 업데이터와 함께 선다(업데이터가 서지 않으면 없음). 판정 값은 `Info.plist`의 `PegboardUpdateStatus`, 사용자 데이터 디렉터리의 `Pegboard Update Status` 파일(저장한 상태와 닫은 시각), 그리고 Sparkle이 서명을 확인한(`signingValidationStatus` Succeeded) appcast의 `pegboard:status`뿐이다. 더 늦게 서명된 상태만 받는다. 내 Chromium보다 새 업스트림 판이 14일 넘게 빠져 있으면 "늦음", 상태가 21일 넘으면 "오래됨"으로 사람 창에 알림(`ui/outdated_notice`, 데몬 알림과 같은 창)을 띄우고, 닫으면 24시간 띄우지 않는다. 시험: `PEGBOARD_TEST_APP=<Sparkle 넣은 앱> cargo test -p pegboard-core --test e2e_outdated -- --ignored --test-threads=1`.
+
+## 북마크 세트 (3-2)
+
+사람 프로필의 북마크바가 보여 줄 폴더를 고른다. 설계는 [3-2 설계](../docs/plans/2026-12-03-phase3-2-bookmark-profiles-design.md). 세트는 "기타 북마크/북마크 세트"(고정 UUID `31a36e41-9c43-4ed9-8cc0-03df17ddcb53`) 바로 아래 폴더이고, 선택은 프로필 설정 `pegboard.bookmark_sets.selected`(세트 UUID, 빈 값이 기본, 동기화 안 함)다.
+
+| 자리 | 하는 일 |
+|---|---|
+| `pegboard/bookmarks/sets_model` | 세트 규칙: 묶음 찾기(UUID로), 목록, 해석(묶음 바로 아래 폴더만), 이름 규칙, 만들기·이름 바꾸기·삭제, 새 북마크 위치 |
+| `pegboard/bookmarks/bookmark_sets` | 프로필마다 서비스(`BookmarkSets`, 에이전트·게스트·시스템 프로필에는 없음, 시크릿은 원래 프로필의 것), 설정 등록, 별표의 저장 위치 제안자, 보일 폴더가 바뀔 때의 알림(보이는 세트가 지워지기 **전**) |
+| `pegboard/bookmarks/bar_hooks`, `set_selector`, `set_dialogs` | 패치가 부르는 `BarFolder`·`BarNodeId`·`LayoutBookmarkSetSelector`, 막대 왼쪽의 선택기(서비스 관찰자: 막대를 `BookmarkAllUserNodesRemoved()`로 다시 그림)와 메뉴, 이름·삭제 창 |
+| `pegboard/bookmarks/test_commands` | 시험 훅(시험 훅 빌드에만): `PEGBOARD_TEST_BOOKMARK_COMMANDS=<파일>`의 새 줄(JSON 명령)을 200ms마다 실행하고 `PEGBOARD_TEST_BOOKMARK_LOG`에 결과와 상태를 쓴다 |
+| `patches/pegboard-bookmark-sets.patch` | `bookmark_bar_view.cc` 17자리 + `Layout` 한 줄 + `#include`, `views/bookmarks/BUILD.gn` 의존 한 줄. 세트가 보이지 않으면 모든 자리가 업스트림 식과 같은 값 |
+
+- 시험: `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<앱> cargo test -p pegboard-core --test e2e_bookmark_sets -- --ignored --test-threads=1`(GUI 세션, 50개, 약 2분). `fork-core` 묶음에 들어 있다.
+- 업스트림 그대로 둔 것: 앱 메뉴·맥 메뉴 막대의 "북마크", 사이드 패널(그 "북마크바에 추가/삭제" 포함), 북마크 관리자, 주소창 제안. 세트는 거기서 폴더로 보인다.
+- 리베이스 때 볼 것: `rebase.sh check` 보고서의 "Bookmark bar sites left"(패치를 얹은 막대 파일에 남은 `BookmarkBarFolder()`·`kBookmarkBarNode`·`BOOKMARK_BAR` 자리 수, 0이어야 한다)와 `rebase/watch`의 북마크 파일들. `BookmarkAllUserNodesRemoved()`의 뜻이 바뀌면 선택기의 갱신을 다시 본다. 159에서는 `ShowFolderMenuForFolder`가 `ShowFolderMenu(mojom::NodeId)`로 합쳐져 패치가 한 자리 충돌한다(spike-findings "3-2 작업 5").
 
 ## 3b의 브라우저 화면
 
