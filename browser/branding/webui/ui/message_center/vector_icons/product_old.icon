@@ -1,0 +1,14 @@
+// Pegboard logo, written by browser/branding/vector-logos.py (do not edit).
+
+CANVAS_DIMENSIONS, 96,
+ROUND_RECT, 8, 8, 80, 80, 18,
+CIRCLE, 27.2, 27.2, 6.8,
+CIRCLE, 48, 27.2, 6.8,
+CIRCLE, 27.2, 48, 6.8,
+CIRCLE, 48, 48, 6.8,
+CIRCLE, 68.8, 48, 6.8,
+CIRCLE, 27.2, 68.8, 6.8,
+CIRCLE, 48, 68.8, 6.8,
+CIRCLE, 68.8, 68.8, 6.8,
+CIRCLE, 68.8, 27.2, 11.2,
+CIRCLE, 68.8, 27.2, 6.8,

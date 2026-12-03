@@ -19,6 +19,18 @@ SCRIPT = os.path.join(HERE, "copy-webui-logos.py")
 LOGO = "chrome/app/theme/default_100_percent/chromium/product_logo_32.png"
 LOGO_2X = "chrome/app/theme/default_200_percent/chromium/product_logo_32.png"
 OTHER = "chrome/app/theme/default_100_percent/chromium/product_logo_16.png"
+SVG = "ui/webui/resources/images/chrome_logo_dark.svg"
+ICON = "components/omnibox/browser/vector_icons/product_old.icon"
+
+
+def svg(size, colour):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}">'
+            f'<rect width="{size}" height="{size}" fill="{colour}"/></svg>\n').encode()
+
+
+def icon(*canvases):
+    return "".join(f"// x\nCANVAS_DIMENSIONS, {c},\nCIRCLE, 1, 1, 1,\n\n"
+                   for c in canvases).encode()
 
 
 def png(width, height, shade):
@@ -55,6 +67,10 @@ class CopyWebuiLogosTest(unittest.TestCase):
         write(self.src, OTHER, png(16, 16, 10))
         write(self.logos, LOGO, png(32, 32, 200))
         write(self.logos, LOGO_2X, png(64, 64, 200))
+        write(self.src, SVG, svg(24, "#000"))
+        write(self.logos, SVG, svg(24, "#fff"))
+        write(self.src, ICON, icon(32, 16) + b"MOVE_TO, 2, 2,\n")
+        write(self.logos, ICON, icon(32, 16))
 
     def tearDown(self):
         self.dir.cleanup()
@@ -69,7 +85,29 @@ class CopyWebuiLogosTest(unittest.TestCase):
         self.assertEqual(read(self.src, LOGO), png(32, 32, 200))
         self.assertEqual(read(self.src, LOGO_2X), png(64, 64, 200))
         self.assertEqual(read(self.src, OTHER), png(16, 16, 10))
-        self.assertIn("replaced 2 files", r.stdout)
+        self.assertEqual(read(self.src, SVG), svg(24, "#fff"))
+        self.assertEqual(read(self.src, ICON), icon(32, 16))
+        self.assertIn("replaced 4 files", r.stdout)
+
+    def test_logo_copy_fails_on_another_svg_view_box(self):
+        write(self.src, SVG, svg(32, "#000"))
+        r = self.run_script()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("SVG is (0.0, 0.0, 32.0, 32.0)", r.stderr)
+        self.assertEqual(read(self.src, LOGO), png(32, 32, 10))
+        self.assertEqual(read(self.src, SVG), svg(32, "#000"))
+
+    def test_logo_copy_fails_on_other_icon_canvases(self):
+        # Upstream drops or reorders a representation: our file would no longer match it.
+        write(self.src, ICON, icon(16, 32))
+        r = self.run_script()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("vector icon is [16, 32]", r.stderr)
+        self.assertEqual(read(self.src, LOGO), png(32, 32, 10))
+        write(self.logos, ICON, b"// no canvas\n")
+        r = self.run_script()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not a PNG, SVG or vector icon", r.stderr)
 
     def test_logo_copy_fails_on_a_missing_tree_path(self):
         os.remove(os.path.join(self.src, LOGO_2X))
@@ -106,9 +144,13 @@ class CopyWebuiLogosTest(unittest.TestCase):
     def test_the_committed_logos_have_the_sizes_make_icons_lists(self):
         logos = os.path.join(HERE, "..", "branding", "webui")
         sizes = {}
+        vector = []
         for root, _, files in os.walk(logos):
             for name in files:
                 rel = os.path.relpath(os.path.join(root, name), logos)
+                if not rel.endswith(".png"):
+                    vector.append(rel)
+                    continue
                 with open(os.path.join(root, name), "rb") as f:
                     sizes[rel] = struct.unpack(">II", f.read(24)[16:24])
         self.assertEqual(len(sizes), 14, sorted(sizes))
@@ -120,7 +162,19 @@ class CopyWebuiLogosTest(unittest.TestCase):
         self.assertEqual(
             sizes["components/resources/default_100_percent/chromium/product_logo.png"],
             (171, 32))
-
+        # The vector logos are vector-logos.py's output, byte for byte.
+        out = os.path.join(self.dir.name, "vector")
+        subprocess.run([sys.executable, "-I", os.path.join(HERE, "..", "branding",
+                                                           "vector-logos.py"), out], check=True,
+                       capture_output=True)
+        made = []
+        for root, _, files in os.walk(out):
+            for name in files:
+                made.append(os.path.relpath(os.path.join(root, name), out))
+        self.assertEqual(sorted(vector), sorted(made))
+        self.assertEqual(len(made), 11)
+        for rel in made:
+            self.assertEqual(read(out, rel), read(logos, rel), rel)
 
 if __name__ == "__main__":
     unittest.main()

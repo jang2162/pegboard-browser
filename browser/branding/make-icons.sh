@@ -12,6 +12,9 @@
 #   product_logo_name_22(_white)  IDR_PRODUCT_LOGO_NAME_22: the logo with the name (payments)
 #   product_logo(_white)          IDR_PRODUCT_LOGO: chrome://version (light and dark)
 #   favicon_product   IDR_PRODUCT_FAVICON: chrome://version's tab icon
+# and vector-logos.py's vector logos (its header lists them): the WebUI toolbars' dark-mode logo
+# (settings, history, ...), IDR_PRODUCT_LOGO_SVG, and the product vector icons of menus, the
+# location bar's chrome:// icon, infobars, toasts and notifications.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -40,6 +43,8 @@ while read -r dir file w h kind; do
     fi
   done
 done <<< "$webui_logos"
+# The vector logos (monochrome and colour .icon files, SVGs) beside them: vector-logos.py.
+python3 -I "$here/vector-logos.py" "$here/webui"
 echo "wrote $here/webui"
 [ "${1:-}" != webui ] || exit 0
 
