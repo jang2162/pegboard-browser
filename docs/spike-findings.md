@@ -1850,3 +1850,10 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 내보내는 appcast(`gh-pages` `7fb91d2`): `check --signed`와 `sign_update --verify` 통과, `pegboard:highest` n 4. 바뀐 것은 항목 4의 `<sparkle:channel>canary` 줄 삭제, 네 항목에 같은 `pegboard:status`(signedAt 03:58:07Z, 운영 피드에 처음 들어감), 서명뿐. 항목 1~3은 그대로(3 stable, 1·2 canary).
 - 릴리스 `v156.0.8078.129-pb.4`: 프리릴리스 아님, Latest. pb.3은 Latest가 아니게 됨.
 - pb.4 자체는 작업 9·10 전 코드라 구버전 경고가 없고 피드의 `pegboard:status`를 읽지 않는다. 경고는 다음 판(pb.5)부터.
+
+### 3d: 남은 Chromium 로고를 벡터 로고로 (2026-12-03)
+
+- `branding/vector-logos.py`가 `branding/webui/`에 SVG 3개(`chrome_logo_dark.svg`, `IDR_PRODUCT_LOGO_SVG`와 애니메이션)와 제품 벡터 아이콘 8개(`.icon`, 단색 7, 컬러 1)를 쓴다. `copy-webui-logos.py`가 viewBox·CANVAS_DIMENSIONS를 트리와 맞춰 본 뒤 복사(실제 트리 25개 모두 맞음). 손 패치 0줄(139 그대로), 생성 커밋 파일 179 → 187.
+- 버그(같은 날 고침): `apply.sh`가 생성 커밋에 `chrome/app`과 `components`만 넣어, `ui/` 아래 로고 3개는 작업 트리에만 있었다(빌드에는 들어감). 로고는 경로마다 넣고, 생성 커밋 뒤 작업 트리에 변경이 남으면 멈춘다. 고친 `apply.sh`의 결과 트리가 "옛 생성 커밋 + 그 3개"와 같은 트리 해시였다.
+- 빌드: 첫 적용 뒤 개발 7분 53초, 배포 6분 38초. 고친 `apply.sh`로 다시 적용한 뒤 다시 빌드(아래).
+- 시험 기기 시험(`e2e_branding`의 `vector_logos_are_pegboards`, 변형, 화면 사진)은 아직: 다른 세션이 끝난 뒤 화면이 잠겨 있어 `remote-test.sh` 사전 확인이 멈췄다(종료 3, "unlock the test machine's screen"). 잠긴 화면의 사전 확인을 실제로 본 첫 경우다.
