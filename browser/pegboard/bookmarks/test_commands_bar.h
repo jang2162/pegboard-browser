@@ -28,6 +28,9 @@ void BarCommand(const base::DictValue& command,
                 base::DictValue& result,
                 base::FunctionRef<void(std::string)> fail);
 
+// The dialog of the selector shown now (set_dialogs.h), or null.
+base::Value DescribeDialog();
+
 }  // namespace pegboard::bookmark_sets
 
 #endif  // PEGBOARD_BOOKMARKS_TEST_COMMANDS_BAR_H_

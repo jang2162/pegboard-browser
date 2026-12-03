@@ -244,6 +244,46 @@ impl Fork {
         panic!("the profile {dir} was not loaded");
     }
 
+    /// Opens `url` in a new tab of the agent profile's context `ctx` (an agent tab group, as
+    /// the daemon makes them) and waits until the tab has it.
+    async fn open_agent_tab(&self, c: &CdpConn, ctx: &str, url: &str) {
+        let made = c
+            .send(
+                "Pegboard.createGroup",
+                json!({ "browserContextId": ctx, "title": "t", "color": "blue" }),
+                None,
+            )
+            .await
+            .unwrap();
+        let id = made["targetId"].as_str().unwrap().to_string();
+        let session = c
+            .send(
+                "Target.attachToTarget",
+                json!({ "targetId": id, "flatten": true }),
+                None,
+            )
+            .await
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        c.send("Page.navigate", json!({ "url": url }), Some(&session))
+            .await
+            .unwrap();
+        // The star bookmarks the window's active tab.
+        c.send("Target.activateTarget", json!({ "targetId": id }), None)
+            .await
+            .unwrap();
+        for _ in 0..100 {
+            let t = page_targets(c).await.unwrap();
+            if t.iter().any(|t| t.target_id == id && t.url == url) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{url} did not load");
+    }
+
     /// Opens `url` in a new tab of the context `ctx` (the active tab of its window) and waits
     /// until the tab has it.
     async fn open_tab(&self, c: &CdpConn, ctx: &str, url: &str) {
@@ -582,7 +622,11 @@ async fn selection_is_per_profile() {
     assert_eq!(selected(&s, "Profile 1"), mine);
     assert_eq!(selected(&s, "Default"), "");
     assert_eq!(sets_of(&s, "Default"), vec![]);
-    let work = f.create("업무").await;
+    // (The most recent person window is now Profile 1's: name the profile.)
+    let work = uuid_of(
+        &f.ok(json!({"cmd": "sets.create", "profile": "Default", "name": "업무"}))
+            .await,
+    );
     f.ok(json!({"cmd": "sets.select", "profile": "Profile 1", "set": "default"}))
         .await;
     let s = f.state().await;
@@ -817,8 +861,9 @@ async fn agent_profile_has_no_service() {
     // The person's sets change nothing for the agent's star.
     f.create("업무").await;
     let url = page("a1");
-    f.open_tab(&c, &ctx, &url).await;
+    f.open_agent_tab(&c, &ctx, &url).await;
     let e = f.ok(json!({"cmd": "star", "profile": AGENT})).await;
+    assert_eq!(e["result"]["url"], url, "{e}");
     let parent = e["result"]["parent"].as_str().unwrap().to_string();
     let t = f
         .ok(json!({"cmd": "model.tree", "profile": AGENT}))
@@ -840,8 +885,9 @@ async fn agent_profile_files_are_untouched() {
     let c = f.control().await;
     let ctx = f.agent_window(&c, AGENT).await;
     f.create("업무").await;
-    f.open_tab(&c, &ctx, &page("a2")).await;
-    f.ok(json!({"cmd": "star", "profile": AGENT})).await;
+    f.open_agent_tab(&c, &ctx, &page("a2")).await;
+    let e = f.ok(json!({"cmd": "star", "profile": AGENT})).await;
+    assert_eq!(e["result"]["url"], page("a2"), "{e}");
     let _ = f.cmd(json!({"cmd": "sets.create", "profile": AGENT, "name": "x"}))
         .await;
     let udd = f.udd.clone();
@@ -1225,4 +1271,339 @@ async fn agent_window_bar_is_upstream() {
     assert!(w["selector"].is_null(), "{w}");
     assert_eq!(buttons(w), s(&["ag"]), "{w}");
     assert_eq!(buttons(default_window(&st)), s(&["a"]));
+}
+
+// --- Task 3: the selector's menu and dialogs ---
+
+/// The selector menu's items: (label, enabled, checked); separators as "-".
+async fn menu(f: &Fork) -> Vec<(String, bool, bool)> {
+    let e = f.ok(json!({"cmd": "selector.menu"})).await;
+    e["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            if i["separator"] == true {
+                ("-".to_string(), false, false)
+            } else {
+                (
+                    i["label"].as_str().unwrap().to_string(),
+                    i["enabled"] == true,
+                    i["checked"] == true,
+                )
+            }
+        })
+        .collect()
+}
+
+fn item(label: &str, enabled: bool, checked: bool) -> (String, bool, bool) {
+    (label.to_string(), enabled, checked)
+}
+
+fn sep() -> (String, bool, bool) {
+    ("-".to_string(), false, false)
+}
+
+async fn press(f: &Fork, label: &str) -> Value {
+    f.ok(json!({"cmd": "selector.press", "item": label})).await
+}
+
+async fn dialog(f: &Fork) -> Value {
+    f.state().await["dialog"].clone()
+}
+
+/// The menu: the default and the sets in order (the shown one checked), then the actions;
+/// rename and delete are off for the default.
+#[tokio::test]
+#[ignore]
+async fn menu_lists_default_and_sets_in_order() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    assert_eq!(
+        menu(&f).await,
+        vec![
+            item("기본", true, true),
+            sep(),
+            item("새 세트…", true, false),
+            item("세트 이름 바꾸기…", false, false),
+            item("세트 삭제…", false, false),
+            sep(),
+            item("북마크 관리자에서 열기", false, false),
+        ]
+    );
+    f.create("업무").await;
+    f.create("개인").await;
+    f.ok(json!({"cmd": "sets.select", "set": "default"})).await;
+    assert_eq!(
+        menu(&f).await,
+        vec![
+            item("기본", true, true),
+            item("업무", true, false),
+            item("개인", true, false),
+            sep(),
+            item("새 세트…", true, false),
+            item("세트 이름 바꾸기…", false, false),
+            item("세트 삭제…", false, false),
+            sep(),
+            item("북마크 관리자에서 열기", true, false),
+        ]
+    );
+    press(&f, "업무").await;
+    let m = menu(&f).await;
+    assert_eq!(m[0], item("기본", true, false));
+    assert_eq!(m[1], item("업무", true, true));
+    assert_eq!(m[5], item("세트 이름 바꾸기…", true, false));
+    assert_eq!(m[6], item("세트 삭제…", true, false));
+}
+
+/// The menu follows the order the bookmark manager gives the sets.
+#[tokio::test]
+#[ignore]
+async fn menu_follows_manager_reorder() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    f.create("업무").await;
+    let personal = f.create("개인").await;
+    f.ok(json!({"cmd": "model.move", "node": personal, "parent": "container", "index": 0}))
+        .await;
+    let m = menu(&f).await;
+    assert_eq!(m[1].0, "개인");
+    assert_eq!(m[2].0, "업무");
+}
+
+/// Choosing a set in one window switches every window.
+#[tokio::test]
+#[ignore]
+async fn pressing_a_set_switches_every_window() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["x"]).await;
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a"]).await;
+    f.ok(json!({"cmd": "sets.select", "set": "default"})).await;
+    f.ok(json!({"cmd": "window.new"})).await;
+    press(&f, "업무").await;
+    let st = f.state().await;
+    let ws: Vec<&Value> = st["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["profile"] == "Default")
+        .collect();
+    assert_eq!(ws.len(), 2, "{st}");
+    for w in ws {
+        assert_eq!(w["selector"], "업무");
+        assert_eq!(buttons(w), s(&["a"]));
+    }
+}
+
+/// "New set…": the name dialog, then the new set at the end, shown in every window.
+#[tokio::test]
+#[ignore]
+async fn new_set_via_dialog() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    f.create("업무").await;
+    press(&f, "새 세트…").await;
+    let d = dialog(&f).await;
+    assert_eq!(d["kind"], "new", "{d}");
+    assert_eq!(d["title"], "새 세트");
+    assert_eq!(d["okEnabled"], false);
+    f.ok(json!({"cmd": "dialog.type", "text": " 여행 "})).await;
+    assert_eq!(dialog(&f).await["okEnabled"], true);
+    f.ok(json!({"cmd": "dialog.press", "button": "ok"})).await;
+    let st = f.state().await;
+    assert!(st["dialog"].is_null(), "{st}");
+    let sets = sets_of(&st, "Default");
+    assert_eq!(sets.last().unwrap().1, "여행");
+    assert_eq!(selected(&st, "Default"), sets.last().unwrap().0);
+    assert_eq!(default_window(&st)["selector"], "여행");
+}
+
+/// The name dialog refuses a bad name: OK off and the reason shown.
+#[tokio::test]
+#[ignore]
+async fn dialog_rejects_bad_names() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    f.create("업무").await;
+    press(&f, "새 세트…").await;
+    for (text, why) in [
+        ("   ", "이름을 입력하세요."),
+        ("업무", "같은 이름의 세트가 있습니다."),
+        ("기본", "‘기본’은 세트 이름으로 쓸 수 없습니다."),
+    ] {
+        f.ok(json!({"cmd": "dialog.type", "text": text})).await;
+        let d = dialog(&f).await;
+        assert_eq!(d["okEnabled"], false, "{text}: {d}");
+        assert_eq!(d["error"], why, "{text}: {d}");
+        assert_eq!(
+            f.err(json!({"cmd": "dialog.press", "button": "ok"})).await,
+            "not pressed"
+        );
+    }
+    f.ok(json!({"cmd": "dialog.press", "button": "cancel"})).await;
+    assert_eq!(sets_of(&f.state().await, "Default").len(), 1);
+}
+
+/// "Rename set…" renames the shown set; the selector follows.
+#[tokio::test]
+#[ignore]
+async fn rename_via_dialog() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    press(&f, "세트 이름 바꾸기…").await;
+    let d = dialog(&f).await;
+    assert_eq!(d["kind"], "rename");
+    assert_eq!(d["text"], "업무");
+    assert_eq!(d["okEnabled"], true, "its own name is fine");
+    f.ok(json!({"cmd": "dialog.type", "text": "일"})).await;
+    f.ok(json!({"cmd": "dialog.press", "button": "ok"})).await;
+    let st = f.state().await;
+    assert_eq!(default_window(&st)["selector"], "일");
+    assert_eq!(find(&f.tree().await, &work).unwrap().0["title"], "일");
+}
+
+/// The default cannot be renamed or deleted: both items off, and pressing them does nothing.
+#[tokio::test]
+#[ignore]
+async fn default_cannot_be_renamed_or_deleted() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    f.create("업무").await;
+    f.ok(json!({"cmd": "sets.select", "set": "default"})).await;
+    for label in ["세트 이름 바꾸기…", "세트 삭제…"] {
+        let e = press(&f, label).await;
+        assert_eq!(e["result"]["enabled"], false);
+        assert!(dialog(&f).await.is_null());
+    }
+    assert_eq!(sets_of(&f.state().await, "Default").len(), 1);
+}
+
+/// The delete dialog's default button moves the set, whole, to "Other bookmarks".
+#[tokio::test]
+#[ignore]
+async fn delete_dialog_moves_by_default() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a", "b"]).await;
+    press(&f, "세트 삭제…").await;
+    let d = dialog(&f).await;
+    assert_eq!(d["kind"], "delete");
+    assert_eq!(d["defaultButton"], "ok");
+    assert!(d["message"].as_str().unwrap().contains("‘업무’"), "{d}");
+    assert!(d["message"].as_str().unwrap().contains("2개"), "{d}");
+    f.ok(json!({"cmd": "dialog.press", "button": "ok"})).await;
+    let t = f.tree().await;
+    let last = t["other"]["children"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["uuid"], work.as_str());
+    assert_eq!(urls(&last).len(), 2);
+    let st = f.state().await;
+    assert_eq!(default_window(&st)["selector"], "기본");
+    assert_eq!(sets_of(&st, "Default"), vec![]);
+}
+
+/// "Delete with contents" removes the set and what it holds.
+#[tokio::test]
+#[ignore]
+async fn delete_dialog_with_contents() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    let ids = add_all(&f, &work, &["a"]).await;
+    press(&f, "세트 삭제…").await;
+    f.ok(json!({"cmd": "dialog.press", "button": "deleteContents"}))
+        .await;
+    let t = f.tree().await;
+    assert!(find(&t, &work).is_none());
+    assert!(find(&t, &ids[0]).is_none());
+    assert!(f.state().await["dialog"].is_null());
+}
+
+/// Cancel changes nothing.
+#[tokio::test]
+#[ignore]
+async fn delete_dialog_cancel_changes_nothing() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a"]).await;
+    let before = f.tree().await;
+    press(&f, "세트 삭제…").await;
+    f.ok(json!({"cmd": "dialog.press", "button": "cancel"})).await;
+    assert_eq!(f.tree().await, before);
+    assert_eq!(selected(&f.state().await, "Default"), work);
+}
+
+/// "Open in the bookmark manager" opens the container's folder there; off without one.
+#[tokio::test]
+#[ignore]
+async fn manager_item_opens_the_container() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let e = press(&f, "북마크 관리자에서 열기").await;
+    assert_eq!(e["result"]["enabled"], false);
+    f.create("업무").await;
+    press(&f, "북마크 관리자에서 열기").await;
+    let c = f.control().await;
+    let mut found = Vec::new();
+    for _ in 0..50 {
+        found = page_targets(&c)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.url)
+            .filter(|u| u.starts_with("chrome://bookmarks"))
+            .collect();
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let id = f.ok(json!({"cmd": "state"})).await;
+    let _ = id;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("chrome://bookmarks/?id="), "{found:?}");
+}
+
+/// A long name is cut in the selector; its accessible name keeps all of it.
+#[tokio::test]
+#[ignore]
+async fn long_names_are_elided() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let long: String = "가나다라마바사아자차".repeat(4);
+    f.create(&long).await;
+    let w = default_window(&f.state().await).clone();
+    assert!(w["selectorWidth"].as_i64().unwrap() <= 160, "{w}");
+    assert_eq!(w["selectorAccessibleName"], format!("북마크 세트: {long}"));
+}
+
+/// An agent window has no selector.
+#[tokio::test]
+#[ignore]
+async fn agent_window_has_no_selector() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let c = f.control().await;
+    f.agent_window(&c, AGENT).await;
+    assert_eq!(
+        f.err(json!({"cmd": "selector.menu", "profile": AGENT})).await,
+        "no selector"
+    );
 }

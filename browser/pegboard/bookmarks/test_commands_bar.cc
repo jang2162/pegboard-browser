@@ -25,8 +25,11 @@
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_node.h"
 #include "pegboard/bookmarks/bar_hooks.h"
+#include "pegboard/bookmarks/set_dialogs.h"
 #include "pegboard/bookmarks/set_selector.h"
 #include "pegboard/common/agent_profile.h"
+#include "ui/base/models/menu_model.h"
+#include "ui/menus/simple_menu_model.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_item_view.h"
@@ -98,6 +101,82 @@ base::ListValue MenuItemsAndClose(BookmarkBarView* bar) {
                        /*disable_animation=*/true);
   }
   return items;
+}
+
+// The "selector.*" and "dialog.*" commands: the selector's menu as it would
+// open, an item run as its click does, and the dialog shown now.
+void SelectorCommand(const base::DictValue& command,
+                     const std::string& cmd,
+                     SetSelector* selector,
+                     base::DictValue& result,
+                     base::FunctionRef<void(std::string)> fail) {
+  if (cmd.starts_with("dialog.")) {
+    SetDialog* dialog = SetDialog::CurrentForTesting();
+    if (!dialog) {
+      fail("no dialog");
+      return;
+    }
+    if (cmd == "dialog.type") {
+      const std::string* text = command.FindString("text");
+      if (!text) {
+        fail("missing text");
+        return;
+      }
+      dialog->TypeForTesting(base::UTF8ToUTF16(*text));
+      return;
+    }
+    if (cmd == "dialog.press") {
+      const std::string* button = command.FindString("button");
+      if (!button || !dialog->PressForTesting(*button)) {
+        fail("not pressed");
+      }
+      return;
+    }
+    fail("unknown command");
+    return;
+  }
+  if (!selector) {
+    fail("no selector");
+    return;
+  }
+  std::unique_ptr<ui::SimpleMenuModel> model = selector->BuildMenuModel();
+  if (cmd == "selector.menu") {
+    base::ListValue items;
+    for (size_t i = 0; i < model->GetItemCount(); ++i) {
+      base::DictValue item;
+      if (model->GetTypeAt(i) == ui::MenuModel::TYPE_SEPARATOR) {
+        item.Set("separator", true);
+      } else {
+        item.Set("label", base::UTF16ToUTF8(model->GetLabelAt(i)));
+        item.Set("enabled", model->IsEnabledAt(i));
+        item.Set("checked", model->IsItemCheckedAt(i));
+      }
+      items.Append(std::move(item));
+    }
+    result.Set("items", std::move(items));
+    return;
+  }
+  if (cmd == "selector.press") {
+    const std::string* label = command.FindString("item");
+    if (!label) {
+      fail("missing item");
+      return;
+    }
+    for (size_t i = 0; i < model->GetItemCount(); ++i) {
+      if (model->GetTypeAt(i) != ui::MenuModel::TYPE_SEPARATOR &&
+          base::UTF16ToUTF8(model->GetLabelAt(i)) == *label) {
+        // A disabled item does nothing when clicked.
+        result.Set("enabled", model->IsEnabledAt(i));
+        if (model->IsEnabledAt(i)) {
+          model->ActivatedAt(i);
+        }
+        return;
+      }
+    }
+    fail("no item " + *label);
+    return;
+  }
+  fail("unknown command");
 }
 
 }  // namespace
@@ -211,7 +290,12 @@ void BarCommand(const base::DictValue& command,
     }
     return;
   }
-  fail("unknown command");
+  SelectorCommand(command, cmd, SelectorOf(bar), result, fail);
+}
+
+base::Value DescribeDialog() {
+  SetDialog* dialog = SetDialog::CurrentForTesting();
+  return dialog ? base::Value(dialog->DescribeForTesting()) : base::Value();
 }
 
 }  // namespace pegboard::bookmark_sets

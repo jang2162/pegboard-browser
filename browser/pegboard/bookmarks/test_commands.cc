@@ -462,6 +462,7 @@ base::DictValue State() {
     windows.Append(std::move(w));
   }
   state.Set("windows", std::move(windows));
+  state.Set("dialog", DescribeDialog());
   return state;
 }
 

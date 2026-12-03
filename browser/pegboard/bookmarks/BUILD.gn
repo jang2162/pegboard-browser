@@ -48,6 +48,8 @@ source_set("bar_hooks") {
   sources = [
     "bar_hooks.cc",
     "bar_hooks.h",
+    "set_dialogs.cc",
+    "set_dialogs.h",
     "set_selector.cc",
     "set_selector.h",
   ]
@@ -61,9 +63,11 @@ source_set("bar_hooks") {
     "//base",
     "//chrome/browser/profiles:profile",
     "//components/bookmarks/browser",
+    "//components/constrained_window",
     "//components/vector_icons",
     "//ui/base",
     "//ui/gfx",
+    "//ui/menus",
     "//ui/views",
   ]
 }
