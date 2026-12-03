@@ -42,6 +42,8 @@ constexpr char kUpdaterChoose[] = "PEGBOARD_TEST_UPDATER_CHOOSE";
 constexpr char kUpdateStatus[] = "PEGBOARD_TEST_UPDATE_STATUS";
 constexpr char kNow[] = "PEGBOARD_TEST_NOW";
 constexpr char kOutdatedDays[] = "PEGBOARD_TEST_OUTDATED_DAYS";
+constexpr char kBookmarkCommands[] = "PEGBOARD_TEST_BOOKMARK_COMMANDS";
+constexpr char kBookmarkLog[] = "PEGBOARD_TEST_BOOKMARK_LOG";
 
 // The value of the test variable `name`, only with test hooks on.
 std::optional<std::string> Var(base::cstring_view name) {
@@ -188,6 +190,18 @@ std::optional<std::pair<int, int>> OutdatedDays() {
   return std::make_pair(late, stale);
 }
 
+std::optional<base::FilePath> BookmarkCommandsFile() {
+  std::optional<std::string> path = Var(kBookmarkCommands);
+  if (!path || path->empty()) {
+    return std::nullopt;
+  }
+  return base::FilePath(*path);
+}
+
+void LogBookmark(const base::DictValue& entry) {
+  AppendJsonLine(kBookmarkLog, entry);
+}
+
 #else  // BUILDFLAG(PEGBOARD_TEST_HOOKS)
 
 // A build without test hooks (the release build): no hook's name and no
@@ -236,6 +250,12 @@ std::optional<base::Time> Now() {
 std::optional<std::pair<int, int>> OutdatedDays() {
   return std::nullopt;
 }
+
+std::optional<base::FilePath> BookmarkCommandsFile() {
+  return std::nullopt;
+}
+
+void LogBookmark(const base::DictValue& entry) {}
 
 #endif  // BUILDFLAG(PEGBOARD_TEST_HOOKS)
 

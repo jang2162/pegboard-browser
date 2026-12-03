@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/files/file_path.h"
 #include "base/time/time.h"
 #include "base/values.h"
 
@@ -74,6 +75,15 @@ std::optional<base::Time> Now();
 // PEGBOARD_TEST_OUTDATED_DAYS=<W>,<S>: the days after which a missing upstream
 // release (W) and an old feed status (S) count.
 std::optional<std::pair<int, int>> OutdatedDays();
+
+// The bookmark sets' hooks (//pegboard/bookmarks/test_commands.h).
+// PEGBOARD_TEST_BOOKMARK_COMMANDS=<file>: the browser reads that file again
+// and again and runs each new line as one command.
+std::optional<base::FilePath> BookmarkCommandsFile();
+
+// Appends `entry` as one JSON line to the file PEGBOARD_TEST_BOOKMARK_LOG
+// names (each command's result).
+void LogBookmark(const base::DictValue& entry);
 
 }  // namespace pegboard::test_hooks
 

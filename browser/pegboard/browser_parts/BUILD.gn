@@ -1,9 +1,9 @@
 # Pegboard's browser-wide parts (main_parts.h): the one
 # ChromeBrowserMainExtraParts that Chrome's main parts create
 # (pegboard-bootstrap.patch), and what it runs: the profiles' default
-# preferences (profile_defaults.h), the agent profiles' marks
-# (agent_profiles.h), the daemon launcher (//pegboard/bootstrap) and the
-# Sparkle updater (//pegboard/updater).
+# preferences (profile_defaults.h), the bookmark sets (//pegboard/bookmarks),
+# the agent profiles' marks (agent_profiles.h), the daemon launcher
+# (//pegboard/bootstrap) and the Sparkle updater (//pegboard/updater).
 
 source_set("browser_parts") {
   visibility = [ "//chrome/browser:*" ]
@@ -42,6 +42,8 @@ source_set("browser_parts") {
     "//components/pref_registry",
     "//components/prefs",
     "//components/signin/public/base",
+    "//pegboard/bookmarks",
+    "//pegboard/bookmarks:test_commands",
     "//pegboard/bootstrap",
     "//pegboard/common",
     "//pegboard/ui",

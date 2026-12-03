@@ -13,6 +13,7 @@ buildflag_header("buildflags") {
 
 source_set("ui") {
   visibility = [
+    "//pegboard/bookmarks:*",
     "//pegboard/bootstrap:*",
     "//pegboard/browser_parts:*",
     "//pegboard/devtools:*",

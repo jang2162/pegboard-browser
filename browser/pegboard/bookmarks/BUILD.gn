@@ -1,0 +1,64 @@
+# Bookmark sets (phase 3-2): a person's profile shows one of several bookmark
+# folders on its bookmark bar. The rules on the bookmark model
+# (sets_model.h), the per-profile service with its preference and save
+# location (bookmark_sets.h), and the test hook (test_commands.h, test hook
+# builds only). MainParts (//pegboard/browser_parts) registers the service's
+# factory before the first profile.
+
+import("//pegboard/ui/test_hooks.gni")
+
+source_set("bookmarks") {
+  visibility = [ "//pegboard/*" ]
+  sources = [
+    "bookmark_sets.cc",
+    "bookmark_sets.h",
+    "sets_model.cc",
+    "sets_model.h",
+    "strings.h",
+  ]
+
+  # Like //pegboard/browser_parts, this uses //chrome/browser headers without
+  # depending on //chrome/browser, which depends on it.
+  check_includes = false
+  public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+  deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//components/bookmarks/browser",
+    "//components/bookmarks/common",
+    "//components/keyed_service/core",
+    "//components/power_bookmarks/core",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//pegboard/common",
+    "//url",
+  ]
+}
+
+# The browser-side test hook: built in every build, but empty without
+# pegboard_test_hooks (test_commands.cc).
+source_set("test_commands") {
+  visibility = [ "//pegboard/*" ]
+  sources = [
+    "test_commands.cc",
+    "test_commands.h",
+  ]
+  if (pegboard_test_hooks) {
+    sources += [
+      "test_commands_bar.cc",
+      "test_commands_bar.h",
+    ]
+  }
+  check_includes = false
+  public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+  deps = [
+    ":bookmarks",
+    "//base",
+    "//components/bookmarks/browser",
+    "//pegboard/common",
+    "//pegboard/ui",
+    "//pegboard/ui:buildflags",
+    "//ui/views",
+    "//url",
+  ]
+}
