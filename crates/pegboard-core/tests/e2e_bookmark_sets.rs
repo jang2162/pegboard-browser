@@ -873,3 +873,356 @@ async fn incognito_follows_the_original() {
         .await;
     assert_eq!(selected(&f.state().await, "Default"), work);
 }
+
+// --- Task 2: the bookmark bar shows the selected set (pegboard-bookmark-sets.patch) ---
+
+/// The window of `Default` (not incognito) in `state`.
+fn default_window(state: &Value) -> &Value {
+    window_of(state, "Default", false).unwrap_or_else(|| panic!("no Default window: {state}"))
+}
+
+fn buttons(window: &Value) -> Vec<String> {
+    window["buttons"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no buttons: {window}"))
+        .iter()
+        .map(|b| b.as_str().unwrap().to_string())
+        .collect()
+}
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+/// Bookmarks `titles` in `parent` (https://example.com/<title>); returns their UUIDs.
+async fn add_all(f: &Fork, parent: &str, titles: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in titles {
+        out.push(
+            f.add(parent, t, Some(&format!("https://example.com/{t}")))
+                .await,
+        );
+    }
+    out
+}
+
+/// With no set and with the default chosen, the bar shows the bookmark bar folder.
+#[tokio::test]
+#[ignore]
+async fn default_bar_is_upstream() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["a", "b"]).await;
+    let w = default_window(&f.state().await).clone();
+    assert_eq!(buttons(&w), s(&["a", "b"]), "{w}");
+    assert_eq!(w["selector"], "기본");
+    let work = f.create("업무").await;
+    assert_eq!(buttons(default_window(&f.state().await)), Vec::<String>::new());
+    f.ok(json!({"cmd": "sets.select", "set": "default"})).await;
+    let w = default_window(&f.state().await).clone();
+    assert_eq!(buttons(&w), s(&["a", "b"]), "{w}");
+    assert_eq!(w["selector"], "기본");
+    f.ok(json!({"cmd": "sets.select", "set": work})).await;
+    assert_eq!(default_window(&f.state().await)["selector"], "업무");
+}
+
+/// The bar shows the shown set's bookmarks.
+#[tokio::test]
+#[ignore]
+async fn bar_shows_selected_set() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["x"]).await;
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a", "b"]).await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["a", "b"]));
+    f.ok(json!({"cmd": "sets.select", "set": "default"})).await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["x"]));
+}
+
+/// Every window of the profile, incognito included, switches together.
+#[tokio::test]
+#[ignore]
+async fn all_windows_switch_together() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["x"]).await;
+    f.ok(json!({"cmd": "window.new"})).await;
+    f.ok(json!({"cmd": "window.new", "incognito": true})).await;
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a", "b"]).await;
+    let all = |st: &Value| -> Vec<(bool, Vec<String>, Value)> {
+        st["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w["profile"] == "Default")
+            .map(|w| (w["incognito"] == true, buttons(w), w["selector"].clone()))
+            .collect()
+    };
+    let st = f.state().await;
+    let ws = all(&st);
+    assert_eq!(ws.len(), 3, "{st}");
+    assert!(ws.iter().any(|w| w.0), "no incognito window: {st}");
+    for w in &ws {
+        assert_eq!(w.1, s(&["a", "b"]), "{st}");
+        assert_eq!(w.2, "업무", "{st}");
+    }
+    f.ok(json!({"cmd": "sets.select", "incognito": true, "set": "default"}))
+        .await;
+    for w in all(&f.state().await) {
+        assert_eq!(w.1, s(&["x"]));
+        assert_eq!(w.2, "기본");
+    }
+}
+
+/// A bookmark added to the shown set appears in its place.
+#[tokio::test]
+#[ignore]
+async fn added_bookmark_appears_in_place() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a", "b"]).await;
+    f.ok(json!({"cmd": "model.add", "parent": work, "index": 0, "title": "z",
+                "url": "https://example.com/z"}))
+        .await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["z", "a", "b"]));
+    f.ok(json!({"cmd": "model.add", "parent": work, "index": 2, "title": "m",
+                "url": "https://example.com/m"}))
+        .await;
+    assert_eq!(
+        buttons(default_window(&f.state().await)),
+        s(&["z", "a", "m", "b"])
+    );
+}
+
+/// A bookmark removed from the shown set disappears.
+#[tokio::test]
+#[ignore]
+async fn removed_bookmark_disappears() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    let ids = add_all(&f, &work, &["a", "b", "c"]).await;
+    f.ok(json!({"cmd": "model.remove", "node": ids[1]})).await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["a", "c"]));
+    // Moved out of the set: gone from the bar too.
+    f.ok(json!({"cmd": "model.move", "node": ids[0], "parent": "other"}))
+        .await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["c"]));
+}
+
+/// Moving within the shown set reorders the bar.
+#[tokio::test]
+#[ignore]
+async fn moved_within_set_reorders() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    let ids = add_all(&f, &work, &["a", "b"]).await;
+    f.ok(json!({"cmd": "model.move", "node": ids[0], "parent": work, "index": 2}))
+        .await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["b", "a"]));
+    // Moved in from elsewhere: appears.
+    let n = f.add("other", "n", Some("https://example.com/n")).await;
+    f.ok(json!({"cmd": "model.move", "node": n, "parent": work, "index": 0}))
+        .await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["n", "b", "a"]));
+}
+
+/// Renaming a bookmark of the shown set updates its button.
+#[tokio::test]
+#[ignore]
+async fn renamed_bookmark_updates() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    let ids = add_all(&f, &work, &["a", "b"]).await;
+    f.ok(json!({"cmd": "model.rename", "node": ids[0], "title": "A2"}))
+        .await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["A2", "b"]));
+}
+
+/// Sorting the shown set reorders the bar.
+#[tokio::test]
+#[ignore]
+async fn sorted_set_reorders_bar() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["c", "a", "b"]).await;
+    f.ok(json!({"cmd": "model.sort", "node": work})).await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["a", "b", "c"]));
+}
+
+/// Removing the shown set (as the bookmark manager or an extension does) leaves no button
+/// of it: the bar shows the default.
+#[tokio::test]
+#[ignore]
+async fn removing_the_shown_set_falls_back() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["x"]).await;
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a", "b"]).await;
+    let sub = f.add(&work, "f", None).await;
+    add_all(&f, &sub, &["c"]).await;
+    f.ok(json!({"cmd": "model.remove", "node": work})).await;
+    let w = default_window(&f.state().await).clone();
+    assert_eq!(buttons(&w), s(&["x"]), "{w}");
+    assert_eq!(w["selector"], "기본");
+    // The browser is still there and answers.
+    f.ok(json!({"cmd": "model.add", "parent": "bar", "title": "y",
+                "url": "https://example.com/y"}))
+        .await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["x", "y"]));
+}
+
+/// Removing the container (with the shown set in it) falls back the same way.
+#[tokio::test]
+#[ignore]
+async fn removing_the_container_falls_back() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["x"]).await;
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a", "b"]).await;
+    f.ok(json!({"cmd": "model.remove", "node": "container"})).await;
+    let w = default_window(&f.state().await).clone();
+    assert_eq!(buttons(&w), s(&["x"]), "{w}");
+    assert_eq!(w["selector"], "기본");
+}
+
+/// Moving the shown set out of the container falls back too.
+#[tokio::test]
+#[ignore]
+async fn moving_the_shown_set_out_falls_back() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["x"]).await;
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a", "b"]).await;
+    f.ok(json!({"cmd": "model.move", "node": work, "parent": "other"}))
+        .await;
+    let w = default_window(&f.state().await).clone();
+    assert_eq!(buttons(&w), s(&["x"]), "{w}");
+    assert_eq!(w["selector"], "기본");
+    // A bookmark added to the folder now changes nothing on the bar.
+    add_all(&f, &work, &["c"]).await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["x"]));
+}
+
+/// The overflow menu of a shown set starts at its first hidden bookmark.
+#[tokio::test]
+#[ignore]
+async fn overflow_menu_starts_at_first_hidden() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    let titles: Vec<String> = (0..40).map(|i| format!("북마크{i:02}")).collect();
+    let refs: Vec<&str> = titles.iter().map(String::as_str).collect();
+    add_all(&f, &work, &refs).await;
+    f.ok(json!({"cmd": "window.bounds", "width": 700})).await;
+    let w = default_window(&f.state().await).clone();
+    let shown = buttons(&w);
+    let hidden = w["hidden"].as_u64().unwrap() as usize;
+    assert!(hidden > 0, "{w}");
+    assert_eq!(shown.len() + hidden, 40, "{w}");
+    assert_eq!(shown[..], titles[..shown.len()]);
+    let items = f.ok(json!({"cmd": "bar.overflowMenu"})).await["result"]["items"].clone();
+    let items: Vec<String> = serde_json::from_value(items).unwrap();
+    assert_eq!(items[..], titles[shown.len()..], "{items:?}");
+}
+
+/// A folder of the shown set opens its menu from its bar button.
+#[tokio::test]
+#[ignore]
+async fn folder_menu_of_a_set_folder() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    let folder = f.add(&work, "f", None).await;
+    add_all(&f, &folder, &["x", "y"]).await;
+    assert_eq!(buttons(default_window(&f.state().await)), s(&["f"]));
+    let items = f.ok(json!({"cmd": "bar.folderMenu", "node": folder})).await["result"]["items"]
+        .clone();
+    assert_eq!(items, json!(["x", "y"]));
+}
+
+/// The bookmarks side panel's "Add to / Remove from bookmarks bar" stay upstream's (they
+/// act on the bookmark bar folder, which the side panel shows; design K13 as built).
+#[tokio::test]
+#[ignore]
+async fn add_to_bar_stays_upstream() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let work = f.create("업무").await;
+    let n = f.add("other", "n", Some("https://example.com/n")).await;
+    let e = f.ok(json!({"cmd": "bar.addToBar", "node": n})).await;
+    assert_eq!(e["result"]["enabled"], true);
+    let t = f.tree().await;
+    assert_eq!(find(&t, &n).unwrap().1, t["bar"]["uuid"].as_str().unwrap());
+    let e = f.ok(json!({"cmd": "bar.removeFromBar", "node": n})).await;
+    assert_eq!(e["result"]["enabled"], true);
+    let a = f.add(&work, "a", Some("https://example.com/a")).await;
+    let e = f.ok(json!({"cmd": "bar.removeFromBar", "node": a})).await;
+    assert_eq!(e["result"]["enabled"], false);
+    assert_eq!(find(&f.tree().await, &a).unwrap().1, work);
+}
+
+/// The selector is the leftmost thing on a person's bar and the first in its focus order.
+#[tokio::test]
+#[ignore]
+async fn selector_is_leftmost_and_first_in_focus() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["a"]).await;
+    let w = default_window(&f.state().await).clone();
+    assert_eq!(w["selector"], "기본", "{w}");
+    assert_eq!(w["focusFirst"], true, "{w}");
+    assert_eq!(w["selectorVisible"], true, "{w}");
+    let sx = w["selectorX"].as_i64().unwrap();
+    assert!(sx < w["leftmostOtherX"].as_i64().unwrap(), "{w}");
+    assert!(sx + w["selectorWidth"].as_i64().unwrap() <= w["firstButtonX"].as_i64().unwrap(), "{w}");
+    assert_eq!(w["selectorAccessibleName"], "북마크 세트: 기본");
+}
+
+/// An agent window's bar is upstream's: no selector, its own bookmark bar folder, whatever
+/// the person's profile shows.
+#[tokio::test]
+#[ignore]
+async fn agent_window_bar_is_upstream() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let c = f.control().await;
+    f.agent_window(&c, AGENT).await;
+    f.ok(json!({"cmd": "bar.show", "profile": AGENT})).await;
+    f.ok(json!({"cmd": "model.add", "profile": AGENT, "parent": "bar", "title": "ag",
+                "url": "https://example.com/ag"}))
+        .await;
+    let work = f.create("업무").await;
+    add_all(&f, &work, &["a"]).await;
+    let st = f.state().await;
+    let w = window_of(&st, AGENT, false).unwrap_or_else(|| panic!("no agent window: {st}"));
+    assert_eq!(w["bar"], true, "{w}");
+    assert!(w["selector"].is_null(), "{w}");
+    assert_eq!(buttons(w), s(&["ag"]), "{w}");
+    assert_eq!(buttons(default_window(&st)), s(&["a"]));
+}

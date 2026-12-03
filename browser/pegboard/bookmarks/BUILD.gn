@@ -1,8 +1,10 @@
 # Bookmark sets (phase 3-2): a person's profile shows one of several bookmark
-# folders on its bookmark bar. The rules on the bookmark model
-# (sets_model.h), the per-profile service with its preference and save
-# location (bookmark_sets.h), and the test hook (test_commands.h, test hook
-# builds only). MainParts (//pegboard/browser_parts) registers the service's
+# folders on its bookmark bar. The rules on the bookmark model (sets_model.h),
+# the per-profile service with its preference and save location
+# (bookmark_sets.h), what the bookmark bar calls (bar_hooks.h,
+# pegboard-bookmark-sets.patch) with the set selector, and the test hook
+# (test_commands.h, test hook builds only). MainParts (//pegboard/browser_parts)
+# registers the service's
 # factory before the first profile.
 
 import("//pegboard/ui/test_hooks.gni")
@@ -35,6 +37,37 @@ source_set("bookmarks") {
   ]
 }
 
+# What pegboard-bookmark-sets.patch calls from the bookmark bar
+# (//chrome/browser/ui/views/bookmarks:impl): the folder the bar shows, and the
+# set selector at its left (bar_hooks.h).
+source_set("bar_hooks") {
+  visibility = [
+    "//chrome/browser/ui/views/bookmarks:impl",
+    "//pegboard/*",
+  ]
+  sources = [
+    "bar_hooks.cc",
+    "bar_hooks.h",
+    "set_selector.cc",
+    "set_selector.h",
+  ]
+
+  # The bar's own target depends on this one: no dependency back on it (its
+  # headers are used, its code is linked into the same binary).
+  check_includes = false
+  public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+  deps = [
+    ":bookmarks",
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//components/bookmarks/browser",
+    "//components/vector_icons",
+    "//ui/base",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
 # The browser-side test hook: built in every build, but empty without
 # pegboard_test_hooks (test_commands.cc).
 source_set("test_commands") {
@@ -52,6 +85,7 @@ source_set("test_commands") {
   check_includes = false
   public_deps = [ "//chrome/browser:browser_public_dependencies" ]
   deps = [
+    ":bar_hooks",
     ":bookmarks",
     "//base",
     "//components/bookmarks/browser",

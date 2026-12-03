@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pegboard <noreply@pegboard.invalid>
+Date: Thu, 3 Dec 2026 17:46:57 +0900
+Subject: [PATCH] pegboard-bookmark-sets.patch
+
+The bookmark bar shows the folder of the bookmark set shown in its profile (phase 3-2): each place bookmark_bar_view.cc means "the bookmark bar folder" asks pegboard::BarFolder() (or BarNodeId()) instead, which is BookmarkParentFolder::BookmarkBarFolder() whenever no set is shown (no set made yet, the default chosen, or a profile without bookmark sets: agent, guest, system), so every site then has the upstream expression's value. One line at the start of the buttons' layout (pegboard::LayoutBookmarkSetSelector) puts the set selector at the bar's left in a person's profile; it returns x unchanged elsewhere. Touches chrome/browser/ui/views/bookmarks/{bookmark_bar_view.cc,BUILD.gn}.
+---
+ chrome/browser/ui/views/bookmarks/BUILD.gn    |  1 +
+ .../ui/views/bookmarks/bookmark_bar_view.cc   | 41 +++++++++----------
+ 2 files changed, 21 insertions(+), 21 deletions(-)
+
+diff --git a/chrome/browser/ui/views/bookmarks/BUILD.gn b/chrome/browser/ui/views/bookmarks/BUILD.gn
+index 143d99391afe..ef86c91d0cd3 100644
+--- a/chrome/browser/ui/views/bookmarks/BUILD.gn
++++ b/chrome/browser/ui/views/bookmarks/BUILD.gn
+@@ -147,6 +147,7 @@ source_set("impl") {
+     "//content/public/browser",
+     "//extensions/browser",
+     "//extensions/common",
++    "//pegboard/bookmarks:bar_hooks",
+     "//services/network:network_service",
+     "//skia",
+   ]
+diff --git a/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc b/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
+index b5442449aec5..50061adaf471 100644
+--- a/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
++++ b/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
+@@ -83,6 +83,7 @@
+ #include "components/saved_tab_groups/public/features.h"
+ #include "components/url_formatter/elide_url.h"
+ #include "components/url_formatter/url_formatter.h"
++#include "pegboard/bookmarks/bar_hooks.h"
+ #include "ui/accessibility/ax_action_data.h"
+ #include "ui/accessibility/ax_enums.mojom.h"
+ #include "ui/accessibility/ax_node_data.h"
+@@ -521,7 +522,7 @@ BookmarkBarView::GetBookmarkFolderForButtonAtLocation(
+   if (overflow_button_->GetVisible() &&
+       overflow_button_->bounds().Contains(adjusted_loc)) {
+     *model_start_index = first_hidden_node_idx_;
+-    return BookmarkParentFolder::BookmarkBarFolder();
++    return pegboard::BarFolder(browser_);
+   }
+ 
+   // And finally the all bookmarks button.
+@@ -540,14 +541,14 @@ MenuButton* BookmarkBarView::GetMenuButtonForFolder(
+     return managed_bookmarks_button_;
+   } else if (type == PermanentFolderType::kOtherNode) {
+     return all_bookmarks_button_;
+-  } else if (type == PermanentFolderType::kBookmarkBarNode) {
++  } else if (folder == pegboard::BarFolder(browser_)) {
+     return overflow_button_;
+   }
+ 
+   // Check if direct child of bookmark bar and is a folder.
+   if (const BookmarkNode* node = folder.as_non_permanent_folder();
+       node && node->is_folder() &&
+-      node->parent()->type() == BookmarkNode::Type::BOOKMARK_BAR) {
++      pegboard::BarFolder(browser_).HasDirectChildNode(node)) {
+     auto it = std::ranges::find(bookmark_buttons_, node,
+                                 &BookmarkButtonAndNode::second);
+     CHECK(it != bookmark_buttons_.end());
+@@ -734,6 +735,7 @@ void BookmarkBarView::Layout(PassKey) {
+     max_x -= all_bookmarks_pref.width() + bookmark_bar_button_padding;
+   }
+ 
++  x = pegboard::LayoutBookmarkSetSelector(this, x, y, button_height);
+   // Start with the apps page shortcut button.
+   if (apps_page_shortcut_->GetVisible()) {
+     apps_page_shortcut_->SetBounds(x, y, apps_page_shortcut_pref.width(),
+@@ -751,7 +753,7 @@ void BookmarkBarView::Layout(PassKey) {
+   }
+ 
+   const BookmarkParentFolder bookmark_bar_folder =
+-      BookmarkParentFolder::BookmarkBarFolder();
++      pegboard::BarFolder(browser_);
+   const size_t bookmark_bar_children_count =
+       bookmark_service_->loaded()
+           ? bookmark_service_->GetChildrenCount(bookmark_bar_folder)
+@@ -1042,7 +1044,7 @@ int BookmarkBarView::OnDragUpdated(const ui::DropTargetEvent& event) {
+   if (location.button_type == DropButtonType::kDropAllBookmarksFolder) {
+     StartShowFolderDropMenuTimer(BookmarkParentFolder::OtherFolder());
+   } else if (location.button_type == DropButtonType::kDropOverflow) {
+-    StartShowFolderDropMenuTimer(BookmarkParentFolder::BookmarkBarFolder());
++    StartShowFolderDropMenuTimer(pegboard::BarFolder(browser_));
+   } else if (location.on) {
+     CHECK_LE(*location.index, bookmark_buttons_.size());
+     const BookmarkNode* node = bookmark_buttons_[location.index.value()].second;
+@@ -1242,7 +1244,7 @@ void BookmarkBarView::BookmarkNodesRemoved(
+   }
+ 
+   bool needs_layout = UpdateOtherAndManagedButtonsVisibility();
+-  if (parent == BookmarkParentFolder::BookmarkBarFolder()) {
++  if (parent == pegboard::BarFolder(browser_)) {
+     size_t index = 0;
+     size_t button_count = bookmark_buttons_.size();
+     while (index < bookmark_buttons_.size()) {
+@@ -1288,7 +1290,7 @@ void BookmarkBarView::BookmarkParentFolderChildrenReordered(
+   // See comment in BookmarkNodeMoved() for details on this.
+   InvalidateDrop();
+ 
+-  if (folder.as_permanent_folder() != PermanentFolderType::kBookmarkBarNode) {
++  if (folder != pegboard::BarFolder(browser_)) {
+     return;  // We only care about reordering of the bookmark bar node.
+   }
+ 
+@@ -1456,7 +1458,7 @@ void BookmarkBarView::ShowContextMenuForViewImpl(
+     target = bookmark_buttons_[bookmark_button_index].second->id();
+     context_menu_source = bookmark_buttons_[bookmark_button_index].first;
+   } else {
+-    target = bookmarks::PermanentFolderType::kBookmarkBarNode;
++    target = pegboard::BarNodeId(browser_);
+     if (source == apps_page_shortcut_) {
+       context_menu_source = apps_page_shortcut_;
+     }
+@@ -1591,7 +1593,7 @@ std::unique_ptr<MenuButton> BookmarkBarView::CreateOverflowButton() {
+   auto button = std::make_unique<BookmarkMenuButtonBase>(
+       base::BindRepeating(
+           [](BookmarkBarView* bar, const ui::Event& event) {
+-            bar->OnMenuButtonPressed(BookmarkParentFolder::BookmarkBarFolder(),
++            bar->OnMenuButtonPressed(pegboard::BarFolder(bar->browser()),
+                                      event);
+           },
+           base::Unretained(this)),
+@@ -1677,8 +1679,8 @@ void BookmarkBarView::UpdateFirstHiddenNodeIndex() {
+   size_t prev_idx = first_hidden_node_idx_;
+   first_hidden_node_idx_ = GetFirstHiddenNodeIndex();
+   if (bookmark_menu_ && prev_idx != first_hidden_node_idx_) {
+-    bookmark_menu_->BookmarkStartIndexChanged(
+-        BookmarkParentFolder::BookmarkBarFolder(), first_hidden_node_idx_);
++    bookmark_menu_->BookmarkStartIndexChanged(pegboard::BarFolder(browser_),
++                                              first_hidden_node_idx_);
+   }
+ }
+ 
+@@ -1779,7 +1781,7 @@ bool BookmarkBarView::BookmarkNodeAddedImpl(const BookmarkParentFolder& parent,
+   CHECK(!extensive_bookmarks_changes_ongoing_);
+ 
+   const bool needs_layout_and_paint = UpdateOtherAndManagedButtonsVisibility();
+-  if (parent.as_permanent_folder() != PermanentFolderType::kBookmarkBarNode) {
++  if (parent != pegboard::BarFolder(browser_)) {
+     return needs_layout_and_paint;
+   }
+ 
+@@ -1801,8 +1803,7 @@ bool BookmarkBarView::BookmarkNodeRemovedImpl(
+     size_t old_index,
+     const bookmarks::BookmarkNode* node) {
+   const bool needs_layout = UpdateOtherAndManagedButtonsVisibility();
+-  if (old_parent.as_permanent_folder() !=
+-      PermanentFolderType::kBookmarkBarNode) {
++  if (old_parent != pegboard::BarFolder(browser_)) {
+     return needs_layout;
+   }
+ 
+@@ -1827,7 +1828,7 @@ void BookmarkBarView::BookmarkNodeChangedImpl(const BookmarkNode* node) {
+     return;
+   }
+ 
+-  if (node->parent()->type() != BookmarkNode::BOOKMARK_BAR) {
++  if (!pegboard::BarFolder(browser_).HasDirectChildNode(node)) {
+     // We only care about nodes on the bookmark bar.
+     return;
+   }
+@@ -1861,7 +1862,7 @@ void BookmarkBarView::ShowDropFolderForNode(
+   }
+ 
+   size_t start_index = 0;
+-  if (folder.as_permanent_folder() == PermanentFolderType::kBookmarkBarNode) {
++  if (folder == pegboard::BarFolder(browser_)) {
+     start_index = first_hidden_node_idx_;
+   }
+ 
+@@ -2001,7 +2002,7 @@ void BookmarkBarView::CalculateDropLocation(
+         bookmark_service_->GetChildrenCount(parent_folder));
+   } else {
+     location->operation = GetBookmarkDropOperation(
+-        profile, event, data, BookmarkParentFolder::BookmarkBarFolder(),
++        profile, event, data, pegboard::BarFolder(browser_),
+         location->index.value());
+   }
+ }
+@@ -2020,9 +2021,7 @@ void BookmarkBarView::InvalidateDrop() {
+ void BookmarkBarView::ShowFolderMenuForFolder(
+     const BookmarkParentFolder& folder) {
+   const size_t start_index =
+-      (folder.as_permanent_folder() == PermanentFolderType::kBookmarkBarNode)
+-          ? first_hidden_node_idx_
+-          : 0;
++      (folder == pegboard::BarFolder(browser_)) ? first_hidden_node_idx_ : 0;
+   bookmark_menu_ = new BookmarkMenuController(browser_, GetWidget(), folder,
+                                               start_index, false);
+   bookmark_menu_->set_observer(this);
+@@ -2233,7 +2232,7 @@ BookmarkParentFolder BookmarkBarView::GetParentFolderAndIndexForDrop(
+ 
+   index = drop_info_->location.index.value();
+ 
+-  return BookmarkParentFolder::BookmarkBarFolder();
++  return pegboard::BarFolder(browser_);
+ }
+ 
+ void BookmarkBarView::PerformDrop(
