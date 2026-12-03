@@ -50,6 +50,34 @@ browser/scripts/release.sh stable <N>           # 이미 canary로 낸 N을 stab
 - 걸린 시간(3c 작업 14): `package` 35~38초, 공증 약 1분 40초~2분, DMG(공증 포함) 약 2분, `publish` 1분 30초 안팎(Pages 45초 포함), `stable` 1분. DMG 약 186 MiB, 앱 568 MB.
 - 리허설(`--feed rehearsal`)은 리허설 피드와 리허설 키로 같은 일을 한다(3c 작업 13, `docs/plans/phase3c-notes/rehearsal.sh`).
 
+## Chromium 판 따라가기 (3d)
+
+Extended Stable(맥)을 따른다. 주 버전은 약 8주마다 4씩 뛰고(156 → 160), 그 사이에 거의 매주 패치 판이 나온다. 설계는 [3d 설계](../docs/plans/2026-12-02-phase3d-rebase-design.md) 5.2~5.6.
+
+기기 설정은 `target/dev.env`(git이 무시한다. `KEY=값` 줄만 읽고 실행하지 않는다)나 환경 변수에 둔다.
+
+| 키 | 뜻 |
+|---|---|
+| `PEGBOARD_SRC` | 주 트리(패치 판을 따라가고 배포 빌드가 나오는 트리). `release.sh`도 없으면 여기서 읽는다 |
+| `PEGBOARD_REBASE_SRC` | 둘째 트리(주 버전을 옮길 때만. 처음이면 `run`이 만든다, 약 80 GB) |
+| `PEGBOARD_TEST_HOST` | 시험 기기 SSH 대상(`사용자@호스트`, 호스트 키가 이미 알려져 있어야 한다) |
+| `PEGBOARD_TEST_DIR` | 시험 기기의 체크아웃, 원격 홈 기준 상대 경로 |
+
+```sh
+browser/scripts/rebase.sh check                 # 새 판 조회와 빌드 없는 패치 미리 보기(몇 초). 아무것도 바꾸지 않는다
+nohup browser/scripts/rebase.sh run <V> > <로그> 2>&1 &   # 트리 옮기기 → 패치 → 두 빌드 → 시험 기기 시험 → 보고서
+browser/scripts/rebase.sh adopt <V>             # 패치를 브랜치 rebase/<V>에 되돌려 쓰고 커밋(푸시·게시 없음)
+browser/scripts/rebase.sh schedule install      # 날마다 check(launchd). 불러오는 명령은 출력만 한다
+browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에서 포크 시험 묶음(browser/rebase/suites)
+```
+
+- `check`: `upstream.py`(VersionHistory와 chromiumdash, 두 출처가 같은 판만)로 판을 보고, 주 트리 git에 새 태그만 받아(작업 트리·HEAD·브랜치는 그대로) `target/rebase/<V>/` 아래 임시 인덱스에 패치를 차례로 얹는다. 결과는 `target/rebase/<V>/report.md`, `state.json`과 `target/rebase/latest.json`. 새 판, 충돌, 태그 커밋 불일치, 한쪽 출처에만 이틀 넘게 있는 판, 21일 넘게 그대로인 Extended, 피드 서명이 10일 넘음(→ `release.sh advisory`), 실패는 맥 알림(같은 글은 하루 한 번)으로 알린다. 빌드·서명·키체인·게시는 하지 않는다.
+- `run <V>`: 단계 `preflight repo tree apply build-dev package-dev test build-release report`. 패치 판은 주 트리, 주 버전은 둘째 트리에서 돈다. 브랜치 `rebase/<V>`는 `target/rebase/<V>/repo`의 git worktree라 이 저장소의 작업 트리와 main은 바뀌지 않는다. 단계마다 `stages/<단계>.done`이 남고 `PEGBOARD_REBASE_FROM`/`PEGBOARD_REBASE_TO`로 이어 가거나 멈춘다. 충돌이면 멈추고 이어 가는 명령을 남긴다(풀기는 위 "패치 고치기"의 5와 같다). 트리 변경과 빌드는 `target/rebase/build.lock`을 잡는다(`release.sh` build와 `check`도 따른다): Chromium 빌드는 한 번에 하나다.
+- `adopt <V>`: 트리가 V 위의 `pegboard-work`이고 생성 커밋이 맨 끝인지 본 뒤 `export.sh`로 패치를 되돌려 쓰고 커밋한다. 시험 결과가 없거나 실패가 있으면 크게 경고한다. 주 버전이면 `dev.env`의 두 트리를 바꾼다(옛 트리의 산출 디렉터리 지우기는 명령만 보인다). 그다음은 사람이: 브랜치 병합, `release.sh preflight`, `release.sh canary <N>`(승인 뒤 게시).
+- 임시 패치(`patches/temporary`, 지금 `clipboard-mac-seqno.patch`, 157의 수정을 들여옴)는 적힌 조건(지금은 `>=157`)이 맞고 새 태그에 거꾸로 얹힐 때 `check`가 "지움"으로 판정하고 `run`의 `repo` 단계가 지운다.
+- `browser/rebase/watch`: 패치가 기대는 업스트림 파일 목록. `check`가 두 태그 사이의 변화와 최소 macOS(`mac_min_system_version`)를 보고서에 적는다.
+- 걸린 시간(3d 작업 2, 156.0.8078.109 → .129, 손으로): `fetch.sh` 55초, `apply.sh` 21초, 개발 빌드 1시간 39분, 배포 빌드 1시간 25분. 패치 판도 `chrome/VERSION`과 DEPS가 바뀌어 거의 빈 상태 빌드다. `check` 몇 초.
+
 ## 패치 고치기
 
 0. `pegboard-work`의 마지막 커밋은 생성 커밋 `rebrand-strings (generated)`다(아래 "제품 이름 문자열"). 패치 커밋을 고치거나 더하기 전에 `git -C <src> reset --hard HEAD~1`로 빼 둔다. 다시 만드는 것은 4의 `apply.sh`다. `export.sh`와 `budget.sh`는 생성 커밋이 맨 끝이 아니면 거부한다.

@@ -80,6 +80,20 @@ browser/scripts/release.sh advisory             # 상태 쓰기 → 서명 → �
 
 appcast에서 항목을 지우는 `appcast.py remove`는 쓰지 않아도 된다. 쓰려면 지운 뒤 서명(`sign_update --disable-signing-warning`)·`appcast.py check`·푸시를 `publish`와 같은 순서로 손으로 해야 한다.
 
+## 날마다 확인 (launchd, 3d)
+
+`rebase.sh check`를 09:30과 로그인 때 돌리는 사용자 에이전트다. main을 병합한 뒤 main 체크아웃에서 한 번:
+
+```sh
+browser/scripts/rebase.sh schedule install     # ~/Library/LaunchAgents/app.pegboard.rebase-check.plist를 쓰고 launchctl 명령을 출력
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/app.pegboard.rebase-check.plist   # 출력된 명령을 사람이
+browser/scripts/rebase.sh schedule status
+```
+
+- 처음 알림이 뜰 때 macOS가 묻는 알림 허용에 "허용"한다.
+- plist는 `rebase.sh check` 하나만 돌리고 `PATH`는 시스템 디렉터리와 git·python3 위치로 좁힌다. 키체인과 게시 도구에는 닿지 않는다.
+- 체크아웃을 옮기면 `schedule uninstall`(내리는 명령을 출력) 뒤 새 위치에서 다시 install한다.
+
 ## 업데이트 키 보관
 
 설치된 앱은 업데이트 EdDSA 비밀 키로 서명된 업데이트면 **무엇이든** 설치한다. Sparkle 2는 EdDSA 서명이 맞으면 새 앱의 Apple 코드 서명이 유효한지만 보고, 같은 Developer ID 팀인지는 보지 않는다(Sparkle 2.10.1 `SUUpdateValidator.m`, 3c 작업 13 리허설에서 임시 서명 앱이 설치됨). 코드 서명 일치는 EdDSA가 틀릴 때의 대안(키 바꾸기)으로만 쓰인다. 그래서 이 키가 업데이트의 **유일한 신뢰 근거**다(사용자 결정, 2026-12-02).
