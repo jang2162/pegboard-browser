@@ -845,3 +845,111 @@ async fn about_logo_is_pegboards() {
         assert_eq!(r["differing"], json!(0), "{page} {src}: {r}");
     }
 }
+
+/// In the current page: whether the image at `url` and the SVG `data_url`, both drawn at
+/// 96 x 96, have the same pixels: `{{loaded, differing, opaque}}` (opaque: pixels the served
+/// image covers, so an empty image does not pass), or `{{error}}`.
+fn same_svg_pixels_script(url: &str, data_url: &str) -> String {
+    format!(
+        r#"(async () => {{
+  const load = (src) => new Promise((done) => {{
+    const img = new Image();
+    img.onload = () => done(img);
+    img.onerror = () => done(null);
+    setTimeout(() => done(null), 5000);
+    img.src = src;
+  }});
+  const pixels = (img) => {{
+    const c = document.createElement('canvas');
+    c.width = 96; c.height = 96;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, 96, 96);
+    return g.getImageData(0, 0, 96, 96).data;
+  }};
+  const [a, b] = await Promise.all([load({url:?}), load({data_url:?})]);
+  if (!a) return {{ error: 'served image did not load' }};
+  if (!b) return {{ error: 'committed image did not load' }};
+  const pa = pixels(a), pb = pixels(b);
+  let differing = 0, opaque = 0;
+  for (let i = 0; i < pa.length; i += 4) {{
+    if (pa[i + 3] > 128) opaque++;
+    if (Math.abs(pa[i] - pb[i]) > 2 || Math.abs(pa[i + 1] - pb[i + 1]) > 2 ||
+        Math.abs(pa[i + 2] - pb[i + 2]) > 2 || Math.abs(pa[i + 3] - pb[i + 3]) > 2) differing++;
+  }}
+  return {{ loaded: true, differing, opaque }};
+}})()"#
+    )
+}
+
+fn svg_data_url(tree_path: &str) -> String {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../browser/branding/webui")
+        .join(tree_path);
+    format!(
+        "data:image/svg+xml;base64,{}",
+        data_encoding::BASE64.encode(&std::fs::read(&file).unwrap())
+    )
+}
+
+/// The vector logos (3d, after task 1): in dark mode the WebUI toolbar (settings) shows
+/// `chrome://resources/images/chrome_logo_dark.svg`, and it is the committed Pegboard SVG;
+/// `IDR_PRODUCT_LOGO_SVG` (the profile picker's `picker_logo.svg`) is too.
+#[tokio::test]
+#[ignore]
+async fn vector_logos_are_pegboards() {
+    let Some(app) = test_fork_binary() else {
+        return skip();
+    };
+    let profile = tempfile::tempdir().unwrap();
+    let (_child, mut link) = PipeLink::launch(&app, profile.path(), "en");
+    let tab = link.first_page().await;
+    let s = link.attach(&tab).await;
+    link.call(
+        Some(&s),
+        "Emulation.setEmulatedMedia",
+        json!({"features": [{"name": "prefers-color-scheme", "value": "dark"}]}),
+    )
+    .await;
+    let toolbar = link
+        .eval_at(
+            &s,
+            "chrome://settings",
+            &logo_src_script("img#product-logo"),
+        )
+        .await;
+    let dark = link
+        .eval_at(
+            &s,
+            "chrome://settings",
+            &same_svg_pixels_script(
+                "chrome://resources/images/chrome_logo_dark.svg",
+                &svg_data_url("ui/webui/resources/images/chrome_logo_dark.svg"),
+            ),
+        )
+        .await;
+    let product = link
+        .eval_at(
+            &s,
+            "chrome://profile-picker",
+            &same_svg_pixels_script(
+                "chrome://profile-picker/picker_logo.svg",
+                &svg_data_url("chrome/app/theme/chromium/product_logo.svg"),
+            ),
+        )
+        .await;
+    println!("OBSERVED toolbar logo (dark): {toolbar}; dark svg: {dark}; product svg: {product}");
+    let _ = link.call(None, "Browser.close", json!({})).await;
+    assert_eq!(
+        toolbar.as_str(),
+        Some("chrome://resources/images/chrome_logo_dark.svg"),
+        "{toolbar}"
+    );
+    for (what, r) in [
+        ("chrome_logo_dark.svg", &dark),
+        ("IDR_PRODUCT_LOGO_SVG", &product),
+    ] {
+        assert!(r["error"].is_null(), "{what}: {r}");
+        assert_eq!(r["differing"], json!(0), "{what}: {r}");
+        assert!(r["opaque"].as_u64().unwrap() > 1000, "{what}: {r}");
+    }
+}
