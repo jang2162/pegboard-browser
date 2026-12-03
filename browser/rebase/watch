@@ -20,3 +20,17 @@ chrome/app/theme/theme_resources.grd                # the web UI logos (copy-web
 components/resources/version_ui_scaled_resources.grdp
 chrome/app/chromium_strings.grd                     # rebrand-strings.py
 components/components_chromium_strings.grd
+components/power_bookmarks/core/bookmark_client_base.h      # bookmark sets: save location providers
+components/power_bookmarks/core/bookmark_client_base.cc     # and the was_folder_suggested key it copies
+components/power_bookmarks/core/suggested_save_location_provider.h
+chrome/browser/bookmarks/chrome_bookmark_client.h           # the client is a BookmarkClientBase
+chrome/browser/bookmarks/bookmark_parent_folder.h           # BarFolder's value
+chrome/browser/bookmarks/bookmark_merged_surface_service.h  # the bar's data layer
+chrome/browser/ui/views/bookmarks/bookmark_bar_view.h       # public BookmarkAllUserNodesRemoved, ShowFolderMenu
+chrome/browser/ui/views/bookmarks/bookmark_menu_button_base.h  # the selector's base class
+chrome/browser/ui/views/frame/browser_view.h                # bookmark_bar()
+components/bookmarks/browser/bookmark_model.h               # AddFolder with a UUID, GetNodeByUuid
+components/bookmarks/browser/bookmark_utils.h               # GetMostRecentlyModifiedUserFolders
+chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc  # add to / remove from bar, left upstream
+chrome/browser/ui/views/bookmarks/bookmark_menu_delegate.cc # bookmark menus left upstream (K14)
+chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm

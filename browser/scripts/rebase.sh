@@ -165,6 +165,9 @@ temporary_verdicts() {
 # work tree are not used). Writes <name>\t<result>\t<files> lines: clean, merged (3-way),
 # conflict (that patch is then left out and the next one tried), dropped (a temporary patch
 # step 4 found in the tag).
+BAR_VIEW=chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
+BAR_SITE_RE='BookmarkParentFolder::BookmarkBarFolder\(\)|PermanentFolderType::kBookmarkBarNode|BookmarkNode::(Type::)?BOOKMARK_BAR([^A-Z_]|$)'
+
 dry_run() {
   local commit="$1" verdicts="$2" out="$3" idx="$WORK/index" name file result files log
   : > "$out"
@@ -197,6 +200,12 @@ dry_run() {
     fi
     printf '%s\t%s\t%s\n' "$name" "$result" "$(clean "$files")" >> "$out"
   done < <(series_names)
+  # The bookmark bar's sites of "the bookmark bar folder" that pegboard-bookmark-sets.patch did
+  # not change (phase 3-2 design 5.8): a new one upstream added shows the default, quietly.
+  if GIT_INDEX_FILE="$idx" tg cat-file -e ":$BAR_VIEW" 2> /dev/null; then
+    { GIT_INDEX_FILE="$idx" tg show ":$BAR_VIEW" | grep -cE "$BAR_SITE_RE" || true; } \
+      > "${out%/*}/barsites.txt"
+  fi
   rm -f "$idx"
 }
 
@@ -335,6 +344,7 @@ PY
   : > "$tmp/temporary.tsv"
   : > "$tmp/watch.tsv"
   : > "$tmp/macos.tsv"
+  : > "$tmp/barsites.txt"
   if [ "$ok" = 1 ] && [ "$kind" != none ]; then
     if [ -z "${PEGBOARD_SRC:-}" ] || [ ! -d "${PEGBOARD_SRC:-}/.git" ]; then
       tree=no-tree
@@ -514,6 +524,15 @@ if tree == "checked":
     lines += ["", "## Upstream files we rely on that changed", ""]
     lines += [f"- {f}: {s}" for f, s in sorted(watch.items())] or ["- none"]
     lines += ["", "Minimum macOS: " + ", ".join(f"`{v}` {m or '?'}" for v, m in macos.items())]
+    with open(os.path.join(tmp, "barsites.txt")) as f:
+        bar = f.read().strip()
+    state["barSitesLeft"] = int(bar) if bar.isdigit() else None
+    if bar.isdigit():
+        lines += ["", f"Bookmark bar sites left (bookmark_bar_view.cc after the patches): {bar}"
+                  + (" -- a person should look: each shows the default, not the bookmark set"
+                     if int(bar) else "")]
+        if int(bar):
+            notes.append(f"{bar} bookmark bar sites left unpatched")
 
 feed = load("feed.json")
 if feed is not None:

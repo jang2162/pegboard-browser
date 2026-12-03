@@ -47,7 +47,9 @@ setup() {
   lines 20 > "$w/c.txt"
   lines 20 > "$w/d.txt"
   lines 5 > "$w/watched.txt"
-  mkdir -p "$w/build/config/mac"
+  mkdir -p "$w/build/config/mac" "$w/chrome/browser/ui/views/bookmarks"
+  printf '%s\n' '  SetID(VIEW_ID_BOOKMARK_BAR);' '  return pegboard::BarFolder(browser_);' \
+    > "$w/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc"
   echo '  mac_min_system_version = "13.0"' > "$w/build/config/mac/mac_sdk.gni"
   g -C "$w" add -A
   g -C "$w" commit -qm old
@@ -254,6 +256,35 @@ test_watch_diff_is_reported() {
     fail "$(state 'd["watch"]')"
   [ "$(state 'd["minMacos"]')" = "{'$OLD': '13.0', '$NEW': '14.0'}" ] || fail "$(state 'd["minMacos"]')"
   report "$NEW" | grep -q "watched.txt: +1 -0" || fail "$(report "$NEW")"
+}
+
+test_bar_sites_left_reported() {
+  setup
+  check
+  [ "$(state 'd["barSitesLeft"]')" = 0 ] || fail "$(state 'd.get("barSitesLeft")')"
+  report "$NEW" | grep -q "Bookmark bar sites left (bookmark_bar_view.cc after the patches): 0$" ||
+    fail "$(report "$NEW")"
+  # A new site upstream (the patches do not touch it).
+  setup_new_site
+  check
+  [ "$(state 'd["barSitesLeft"]')" = 2 ] || fail "$(state 'd.get("barSitesLeft")')"
+  report "$NEW" | grep -q "sites left (bookmark_bar_view.cc after the patches): 2 -- a person" ||
+    fail "$(report "$NEW")"
+  grep -q "2 bookmark bar sites left unpatched" "$T/osascript.log" || fail "not notified"
+}
+
+# Moves the NEW tag to a commit whose bar file has two unpatched sites.
+setup_new_site() {
+  local w="$T/work" f="chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc"
+  g -C "$w" checkout -q "$NEW"
+  printf '%s\n' '  if (folder.as_permanent_folder() == PermanentFolderType::kBookmarkBarNode) {' \
+    '  if (node->parent()->type() != BookmarkNode::BOOKMARK_BAR) {' >> "$w/$f"
+  g -C "$w" commit -qam site
+  g -C "$w" tag -f "$NEW" > /dev/null
+  g -C "$T/origin.git" fetch -q -f "$w" "refs/tags/$NEW:refs/tags/$NEW"
+  g -C "$T/src" tag -d "$NEW" > /dev/null 2>&1 || true
+  releases "$NEW:$(g -C "$T/origin.git" rev-parse "$NEW^{commit}"):9" "$OLD:$(g -C "$T/origin.git" rev-parse "$OLD^{commit}"):15"
+  rm -f "$T/repo/target/rebase/latest.json" "$T/osascript.log"
 }
 
 test_build_lock_skips_the_tree_steps() {
