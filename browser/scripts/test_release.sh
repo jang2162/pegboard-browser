@@ -1146,6 +1146,15 @@ feed_check() {
     --feed-url "${1:-$PAGES_URL/appcast.xml}" --slug Some-Owner/pegboard-browser --signed
 }
 
+# No gh-pages worktree is left behind (pages_remove), and the last appcast is kept.
+no_pages_worktree() {
+  local w
+  for w in "$T/repo/target/release-pegboard"/*/pages; do
+    [ ! -e "$w" ] || fail "left $w"
+  done
+  [ "$(git -C "$T/repo" worktree list | grep -c .)" = 1 ] || fail "worktrees: $(git -C "$T/repo" worktree list)"
+}
+
 test_release_publish_uploads_then_pushes_a_signed_feed() {
   publish_env
   run_publish canary 4
@@ -1165,6 +1174,8 @@ test_release_publish_uploads_then_pushes_a_signed_feed() {
   [ "$(git --git-dir="$T/origin.git" log -1 --format=%s gh-pages)" = "appcast: 156.0.8078.109-pb.4 (canary)" ] ||
     fail "commit message"
   [ -f "$WORK4/stages/publish.done" ] || fail "no publish.done"
+  no_pages_worktree
+  cmp -s "$WORK4/appcast.last.xml" "$T/pushed.xml" || fail "appcast.last.xml is not the pushed feed"
   # The asset was downloaded again from its public URL, and the feed from Pages.
   grep -q "$DL_URL/$tag/$dmg" "$T/curl.log" || fail "curl: $(cat "$T/curl.log")"
   grep -q "$PAGES_URL/appcast.xml" "$T/curl.log" || fail "curl: $(cat "$T/curl.log")"
@@ -1204,6 +1215,8 @@ test_release_publish_does_not_push_a_feed_that_fails_check() {
   [ "$MAIN_RC" -ne 0 ] || fail "passed with a bad feed signature"
   [ "$(pages_head)" = "$head" ] || fail "pushed"
   ! grep -q "^release create" "$T/gh.log" 2> /dev/null || fail "uploaded before the feed was checked"
+  no_pages_worktree # a failed publish leaves none either
+  [ -f "$WORK4/appcast.last.xml" ] || fail "the failed feed was not kept"
   # The app in the DMG is a rehearsal build: refused before anything.
   rm -rf "$WORK4" "$T/dmg-4"
   make_work 4 "$PAGES_URL/rehearsal/appcast.xml"
@@ -1314,8 +1327,9 @@ test_release_publish_dry_run_changes_nothing_on_github() {
   [ "$(pages_head)" = "$head" ] || fail "pushed"
   ! grep -q "^release create" "$T/gh.log" || fail "created a release"
   [ ! -e "$WORK4/stages/publish.done" ] || fail "a dry run marked publish done"
-  # The appcast it would push is signed and checked, in the work directory.
-  python3 -I "$T/repo/browser/scripts/appcast.py" check --appcast "$WORK4/pages/appcast.xml" \
+  # The appcast it would push is signed and checked, kept in the work directory.
+  no_pages_worktree
+  python3 -I "$T/repo/browser/scripts/appcast.py" check --appcast "$WORK4/appcast.last.xml" \
     --feed-url "$PAGES_URL/appcast.xml" --slug Some-Owner/pegboard-browser --signed || fail "local feed"
   # Only publish (or promote) runs dry.
   PEGBOARD_SRC="$T" FROM=dmg run_publish canary 4 --dry-run
@@ -1528,6 +1542,7 @@ test_release_promote_makes_stable_from_the_same_bytes() {
     grep '^[<>]' | sed 's/signedAt":"[^"]*"/signedAt":T/' | LC_ALL=C sort > "$T/diff" || true
   [ "$(grep -c . "$T/diff")" = 3 ] || fail "diff: $(cat "$T/diff")"
   grep -qx "<       <sparkle:channel>canary</sparkle:channel>" "$T/diff" || fail "diff: $(cat "$T/diff")"
+  no_pages_worktree
   [ "$(grep -c '^[<>]       <pegboard:status>{"signedAt":T,' "$T/diff")" = 2 ] || fail "diff: $(cat "$T/diff")"
   [[ "$(origin_feed | grep -o 'signedAt":"[^"]*' | head -1)" > "$(grep -o 'signedAt":"[^"]*' "$T/canary.xml" | head -1)" ]] ||
     fail "the status was not signed later"
@@ -1620,6 +1635,7 @@ test_release_advisory_dry_run_pushes_nothing() {
   [ "$(git --git-dir="$T/origin.git" diff "$head" gh-pages -- appcast.xml | grep '^[-+] ' | grep -vc 'pegboard:status\|sparkle-signatures\|edSignature:\|^[-+]length:')" = 0 ] ||
     fail "$(git --git-dir="$T/origin.git" diff "$head" gh-pages)"
   ! tail -n +"$((gh_lines + 1))" "$T/gh.log" | grep -q "release create\|release edit" || fail "touched a release"
+  no_pages_worktree
 }
 
 test_release_advisory_needs_a_newer_signed_at() {

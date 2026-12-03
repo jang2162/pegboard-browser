@@ -337,4 +337,4 @@ remote-test.sh <앱> [묶음 …]      (기본: browser/rebase/suites의 표준 
 - 작업 12: 160이 Extended(맥)에 오면 둘째 트리로 옮기고 `clipboard-mac-seqno.patch`를 지운다. 시험 기기의 macOS와 160의 최소 macOS를 본다.
 - launchd 등록과 알림 허용(사용자, main 병합 뒤).
 - `remote-test.sh` 사전 확인의 잠긴 화면 경우는 아직 실제로 보지 않았다.
-- 설정 화면과 메뉴의 단색 로고(SVG).
+- ~~설정 화면과 메뉴의 단색 로고(SVG).~~ 벡터 로고로 바꿨다(작업 1 뒤, `vector-logos.py`).

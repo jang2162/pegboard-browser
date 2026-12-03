@@ -12,6 +12,11 @@
 #   product_logo_name_22(_white)  IDR_PRODUCT_LOGO_NAME_22: the logo with the name (payments)
 #   product_logo(_white)          IDR_PRODUCT_LOGO: chrome://version (light and dark)
 #   favicon_product   IDR_PRODUCT_FAVICON: chrome://version's tab icon
+#   common/favicon_ntp  IDR_NTP_FAVICON: the new tab page's tab icon (monochrome; Chromium
+#                       recolours it to the theme)
+# and vector-logos.py's vector logos (its header lists them): the WebUI toolbars' dark-mode logo
+# (settings, history, ...), IDR_PRODUCT_LOGO_SVG, and the product vector icons of menus, the
+# location bar's chrome:// icon, infobars, toasts and notifications.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,19 +32,27 @@ chrome/app/theme product_logo_name_22.png 97 22 dark
 chrome/app/theme product_logo_name_22_white.png 97 22 white
 components/resources product_logo.png 171 32 dark
 components/resources product_logo_white.png 171 32 white
-components/resources favicon_product.png 16 16 square"
+components/resources favicon_product.png 16 16 square
+chrome/app/theme favicon_ntp.png 16 16 mono"
 rm -rf "$here/webui"
 while read -r dir file w h kind; do
   for scale in 1 2; do
-    out="$here/webui/$dir/default_${scale}00_percent/chromium/$file"
+    # common/: shared by every branding (the new tab page's tab icon was Chromium's wheel there).
+    brand=chromium
+    [ "$kind" != mono ] || brand=common
+    out="$here/webui/$dir/default_${scale}00_percent/$brand/$file"
     mkdir -p "$(dirname "$out")"
     if [ "$kind" = square ]; then
       "$tmp/icon" $((w * scale)) "$out"
+    elif [ "$kind" = mono ]; then
+      "$tmp/icon" mono $((w * scale)) "$out"
     else
       "$tmp/icon" logo $((w * scale)) $((h * scale)) "$kind" "$out"
     fi
   done
 done <<< "$webui_logos"
+# The vector logos (monochrome and colour .icon files, SVGs) beside them: vector-logos.py.
+python3 -I "$here/vector-logos.py" "$here/webui"
 echo "wrote $here/webui"
 [ "${1:-}" != webui ] || exit 0
 

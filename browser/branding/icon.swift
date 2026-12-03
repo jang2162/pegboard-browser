@@ -6,21 +6,29 @@
 // The second form draws a logo with the name, for the web UI (make-icons.sh): the icon at
 // <height> px on the left and "Pegboard" after it, in dark grey (light pages) or white (dark
 // pages), fitted into <width>.
+//        swift icon.swift mono <size> <out.png>
+// The third form draws vector-logos.py's monochrome logo (the board with the holes cut out, the
+// peg's head in a wider hole) in dark grey, for a tab icon Chromium recolours to fit the theme
+// (the new tab page's IDR_NTP_FAVICON).
 import AppKit
 
 let args = CommandLine.arguments
 func usage() -> Never {
     FileHandle.standardError.write(
-        "usage: icon.swift <size> <out.png> | logo <width> <height> <dark|white> <out.png>\n"
+        "usage: icon.swift <size> <out.png> | logo <width> <height> <dark|white> <out.png> | mono <size> <out.png>\n"
             .data(using: .utf8)!)
     exit(2)
 }
 let width: Int
 let height: Int
 var nameColor: NSColor? = nil
+var mono = false
 let out: String
 if args.count == 3, let size = Int(args[1]) {
     (width, height, out) = (size, size, args[2])
+} else if args.count == 4, args[1] == "mono", let size = Int(args[2]) {
+    mono = true
+    (width, height, out) = (size, size, args[3])
 } else if args.count == 6, args[1] == "logo", let w = Int(args[2]), let h = Int(args[3]),
     args[4] == "dark" || args[4] == "white"
 {
@@ -37,6 +45,30 @@ guard let rep = NSBitmapImageRep(
     samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
     bytesPerRow: 0, bitsPerPixel: 0)
 else { exit(1) }
+
+// The monochrome logo: vector-logos.py's geometry on its 24-unit grid (y down there, up here),
+// one even-odd path, written and done.
+if mono {
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    let k = s / 24
+    func at(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> NSRect {
+        NSRect(x: (x - r) * k, y: (24 - y - r) * k, width: 2 * r * k, height: 2 * r * k)
+    }
+    let path = NSBezierPath(roundedRect: NSRect(x: 2 * k, y: 2 * k, width: 20 * k, height: 20 * k),
+                            xRadius: 4.5 * k, yRadius: 4.5 * k)
+    let grid: [CGFloat] = [6.8, 12, 17.2]
+    for y in grid { for x in grid where !(x == 17.2 && y == 6.8) { path.appendOval(in: at(x, y, 1.7)) } }
+    path.appendOval(in: at(17.2, 6.8, 2.8))
+    path.appendOval(in: at(17.2, 6.8, 1.7))
+    path.windingRule = .evenOdd
+    NSColor(srgbRed: 95 / 255, green: 99 / 255, blue: 104 / 255, alpha: 1).setFill()
+    path.fill()
+    NSGraphicsContext.restoreGraphicsState()
+    guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
+    try png.write(to: URL(fileURLWithPath: out))
+    exit(0)
+}
 
 func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a)

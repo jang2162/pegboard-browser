@@ -809,9 +809,13 @@ json_get() {
 }
 
 # A fresh copy of the gh-pages branch as GitHub has it, at $WORK/pages (detached: what is
-# pushed is a fast-forward of origin's branch or nothing).
+# pushed is a fast-forward of origin's branch or nothing). It is a git worktree of this
+# repository: pages_remove takes it away after the stage (and from an EXIT trap when a stage
+# dies; bash runs no EXIT trap when a pipeline's subshell simply ends), keeping the appcast it
+# last held as $WORK/appcast.last.xml, so worktrees do not pile up.
 pages_checkout() {
   local dir="$WORK/pages"
+  trap pages_remove EXIT
   git -C "$REPO_ROOT" fetch -q origin "+refs/heads/$PAGES_BRANCH:refs/remotes/origin/$PAGES_BRANCH" ||
     die "git fetch origin $PAGES_BRANCH failed"
   if [ -e "$dir" ]; then
@@ -820,6 +824,17 @@ pages_checkout() {
   git -C "$REPO_ROOT" worktree prune
   git -C "$REPO_ROOT" worktree add -q --detach "$dir" "origin/$PAGES_BRANCH" > /dev/null ||
     die "git worktree add of $PAGES_BRANCH failed"
+}
+
+# Removes $WORK/pages (pages_checkout's worktree), keeping its appcast as $WORK/appcast.last.xml.
+pages_remove() {
+  local dir="${WORK:-}/pages"
+  [ -n "${WORK:-}" ] && [ -e "$dir" ] || return 0
+  if [ -f "$dir/$(feed_path)" ]; then
+    cp "$dir/$(feed_path)" "$WORK/appcast.last.xml" 2> /dev/null || true
+  fi
+  git -C "$REPO_ROOT" worktree remove --force "$dir" 2> /dev/null || rm -rf "$dir"
+  git -C "$REPO_ROOT" worktree prune 2> /dev/null || true
 }
 
 # The appcast on gh-pages as it is now, before anything is added to it: signed by the update
@@ -1049,7 +1064,7 @@ stage_publish() {
   fi
   wait_for_pages "$feed" "$file"
   if [ "$DRY_RUN" = 1 ]; then
-    echo "dry run done: nothing changed on GitHub; the appcast it would push is $file"
+    echo "dry run done: nothing changed on GitHub; the appcast it would push is $WORK/appcast.last.xml (kept when this ends)"
   else
     echo "published $DISPLAY_VERSION: $url"
   fi
@@ -1111,6 +1126,7 @@ run_stages() {
     t0="$(date +%s)"
     echo "== $s ($(date '+%Y-%m-%d %H:%M:%S'))"
     "stage_$s"
+    pages_remove
     if [ "$DRY_RUN" = 1 ]; then
       echo "== $s: dry run, not marked done"
       continue
@@ -1237,10 +1253,11 @@ cmd_advisory() {
     push_feed "appcast: status $STATUS_SIGNED_AT"
     wait_for_pages "$feed" "$file"
     if [ "$DRY_RUN" = 1 ]; then
-      echo "dry run done: nothing changed on GitHub; the appcast it would push is $file"
+      echo "dry run done: nothing changed on GitHub; the appcast it would push is $WORK/appcast.last.xml (kept when this ends)"
     else
       echo "advisory: pushed the feed status"
     fi
+    pages_remove
   } 2>&1 | tee -a "$WORK/release.log"
 }
 

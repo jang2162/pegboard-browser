@@ -100,7 +100,11 @@ done
 
 python3 "$BROWSER_DIR/scripts/rebrand-strings.py" "$src"
 python3 "$BROWSER_DIR/scripts/copy-webui-logos.py" "$src"
+# The strings are under chrome/app and components; the logos are wherever their tree paths are
+# (some are under ui/): stage each one by name.
 g add -A -- chrome/app components
+(cd "$BROWSER_DIR/branding/webui" && find . -type f | sed 's|^\./||') |
+  while IFS= read -r logo; do g add -- "$logo"; done
 if g diff --cached --quiet; then
   die "rebrand-strings.py changed nothing"
 fi
@@ -108,4 +112,7 @@ GIT_AUTHOR_NAME=Pegboard GIT_AUTHOR_EMAIL=noreply@pegboard.invalid \
   g commit -q -m "$GENERATED_SUBJECT" \
   -m "Made by browser/scripts/rebrand-strings.py and copy-webui-logos.py; apply.sh makes it again, export.sh skips it."
 echo "== $GENERATED_SUBJECT"
+# Nothing the generators changed is left out of the generated commit.
+[ -z "$(g status --porcelain --untracked-files=no)" ] ||
+  die "the generated commit left changes in the work tree: $(g status --porcelain --untracked-files=no | head -5)"
 echo "== done: $(git -C "$src" rev-list --count "$tag_commit..HEAD") commits on $WORK_BRANCH"

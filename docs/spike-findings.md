@@ -1843,3 +1843,21 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 - 알림 창은 뜨지 않았다(.129가 가장 새 판이라 늦음 아님). 5단계의 서명 실패도 자동 확인이라 창이 없었다.
 - 정리: 프리릴리스와 태그 삭제, `rehearsal/`을 지우는 `gh-pages` 커밋(트리가 시작 커밋 `eb56f25`과 같음), 리허설 피드 404 확인, 시험 기기의 리허설 앱·데이터·`defaults`·스크립트 삭제와 원래 데이터 복원, 로컬 `feed-rehearsal.last` 삭제. `gh-pages` 커밋은 게시 1 + advisory 2 + 손으로 만든 피드 2 + 정리 1 = 6개.
+
+### 3d: canary 4를 stable로 (2026-12-03, 사용자 승인)
+
+- `release.sh stable 4 --dry-run` 뒤 `release.sh stable 4`(worktree, 작업 디렉터리 `target/release-pegboard/4/`): 56초(Pages 45초 포함). 올린 자산이 canary 항목 서명과 같은 바이트(SHA-256 `4b356bd7…a444e`, 공개 주소에서 다시 받아 같음).
+- 내보내는 appcast(`gh-pages` `7fb91d2`): `check --signed`와 `sign_update --verify` 통과, `pegboard:highest` n 4. 바뀐 것은 항목 4의 `<sparkle:channel>canary` 줄 삭제, 네 항목에 같은 `pegboard:status`(signedAt 03:58:07Z, 운영 피드에 처음 들어감), 서명뿐. 항목 1~3은 그대로(3 stable, 1·2 canary).
+- 릴리스 `v156.0.8078.129-pb.4`: 프리릴리스 아님, Latest. pb.3은 Latest가 아니게 됨.
+- pb.4 자체는 작업 9·10 전 코드라 구버전 경고가 없고 피드의 `pegboard:status`를 읽지 않는다. 경고는 다음 판(pb.5)부터.
+
+### 3d: 남은 Chromium 로고를 벡터 로고로 (2026-12-03)
+
+- `branding/vector-logos.py`가 `branding/webui/`에 SVG 3개(`chrome_logo_dark.svg`, `IDR_PRODUCT_LOGO_SVG`와 애니메이션)와 제품 벡터 아이콘 8개(`.icon`, 단색 7, 컬러 1)를 쓴다. `copy-webui-logos.py`가 viewBox·CANVAS_DIMENSIONS를 트리와 맞춰 본 뒤 복사(실제 트리 25개 모두 맞음). 손 패치 0줄(139 그대로), 생성 커밋 파일 179 → 187.
+- 버그(같은 날 고침): `apply.sh`가 생성 커밋에 `chrome/app`과 `components`만 넣어, `ui/` 아래 로고 3개는 작업 트리에만 있었다(빌드에는 들어감). 로고는 경로마다 넣고, 생성 커밋 뒤 작업 트리에 변경이 남으면 멈춘다. 고친 `apply.sh`의 결과 트리가 "옛 생성 커밋 + 그 3개"와 같은 트리 해시였다.
+- 빌드: 첫 적용 뒤 개발 7분 53초, 배포 6분 38초. 고친 `apply.sh`로 다시 적용한 뒤 다시 빌드(아래).
+- 시험 기기 시험(`e2e_branding`의 `vector_logos_are_pegboards`, 변형, 화면 사진)은 아직: 다른 세션이 끝난 뒤 화면이 잠겨 있어 `remote-test.sh` 사전 확인이 멈췄다(종료 3, "unlock the test machine's screen"). 잠긴 화면의 사전 확인을 실제로 본 첫 경우다.
+- 시험 기기(화면이 풀린 뒤, `remote-test.sh` fork-core, 벡터 로고 빌드): **256 통과, 0 실패**(Task 2의 238 + `e2e_outdated` 17 + `vector_logos_are_pegboards`). 첫 실행은 앱을 `PEGBOARD_DEV_SPARKLE=1` 없이 패키지해 `e2e_outdated` 17·`e2e_updater` 7이 0초에 실패했다("no Sparkle.framework", 내 실수). Chromium 트리를 phase 3-2가 쓰고 있어 패키지를 다시 하지 않고 같은 사본에 `vendor/sparkle`의 Sparkle을 넣고 다시 서명해 돌렸다.
+- 새 시험 관찰: 어두운 화면 설정 도구 막대가 `chrome://resources/images/chrome_logo_dark.svg`를 고르고, 그것과 `picker_logo.svg`(`IDR_PRODUCT_LOGO_SVG`)가 커밋한 SVG와 96×96에서 픽셀 차이 0. 변형(시험 기기 사본의 커밋 SVG만 구멍 반지름 1.7 → 1.2, 다시 빌드 없음): `differing` 93으로 실패.
+- 화면 사진(어두운 화면, 새 프로필)에서 **새 탭의 탭 아이콘이 아직 Chromium 바퀴**인 것을 찾았다: `IDR_NTP_FAVICON` = `chrome/app/theme/default_{100,200}_percent/common/favicon_ntp.png`(브랜딩과 상관없는 `common/`, 단색이고 테마 색으로 다시 칠해진다). `icon.swift mono`로 단색 Pegboard 로고 16·32px을 만들어 같은 경로에 두었다(트리 검사 통과, 27개). 적용과 빌드는 phase 3-2가 Chromium 트리를 쓰고 있어 다음 `apply.sh` 때다(생성 커밋 파일 187 → 189). 그때 눈으로 확인할 것: 새 탭의 탭 아이콘. 같은 사진의 주소창 아이콘은 검색 아이콘이었고(새 탭), 설정 화면은 인자로 열리지 않아 사진이 없다.
+- 시험 기기 정리: 실행 디렉터리 둘과 앱 사본 삭제, 남은 프로세스 0, 클립보드 서식 없는 글.
