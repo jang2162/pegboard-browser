@@ -5,6 +5,8 @@
 //! Cryptography is assembled, never written here (plan, Global Constraints): Noise is `snow`,
 //! the PAKE is `spake2`, signatures are `ed25519-dalek`, hashes and KDFs are `sha2` and `hkdf`.
 
+pub mod channel;
+pub mod frame;
 pub mod id;
 pub mod keys;
 pub mod log;
