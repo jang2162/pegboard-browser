@@ -24,9 +24,9 @@
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
-#include "chrome/browser/tab_list/tab_list_interface.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -54,11 +54,13 @@ std::vector<content::WebContents*> AllTabs() {
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
       [&all](BrowserWindowInterface* window) {
         if (TabListInterface* list = TabListInterface::From(window)) {
-          if (tabs::TabInterface* active = list->GetActiveTab()) {
+          // The active tab first, then the others once each.
+          tabs::TabInterface* active = list->GetActiveTab();
+          if (active) {
             all.push_back(active->GetContents());
           }
           for (tabs::TabInterface* tab : list->GetAllTabs()) {
-            if (tab->GetContents() != all.back()) {
+            if (tab != active) {
               all.push_back(tab->GetContents());
             }
           }
@@ -107,7 +109,7 @@ void Run(const base::DictValue& command) {
     }
     if (!expr || !page) {
       entry.Set("ok", false);
-    entry.Set("error", expr ? "no page" : "missing expr");
+      entry.Set("error", expr ? "no page" : "missing expr");
     } else {
       content::RenderFrameHost* frame = page->GetPrimaryMainFrame();
       auto done = base::BindOnce(
@@ -136,8 +138,7 @@ void Run(const base::DictValue& command) {
       t.Set("url", c->GetLastCommittedURL().spec());
       t.Set("profile", DirOf(c));
       t.Set("agent", IsAgentDirectoryName(DirOf(c)));
-      t.Set("offTheRecord",
-            c->GetBrowserContext()->IsOffTheRecord());
+      t.Set("offTheRecord", c->GetBrowserContext()->IsOffTheRecord());
       t.Set("webui", c->GetWebUI() != nullptr);
       tabs.Append(std::move(t));
     }
@@ -159,9 +160,9 @@ void Run(const base::DictValue& command) {
 class TestCommands {
  public:
   explicit TestCommands(base::FilePath file) : file_(std::move(file)) {
-    timer_.Start(FROM_HERE, kPollEvery,
-                 base::BindRepeating(&TestCommands::Poll,
-                                     base::Unretained(this)));
+    timer_.Start(
+        FROM_HERE, kPollEvery,
+        base::BindRepeating(&TestCommands::Poll, base::Unretained(this)));
   }
 
  private:
@@ -187,8 +188,9 @@ class TestCommands {
       std::optional<base::Value> parsed =
           base::JSONReader::Read(line, base::JSON_PARSE_RFC);
       if (!parsed || !parsed->is_dict()) {
-        Log(nullptr, base::DictValue().Set("ok", false).Set(
-                         "error", "not a JSON object"));
+        Log(nullptr, base::DictValue()
+                         .Set("ok", false)
+                         .Set("error", "not a JSON object"));
         continue;
       }
       Run(parsed->GetDict());

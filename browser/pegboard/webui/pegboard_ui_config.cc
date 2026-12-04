@@ -36,7 +36,8 @@ void PegboardUIConfig::Register() {
       std::make_unique<PegboardUIConfig>());
 }
 
-bool PegboardUIConfig::IsWebUIEnabled(content::BrowserContext* browser_context) {
+bool PegboardUIConfig::IsWebUIEnabled(
+    content::BrowserContext* browser_context) {
   return IsPegboardUIProfile(Profile::FromBrowserContext(browser_context));
 }
 

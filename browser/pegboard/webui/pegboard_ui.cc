@@ -80,9 +80,8 @@ void Serve(const std::string& path,
                 std::move(done).Run(nullptr);
                 return;
               }
-              std::move(done).Run(
-                  base::MakeRefCounted<base::RefCountedString>(
-                      std::move(*frame)));
+              std::move(done).Run(base::MakeRefCounted<base::RefCountedString>(
+                  std::move(*frame)));
             },
             std::move(done)));
     return;
@@ -150,7 +149,8 @@ PegboardUI::PegboardUI(content::WebUI* web_ui)
       {Directive::FormAction, "form-action 'none';"},
       {Directive::FrameAncestors, "frame-ancestors 'none';"},
       // No policy: no string ever becomes HTML or a script.
-      {Directive::RequireTrustedTypesFor, "require-trusted-types-for 'script';"},
+      {Directive::RequireTrustedTypesFor,
+       "require-trusted-types-for 'script';"},
       {Directive::TrustedTypes, "trusted-types;"},
   };
   for (const auto& [directive, value] : kCsp) {

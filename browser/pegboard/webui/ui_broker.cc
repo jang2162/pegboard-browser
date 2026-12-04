@@ -49,7 +49,8 @@ int UiBroker::NewPage() {
 }
 
 void UiBroker::ForgetPage(int page) {
-  std::erase_if(pending_, [page](const auto& p) { return p.second->page == page; });
+  std::erase_if(pending_,
+                [page](const auto& p) { return p.second->page == page; });
 }
 
 void UiBroker::Request(int page,
@@ -189,7 +190,8 @@ void UiBroker::OnRespond(UiOwner* owner,
   }
   std::unique_ptr<Pending> pending = std::move(it->second);
   pending_.erase(it);
-  using Answered = base::expected<std::variant<base::Value, std::string>, UiError>;
+  using Answered =
+      base::expected<std::variant<base::Value, std::string>, UiError>;
   Answered answer;
   if (error) {
     answer = base::unexpected(Error(*error, message.value_or("")));
@@ -203,8 +205,8 @@ void UiBroker::OnRespond(UiOwner* owner,
     if (result->size() > kMaxResultBytes) {
       answer = base::unexpected(Error("too_large", "the answer is too large"));
     } else {
-      std::optional<base::Value> value = base::JSONReader::Read(
-          *result, base::JSON_PARSE_RFC);
+      std::optional<base::Value> value =
+          base::JSONReader::Read(*result, base::JSON_PARSE_RFC);
       if (value) {
         answer = std::variant<base::Value, std::string>(std::move(*value));
       } else {

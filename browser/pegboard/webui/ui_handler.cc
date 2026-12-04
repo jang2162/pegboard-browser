@@ -10,12 +10,12 @@
 #include "base/json/json_writer.h"
 #include "base/strings/utf_string_conversions.h"
 #include "content/public/browser/devtools_agent_host.h"
-#include "pegboard/webui/open_ui.h"
-#include "ui/base/clipboard/clipboard_buffer.h"
-#include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_ui.h"
+#include "pegboard/webui/open_ui.h"
 #include "pegboard/webui/pegboard_ui_methods.h"
+#include "ui/base/clipboard/clipboard_buffer.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
 
 namespace pegboard::webui {
 
@@ -36,11 +36,11 @@ UiHandler::~UiHandler() {
 
 void UiHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
-      "ready", base::BindRepeating(&UiHandler::HandleReady,
-                                   base::Unretained(this)));
+      "ready",
+      base::BindRepeating(&UiHandler::HandleReady, base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
-      "request", base::BindRepeating(&UiHandler::HandleRequest,
-                                     base::Unretained(this)));
+      "request",
+      base::BindRepeating(&UiHandler::HandleRequest, base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
       "showSession", base::BindRepeating(&UiHandler::HandleShowSession,
                                          base::Unretained(this)));

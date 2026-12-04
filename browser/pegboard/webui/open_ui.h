@@ -23,8 +23,7 @@ bool IsOpenablePath(std::string_view path);
 // address if there is one, and brings the window to the front; in a new window
 // of a loaded person's profile when none has a window. Never in an agent
 // profile's window (even when one is in front). The tab, or an error.
-content::WebContents* OpenPegboardUI(std::string_view path,
-                                     std::string* error);
+content::WebContents* OpenPegboardUI(std::string_view path, std::string* error);
 
 // Whether `contents` is the tab of an agent profile's normal window (the
 // built-in page brings only such a tab forward: "에이전트 창 보기").

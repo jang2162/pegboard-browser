@@ -128,9 +128,9 @@ class UiBroker {
             const std::string& params,
             std::variant<JsonCallback, FrameCallback> done);
   void Fail(int request_id, UiError error);
-  static void Answer(std::variant<JsonCallback, FrameCallback> done,
-                     base::expected<std::variant<base::Value, std::string>,
-                                    UiError> answer);
+  static void Answer(
+      std::variant<JsonCallback, FrameCallback> done,
+      base::expected<std::variant<base::Value, std::string>, UiError> answer);
 
   raw_ptr<UiOwner> owner_ = nullptr;
   // Request id -> what waits for it. Ids go on across owners.
