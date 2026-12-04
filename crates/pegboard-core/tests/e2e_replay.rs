@@ -688,7 +688,9 @@ fn replay_page_follows_tabs_keys_extras_and_same_time_rules() {
             .await
             .unwrap();
         assert_eq!(line, json!("fill @e1 [redacted] 🔒"));
-        // Arrow right: seq 2 at :03 in T1, which navigated at :03 after its :01 frame.
+        // Arrow right: seq 2 at :03 in T1, which navigated at :03 after its :01 frame. A
+        // navigation at the action's own moment has not reached the screen yet (3-3, was
+        // "missing"): the :01 frame.
         key(conn, &session, "ArrowRight").await;
         assert_eq!(
             conn.evaluate(&session, "document.body.dataset.seq")
@@ -696,7 +698,7 @@ fn replay_page_follows_tabs_keys_extras_and_same_time_rules() {
                 .unwrap(),
             json!("2")
         );
-        shows(conn, &session, "missing").await;
+        shows(conn, &session, &t1(1)).await;
         one_extra(
             &conn.evaluate(&session, EXTRAS).await.unwrap(),
             "console",
@@ -733,6 +735,428 @@ fn replay_page_follows_tabs_keys_extras_and_same_time_rules() {
                 .unwrap(),
             json!("4")
         );
+        conn.navigate(&session, "about:blank").await.unwrap();
+        scope.finish(conn).await;
+    });
+}
+
+// ---- 3-3: the five replay problems of the 2b manual check P1 ----
+
+const ANIM: &str = "http://127.0.0.1:8765/anim.html";
+const COUNTER: &str = "http://127.0.0.1:8765/counter.html";
+const OFF: &str = "http://localhost:8765/off.html";
+
+fn nav_line(ts: String, target: &str, event: NavEvent, url: Option<&str>) -> NavLine {
+    NavLine {
+        ts,
+        target_id: target.into(),
+        event,
+        url: url.map(String::from),
+        opener: None,
+    }
+}
+
+fn page(ts: String, n: u32, url: &str) -> IndexLine {
+    IndexLine {
+        ts,
+        url: Some(url.into()),
+        ..frame(0, n)
+    }
+}
+
+/// A person's link click in T1 as the recorder writes it: the entry at its navigation's time.
+fn person(seq: u64, ts: String, url: &str) -> ActionEntry {
+    ActionEntry {
+        seq,
+        ..ActionEntry::human(
+            "s_abcdefgh",
+            &ts,
+            T1,
+            Some(url.into()),
+            "followed a link or form outside a command",
+            false,
+        )
+    }
+}
+
+/// A command at `ts` taking `ms` that names no frames.
+fn bare(seq: u64, ts: String, ms: u64, url: &str) -> ActionEntry {
+    ActionEntry {
+        ts,
+        duration_ms: ms,
+        url: Some(url.into()),
+        ..command(seq, 0, true, None, None)
+    }
+}
+
+/// Every element matching `selector` as `[text, title, left, top, right, bottom]`.
+async fn boxes(conn: &CdpConn, session: &str, selector: &str) -> Vec<Value> {
+    let expr = format!(
+        "[...document.querySelectorAll('{selector}')].map(e => {{ const r = e.getBoundingClientRect(); \
+           return [e.textContent, e.title, r.left, r.top, r.right, r.bottom]; }})"
+    );
+    conn.evaluate(session, &expr)
+        .await
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+#[ignore]
+fn action_names_are_not_doubled() {
+    common::run(async {
+        let sh = common::shared();
+        let conn = &sh.browser.conn;
+        let scope = common::PageScope::begin(conn).await;
+        let session = human_tab(conn).await;
+        let jpeg = a_jpeg(conn, &session).await;
+        // As the log writes it today (the whole command line), and as format 1 did.
+        let mut now = command(1, 1, true, None, None);
+        now.args = vec!["click".into(), "#btn".into()];
+        let old = command(2, 2, true, None, None);
+        let id = plant(
+            Planted {
+                name: "names",
+                screen: ScreenStatus::Recorded,
+                actions: vec![now, old],
+                index: vec![frame(1, 1)],
+                missing: vec![],
+                navigation: vec![],
+            },
+            &jpeg,
+        );
+        open_page(conn, &session, &id).await;
+        let lines = conn
+            .evaluate(
+                &session,
+                "[...document.querySelectorAll('#actions li .what')].map(e => e.textContent)",
+            )
+            .await
+            .unwrap();
+        assert_eq!(lines, json!(["click #btn", "click @e1"]));
+        let info = conn
+            .evaluate(
+                &session,
+                "document.getElementById('frame-info').textContent",
+            )
+            .await
+            .unwrap();
+        assert!(
+            info.as_str().unwrap().contains("click #btn")
+                && !info.as_str().unwrap().contains("click click"),
+            "{info}"
+        );
+        conn.navigate(&session, "about:blank").await.unwrap();
+        scope.finish(conn).await;
+    });
+}
+
+#[test]
+#[ignore]
+fn incident_marks_never_overlap() {
+    common::run(async {
+        let sh = common::shared();
+        let conn = &sh.browser.conn;
+        let scope = common::PageScope::begin(conn).await;
+        let session = human_tab(conn).await;
+        let jpeg = a_jpeg(conn, &session).await;
+        // A failure, a refusal and a person in the same second; ten failures within one
+        // second later on; plain commands among them.
+        let mut actions = vec![
+            command(1, 10, false, Some("timeout: x"), None),
+            command(2, 10, false, Some("policy_denied: no"), None),
+            ActionEntry {
+                seq: 3,
+                ..ActionEntry::human("s_abcdefgh", &at("10.5"), T1, None, "switched", false)
+            },
+            command(4, 11, true, None, None),
+        ];
+        for n in 0..10u64 {
+            let mut a = command(5 + n, 0, false, Some("timeout: y"), None);
+            a.ts = at(&format!("30.{n}"));
+            actions.push(a);
+        }
+        let id = plant(
+            Planted {
+                name: "crowded",
+                screen: ScreenStatus::Recorded,
+                actions,
+                index: vec![frame(1, 1)],
+                missing: vec![],
+                navigation: vec![],
+            },
+            &jpeg,
+        );
+        open_page(conn, &session, &id).await;
+        let marks = boxes(conn, &session, "#timeline .mark:not(.ok)").await;
+        let rect = |v: &Value| -> [f64; 4] { [2, 3, 4, 5].map(|i| v[i].as_f64().unwrap()) };
+        for (i, a) in marks.iter().enumerate() {
+            for b in &marks[i + 1..] {
+                let (a, b) = (rect(a), rect(b));
+                let apart = a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+                assert!(apart, "{marks:?}");
+            }
+        }
+        // The three of one second are all there, each its own mark.
+        let texts: Vec<&str> = marks.iter().map(|m| m[0].as_str().unwrap()).collect();
+        for sign in ["⛔", "👤"] {
+            assert!(texts.contains(&sign), "{texts:?}");
+        }
+        // Rows ran out for the ten: a "+n" mark holds the rest, and opens their list.
+        let more = boxes(conn, &session, "#timeline .mark.more").await;
+        assert!(!more.is_empty(), "{texts:?}");
+        let held: usize = more
+            .iter()
+            .map(|m| m[0].as_str().unwrap()[1..].parse::<usize>().unwrap())
+            .sum();
+        let shown = texts.iter().filter(|t| **t == "✗").count();
+        assert_eq!(held + shown, 11, "{texts:?}");
+        click(conn, &session, "#timeline .mark.more").await;
+        let items = until(
+            conn,
+            &session,
+            "(() => { const l = document.getElementById('mark-list'); \
+               return l.hidden ? null : [...l.querySelectorAll('button')].map(b => b.dataset.seq); })()",
+        )
+        .await;
+        let first = items[0].as_str().unwrap().to_string();
+        click(
+            conn,
+            &session,
+            &format!("#mark-list button[data-seq=\"{first}\"]"),
+        )
+        .await;
+        assert_eq!(
+            conn.evaluate(&session, "document.body.dataset.seq")
+                .await
+                .unwrap(),
+            json!(first)
+        );
+        conn.navigate(&session, "about:blank").await.unwrap();
+        scope.finish(conn).await;
+    });
+}
+
+#[test]
+#[ignore]
+fn tab_buttons_never_show_an_id() {
+    common::run(async {
+        let sh = common::shared();
+        let conn = &sh.browser.conn;
+        let scope = common::PageScope::begin(conn).await;
+        let session = human_tab(conn).await;
+        let jpeg = a_jpeg(conn, &session).await;
+        // T1 attached before its first navigation (its frames name the page); T2 opened by
+        // it, not navigated by the first action; T2's own action at :05.
+        let mut in_t2 = command(2, 5, true, None, None);
+        in_t2.target_id = Some(T2.into());
+        in_t2.url = None;
+        let id = plant(
+            Planted {
+                name: "tabs",
+                screen: ScreenStatus::Recorded,
+                actions: vec![command(1, 2, true, None, None), in_t2],
+                index: vec![page(ts(1), 1, ANIM)],
+                missing: vec![],
+                navigation: vec![
+                    NavLine {
+                        opener: Some(T1.into()),
+                        ..nav_line(ts(3), T2, NavEvent::Created, None)
+                    },
+                    nav_line(ts(6), T2, NavEvent::Navigated, Some(COUNTER)),
+                ],
+            },
+            &jpeg,
+        );
+        plant_more(&id, &[page(ts(6), 1, COUNTER)], &[], &[], &jpeg);
+        open_page(conn, &session, &id).await;
+        let id_like = |s: &str| {
+            s.contains(&T1[..8])
+                || s.contains(&T2[..8])
+                || s.contains(&T1.to_ascii_lowercase()[..8])
+                || s.contains(&T2.to_ascii_lowercase()[..8])
+        };
+        for seq in ["1", "2"] {
+            click(conn, &session, &format!("#actions li[data-seq=\"{seq}\"]")).await;
+            let tabs = boxes(conn, &session, "#tabs button").await;
+            assert_eq!(tabs.len(), 2, "{tabs:?}");
+            for t in &tabs {
+                let (text, title) = (t[0].as_str().unwrap(), t[1].as_str().unwrap());
+                assert!(!id_like(text) && !id_like(title), "{tabs:?}");
+            }
+            let texts: Vec<&str> = tabs.iter().map(|t| t[0].as_str().unwrap()).collect();
+            assert_eq!(texts[0], "1: 127.0.0.1:8765", "{texts:?}");
+            assert_eq!(texts[1], "2: 팝업 · 127.0.0.1:8765", "{texts:?}");
+        }
+        conn.navigate(&session, "about:blank").await.unwrap();
+        scope.finish(conn).await;
+    });
+}
+
+#[test]
+#[ignore]
+fn human_click_before_is_a_frame() {
+    common::run(async {
+        let sh = common::shared();
+        let conn = &sh.browser.conn;
+        let scope = common::PageScope::begin(conn).await;
+        let session = human_tab(conn).await;
+        let jpeg = a_jpeg(conn, &session).await;
+        let id = plant(
+            Planted {
+                name: "human click",
+                screen: ScreenStatus::Recorded,
+                actions: vec![
+                    bare(1, ts(1), 100, ANIM),
+                    person(2, at("05.000100"), COUNTER),
+                ],
+                index: vec![page(ts(2), 1, ANIM), page(ts(6), 2, COUNTER)],
+                missing: vec![],
+                navigation: vec![nav_line(
+                    at("05.000100"),
+                    T1,
+                    NavEvent::Navigated,
+                    Some(COUNTER),
+                )],
+            },
+            &jpeg,
+        );
+        open_page(conn, &session, &id).await;
+        // The first incident is the person's click: the page it left, then the new page.
+        assert_eq!(
+            conn.evaluate(&session, "document.body.dataset.seq")
+                .await
+                .unwrap(),
+            json!("2")
+        );
+        shows(conn, &session, &format!("{T1}/000001.jpg")).await;
+        click(conn, &session, "#timeline .mark[data-seq=\"2\"]").await;
+        click(conn, &session, "#timeline .mark[data-seq=\"2\"]").await;
+        shows(conn, &session, &format!("{T1}/000002.jpg")).await;
+        // The command before it: after it, the page before the click.
+        click(conn, &session, "#actions li[data-seq=\"1\"]").await;
+        click(conn, &session, "#after").await;
+        shows(conn, &session, &format!("{T1}/000001.jpg")).await;
+        conn.navigate(&session, "about:blank").await.unwrap();
+        scope.finish(conn).await;
+    });
+}
+
+#[test]
+#[ignore]
+fn leaving_an_off_page_shows_a_late_after() {
+    common::run(async {
+        let sh = common::shared();
+        let conn = &sh.browser.conn;
+        let scope = common::PageScope::begin(conn).await;
+        let session = human_tab(conn).await;
+        let jpeg = a_jpeg(conn, &session).await;
+        // P1 step 6: open the off page, look at it, open anim again (no capture after it:
+        // the new page had not painted), then a person's click.
+        let mut enter = bare(1, ts(3), 300, OFF);
+        enter.frame_before = Some(format!("{T1}/000001.jpg"));
+        let mut look = bare(2, ts(4), 50, OFF);
+        look.command = "get".into();
+        let id = plant(
+            Planted {
+                name: "off page",
+                screen: ScreenStatus::Recorded,
+                actions: vec![
+                    enter,
+                    look,
+                    bare(3, ts(6), 500, ANIM),
+                    person(4, at("12.000100"), COUNTER),
+                ],
+                index: vec![
+                    page(ts(1), 1, ANIM),
+                    IndexLine {
+                        url: Some(OFF.into()),
+                        ..marker(3, FrameKind::Off)
+                    },
+                    page(at("06.8"), 2, ANIM),
+                ],
+                missing: vec![],
+                navigation: vec![
+                    nav_line(at("03.1"), T1, NavEvent::Navigated, Some(OFF)),
+                    nav_line(at("06.2"), T1, NavEvent::Navigated, Some(ANIM)),
+                    nav_line(at("12.000100"), T1, NavEvent::Navigated, Some(COUNTER)),
+                ],
+            },
+            &jpeg,
+        );
+        open_page(conn, &session, &id).await;
+        // On the off page: both sides say so, and the list marks it (not as a failure).
+        click(conn, &session, "#actions li[data-seq=\"2\"]").await;
+        shows(conn, &session, "off").await;
+        click(conn, &session, "#after").await;
+        shows(conn, &session, "off").await;
+        let marked = conn
+            .evaluate(
+                &session,
+                "[...document.querySelectorAll('#actions li[data-screen=\"off\"]')].map(l => l.dataset.seq)",
+            )
+            .await
+            .unwrap();
+        assert_eq!(marked, json!(["2"]));
+        // Leaving it: before off, after the first frame once the new page painted.
+        click(conn, &session, "#actions li[data-seq=\"3\"]").await;
+        shows(conn, &session, "off").await;
+        click(conn, &session, "#after").await;
+        shows(conn, &session, &format!("{T1}/000002.jpg")).await;
+        let info = conn
+            .evaluate(
+                &session,
+                "[document.getElementById('frame-info').textContent, document.getElementById('frame-info').dataset.late]",
+            )
+            .await
+            .unwrap();
+        assert!(
+            info[0].as_str().unwrap().contains("직후 캡처 없음 · ")
+                && info[0].as_str().unwrap().contains("의 화면"),
+            "{info}"
+        );
+        assert_eq!(info[1], "true");
+        conn.navigate(&session, "about:blank").await.unwrap();
+        scope.finish(conn).await;
+    });
+}
+
+#[test]
+#[ignore]
+fn replay_view_is_one_module() {
+    common::run(async {
+        let sh = common::shared();
+        let conn = &sh.browser.conn;
+        let scope = common::PageScope::begin(conn).await;
+        let session = human_tab(conn).await;
+        let jpeg = a_jpeg(conn, &session).await;
+        let id = plant(
+            Planted {
+                name: "module",
+                screen: ScreenStatus::Recorded,
+                actions: vec![command(1, 1, true, None, Some((1, 1)))],
+                index: vec![frame(1, 1)],
+                missing: vec![],
+                navigation: vec![],
+            },
+            &jpeg,
+        );
+        open_page(conn, &session, &id).await;
+        let got = conn
+            .evaluate(
+                &session,
+                "({ scripts: [...document.scripts].map(s => [s.type, s.getAttribute('src')]), \
+                   loaded: performance.getEntriesByType('resource').map(e => new URL(e.name).pathname.split('/').pop()), \
+                   view: !!document.querySelector('.replay-view #main #timeline') })",
+            )
+            .await
+            .unwrap();
+        assert_eq!(got["scripts"], json!([["module", "app.js"]]), "{got}");
+        let loaded = got["loaded"].as_array().unwrap();
+        assert!(loaded.contains(&json!("replay_view.js")), "{got}");
+        assert_eq!(got["view"], true, "{got}");
         conn.navigate(&session, "about:blank").await.unwrap();
         scope.finish(conn).await;
     });

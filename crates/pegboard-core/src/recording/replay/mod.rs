@@ -33,6 +33,9 @@ pub const TOKEN_TTL: Duration = Duration::from_secs(30 * 60);
 const INDEX_HTML: &str = include_str!("assets/index.html");
 const APP_JS: &str = include_str!("assets/app.js");
 const APP_CSS: &str = include_str!("assets/app.css");
+/// The replay view, shared with the built-in Pegboard page of the Chromium build.
+const REPLAY_VIEW_JS: &str =
+    include_str!("../../../../../browser/pegboard/webui/resources/replay_view.js");
 
 /// Sent with every answer.
 pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
@@ -213,6 +216,7 @@ pub fn route(rest: &str) -> Route {
         "" => return Route::Page,
         "app.js" => return Route::Asset("app.js"),
         "app.css" => return Route::Asset("app.css"),
+        "replay_view.js" => return Route::Asset("replay_view.js"),
         "data" => return Route::Data,
         _ => {}
     }
@@ -355,6 +359,9 @@ async fn answer(inner: &Inner, method: &str, path: &str, hosts: &[String]) -> An
         Route::Page => Answer::ok("text/html; charset=utf-8", INDEX_HTML.into()),
         Route::Asset("app.js") => Answer::ok("text/javascript; charset=utf-8", APP_JS.into()),
         Route::Asset("app.css") => Answer::ok("text/css; charset=utf-8", APP_CSS.into()),
+        Route::Asset("replay_view.js") => {
+            Answer::ok("text/javascript; charset=utf-8", REPLAY_VIEW_JS.into())
+        }
         Route::Asset(_) | Route::NotFound => Answer::not_found(),
         // The page asks with HEAD whether its link still works: the checks above answer it.
         Route::Data if method == "HEAD" => Answer::ok("application/json", Vec::new()),
@@ -497,6 +504,7 @@ mod tests {
         assert_eq!(route(""), Route::Page);
         assert_eq!(route("app.js"), Route::Asset("app.js"));
         assert_eq!(route("app.css"), Route::Asset("app.css"));
+        assert_eq!(route("replay_view.js"), Route::Asset("replay_view.js"));
         assert_eq!(route("data"), Route::Data);
         assert_eq!(
             route(&format!("frames/{t}/000001.jpg")),
@@ -518,6 +526,8 @@ mod tests {
             "data?x=1".to_string(),
             "data/".to_string(),
             "app.js?v=1".to_string(),
+            "replay_view.js?v=1".to_string(),
+            "../replay_view.js".to_string(),
             "index.html".to_string(),
             "/".to_string(),
             "manifest.json".to_string(),
@@ -543,6 +553,9 @@ mod tests {
         assert!(String::from_utf8_lossy(&page).contains("app.js"));
         assert_eq!(get(port, &format!("{base}app.js")).0, 200);
         assert_eq!(get(port, &format!("{base}app.css")).0, 200);
+        let (code, _, view) = get(port, &format!("{base}replay_view.js"));
+        assert_eq!(code, 200);
+        assert_eq!(view, REPLAY_VIEW_JS.as_bytes());
         let (code, _, data) = get(port, &format!("{base}data"));
         assert_eq!(code, 200);
         let data = String::from_utf8(data).unwrap();
@@ -736,6 +749,11 @@ mod tests {
                 "text/javascript; charset=utf-8",
             ),
             (format!("{base}app.css"), 200, "text/css; charset=utf-8"),
+            (
+                format!("{base}replay_view.js"),
+                200,
+                "text/javascript; charset=utf-8",
+            ),
             (format!("{base}data"), 200, "application/json"),
             (format!("{base}frames/{T1}/000001.jpg"), 200, "image/jpeg"),
             (format!("{base}nothing"), 404, "text/plain; charset=utf-8"),
@@ -836,6 +854,10 @@ mod tests {
         ] {
             assert!(!APP_JS.contains(forbidden), "app.js uses {forbidden}");
             assert!(
+                !REPLAY_VIEW_JS.contains(forbidden),
+                "replay_view.js uses {forbidden}"
+            );
+            assert!(
                 !INDEX_HTML.contains(forbidden),
                 "index.html uses {forbidden}"
             );
@@ -850,11 +872,15 @@ mod tests {
             "navigation",
         ] {
             assert!(!APP_JS.contains(rule), "app.js has {rule}");
+            assert!(!REPLAY_VIEW_JS.contains(rule), "replay_view.js has {rule}");
         }
         let html = INDEX_HTML.to_ascii_lowercase();
         // Scripts only by src, styles only by link, no handlers, no outside URL.
         assert_eq!(html.matches("<script").count(), 1);
-        assert!(html.contains("<script src=\"app.js\"></script>"));
+        assert!(html.contains("<script type=\"module\" src=\"app.js\"></script>"));
+        // The view is one module both pages use: the page brings no copy of it.
+        assert!(APP_JS.contains("import ReplayView from './replay_view.js';"));
+        assert!(!APP_JS.contains("function renderTimeline"));
         assert!(!html.contains("<style"));
         assert!(!html.contains(" style="));
         // No event handler attribute (` onload=`, ` onerror =`...).
@@ -866,6 +892,7 @@ mod tests {
         for text in [
             &html,
             &APP_JS.to_ascii_lowercase(),
+            &REPLAY_VIEW_JS.to_ascii_lowercase(),
             &APP_CSS.to_ascii_lowercase(),
         ] {
             assert!(!text.contains("http://") && !text.contains("https://"));
