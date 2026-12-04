@@ -15,3 +15,19 @@
 - 라이선스: MIT와 그 안에 적힌 외부 라이선스들 (전문은 `vendor/sparkle/LICENSE`, 받을 때 함께 내려받는다)
 - 출처: https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
 - 받는 방법: `scripts/fetch-sparkle.sh`. `vendor/sparkle.lock`에 압축 파일의 sha256 한 줄을 고정한다(깃허브 릴리스 페이지가 보이는 값과 같다). 잠금이 비어 있으면 값을 적고 실패한다(처음 고정은 사람이 보고 커밋한다). 앱에는 `Sparkle.framework`만 들어가고 `bin/`(`generate_keys`, `sign_update`)은 개발 기기에서만 쓴다.
+
+## 4단계의 Rust 크레이트 (원격 제어)
+
+`Cargo.lock`이 판을 고정한다. 암호는 아래 크레이트를 조립만 한다(직접 짠 AEAD, 논스, 키 유도가 없다).
+
+| 크레이트 | 판 | 라이선스 | 쓰는 곳 | 감사·주의 |
+|---|---|---|---|---|
+| `snow` | 0.10 | Apache-2.0 OR MIT | Noise `IK`(종단 간 채널), `NNpsk0`(짝짓기) | 공개된 제3자 감사는 없다고 알려져 있다. RUSTSEC-2024-0011(0.9.4 이하)은 이 판과 무관 |
+| `spake2` | 0.4 | MIT OR Apache-2.0 | 짝짓기 PAKE(Ed25519 군) | RustCrypto. 크레이트 문서가 "감사받지 않았다"고 밝힌다(설계 7절 위험 1) |
+| `ed25519-dalek` | 2.2 | BSD-3-Clause | 서명(서버 인증, 계정 기록) | dalek 계열은 2019년 Quarkslab 감사(curve25519-dalek). `verify_strict`만 쓴다 |
+| `x25519-dalek` | 2.0 | BSD-3-Clause | Noise 정적 키의 공개 키 계산 | 위와 같다 |
+| `sha2`, `hkdf` | 0.10, 0.12 | MIT OR Apache-2.0 | 해시, ID, 짝짓기 PSK 유도 | RustCrypto |
+| `zeroize`, `subtle` | 1, 2.6 | Apache-2.0 OR MIT / BSD-3-Clause | 비밀 지우기, 상수 시간 비교 | |
+| `security-framework` | 3 | MIT OR Apache-2.0 | macOS 키체인(구성원 키) | |
+
+계획은 "MIT/Apache-2.0만"이라 했지만 dalek 계열(`curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`)과 `subtle`은 BSD-3-Clause다. `snow`와 `spake2`가 이미 `curve25519-dalek`에 기대므로 피할 길이 없고, BSD-3-Clause는 고지만 남기면 되는 허용형이라 받아들였다.

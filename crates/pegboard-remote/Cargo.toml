@@ -1,0 +1,23 @@
+[package]
+name = "pegboard-remote"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Pegboard's remote side: key store, server client, relay and the remote transport"
+
+[dependencies]
+pegboard-core = { path = "../pegboard-core" }
+pegboard-protocol = { path = "../pegboard-protocol" }
+pegboard-tunnel = { path = "../pegboard-tunnel" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+data-encoding = "2"
+zeroize = "1"
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+tempfile.workspace = true
