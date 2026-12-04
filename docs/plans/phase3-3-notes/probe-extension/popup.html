@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>확장 탐침</title>
+<style>
+  body { font: 13px system-ui, sans-serif; width: 360px; margin: 8px; }
+  button { display: block; width: 100%; margin: 3px 0; text-align: left; }
+  #out { white-space: pre-wrap; overflow-wrap: anywhere; border-top: 1px solid #999; margin-top: 6px; padding-top: 6px; }
+  img { max-width: 100%; border: 1px solid #999; }
+</style>
+<button id="capture">1. 앞 탭 찍기 (tabs.captureVisibleTab)</button>
+<button id="create">2. chrome://pegboard 새 탭으로 열기 (tabs.create)</button>
+<button id="update">3. 앞 탭을 chrome://pegboard로 (tabs.update)</button>
+<button id="window">4. chrome://pegboard 새 창으로 (windows.create)</button>
+<button id="script">5. 앞 탭에 스크립트 (scripting.executeScript)</button>
+<button id="debug">6. 앞 탭에 디버거 붙이기 (debugger.attach)</button>
+<button id="reload">7. 앞 탭 다시 불러오기 (tabs.reload)</button>
+<button id="duplicate">8. 앞 탭 복제 (tabs.duplicate)</button>
+<div id="out"></div>
+<img id="shot" hidden alt="찍은 그림">
+<script src="popup.js"></script>
+</html>

@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Pegboard 3-3 확인: 확장 탐침",
+  "version": "0.0.1",
+  "description": "사람 확인(manual-check.md 항목 12)용. chrome://pegboard를 열기, 찍기, 스크립트, 디버거, 다시 열기를 시도하고 결과를 보인다.",
+  "permissions": ["tabs", "scripting", "debugger", "activeTab", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "action": { "default_popup": "popup.html", "default_title": "확장 탐침" }
+}
