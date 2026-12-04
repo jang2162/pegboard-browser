@@ -91,7 +91,7 @@ pub async fn open(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let now = app.clock.unix();
     app.pairs.expire(now);
-    if !app.limits.pair_open.take(&client.ip, app.clock.unix_f()) {
+    if !app.limits.pair_open.take(&client.key, app.clock.unix_f()) {
         return Err(ApiError::too_many());
     }
     let ticket = pegboard_tunnel::b64(&crate::random::<32>());
@@ -188,11 +188,38 @@ pub async fn socket(
         if who.kind != Kind::Device {
             return Err(ApiError::forbidden("only a device approves"));
         }
+        // A member may try only so many channels (they are four digits: no enumerating).
+        if app
+            .limits
+            .auth_failures
+            .blocked(&client.key, app.clock.unix())
+            || !app.limits.pair_join.take(
+                &format!("{}:{}", who.account, who.member),
+                app.clock.unix_f(),
+            )
+        {
+            return Err(ApiError::too_many());
+        }
         Some(who)
+    };
+    // One answer for a missing, expired, taken or wrong channel, and it counts as a failure.
+    let gone = || {
+        app.limits.auth_failures.fail(&client.key, app.clock.unix());
+        app.audit(
+            approver.as_ref().map(|w| w.account),
+            approver.as_ref().map(|w| &w.member),
+            &client.ip,
+            "pair.miss",
+            serde_json::json!({ "channel": channel }),
+        );
+        ApiError::not_found()
     };
     let (rx, tx, closed, peer_ip) = {
         let mut m = app.pairs.chans.lock().unwrap();
-        let c = m.get_mut(&channel).ok_or_else(ApiError::not_found)?;
+        let Some(c) = m.get_mut(&channel) else {
+            drop(m);
+            return Err(gone());
+        };
         if newcomer {
             let ticket = bearer(&headers).ok_or_else(ApiError::unauthorized)?;
             let ok: bool = subtle::ConstantTimeEq::ct_eq(
@@ -200,11 +227,9 @@ pub async fn socket(
                 &c.ticket[..],
             )
             .into();
-            if !ok {
-                return Err(ApiError::unauthorized());
-            }
-            if c.newcomer_in {
-                return Err(ApiError::conflict("the newcomer is here already"));
+            if !ok || c.newcomer_in {
+                drop(m);
+                return Err(gone());
             }
             c.newcomer_in = true;
             c.newcomer_ip = client.ip.clone();
@@ -217,7 +242,8 @@ pub async fn socket(
         } else {
             let who = approver.as_ref().expect("checked");
             if c.approver.is_some() {
-                return Err(ApiError::conflict("the channel has its approver already"));
+                drop(m);
+                return Err(gone());
             }
             c.approver = Some((who.account, who.member.clone()));
             (
