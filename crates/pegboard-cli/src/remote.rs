@@ -433,3 +433,111 @@ pub fn relay_admin(paths: &Paths, cmd: RelayAdminCmd) -> Result<(), RpcError> {
     }
     Ok(())
 }
+
+pub fn relay_enroll(
+    paths: &Paths,
+    server: &str,
+    name: Option<String>,
+    ca_file: Option<PathBuf>,
+) -> Result<(), RpcError> {
+    pegboard_core::paths::ensure_home(paths).map_err(|e| RpcError {
+        code: codes::INTERNAL.into(),
+        message: e.to_string(),
+        data: None,
+    })?;
+    let store = default_store();
+    let name = name.unwrap_or_else(default_name);
+    let mut show = |code: &str| {
+        eprintln!("On a device of the account, run:\n\n    pegboard approve {code}\n\nWaiting for the approval (10 minutes)…");
+    };
+    let st = block_on(account::join(
+        &paths.home,
+        &*store,
+        Kind::Relay,
+        server,
+        ca_file.as_deref(),
+        &name,
+        pegboard_core::version(),
+        &mut show,
+    ))
+    .map_err(rpc)?;
+    println!(
+        "enrolled: relay {name} ({}) in account {}",
+        st.me, st.account
+    );
+    eprintln!("Next: open Pegboard on this machine once and answer its keychain question, then\n    pegboard relay install");
+    Ok(())
+}
+
+/// Runs the relay; its exit code (0 removed, 1 restart or fatal, 2 not enrolled).
+pub fn relay_run(paths: &Paths) -> i32 {
+    use pegboard_remote::relay::{filter::LocalDaemon, run};
+    let store = default_store();
+    let rt = tokio::runtime::Runtime::new().expect("a runtime");
+    let link = std::sync::Arc::new(LocalDaemon {
+        paths: paths.clone(),
+    });
+    rt.block_on(run::run(paths, &*store, link, run::Opts::default()))
+}
+
+pub fn relay_status(paths: &Paths, json: bool) -> Result<(), RpcError> {
+    let st = state::load(&paths.home, Kind::Relay).map_err(rpc)?;
+    let last: serde_json::Value = std::fs::read(paths.home.join("relay-state.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let caps = pegboard_remote::relay::caps::load_caps(paths);
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "enrolled": st.is_some(),
+                "server": st.as_ref().map(|s| s.server.clone()),
+                "relay": st.as_ref().map(|s| s.me.to_string()),
+                "account": st.as_ref().map(|s| s.account.to_string()),
+                "lastConnected": last["lastConnected"],
+                "lastError": last["lastError"],
+                "capsError": caps.as_ref().err(),
+            })
+        );
+        return Ok(());
+    }
+    match &st {
+        None => println!("not enrolled (pegboard relay enroll --server <URL>)"),
+        Some(s) => println!("relay {} in account {} on {}", s.me, s.account, s.server),
+    }
+    println!(
+        "last connected  {}",
+        last["lastConnected"].as_str().unwrap_or("-")
+    );
+    if let Some(e) = last["lastError"]["error"].as_str() {
+        println!(
+            "last error      {} ({})",
+            e,
+            last["lastError"]["at"].as_str().unwrap_or("-")
+        );
+    }
+    if let Err(e) = caps {
+        println!("relay.toml      cannot be used: {e}");
+    }
+    println!("note            keep this Mac awake while it serves (System Settings > Energy), and open\n                Pegboard here once so that its keychain question is answered");
+    Ok(())
+}
+
+pub fn relay_forget(paths: &Paths) -> Result<(), RpcError> {
+    let st = state::require(&paths.home, Kind::Relay).map_err(|_| RpcError {
+        code: codes::INVALID_PARAMS.into(),
+        message: "this machine is not enrolled as a relay".into(),
+        data: None,
+    })?;
+    let store = default_store();
+    store
+        .delete(Kind::Relay, &st.server)
+        .map_err(|e| rpc(RemoteError::io("forgetting the key", e)))?;
+    state::forget(&paths.home, Kind::Relay);
+    println!(
+        "forgot relay {} (remove it from the account on a device: pegboard relay remove {})",
+        st.me, st.me
+    );
+    Ok(())
+}

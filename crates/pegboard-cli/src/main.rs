@@ -161,6 +161,25 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum RelayCmd {
+    /// Make this machine a relay of an account (pairs: approve its code on a device).
+    Enroll {
+        /// The server, https://host[:port].
+        #[arg(long)]
+        server: String,
+        /// The relay's name in the account (default: the host name).
+        #[arg(long)]
+        name: Option<String>,
+        /// A CA certificate (PEM) for a server with a private CA.
+        #[arg(long)]
+        ca_file: Option<std::path::PathBuf>,
+    },
+    /// Run the relay in this terminal (`relay install` runs it at login).
+    Run,
+    /// The relay's enrollment and its last connection.
+    Status,
+    /// Forget this machine's relay key and enrollment (it stays in the account's log until
+    /// a device removes it).
+    Forget,
     #[command(flatten)]
     Admin(remote::RelayAdminCmd),
 }
@@ -561,6 +580,14 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
         Cmd::Approve { code } => remote::approve(paths, &code),
         Cmd::Device { command } => remote::device(paths, command, json),
         Cmd::Relay { command } => match command {
+            RelayCmd::Enroll {
+                server,
+                name,
+                ca_file,
+            } => remote::relay_enroll(paths, &server, name, ca_file),
+            RelayCmd::Run => std::process::exit(remote::relay_run(paths)),
+            RelayCmd::Status => remote::relay_status(paths, json),
+            RelayCmd::Forget => remote::relay_forget(paths),
             RelayCmd::Admin(c) => remote::relay_admin(paths, c),
         },
     }

@@ -23,6 +23,7 @@ data-encoding = "2"
 rand.workspace = true
 
 [dev-dependencies]
+pegboard-testkit = { path = "../pegboard-testkit" }
 tempfile.workspace = true
 time.workspace = true
 tokio-tungstenite.workspace = true
