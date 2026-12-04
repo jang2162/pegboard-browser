@@ -247,6 +247,10 @@ pub struct Browser {
     pub downloads: Downloads,
     /// Fork: keeps `agents` in step with `Pegboard.profileLoaded`/`profileUnloaded`.
     profile_watch: Option<JoinHandle<()>>,
+    /// Fork: the control connection's events from before the claim, for `serve_ui` (a page
+    /// asks as soon as the domain has an owner: no request is lost before the daemon
+    /// serves them).
+    ui_events: Mutex<Option<tokio::sync::broadcast::Receiver<crate::cdp::CdpEvent>>>,
 }
 
 impl Drop for Browser {
@@ -263,6 +267,7 @@ struct ForkParts {
     agents: AgentContexts,
     downloads: Downloads,
     profile_watch: JoinHandle<()>,
+    ui_events: tokio::sync::broadcast::Receiver<crate::cdp::CdpEvent>,
 }
 
 impl Browser {
@@ -339,6 +344,7 @@ impl Browser {
             profiles: Mutex::new(HashMap::new()),
             downloads,
             profile_watch: None,
+            ui_events: Mutex::new(None),
         })
     }
 
@@ -420,6 +426,7 @@ impl Browser {
             profiles: Mutex::new(HashMap::new()),
             downloads: parts.downloads,
             profile_watch: Some(parts.profile_watch),
+            ui_events: Mutex::new(Some(parts.ui_events)),
         }
     }
 
@@ -474,7 +481,16 @@ impl Browser {
         match self.mode {
             Mode::Stock { .. } => None,
             Mode::Fork => Some((
-                crate::ui::serve_ui(self.conn.clone(), self.link.clone(), backend),
+                crate::ui::serve_ui(
+                    self.conn.clone(),
+                    self.ui_events
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .unwrap_or_else(|| self.conn.events()),
+                    self.link.clone(),
+                    backend,
+                ),
                 crate::ui::UiNotifier::start(self.conn.clone()),
             )),
         }
@@ -675,8 +691,10 @@ const QUIT_WAIT: Duration = Duration::from_secs(30);
 /// and no window needs to be open.
 async fn fork_parts(paths: &Paths, link: &BrowserLink, close_leftovers: bool) -> Result<ForkParts> {
     let conn = CdpConn::over(link).await?;
-    // Before the claim: no profile event is missed between the snapshot and the watch.
+    // Before the claim: no profile event is missed between the snapshot and the watch, and
+    // no page request between the claim and serve_ui.
     let events = conn.events();
+    let ui_events = conn.events();
     domain::claim(&conn)
         .await
         .context("Pegboard.claim failed: another daemon may hold the browser's Pegboard domain")?;
@@ -695,6 +713,7 @@ async fn fork_parts(paths: &Paths, link: &BrowserLink, close_leftovers: bool) ->
         agents,
         downloads,
         profile_watch,
+        ui_events,
     })
 }
 
@@ -1062,6 +1081,7 @@ mod fork_tests {
             profiles: Mutex::new(HashMap::new()),
             downloads,
             profile_watch: None,
+            ui_events: Mutex::new(None),
         };
         let broker = crate::confirm::ConfirmBroker::new(Duration::from_secs(20));
         assert!(stock.serve_confirmations(&broker).is_none());

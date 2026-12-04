@@ -174,12 +174,14 @@ fn respond_params(id: i64, answer: Result<UiAnswer, UiError>) -> Value {
 /// Answers the page's requests on `control` while `link` lives (fork only). A request of
 /// another session, and one lost because the event queue overflowed, is not answered (the
 /// browser's time limit ends it).
+/// `events` are the control connection's, taken before the domain was claimed (a page's
+/// first request comes at once).
 pub fn serve_ui(
     control: CdpConn,
+    mut events: broadcast::Receiver<CdpEvent>,
     link: BrowserLink,
     backend: Weak<dyn UiBackend>,
 ) -> JoinHandle<()> {
-    let mut events = control.events();
     tokio::spawn(async move {
         let slots = Arc::new(Semaphore::new(MAX_RUNNING));
         let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));

@@ -45,7 +45,8 @@ async fn served(backend: &Arc<Echo>) -> (FakeBrowser, JoinHandle<()>) {
     let (link, fake) = FakeBrowser::start();
     let conn = CdpConn::over(&link).await.unwrap();
     let weak: Weak<dyn UiBackend> = Arc::downgrade(&(backend.clone() as Arc<dyn UiBackend>));
-    let serving = serve_ui(conn, link, weak);
+    let events = conn.events();
+    let serving = serve_ui(conn, events, link, weak);
     (fake, serving)
 }
 
@@ -82,6 +83,22 @@ async fn each_request_gets_exactly_one_answer() {
     assert_eq!(got, [7, 8, 9]);
     fake.quiet().await;
     assert_eq!(backend.calls.load(Ordering::SeqCst), 3);
+}
+
+/// A page asks as soon as the daemon claims the domain: a request that came before
+/// `serve_ui` started (its events taken at the claim) is answered (3-3 manual check 13).
+#[tokio::test]
+async fn a_request_before_serving_starts_is_answered() {
+    let backend = Arc::new(Echo::default());
+    let (link, mut fake) = FakeBrowser::start();
+    let conn = CdpConn::over(&link).await.unwrap();
+    let events = conn.events();
+    fake.send(request(5, "overview", "{}"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let weak: Weak<dyn UiBackend> = Arc::downgrade(&(backend.clone() as Arc<dyn UiBackend>));
+    let _serving = serve_ui(conn, events, link, weak);
+    let p = responded(&mut fake).await;
+    assert_eq!(p["requestId"], 5, "{p}");
 }
 
 #[tokio::test]
