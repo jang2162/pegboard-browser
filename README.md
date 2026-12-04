@@ -299,9 +299,27 @@ pegboard recording open <기록 id>      # 사람의 기본 브라우저에서 �
 - MCP 기본 모드의 에이전트는 자기 세션의 녹화를 텍스트로만 읽는다(`pegboard_recording_list`, `pegboard_recording_get`. 사람 개입 항목과 프레임 이름까지). 화면 그림은 받을 길이 없다: 재생 화면을 여는 도구가 없고, 재생 서버의 포트는 "pegboard 자신의 포트"라 세션에서 어떤 정책으로도 닿지 않으며, 세션은 화면 스트림(`Page.startScreencast` 등)을 시작하거나 멈출 수 없다.
 - `pegboard_recording_keep`, `pegboard_recording_delete`는 운영자 모드에만 있다. 보존과 삭제는 사람이 정한다. `recording prune`과 `recording open`은 MCP에 없다.
 
+## 원격 제어 (4단계)
+
+다른 맥의 Pegboard 브라우저를 같은 명령으로 쓴다. 사용자가 띄운 서버가 길을 잇고, 명령과 결과는 기기와 원격 맥 사이의 종단 간 채널 안에 있다. 서버 띄우기는 [docs/self-hosting.md](docs/self-hosting.md).
+
+```sh
+pegboard login --server https://pegboard.example.invalid --bootstrap <코드>   # 첫 기기
+# 원격 맥에서: pegboard relay enroll --server https://pegboard.example.invalid → 코드를 아래에
+pegboard approve <코드>                                                     # 터미널에서만
+# 원격 맥에서: pegboard relay install
+pegboard browser list
+export PEGBOARD_SESSION=$(pegboard session create --browser office-mac)    # 핸들 끝에 @r_…
+pegboard snapshot -i
+pegboard mcp --browser local,office-mac                                    # 에이전트가 쓸 브라우저를 사람이 정한다
+pegboard session create --browser ssh://me@office.example.invalid          # 서버 없이 ssh로
+```
+
+원격 세션은 원격 맥의 `relay.toml` 상한 안에서만 만들어진다(기본: 기본 프로필만, 로컬호스트·사설망·업로드·클립보드 거부). 녹화는 원격 맥에 남는다.
+
 ## 아직 안 되는 것
 
-- 원격 제어, 프로필 복사(`profile create --from`, 임시 프로필). `network` 분류의 확인(요청 가로채기를 에이전트에게 주면 데몬의 요청 가드보다 먼저 판정할 수 있어서 넣지 않았다).
+- 원격 녹화 열람·원격 화면·원격 확인(5단계), 프로필 복사(`profile create --from`, 임시 프로필). `network` 분류의 확인(요청 가로채기를 에이전트에게 주면 데몬의 요청 가드보다 먼저 판정할 수 있어서 넣지 않았다).
 - 녹화의 동영상 내보내기(`recording export`), 네트워크 본문 기록, 화면 기록 전체를 끄는 설정(도메인 단위로만 끈다).
 - 허용목록에서 뺀 명령. 허용목록(`crates/pegboard-core/src/argv.rs`)에 없는 것은 모두 거부되며, 아래는 그중 알려 둘 만한 것이다.
   - `cookies clear`, `set media`, `set geo`, `set offline`: 필요한 CDP 메서드(`Network.clearBrowserCookies`, 에뮬레이션·네트워크 조건 계열)를 프록시가 허용하지 않는다.

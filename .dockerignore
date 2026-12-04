@@ -1,0 +1,12 @@
+# Only what `cargo build -p pegboard-server` needs (the workspace manifests and sources).
+.git
+target
+vendor
+browser
+extension
+spikes
+docs
+scripts
+deploy/.env.local
+deploy/*.local
+**/*.log
