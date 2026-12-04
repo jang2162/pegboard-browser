@@ -130,7 +130,9 @@ fn replace_value(item: &mut toml_edit::Item, mut value: toml_edit::Value) {
     *item = toml_edit::Item::Value(value);
 }
 
-/// The file's text with `[recording]` set to `c`; everything else as it was.
+/// The file's text with `[recording]` set to `c`; everything else as it was. A key the file
+/// does not have is written only when its value is not the default (a save adds no lines
+/// that change nothing).
 fn edited(text: Option<&str>, c: &RecordingConfig) -> Result<String, UiError> {
     let mut doc: toml_edit::DocumentMut = text
         .unwrap_or("")
@@ -145,15 +147,33 @@ fn edited(text: Option<&str>, c: &RecordingConfig) -> Result<String, UiError> {
     for d in &c.screen_off_domains {
         domains.push(d.as_str());
     }
-    let values: [(&str, toml_edit::Value); 4] = [
-        ("max_age_days", i64::from(c.max_age_days).into()),
-        ("max_total_gb", c.max_total_gb.into()),
-        ("max_per_recording_gb", c.max_per_recording_gb.into()),
-        ("screen_off_domains", domains.into()),
+    let d = RecordingConfig::default();
+    let values: [(&str, toml_edit::Value, bool); 4] = [
+        (
+            "max_age_days",
+            i64::from(c.max_age_days).into(),
+            c.max_age_days == d.max_age_days,
+        ),
+        (
+            "max_total_gb",
+            c.max_total_gb.into(),
+            c.max_total_gb == d.max_total_gb,
+        ),
+        (
+            "max_per_recording_gb",
+            c.max_per_recording_gb.into(),
+            c.max_per_recording_gb == d.max_per_recording_gb,
+        ),
+        (
+            "screen_off_domains",
+            domains.into(),
+            c.screen_off_domains == d.screen_off_domains,
+        ),
     ];
-    for (key, value) in values {
+    for (key, value, is_default) in values {
         match table.get_mut(key) {
             Some(item) => replace_value(item, value),
+            None if is_default => {}
             None => {
                 table.insert(key, toml_edit::Item::Value(value));
             }
@@ -337,6 +357,36 @@ screen_off_domains = [\"bank.test\"]
         let text = std::fs::read_to_string(&paths.config).unwrap();
         assert_eq!(RecordingConfig::parse(&text).unwrap(), config);
         assert_eq!(config.max_age_days, 30);
+    }
+
+    /// A save writes the keys the file has and the ones that differ from the default; it
+    /// adds no line for a default value (3-3 manual check 10).
+    #[test]
+    fn a_save_adds_no_default_lines() {
+        let text = "[recording]\nscreen_off_domains = [\"localhost\"]\n";
+        let out = edited(
+            Some(text),
+            &RecordingConfig {
+                screen_off_domains: vec!["localhost".into(), "a.test".into()],
+                ..RecordingConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "[recording]\nscreen_off_domains = [\"localhost\", \"a.test\"]\n"
+        );
+        let out = edited(
+            Some(text),
+            &RecordingConfig {
+                max_age_days: 7,
+                screen_off_domains: vec!["localhost".into()],
+                ..RecordingConfig::default()
+            },
+        )
+        .unwrap();
+        assert!(out.contains("max_age_days = 7"), "{out}");
+        assert!(!out.contains("max_total_gb"), "{out}");
     }
 
     #[test]

@@ -109,13 +109,42 @@ function errorText(e) {
 }
 
 function request(method, params) {
-  return sendWithPromise('request', method, JSON.stringify(params || {})).catch((e) => {
+  return sendWithPromise('request', method, JSON.stringify(params || {})).then((v) => {
+    retryDelay = RETRY_FIRST;
+    return v;
+  }, (e) => {
     if (e && e.code === 'being_captured' && !state.captured) {
       setCaptured(true);
       route();
     }
     throw e;
   });
+}
+
+// ---- asking again ----
+//
+// A view that could not be read because the daemon was away, slow or busy reads itself
+// again: after 2 s, then twice as long each time up to 15 s (a daemon that comes back after
+// a restart may not answer the very first request).
+const RETRY_FIRST = 2000;
+const RETRY_MOST = 15000;
+const RETRYABLE = ['timeout', 'daemon_unavailable', 'busy', 'page_gone'];
+let retryDelay = RETRY_FIRST;
+let retryTimer = null;
+
+function retryLater(e) {
+  if (!e || !RETRYABLE.includes(e.code) || retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (state.connected && !state.captured) render();
+  }, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, RETRY_MOST);
+}
+
+// A view that could not be read: says why, and reads again later when that may help.
+function failed(main, e) {
+  main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
+  retryLater(e);
 }
 
 // ---- state ----
@@ -156,10 +185,19 @@ function parsePath(pathname) {
 function go(view, recordingId) {
   const path = '/' + (view === 'now' ? '' : view) + (recordingId ? '/' + recordingId : '');
   if (location.pathname !== path) history.pushState({}, '', path);
-  route();
+  route(true);
 }
 
-function route() {
+// After the person went somewhere (a click, Enter, back), the focus goes to the new view's
+// heading: it is not lost on the body.
+function focusView() {
+  const main = $('app');
+  const target = main.querySelector('h1, h2') || main;
+  target.tabIndex = -1;
+  target.focus({preventScroll: false});
+}
+
+function route(moveFocus) {
   const r = parsePath(location.pathname);
   state.view = r.view;
   state.recordingId = r.recordingId;
@@ -175,7 +213,8 @@ function route() {
     b.setAttribute('aria-current', b.dataset.view === state.view ? 'page' : 'false');
   }
   say('');
-  render();
+  const shown = render();
+  if (moveFocus) shown.then(focusView);
 }
 
 // ---- views ----
@@ -213,6 +252,7 @@ function policyLine(s) {
 function sessionCard(s) {
   const card = el('article', 'card session');
   card.dataset.session = String(s.id);
+  card.setAttribute('aria-label', '세션 ' + String(s.id) + ', 에이전트가 붙인 이름 ' + plain(s.name));
   // The daemon's ID first; the name an agent gave is a dim second line (it may pose as a
   // header otherwise).
   const head = el('h3', 'card-head');
@@ -279,6 +319,7 @@ function confirmSentence(c) {
 function confirmCard(c) {
   const card = el('article', 'card confirm');
   card.dataset.confirm = String(c.confirmId);
+  card.setAttribute('aria-label', '기다리는 확인, 세션 ' + plain(c.sessionId, 64));
   card.dataset.ready = 'false';
   // First what the daemon knows (the session's ID and profile), as the dialog does; the
   // name an agent chose after, on its own line.
@@ -394,7 +435,7 @@ async function renderNow(main) {
     for (const s of sessions) after.push(sessionCard(s));
     placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + pending.length)], after);
   } catch (e) {
-    main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
+    failed(main, e);
   }
 }
 
@@ -457,7 +498,7 @@ async function renderRecordings(main) {
     main.replaceChildren(el('h2', null, '기록'), filters, search, list,
                          el('p', 'muted', '저장 공간 ' + bytes(r.totalBytes) + ' (keep ' + bytes(r.keptBytes) + ')'));
   } catch (e) {
-    main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
+    failed(main, e);
   }
 }
 
@@ -487,7 +528,15 @@ function visitsList(model, view) {
       copy.title = '보이지 않는 글자가 들어 있거나 너무 길어 복사하지 않습니다';
     }
     li.append(copy);
+    // In the Tab order: Enter (or Space) goes to that moment, as a click does.
+    li.tabIndex = 0;
     li.addEventListener('click', () => view && view.selectNear(v.ts));
+    li.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === li) {
+        e.preventDefault();
+        if (view) view.selectNear(v.ts);
+      }
+    });
     list.append(li);
   }
   if (!list.firstChild) list.append(el('li', 'empty', '없음'));
@@ -553,7 +602,10 @@ async function renderRecording(main, id) {
         if (old) old.remove();
         main.append(visitsList(model || m, view));
       },
-      onError: (e) => say('녹화를 열 수 없습니다: ' + errorText(e), true),
+      onError: (e) => {
+        say('녹화를 열 수 없습니다: ' + errorText(e), true);
+        retryLater(e);
+      },
     });
     return view;
   };
@@ -593,10 +645,17 @@ async function renderConfirmations(main) {
       row.append(cell);
       table.append(row);
     }
+    if (!(h.decisions || []).length) {
+      const row = el('tr', 'empty');
+      const cell = el('td', null, '아직 지난 결정이 없습니다');
+      cell.colSpan = 6;
+      row.append(cell);
+      table.append(row);
+    }
     parts.push(table);
     placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + (o.pending || []).length)], parts);
   } catch (e) {
-    main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
+    failed(main, e);
   }
 }
 
@@ -648,7 +707,8 @@ async function renderSettings(main) {
       fill();
     });
     form.append(list, add, addButton);
-    form.append(el('p', 'muted', '조이는 바뀜(도메인 더하기, 보존 줄이기)은 곧바로, 푸는 바뀜은 다음 탐색·다음 녹화부터 적용됩니다.'));
+    form.append(el('p', 'muted', '도메인을 더하거나 보존 일수·용량을 줄이면 바로 적용됩니다. ' +
+                                   '도메인을 빼면 그 탭이 다음 페이지로 갈 때부터, 녹화 하나 GB는 다음 녹화부터 적용됩니다.'));
     if (s.fileMatches === false) {
       form.append(el('p', 'muted', 'config.toml이 손으로 고쳐져 지금 적용된 값과 다릅니다. 저장하면 이 값이 적용됩니다.'));
     }
@@ -699,7 +759,7 @@ async function renderSettings(main) {
                                     plain(status.chromeVersion || '-', 60) + ' · 세션 ' + (status.sessions || 0)));
     main.replaceChildren(form, storage, policy, daemon);
   } catch (e) {
-    main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
+    failed(main, e);
   }
 }
 
@@ -712,7 +772,8 @@ function setConnected(connected) {
   banner.textContent = connected ? '' :
       '데몬이 꺼져 있습니다. 브라우저가 다시 띄우는 중이거나 멈췄습니다.';
   banner.hidden = connected;
-  if (!connected) $('status').textContent = '데몬 연결 없음';
+  $('status').textContent = connected ? '데몬 연결됨' : '데몬 연결 없음';
+  if (connected) retryDelay = RETRY_FIRST;
 }
 
 // While the tab is being captured (tab capture, sharing this tab) the page shows nothing
@@ -744,7 +805,7 @@ const TOPICS_OF = {
 };
 
 build();
-window.addEventListener('popstate', route);
+window.addEventListener('popstate', () => route(true));
 addWebUiListener('pegboard-connection', (connected) => {
   setConnected(connected);
   render();

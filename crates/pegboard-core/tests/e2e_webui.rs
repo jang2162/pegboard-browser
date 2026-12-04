@@ -1518,6 +1518,8 @@ impl FakeDaemon {
                 } else {
                     match answer(&method, &params) {
                         Ok(v) => json!({ "requestId": r["requestId"], "result": v.to_string() }),
+                        // ("__silent__", _): no answer at all (a lost request).
+                        Err((code, _)) if code == "__silent__" => continue,
                         Err((code, message)) => json!({ "requestId": r["requestId"],
                                                         "error": code, "message": message }),
                     }
@@ -2430,4 +2432,160 @@ async fn a_captured_tab_shows_no_data() {
         "document.getElementById('captured').hidden && document.querySelector('[data-session]') ? 1 : null",
     )
     .await;
+}
+
+// ---- 3-3 manual check: asking again, accessibility ----
+
+/// A view whose request got no answer (the browser's 15 s limit: timeout) asks again by
+/// itself (3-3 manual check 13).
+#[tokio::test]
+#[ignore]
+async fn a_view_that_got_no_answer_asks_again() {
+    let base = standard_daemon("n");
+    let overviews = Arc::new(Mutex::new(0u32));
+    let count = overviews.clone();
+    let answer: Arc<Answerer> = Arc::new(move |method: &str, p: &Value| {
+        if method == "overview" {
+            let mut n = count.lock().unwrap();
+            *n += 1;
+            if *n == 1 {
+                return Err(("__silent__".into(), String::new()));
+            }
+        }
+        base(method, p)
+    });
+    let Some((_f, c, s, _d, _o)) = page_with(answer).await else {
+        return;
+    };
+    // The first answer never comes: timeout after 15 s, then 2 s, then the view is read.
+    let start = Instant::now();
+    loop {
+        let shown = eval(
+            &c,
+            &s,
+            "!!document.querySelector('[data-session]') && document.getElementById('status').textContent.startsWith('데몬 연결됨')",
+            false,
+        )
+        .await;
+        if shown == json!(true) {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "the view was not read again"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(*overviews.lock().unwrap() >= 2);
+}
+
+/// What a screen reader and the keyboard need (3-3 manual check 5): the replay's actions and
+/// the visited pages are in the Tab order and Enter chooses them; the timeline's marks have
+/// words, not only a sign; what ← → chose is said (aria-live); a session card is named by
+/// its session; after Enter on a recording the focus is on the new view's heading.
+#[tokio::test]
+#[ignore]
+async fn keyboard_and_screen_reader_find_their_way() {
+    let Some((_f, c, s, _d, _o)) = page_with(standard_daemon("가격 조사")).await else {
+        return;
+    };
+    wait_for(&c, &s, "[data-session]").await;
+    let label = eval(
+        &c,
+        &s,
+        "document.querySelector('[data-session]').getAttribute('aria-label')",
+        false,
+    )
+    .await;
+    assert_eq!(
+        label,
+        json!("세션 s_aaaaaaaa, 에이전트가 붙인 이름 가격 조사"),
+        "{label}"
+    );
+    // Enter on a recording: the replay opens and the focus is on its heading.
+    click(&c, &s, "#nav button[data-view=\"recordings\"]").await;
+    wait_for(&c, &s, "[data-recording=\"r_aaaaaaaa\"]").await;
+    eval(
+        &c,
+        &s,
+        "const li = document.querySelector('[data-recording=\"r_aaaaaaaa\"]'); li.focus(); \
+         li.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); true",
+        false,
+    )
+    .await;
+    wait_for(&c, &s, "#actions li").await;
+    assert_eq!(
+        until(
+            &c,
+            &s,
+            "document.activeElement && document.activeElement !== document.body ? document.activeElement.tagName : null",
+        )
+        .await,
+        json!("H1")
+    );
+    let got = eval(
+        &c,
+        &s,
+        "({ actions: [...document.querySelectorAll('#actions li')].every(li => li.tabIndex === 0), \
+            visits: [...document.querySelectorAll('li.visit')].every(li => li.tabIndex === 0), \
+            marks: [...document.querySelectorAll('#timeline .mark')].map(m => m.getAttribute('aria-label')) })",
+        false,
+    )
+    .await;
+    assert_eq!(got["actions"], true, "{got}");
+    assert_eq!(got["visits"], true, "{got}");
+    let marks = got["marks"].as_array().unwrap();
+    assert!(!marks.is_empty(), "{got}");
+    for m in marks {
+        let m = m.as_str().unwrap_or("");
+        assert!(m.chars().count() > 3, "a mark without words: {got}");
+    }
+    assert!(
+        marks.iter().any(|m| m.as_str().unwrap().contains("실패")),
+        "{got}"
+    );
+    // Enter on an action chooses it; ← → is said.
+    eval(
+        &c,
+        &s,
+        "const li = document.querySelector('#actions li'); li.focus(); \
+         li.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); true",
+        false,
+    )
+    .await;
+    assert_eq!(
+        until(
+            &c,
+            &s,
+            "document.querySelector('.replay-root').dataset.seq === '1' ? 1 : null"
+        )
+        .await,
+        json!(1)
+    );
+    let said = eval(
+        &c,
+        &s,
+        "document.getElementById('replay-live').textContent",
+        false,
+    )
+    .await;
+    eval(
+        &c,
+        &s,
+        "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })); true",
+        false,
+    )
+    .await;
+    let live = eval(
+        &c,
+        &s,
+        "({ text: document.getElementById('replay-live').textContent, \
+            polite: document.getElementById('replay-live').getAttribute('aria-live') })",
+        false,
+    )
+    .await;
+    assert_eq!(live["polite"], "polite");
+    assert_ne!(live["text"], said, "{live}");
+    assert!(live["text"].as_str().unwrap().starts_with("직전"), "{live}");
+    // An empty history says so.
 }

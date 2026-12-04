@@ -138,6 +138,18 @@ function build() {
   extras.append(extrasSummary, extraLines);
   stage.append(screen, info, controls, timeline, markList, extras);
 
+  // What is shown now, said to a screen reader when ← → or a click changes it.
+  const live = el('p');
+  live.id = 'replay-live';
+  live.setAttribute('aria-live', 'polite');
+  for (const [k, v] of Object.entries({
+    position: 'absolute', width: '1px', height: '1px', overflow: 'hidden',
+    clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap',
+  })) {
+    live.style[k] = v;
+  }
+  stage.append(live);
+
   const listPane = el('aside');
   listPane.id = 'list-pane';
   listPane.setAttribute('aria-label', '동작 목록');
@@ -148,7 +160,7 @@ function build() {
   wrap.append(head, main);
   return {
     wrap, title, summary, main, img, noFrame, info, tabs, before, after, timeline, markList,
-    extras, extraLines, actions,
+    extras, extraLines, actions, live,
   };
 }
 
@@ -237,7 +249,15 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
       li.append(el('span', 'time', clock(a.ts)), el('span', 'sign', SIGN[kind]), what);
       if (a.error) li.append(el('span', 'detail', a.error));
       if (a.url) li.append(el('span', 'detail', a.url));
+      // In the Tab order: Enter (or Space) chooses it, as a click does.
+      li.tabIndex = 0;
       li.addEventListener('click', () => select(i, 'before'));
+      li.addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target === li) {
+          e.preventDefault();
+          select(i, 'before');
+        }
+      });
       list.append(li);
     });
     if (state.actions.length === 0) list.append(el('li', null, '동작 없음'));
@@ -314,6 +334,7 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
       mark.dataset.seq = String(a.seq);
       mark.dataset.kind = kind;
       mark.title = markTitle(a);
+      mark.setAttribute('aria-label', markTitle(a));
       place(mark, where[i], 0);
       mark.addEventListener('click', () => clickMark(i));
       line.append(mark);
@@ -335,6 +356,7 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
         mark.dataset.seq = String(a.seq);
         mark.dataset.kind = kind;
         mark.title = markTitle(a);
+        mark.setAttribute('aria-label', markTitle(a));
         place(mark, where[i], row);
         mark.addEventListener('click', () => clickMark(i));
         line.append(mark);
@@ -354,15 +376,20 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
       group.mark.textContent = '+' + group.indexes.length;
       group.mark.dataset.seqs = group.indexes.map((n) => state.actions[n].seq).join(' ');
       group.mark.title = group.indexes.map((n) => markTitle(state.actions[n])).join('\n');
+      group.mark.setAttribute('aria-label', '동작 ' + group.indexes.length + '개 묶음: ' +
+                                                group.indexes.map((n) => markTitle(state.actions[n])).join(', '));
     }
     line.style.height = 34 + (rows - 1) * ROW_HEIGHT + 'px';
     markCurrent();
   }
 
-  // How a tab is named: its host at the moment shown, else the model's label (never its id).
+  // How a tab is named: the host of what it shows (the frame of the side shown, so the
+  // screen after it went to another page is named by that page), else its address at that
+  // moment, else the model's label (never its id).
   function tabName(target, view) {
     const tv = view && view.tabs ? view.tabs[target] : null;
-    const url = tv && tv.url;
+    const screen = tv && (state.side === 'after' ? tv.after || tv.before : tv.before);
+    const url = (screen && screen.url) || (tv && state.side === 'after' && tv.afterUrl) || (tv && tv.url);
     const host = url ? hostOf(url) : '';
     const info = state.tabInfo.get(target);
     const label = (info && info.label) || '탭';
@@ -464,6 +491,7 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
     else if (screen.ts) info.push(clock(screen.ts));
     if (screen.url) info.push(screen.url);
     ui.info.textContent = info.join(' · ');
+    ui.live.textContent = info.join(', ');
     ui.info.dataset.late = screen.late ? 'true' : 'false';
     ui.before.setAttribute('aria-pressed', state.side === 'before' ? 'true' : 'false');
     ui.after.setAttribute('aria-pressed', state.side === 'after' ? 'true' : 'false');

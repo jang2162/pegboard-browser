@@ -75,6 +75,10 @@ pub enum Screen {
 pub struct TabView {
     /// The tab's address at the action (its last navigation then), if known.
     pub url: Option<String>,
+    /// Its address at the moment "after" stands for, when it went elsewhere (the tab's name
+    /// on the screen after a navigation is that page's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_url: Option<String>,
     pub before: Screen,
     /// Only when it differs from `before` (the page shows `before` otherwise).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -747,6 +751,9 @@ fn views(
                 t.clone(),
                 TabView {
                     url: view.url_at(&before_key),
+                    after_url: Some(view.url_at(&after_key))
+                        .filter(|u| *u != view.url_at(&before_key))
+                        .flatten(),
                     after: (after != before).then_some(after),
                     before,
                 },
@@ -992,6 +999,30 @@ mod tests {
         let m = build(&paths, "r_bbbbbbbb").unwrap();
         assert!(m.incidents.is_empty());
         assert_eq!(m.start_seq, None);
+    }
+
+    /// A tab that went elsewhere between an action and the next one is named by where it
+    /// went on the screen after (3-3 manual check 1).
+    #[test]
+    fn the_screen_after_knows_where_the_tab_went() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let actions = vec![
+            command(1, 1, "open", true, None),
+            command(2, 5, "click", true, None),
+        ];
+        let dir = plant(&paths, RA_ID, &actions, &[]);
+        let line = serde_json::to_string(&nav(3, T1)).unwrap() + "\n";
+        std::fs::write(dir.join("navigation.jsonl"), line).unwrap();
+        let m = build(&paths, RA_ID).unwrap();
+        let first = &m.views[0].tabs[T1];
+        assert_eq!(
+            first.after_url.as_deref(),
+            Some("https://example.test/next")
+        );
+        assert_eq!(first.url, None);
+        // The second one stays there: nothing to say.
+        assert_eq!(m.views[1].tabs[T1].after_url, None);
     }
 
     /// The session name an agent chose reaches the replay pages escaped (3-3 review).
