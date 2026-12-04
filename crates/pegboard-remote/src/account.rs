@@ -787,7 +787,7 @@ pub async fn logout(home: &Path, store: &dyn KeyStore) -> Result<(), RemoteError
     match r {
         Ok(_) => {}
         // Removed already (by another device): forget all the same.
-        Err(RemoteError::Server { code, .. }) if code == "member_removed" => {}
+        Err(RemoteError::Removed { .. }) => {}
         Err(e) => return Err(e),
     }
     store

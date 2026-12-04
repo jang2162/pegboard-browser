@@ -8,6 +8,7 @@
 
 use super::audit::Audit;
 use super::caps::Caps;
+use super::claims::{Canon, Claims, Events, Status};
 use super::filter::{self, DaemonLink, Peer};
 use crate::account;
 use crate::error::RemoteError;
@@ -20,9 +21,9 @@ use pegboard_tunnel::channel::{self, AcceptPayload, Channel};
 use pegboard_tunnel::frame::{Notice, RelayFrame};
 use pegboard_tunnel::log::{self, Level, SignedEntry, State};
 use pegboard_tunnel::{Kind, MemberId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Notify};
@@ -66,6 +67,7 @@ impl Default for Opts {
     }
 }
 
+#[derive(Clone)]
 struct LogView {
     remote: RemoteState,
     state: State,
@@ -86,13 +88,16 @@ struct Shared {
     api: ServerApi,
     caps: Caps,
     audit: Arc<Audit>,
-    /// A live device showed a head this relay could not verify: until the verified log
-    /// reaches it (or that device loses `use`), only streams that bring the log are served.
-    stale: Mutex<Option<(pegboard_tunnel::log::Head, MemberId)>>,
-    /// The verified log says this relay was removed.
-    removed: Notify,
+    /// Heads devices showed beyond the canonical log, and the entries they brought
+    /// (`claims`), with a revision.
+    claims: Mutex<(u64, Claims)>,
+    /// Streams past their checks that serve requests (ended when the relay fails closed;
+    /// streams in their handshake or bringing entries are checked on their own).
+    serving: Mutex<HashSet<u32>>,
     link: Arc<dyn DaemonLink>,
     log: Mutex<LogView>,
+    /// Bumped whenever `log` changes.
+    log_gen: AtomicU64,
     streams: Mutex<HashMap<u32, StreamHandle>>,
     out: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     draining: AtomicBool,
@@ -138,13 +143,73 @@ impl Shared {
             remote.head = verified.head;
             state::save(&self.home, &remote)?;
         }
+        let seq = verified.head.seq;
         *self.log.lock().unwrap() = LogView {
             remote,
             state: verified,
             entries,
         };
-        self.check_stale();
+        self.log_gen.fetch_add(1, Ordering::SeqCst);
+        *self.api.known.lock().unwrap() = Some(seq);
+        let me = self.me();
+        let _ = self.update_claims(|c, canon| Ok(c.reconcile(canon, &me)));
         Ok(())
+    }
+
+    /// Changes the claims with `f`, which runs (verifying signatures) without holding a lock;
+    /// again if the log or the claims changed meanwhile. Saves them, audits what `f` found,
+    /// and closes what must be closed.
+    fn update_claims(
+        &self,
+        f: impl Fn(&mut Claims, &Canon) -> Result<Events, String>,
+    ) -> Result<Events, String> {
+        loop {
+            let gen = self.log_gen.load(Ordering::SeqCst);
+            let view = self.log.lock().unwrap().clone();
+            let (rev, mut claims) = self.claims.lock().unwrap().clone();
+            let canon = Canon {
+                state: &view.state,
+                entries: &view.entries,
+            };
+            let ev = f(&mut claims, &canon)?;
+            let mut held = self.claims.lock().unwrap();
+            if held.0 != rev || self.log_gen.load(Ordering::SeqCst) != gen {
+                continue;
+            }
+            claims.save(&self.home);
+            *held = (rev + 1, claims);
+            drop(held);
+            for (name, v) in &ev {
+                self.audit.event(name, v.clone());
+            }
+            self.enforce();
+            return Ok(ev);
+        }
+    }
+
+    fn stale(&self) -> bool {
+        self.claims.lock().unwrap().1.stale()
+    }
+
+    /// Fail closed while stale (every stream but those catching up ends), and close the
+    /// streams of devices that lost `use`.
+    fn enforce(&self) {
+        if self.stale() {
+            let others: Vec<u32> = self.serving.lock().unwrap().drain().collect();
+            for s in others {
+                if let Some(h) = self.streams.lock().unwrap().remove(&s) {
+                    self.send(RelayFrame::Close {
+                        stream: s,
+                        reason: "log_withheld".into(),
+                    });
+                    self.audit.event(
+                        "stream.close",
+                        serde_json::json!({ "device": h.device, "reason": "fail_closed" }),
+                    );
+                }
+            }
+        }
+        self.close_revoked();
     }
 
     fn me(&self) -> MemberId {
@@ -155,96 +220,20 @@ impl Shared {
         self.log.lock().unwrap().state.alive(&self.me())
     }
 
+    /// The canonical log's levels, less what any brought chain took away.
     fn levels_of(&self, device: &MemberId) -> Vec<Level> {
-        let l = self.log.lock().unwrap();
-        if !l.state.alive(device) || device.kind() != Kind::Device {
+        if device.kind() != Kind::Device {
             return Vec::new();
         }
-        l.state.levels(&self.me(), device)
-    }
-
-    /// Fail closed: every other stream ends, and only streams that bring the log are served
-    /// until the verified log reaches `head`.
-    fn go_stale(&self, head: pegboard_tunnel::log::Head, claimant: &MemberId, keep: u32) {
-        *self.stale.lock().unwrap() = Some((head, claimant.clone()));
-        let others: Vec<u32> = self
-            .streams
+        let state = self.log.lock().unwrap().state.clone();
+        if !state.alive(device) {
+            return Vec::new();
+        }
+        self.claims
             .lock()
             .unwrap()
-            .keys()
-            .copied()
-            .filter(|s| *s != keep)
-            .collect();
-        for s in others {
-            self.streams.lock().unwrap().remove(&s);
-            self.send(RelayFrame::Close {
-                stream: s,
-                reason: "log_withheld".into(),
-            });
-        }
-        self.audit.event(
-            "relay.stale",
-            serde_json::json!({ "theirs": head.seq, "device": claimant }),
-        );
-    }
-
-    /// Clears the stale mark once the verified log reaches its head, or its claimant lost
-    /// `use`.
-    fn check_stale(&self) {
-        let mut st = self.stale.lock().unwrap();
-        if let Some((head, who)) = st.clone() {
-            let ours = self.log.lock().unwrap().state.head;
-            if ours.seq >= head.seq || !self.levels_of(&who).contains(&Level::Use) {
-                *st = None;
-                drop(st);
-                self.audit
-                    .event("relay.fresh", serde_json::json!({ "seq": ours.seq }));
-            }
-        }
-    }
-
-    /// Verifies and applies log entries a device brought (`relay.log`); the new head.
-    fn take_entries(
-        &self,
-        params: &serde_json::Value,
-    ) -> Result<pegboard_tunnel::log::Head, String> {
-        let entries: Vec<SignedEntry> = serde_json::from_value(params["entries"].clone())
-            .map_err(|_| "malformed entries".to_owned())?;
-        if entries.len() > 1000 {
-            return Err("too many entries".into());
-        }
-        let mut l = self.log.lock().unwrap();
-        let mut state = l.state.clone();
-        let mut all = l.entries.clone();
-        for e in &entries {
-            let seq = log::Entry::parse(&e.entry).map_err(|e| e.to_string())?.seq;
-            if seq <= state.head.seq {
-                // Already known: it must be the same entry.
-                if all.get(seq as usize).map(|k| k.hash()) != Some(e.hash()) {
-                    return Err("an entry forks from this relay's log".into());
-                }
-                continue;
-            }
-            state.apply(e).map_err(|e| e.to_string())?;
-            all.push(e.clone());
-        }
-        let head = state.head;
-        if head != l.state.head {
-            let mut remote = l.remote.clone();
-            remote.head = head;
-            state::save(&self.home, &remote).map_err(|e| e.to_string())?;
-            *l = LogView {
-                remote,
-                state,
-                entries: all,
-            };
-            drop(l);
-            self.audit
-                .event("log.brought", serde_json::json!({ "seq": head.seq }));
-            self.close_revoked();
-            self.check_stale();
-        }
-        Ok(head)
+            .1
+            .levels(&state, &self.me(), device)
     }
 
     /// Closes the streams of devices that lost `use` (or were removed).
@@ -298,14 +287,27 @@ impl Shared {
         let RemoteError::Removed { entries } = e else {
             return false;
         };
-        let remote = self.log.lock().unwrap().remote.clone();
-        if log::compare(&remote.head, entries).is_err() {
+        // The entries after the canonical head, applied to the canonical state.
+        let view = self.log.lock().unwrap().clone();
+        if view.entries.is_empty() {
             return false;
         }
-        match log::replay(&remote.root, entries) {
-            Ok(v) => v.account == remote.account && !v.alive(&self.me()),
-            Err(_) => false,
+        let mut st = view.state;
+        for e in entries {
+            let Ok(p) = log::Entry::parse(&e.entry) else {
+                return false;
+            };
+            if p.seq <= st.head.seq {
+                if view.entries.get(p.seq as usize).map(|k| k.hash()) != Some(e.hash()) {
+                    return false;
+                }
+                continue;
+            }
+            if st.apply(e).is_err() {
+                return false;
+            }
         }
+        st.account == view.remote.account && !st.alive(&self.me())
     }
 }
 
@@ -358,14 +360,15 @@ pub async fn run(
         api,
         caps,
         audit: Arc::new(Audit::new(&home)),
-        stale: Mutex::new(None),
-        removed: Notify::new(),
+        claims: Mutex::new((0, Claims::load(&home))),
+        serving: Mutex::new(HashSet::new()),
         link,
         log: Mutex::new(LogView {
             state: empty_state(&remote),
             remote,
             entries: Vec::new(),
         }),
+        log_gen: AtomicU64::new(0),
         streams: Mutex::new(HashMap::new()),
         out: Mutex::new(None),
         draining: AtomicBool::new(false),
@@ -402,7 +405,6 @@ pub async fn run(
         let ended = tokio::select! {
             e = serve_once(&shared) => e,
             _ = restart.notified() => Ended::Restart,
-            _ = shared.removed.notified() => Ended::Removed,
         };
         *shared.out.lock().unwrap() = None;
         shared.streams.lock().unwrap().clear();
@@ -481,17 +483,22 @@ async fn serve_once(shared: &Arc<Shared>) -> Ended {
         let _ = sink.close().await;
     });
     // The log is fetched again now and then, whatever the server says (design review M3).
+    // (Its own timer: the silence limit counts from the last message, whatever resyncs.)
     let mut resync = tokio::time::interval(shared.opts.resync);
     resync.tick().await;
+    let mut heard = tokio::time::Instant::now();
     let ended = loop {
         let next = tokio::select! {
-            m = tokio::time::timeout(shared.opts.dead, stream.next()) => Some(m),
+            m = stream.next() => Some(m),
             _ = resync.tick() => None,
+            _ = tokio::time::sleep_until(heard + shared.opts.dead) => {
+                break Ended::Lost("the server went silent".into())
+            }
         };
         let Some(next) = next else {
             match shared.sync().await {
                 Ok(()) if !shared.alive_me() => break Ended::Removed,
-                Ok(()) => shared.close_revoked(),
+                Ok(()) => shared.enforce(),
                 Err(e) if shared.confirmed_removed(&e) => break Ended::Removed,
                 Err(e) => shared
                     .audit
@@ -499,10 +506,10 @@ async fn serve_once(shared: &Arc<Shared>) -> Ended {
             }
             continue;
         };
+        heard = tokio::time::Instant::now();
         let msg = match next {
-            Ok(Some(Ok(m))) => m,
-            Ok(_) => break Ended::Lost("the server closed the connection".into()),
-            Err(_) => break Ended::Lost("the server went silent".into()),
+            Some(Ok(m)) => m,
+            _ => break Ended::Lost("the server closed the connection".into()),
         };
         let b = match msg {
             Message::Binary(b) => b,
@@ -536,7 +543,7 @@ async fn serve_once(shared: &Arc<Shared>) -> Ended {
                         if !shared.alive_me() {
                             break Ended::Removed;
                         }
-                        shared.close_revoked();
+                        shared.enforce();
                     }
                     Err(e) if shared.confirmed_removed(&e) => break Ended::Removed,
                     Err(e) => {
@@ -601,6 +608,7 @@ fn open_stream(shared: &Arc<Shared>, id: u32, device: MemberId, channel: &str) {
     let shared = shared.clone();
     tokio::spawn(async move {
         let reason = stream_task(&shared, id, device.clone(), rx).await;
+        shared.serving.lock().unwrap().remove(&id);
         let was_open = shared.streams.lock().unwrap().remove(&id).is_some();
         if was_open {
             shared.send(RelayFrame::Close {
@@ -657,39 +665,27 @@ async fn stream_task(
             format!("the proven device {device} is not the one named"),
         );
     }
-    // Heads. A device ahead of this relay: fetch; if the server does not give it, the device
-    // must bring the entries itself in this stream (catching up), and until the relay's
-    // verified log reaches that head it serves nothing else (fail closed).
-    let ours = shared.log.lock().unwrap().state.head;
-    let mut catch_up = false;
-    if open.head.seq > ours.seq {
-        if shared.sync().await.is_ok() {
-            shared.close_revoked();
-        }
-        let now = shared.log.lock().unwrap().state.head;
-        if now.seq < open.head.seq {
-            shared.audit.event(
-                "log.withheld",
-                serde_json::json!({ "device": device, "theirs": open.head.seq, "ours": now.seq }),
-            );
-            // Only a device that may use this relay can make it wait (else any member could).
-            if !shared.levels_of(&device).contains(&Level::Use) {
-                return refuse("not_allowed", "no use on this relay".into());
-            }
-            shared.go_stale(open.head, &device, id);
-            catch_up = true;
-        }
-    } else if shared.stale.lock().unwrap().is_some() {
-        return refuse("log_withheld", "waiting for a newer verified log".into());
-    }
-    if !catch_up {
-        let same = {
-            let l = shared.log.lock().unwrap();
-            l.entries
-                .get(open.head.seq as usize)
-                .is_some_and(|e| e.hash() == open.head.hash)
+    // Heads (design 11). A head the relay knows (the canonical log's, or a complete brought
+    // chain's) must have the same hash. One beyond: fetch; if the server does not give it, a
+    // device that may use the relay makes a claim, and this stream may only bring the
+    // entries for it; meanwhile the relay serves nothing (fail closed).
+    let knows = |shared: &Shared| {
+        let view = shared.log.lock().unwrap().clone();
+        let canon = Canon {
+            state: &view.state,
+            entries: &view.entries,
         };
-        if !same {
+        shared.claims.lock().unwrap().1.knows(&canon, &open.head)
+    };
+    let mut known = knows(shared);
+    if known.is_none() {
+        let _ = shared.sync().await;
+        known = knows(shared);
+    }
+    let mut catch_up = false;
+    match known {
+        Some(true) => {}
+        Some(false) => {
             shared.audit.event(
                 "log.fork",
                 serde_json::json!({ "device": device, "seq": open.head.seq }),
@@ -699,23 +695,49 @@ async fn stream_task(
                 "the device's log forks from this relay's".into(),
             );
         }
+        None => {
+            shared.audit.event(
+                "log.withheld",
+                serde_json::json!({ "device": device, "theirs": open.head.seq }),
+            );
+            // Only a device that may use this relay can make it wait (else any member could).
+            if !shared.levels_of(&device).contains(&Level::Use) {
+                return refuse("not_allowed", "no use on this relay".into());
+            }
+            let (d, h) = (device.clone(), open.head);
+            let _ = shared.update_claims(move |c, canon| Ok(c.claim(canon, &d, h)));
+            catch_up = true;
+        }
+    }
+    // Whatever the head, nothing is served while the relay waits for one (review N2).
+    if !catch_up && shared.stale() {
+        return refuse("log_withheld", "waiting for a newer verified log".into());
     }
     let levels = shared.levels_of(&device);
     if !levels.contains(&Level::Use) {
         return refuse("not_allowed", "no use on this relay".into());
     }
     let name = shared.name_of(&device);
+    // The head this relay takes the device's to be: a device behind it brings the rest.
+    let head = if catch_up {
+        shared.log.lock().unwrap().state.head
+    } else {
+        open.head
+    };
     let (mut session, m2) = resp.accept(&AcceptPayload {
         v: 1,
         relay: shared.me(),
         version: shared.version.clone(),
         levels: levels.clone(),
-        head: shared.log.lock().unwrap().state.head,
+        head,
     });
     shared.send(RelayFrame::Data {
         stream: id,
         bytes: m2,
     });
+    if !catch_up {
+        shared.serving.lock().unwrap().insert(id);
+    }
     let mut opened = false;
     loop {
         let msg = loop {
@@ -742,46 +764,44 @@ async fn stream_task(
             return "bad_request".into();
         };
         let resp = if req.method == LOG_METHOD {
-            match shared.take_entries(&req.params) {
-                Ok(head) => {
-                    if catch_up && head.seq >= open.head.seq {
-                        let same = shared
-                            .log
-                            .lock()
-                            .unwrap()
-                            .entries
-                            .get(open.head.seq as usize)
-                            .is_some_and(|e| e.hash() == open.head.hash);
-                        if !same {
-                            shared.audit.event(
-                                "log.fork",
-                                serde_json::json!({ "device": device, "seq": open.head.seq }),
-                            );
-                            return "log_fork".into();
-                        }
-                        catch_up = false;
-                    }
-                    if !shared.alive_me() {
-                        shared.removed.notify_one();
-                    }
-                    pegboard_protocol::Response {
-                        jsonrpc: "2.0".into(),
-                        id: req.id,
-                        result: Some(serde_json::json!({ "head": head })),
-                        error: None,
-                    }
+            // Only on the stream that made the claim (review N1).
+            if !catch_up {
+                return "bad_request".into();
+            }
+            let Ok(entries) =
+                serde_json::from_value::<Vec<SignedEntry>>(req.params["entries"].clone())
+            else {
+                return "bad_request".into();
+            };
+            let d = device.clone();
+            if let Err(why) = shared.update_claims(move |c, canon| c.bring(canon, &d, &entries)) {
+                shared.audit.event(
+                    "log.reject",
+                    serde_json::json!({ "device": device, "why": why }),
+                );
+                return "log_withheld".into();
+            }
+            let (status, top) = match shared.claims.lock().unwrap().1.of(&device) {
+                Some(c) => (c.status, c.base + c.chain.len() as u64),
+                None => (Status::Complete, open.head.seq),
+            };
+            match status {
+                Status::Disputed => return "log_fork".into(),
+                Status::Complete => {
+                    catch_up = false;
+                    shared.serving.lock().unwrap().insert(id);
                 }
-                Err(why) => {
-                    shared.audit.event(
-                        "log.reject",
-                        serde_json::json!({ "device": device, "why": why }),
-                    );
-                    return "log_withheld".into();
-                }
+                Status::Pending => {}
+            }
+            pegboard_protocol::Response {
+                jsonrpc: "2.0".into(),
+                id: req.id,
+                result: Some(serde_json::json!({ "seq": top })),
+                error: None,
             }
         } else {
-            if catch_up {
-                // Asked to serve before bringing the log it claimed: nothing is served.
+            if catch_up || shared.stale() {
+                // Before the claimed entries came, or while any claim waits: nothing served.
                 return "log_withheld".into();
             }
             // Levels may have changed since the stream opened.

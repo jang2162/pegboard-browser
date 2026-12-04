@@ -241,6 +241,36 @@ impl Rig {
         Stream::open(&api, &v, st.head, &self.relay_id, pegboard_core::version()).await
     }
 
+    /// A member's verified log and entries.
+    pub async fn verified_entries(
+        &self,
+        m: &Member,
+    ) -> (
+        pegboard_tunnel::log::State,
+        Vec<pegboard_tunnel::log::SignedEntry>,
+    ) {
+        let mut st = m.state(Kind::Device).unwrap();
+        let api = account::api_for(&m.home(), &m.store, &st).unwrap();
+        let (v, _, e) = account::sync_log_entries(&m.home(), &api, &mut st)
+            .await
+            .unwrap();
+        (v, e)
+    }
+
+    /// A device member's stream showing `head` (whatever its log is), its relay key from
+    /// what it verified before.
+    pub async fn stream_at(
+        &self,
+        m: &Member,
+        head: pegboard_tunnel::log::Head,
+    ) -> Result<Stream, RpcError> {
+        let st = m.state(Kind::Device).unwrap();
+        let api = account::api_for(&m.home(), &m.store, &st).unwrap();
+        let (entries, _) = api.log().await.unwrap();
+        let v = pegboard_tunnel::log::replay(&st.root, &entries).unwrap();
+        Stream::open(&api, &v, head, &self.relay_id, pegboard_core::version()).await
+    }
+
     /// A device member's stream that brings the relay the log entries it lacks.
     pub async fn stream_bringing(&self, m: &Member) -> Result<Stream, RpcError> {
         let mut st = m.state(Kind::Device).unwrap();

@@ -221,6 +221,16 @@ async fn hostile_withheld_tail_detected_by_head_exchange() {
     c.close().await;
     let mut c = rig.stream(&rig.a).await.unwrap();
     c.call("session.list", json!({})).await.unwrap();
+    // Entries come only on the stream that made the claim: on another, the stream ends.
+    let (_, entries) = rig.verified_entries(&rig.a).await;
+    let e = c
+        .call(
+            pegboard_remote::client::LOG_METHOD,
+            json!({ "entries": &entries[entries.len() - 1..] }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, codes::RELAY_DISCONNECTED, "{e:?}");
 }
 
 /// A live device shows a head the relay cannot get: every other stream ends and new ones
@@ -260,7 +270,9 @@ async fn hostile_unverifiable_head_fails_closed() {
         c.call("session.list", json!({})).await.unwrap_err().code,
         codes::LOG_WITHHELD
     );
-    // d2's open stream was ended, and a new one serves nothing either.
+    // d2's open stream was ended (by the relay, before d2 asked anything), and a new one
+    // serves nothing either.
+    assert!(rig.audit().contains("fail_closed"), "{}", rig.audit());
     assert!(c2.call("session.list", json!({})).await.is_err());
     let mut c2 = rig.stream(&d2).await.unwrap();
     assert_eq!(
@@ -291,10 +303,130 @@ async fn hostile_unverifiable_head_fails_closed() {
     .unwrap();
     assert_eq!(e.code, codes::LOG_WITHHELD, "{e:?}");
     assert_eq!(rig.fake.methods().len(), served, "{:?}", rig.fake.methods());
-    // a brings the entries: the relay is fresh again.
+    // a brings the entries: the relay serves again (d2's claim, the same head, is answered
+    // by them too), though they are not its log.
     let mut c = rig.stream_bringing(&rig.a).await.unwrap();
     c.call("session.list", json!({})).await.unwrap();
+    assert!(rig.audit().contains("log.brought"), "{}", rig.audit());
+    let mut c2 = rig.stream(&d2).await.unwrap();
+    c2.call("session.list", json!({})).await.unwrap();
+    // Once the server gives the log, the claims end.
+    *rig.s.app.hostile.hide_tail.lock().unwrap() = None;
+    rig.s.app.hub.log_updated(1, seq);
+    tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(rig.audit().contains("relay.fresh"), "{}", rig.audit());
+}
+
+/// A device's stream at a known head is refused while another device's claim waits, also
+/// when its head was ahead and the fetch reached it (review N2).
+#[tokio::test]
+async fn a_known_head_is_not_served_while_a_claim_waits() {
+    let rig = Rig::new().await;
+    let d2 = rig.device("laptop-2", true).await;
+    let old = rig.a.state(Kind::Device).unwrap().head.seq;
+    *rig.s.app.hub.no_notices.lock().unwrap() = true;
+    *rig.s.app.hostile.hide_tail.lock().unwrap() = Some((rig.relay_id.clone(), old));
+    for name in ["tablet", "phone"] {
+        let m = Member::new();
+        pair(&rig.s, &rig.a, &m, Kind::Device, name, &mut Ui::new(true))
+            .await
+            .0
+            .unwrap();
+    }
+    // a claims the newest head and brings nothing.
+    let mut c = rig.stream(&rig.a).await.unwrap();
+    assert_eq!(
+        c.call("session.list", json!({})).await.unwrap_err().code,
+        codes::LOG_WITHHELD
+    );
+    // The server now gives one entry more: d2 shows exactly that head.
+    let (_, entries) = rig.verified_entries(&rig.a).await;
+    let mid = old + 1;
+    *rig.s.app.hostile.hide_tail.lock().unwrap() = Some((rig.relay_id.clone(), mid));
+    let head = pegboard_tunnel::log::Head {
+        seq: mid,
+        hash: entries[mid as usize].hash(),
+    };
+    let e = rig.stream_at(&d2, head).await.err().unwrap();
+    assert_eq!(e.code, codes::LOG_WITHHELD, "{e:?}");
+    assert!(rig.fake.methods().is_empty(), "{:?}", rig.fake.methods());
+}
+
+/// A device with `use` brings an entry it signed and never posted (review N1): the relay
+/// keeps it aside; when the server's log has another entry there, the relay fails closed
+/// but stays connected, and serves again once that device loses `use`.
+#[tokio::test]
+async fn a_planted_entry_does_not_take_the_relay_offline() {
+    let rig = Rig::new().await;
+    let d2 = rig.device("laptop-2", true).await;
+    let mut st = d2.state(Kind::Device).unwrap();
+    let api = account::api_for(&d2.home(), &d2.store, &st).unwrap();
+    let (v, _, mut entries) = account::sync_log_entries(&d2.home(), &api, &mut st)
+        .await
+        .unwrap();
+    let keys = d2.store.load(Kind::Device, &rig.s.url).unwrap().unwrap();
+    let fake = log::build(
+        Some(&v),
+        &keys,
+        Op::Rename {
+            id: st.me.clone(),
+            name: "planted".into(),
+        },
+        time::OffsetDateTime::now_utc(),
+    );
+    let mut planted = v.clone();
+    planted.apply(&fake).unwrap();
+    entries.push(fake);
+    let mut c = pegboard_remote::client::Stream::open_with(
+        &api,
+        &planted,
+        planted.head,
+        Some(&entries),
+        &rig.relay_id,
+        pegboard_core::version(),
+    )
+    .await
+    .unwrap();
+    c.call("session.list", json!({})).await.unwrap();
+    c.close().await;
+    // The server's log goes on with a different entry at that height.
+    let m = Member::new();
+    pair(
+        &rig.s,
+        &rig.a,
+        &m,
+        Kind::Device,
+        "tablet",
+        &mut Ui::new(true),
+    )
+    .await
+    .0
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(rig.audit().contains("claim.disputed"), "{}", rig.audit());
+    let mut c = rig.stream(&rig.a).await;
+    let code = match c.as_mut() {
+        Ok(c) => c.call("session.list", json!({})).await.unwrap_err().code,
+        Err(e) => e.code.clone(),
+    };
+    assert_eq!(code, codes::LOG_WITHHELD);
+    // Connected all along.
+    assert!(rig.s.app.hub.is_online(1, &rig.relay_id));
+    assert!(!rig.task.is_finished());
+    // d2 loses use: the relay serves again.
+    account::grant(
+        &rig.a.home(),
+        &rig.a.store,
+        "office-mac",
+        "laptop-2",
+        vec![pegboard_tunnel::log::Level::Use],
+        false,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut c = rig.stream(&rig.a).await.unwrap();
+    c.call("session.list", json!({})).await.unwrap();
 }
 
 /// Forged entries brought inside the channel do not verify: the relay keeps its log.
@@ -451,7 +583,13 @@ async fn removal_reaches_the_relay_through_the_removing_device() {
         "{e:?}"
     );
     assert!(rig.audit().contains("log.brought"), "{}", rig.audit());
-    assert!(rig.audit().contains("relay.fresh"), "{}", rig.audit());
+    // And a new stream of d2 (the server lets it in) is refused by the relay.
+    let e = rig
+        .stream_at(&d2, d2.state(Kind::Device).unwrap().head)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(e.code, codes::RELAY_REFUSED, "{e:?}");
 }
 
 /// The server says the relay was removed, with no log to show it: the relay keeps its key

@@ -41,6 +41,8 @@ pub struct ServerApi {
     pub me: MemberId,
     cache: Option<PathBuf>,
     token: std::sync::Mutex<Option<(String, i64)>>,
+    /// The head this member verified: a "removed" answer brings only the entries after it.
+    pub known: std::sync::Mutex<Option<u64>>,
 }
 
 fn now() -> i64 {
@@ -104,6 +106,7 @@ impl ServerApi {
             me,
             cache,
             token: std::sync::Mutex::new(None),
+            known: std::sync::Mutex::new(None),
         }
     }
 
@@ -198,7 +201,13 @@ impl ServerApi {
             .call_open(
                 "POST",
                 "/v1/auth/token",
-                Some(json!({ "member": self.me, "nonce": c["nonce"], "sig": pegboard_tunnel::b64(&sig) })),
+                Some({
+                    let mut b = json!({ "member": self.me, "nonce": c["nonce"], "sig": pegboard_tunnel::b64(&sig) });
+                    if let Some(k) = *self.known.lock().unwrap() {
+                        b["known"] = k.into();
+                    }
+                    b
+                }),
             )
             .await?;
         let token = t["token"]
