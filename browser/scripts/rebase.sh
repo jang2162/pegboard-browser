@@ -167,6 +167,9 @@ temporary_verdicts() {
 # step 4 found in the tag).
 BAR_VIEW=chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
 BAR_SITE_RE='BookmarkParentFolder::BookmarkBarFolder\(\)|PermanentFolderType::kBookmarkBarNode|BookmarkNode::(Type::)?BOOKMARK_BAR([^A-Z_]|$)'
+# Upstream's chrome:// hosts: a page of its own named "pegboard" would collide with
+# chrome://pegboard (3-3 design 5.12; registering the host twice is a CHECK at start).
+WEBUI_HOSTS=chrome/common/webui_url_constants.cc
 
 dry_run() {
   local commit="$1" verdicts="$2" out="$3" idx="$WORK/index" name file result files log
@@ -205,6 +208,10 @@ dry_run() {
   if GIT_INDEX_FILE="$idx" tg cat-file -e ":$BAR_VIEW" 2> /dev/null; then
     { GIT_INDEX_FILE="$idx" tg show ":$BAR_VIEW" | grep -cE "$BAR_SITE_RE" || true; } \
       > "${out%/*}/barsites.txt"
+  fi
+  if GIT_INDEX_FILE="$idx" tg cat-file -e ":$WEBUI_HOSTS" 2> /dev/null; then
+    { GIT_INDEX_FILE="$idx" tg show ":$WEBUI_HOSTS" | grep -cE '"pegboard"' || true; } \
+      > "${out%/*}/hostcollision.txt"
   fi
   rm -f "$idx"
 }
@@ -345,6 +352,7 @@ PY
   : > "$tmp/watch.tsv"
   : > "$tmp/macos.tsv"
   : > "$tmp/barsites.txt"
+  : > "$tmp/hostcollision.txt"
   if [ "$ok" = 1 ] && [ "$kind" != none ]; then
     if [ -z "${PEGBOARD_SRC:-}" ] || [ ! -d "${PEGBOARD_SRC:-}/.git" ]; then
       tree=no-tree
@@ -533,6 +541,15 @@ if tree == "checked":
                      if int(bar) else "")]
         if int(bar):
             notes.append(f"{bar} bookmark bar sites left unpatched")
+    with open(os.path.join(tmp, "hostcollision.txt")) as f:
+        host = f.read().strip()
+    state["pegboardHostUpstream"] = int(host) if host.isdigit() else None
+    if host.isdigit():
+        lines += ["", f"chrome://pegboard host upstream (webui_url_constants.cc): {host}"
+                  + (" -- upstream has a page of that name: Pegboard's page would not register"
+                     if int(host) else "")]
+        if int(host):
+            notes.append("Upstream has a chrome://pegboard host")
 
 feed = load("feed.json")
 if feed is not None:
