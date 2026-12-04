@@ -13,7 +13,9 @@
 # Every method refuses (-32000) a browser context, tab or group that is not an
 # agent profile's: a profile whose directory is exactly "PegboardAgent" or
 # starts with "PegboardAgent-". A target is a tab's page target ID, a group an
-# integer this domain hands out.
+# integer this domain hands out. Two exceptions act on a person's profile, and
+# only on chrome://pegboard (3-3): openUi opens that page, uiRespond and
+# uiNotify hand data to it.
 
 version
   major 1
@@ -158,3 +160,41 @@ experimental domain Pegboard
     parameters
       string profileDirectory
       string browserContextId
+
+  # The built-in page (chrome://pegboard, in a person's regular profile only)
+  # asks the owner. The browser checks `method` against its own list first
+  # (//pegboard/webui/pegboard_ui_methods.h); the owner answers every request
+  # once with uiRespond. Only the owner gets the event.
+  event uiRequest
+    parameters
+      integer requestId
+      string method
+      # A JSON object, at most 64 KiB.
+      string params
+
+  # The owner's answer to uiRequest `requestId`: `result` (a JSON value, at
+  # most 32 MiB), `data` (bytes, at most 8 MiB: a recording frame), or `error`
+  # (a code such as not_found) with `message`. Ignored for an id that is not
+  # waiting (answered, timed out, or from before this owner).
+  command uiRespond
+    parameters
+      integer requestId
+      optional string result
+      optional binary data
+      optional string error
+      optional string message
+
+  # Tells the open pages to read these again: sessions, confirmations,
+  # recordings, settings (others are dropped). No content.
+  command uiNotify
+    parameters
+      array of string topics
+
+  # Opens chrome://pegboard/<path> in the most recently active window of a
+  # person's regular profile (a new window of that profile when it has none),
+  # in the tab already showing that path if there is one. path: "" or
+  # "recordings/r_" and 8 of [a-z2-7]. Refused (-32000): any other path, no
+  # person's profile. It can open only this page.
+  command openUi
+    parameters
+      string path

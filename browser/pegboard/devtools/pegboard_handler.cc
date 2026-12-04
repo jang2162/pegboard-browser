@@ -47,6 +47,7 @@
 #include "pegboard/common/agent_profile.h"
 #include "pegboard/ui/confirm_dialog.h"
 #include "pegboard/ui/display_text.h"
+#include "pegboard/webui/open_ui.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/range/range.h"
@@ -674,8 +675,10 @@ PegboardHandler::PegboardHandler(protocol::UberDispatcher* dispatcher)
 }
 
 PegboardHandler::~PegboardHandler() {
-  // The owner goes: its dialogs close, without an event.
+  // The owner goes: its dialogs close, without an event, and the built-in
+  // page's waiting requests fail.
   confirmations_.reset();
+  webui::UiBroker::Get().ClearOwner(this);
   // Before TabStripModelObserver's destructor, which wants no observation.
   tab_strip_tracker_.reset();
   if (g_owner == this) {
@@ -702,7 +705,60 @@ Response PegboardHandler::Claim() {
   }
   g_owner = this;
   StartObserving();
+  webui::UiBroker::Get().SetOwner(this);
   return Response::Success();
+}
+
+Response PegboardHandler::UiRespond(int request_id,
+                                    std::optional<std::string> result,
+                                    std::optional<protocol::Binary> data,
+                                    std::optional<std::string> error,
+                                    std::optional<std::string> message) {
+  if (!IsOwner()) {
+    return NotFound("uiRespond");
+  }
+  std::optional<std::string> bytes;
+  if (data) {
+    bytes = std::string(reinterpret_cast<const char*>(data->data()),
+                        data->size());
+  }
+  // An answer nobody waits for is dropped without an error (the daemon
+  // answered late).
+  webui::UiBroker::Get().OnRespond(this, request_id, std::move(result),
+                                   std::move(bytes), std::move(error),
+                                   std::move(message));
+  return Response::Success();
+}
+
+Response PegboardHandler::UiNotify(
+    std::unique_ptr<protocol::Array<std::string>> topics) {
+  if (!IsOwner()) {
+    return NotFound("uiNotify");
+  }
+  webui::UiBroker::Get().OnNotify(this, topics ? *topics
+                                               : std::vector<std::string>());
+  return Response::Success();
+}
+
+Response PegboardHandler::OpenUi(const std::string& path) {
+  if (!IsOwner()) {
+    return NotFound("openUi");
+  }
+  // Only chrome://pegboard, only in a person's profile (OpenPegboardUI checks
+  // the path and where it opened).
+  std::string error;
+  if (!webui::OpenPegboardUI(path, &error)) {
+    return Response::ServerError(error);
+  }
+  return Response::Success();
+}
+
+void PegboardHandler::SendUiRequest(int request_id,
+                                    const std::string& method,
+                                    const std::string& params) {
+  if (IsOwner()) {
+    frontend_->UiRequest(request_id, method, params);
+  }
 }
 
 void PegboardHandler::StartObserving() {

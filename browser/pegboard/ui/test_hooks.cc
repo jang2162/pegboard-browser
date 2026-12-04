@@ -44,6 +44,8 @@ constexpr char kNow[] = "PEGBOARD_TEST_NOW";
 constexpr char kOutdatedDays[] = "PEGBOARD_TEST_OUTDATED_DAYS";
 constexpr char kBookmarkCommands[] = "PEGBOARD_TEST_BOOKMARK_COMMANDS";
 constexpr char kBookmarkLog[] = "PEGBOARD_TEST_BOOKMARK_LOG";
+constexpr char kUiCommands[] = "PEGBOARD_TEST_UI_COMMANDS";
+constexpr char kUiLog[] = "PEGBOARD_TEST_UI_LOG";
 
 // The value of the test variable `name`, only with test hooks on.
 std::optional<std::string> Var(base::cstring_view name) {
@@ -202,6 +204,18 @@ void LogBookmark(const base::DictValue& entry) {
   AppendJsonLine(kBookmarkLog, entry);
 }
 
+std::optional<base::FilePath> UiCommandsFile() {
+  std::optional<std::string> path = Var(kUiCommands);
+  if (!path || path->empty()) {
+    return std::nullopt;
+  }
+  return base::FilePath(*path);
+}
+
+void LogUi(const base::DictValue& entry) {
+  AppendJsonLine(kUiLog, entry);
+}
+
 #else  // BUILDFLAG(PEGBOARD_TEST_HOOKS)
 
 // A build without test hooks (the release build): no hook's name and no
@@ -256,6 +270,12 @@ std::optional<base::FilePath> BookmarkCommandsFile() {
 }
 
 void LogBookmark(const base::DictValue& entry) {}
+
+std::optional<base::FilePath> UiCommandsFile() {
+  return std::nullopt;
+}
+
+void LogUi(const base::DictValue& entry) {}
 
 #endif  // BUILDFLAG(PEGBOARD_TEST_HOOKS)
 

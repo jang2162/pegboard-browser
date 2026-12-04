@@ -1,0 +1,5 @@
+:root { color-scheme: light dark; }
+body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; }
+[hidden] { display: none !important; }
+#banner { margin: 0; padding: 8px 16px; background: #a35a00; color: #fff; }
+#app { padding: 12px 16px; }

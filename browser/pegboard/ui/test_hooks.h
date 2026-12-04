@@ -85,6 +85,13 @@ std::optional<base::FilePath> BookmarkCommandsFile();
 // names (each command's result).
 void LogBookmark(const base::DictValue& entry);
 
+// chrome://pegboard's test commands (3-3): PEGBOARD_TEST_UI_COMMANDS names a
+// file of JSON lines (//pegboard/webui/test_commands), PEGBOARD_TEST_UI_LOG the
+// file their results go to.
+std::optional<base::FilePath> UiCommandsFile();
+
+void LogUi(const base::DictValue& entry);
+
 }  // namespace pegboard::test_hooks
 
 #endif  // PEGBOARD_UI_TEST_HOOKS_H_

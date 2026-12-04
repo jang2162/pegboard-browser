@@ -18,6 +18,7 @@ source_set("ui") {
     "//pegboard/browser_parts:*",
     "//pegboard/devtools:*",
     "//pegboard/updater:*",
+    "//pegboard/webui:*",
   ]
   sources = [
     "button_look.cc",
