@@ -1,6 +1,8 @@
 //! An in-process `pegboard-server` on a loopback port with a fresh test CA, and small
 //! helpers to talk to it. Every test gets its own temporary store.
 
+pub mod fake;
+
 use pegboard_remote::net::{self, Origin};
 use pegboard_server::{store::Store, tls::Tls, App, Config};
 use pegboard_tunnel::log::{self, Op, SignedEntry, State};

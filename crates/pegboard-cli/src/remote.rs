@@ -541,3 +541,124 @@ pub fn relay_forget(paths: &Paths) -> Result<(), RpcError> {
     );
     Ok(())
 }
+
+/// `pegboard browser list` (design 6.9): this machine's browser, then the account's relays.
+/// Names, kinds and access come from the verified log; online, version and last seen are the
+/// server's word.
+pub fn browser_list(paths: &Paths, json: bool, details: bool) -> Result<(), RpcError> {
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    let local = pegboard_core::api::Client::connect(paths).and_then(|mut c| {
+        c.call::<_, pegboard_protocol::BrowserStatus>("browser.status", serde_json::json!({}))
+    });
+    let (state, version) = match &local {
+        Ok(s) if s.stopping => ("stopping", s.version.clone()),
+        Ok(s) if s.running => ("running", s.version.clone()),
+        Ok(s) => ("stopped", s.version.clone()),
+        Err(_) => ("stopped", String::new()),
+    };
+    rows.push(serde_json::json!({ "name": "local", "kind": "local", "state": state, "seen": null, "version": version, "access": [] }));
+    if state::load(&paths.home, Kind::Device)
+        .map_err(rpc)?
+        .is_some()
+    {
+        let store = default_store();
+        let (st, v) = synced(paths, &*store)?;
+        let api = account::api_for(&paths.home, &*store, &st).map_err(rpc)?;
+        let presence = block_on(api.presence()).unwrap_or_default();
+        for m in v.members().filter(|m| m.alive && m.kind == Kind::Relay) {
+            let p = presence.iter().find(|p| p.relay == m.id);
+            let online = p.is_some_and(|p| p.online);
+            let access: Vec<&str> = v.levels(&m.id, &st.me).iter().map(|l| l.as_str()).collect();
+            let mut row = serde_json::json!({
+                "name": account::shown(&m.name, 40), "kind": "relay", "id": m.id,
+                "state": if online { "online" } else { "offline" },
+                "seen": p.filter(|_| !online).map(|p| p.last_seen.clone()),
+                "version": p.map(|p| account::shown(&p.version, 40)).unwrap_or_default(),
+                "access": access,
+            });
+            if details && online && access.contains(&"use") {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (home, id) = (paths.home.clone(), m.id.to_string());
+                std::thread::spawn(move || {
+                    let store = default_store();
+                    let r = pegboard_remote::client::RemoteCore::connect(
+                        &home,
+                        &*store,
+                        &id,
+                        true,
+                        &mut |_| {},
+                    )
+                    .map(|mut c| {
+                        use pegboard_remote::client::CoreLink;
+                        let s = c.call("browser.status", serde_json::json!({}));
+                        let n = c.call("session.list", serde_json::json!({}));
+                        (s, n)
+                    });
+                    let _ = tx.send(r);
+                });
+                match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                    Ok(Ok((s, n))) => {
+                        row["browser"] = match s {
+                            Ok(s) if s["running"] == true => "running".into(),
+                            Ok(_) | Err(_) => "stopped".into(),
+                        };
+                        row["sessions"] = n.ok().and_then(|n| n.as_array().map(|a| a.len())).into();
+                    }
+                    Ok(Err(e)) => row["detailsError"] = e.code.into(),
+                    Err(_) => row["detailsError"] = "timeout".into(),
+                }
+            }
+            rows.push(row);
+        }
+    }
+    if json {
+        println!("{}", serde_json::Value::Array(rows));
+        return Ok(());
+    }
+    println!(
+        "{:<16} {:<6} {:<9} {:<20} {:<22} ACCESS{}",
+        "NAME",
+        "KIND",
+        "STATE",
+        "SEEN",
+        "VERSION",
+        if details { "  DETAILS" } else { "" }
+    );
+    for r in rows {
+        let access: Vec<&str> = r["access"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+            .unwrap_or_default();
+        let det = if details {
+            match (
+                r["browser"].as_str(),
+                r["sessions"].as_u64(),
+                r["detailsError"].as_str(),
+            ) {
+                (Some(b), n, _) => format!("  browser {b}, {} of my sessions", n.unwrap_or(0)),
+                (_, _, Some(e)) => format!("  ({e})"),
+                _ => String::new(),
+            }
+        } else {
+            String::new()
+        };
+        println!(
+            "{:<16} {:<6} {:<9} {:<20} {:<22} {}{det}",
+            r["name"].as_str().unwrap_or(""),
+            r["kind"].as_str().unwrap_or(""),
+            r["state"].as_str().unwrap_or(""),
+            r["seen"].as_str().unwrap_or("-"),
+            if r["version"].as_str().unwrap_or("").is_empty() {
+                "-"
+            } else {
+                r["version"].as_str().unwrap()
+            },
+            if access.is_empty() {
+                "-".to_owned()
+            } else {
+                access.join(",")
+            },
+        );
+    }
+    Ok(())
+}

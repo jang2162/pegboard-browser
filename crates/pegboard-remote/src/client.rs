@@ -2,6 +2,8 @@
 //! through the server, Noise IK to the relay's key from the verified log, then core API
 //! requests and answers sealed in records.
 
+#[allow(unused_imports)]
+use crate::error::RemoteError;
 use crate::net::Ws;
 use crate::server_api::ServerApi;
 use futures_util::{SinkExt, StreamExt};
@@ -217,5 +219,290 @@ async fn recv(ws: &mut Ws) -> Option<ClientFrame> {
             Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
             _ => return None,
         }
+    }
+}
+
+// ---- the blocking face the CLI and MCP use ----
+
+/// Where a command goes (design 6.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Local,
+    /// A relay by name or `r_…` ID, as written (resolved from the verified log).
+    Relay(String),
+    /// `ssh://[user@]host[:port]`.
+    Ssh(String),
+}
+
+/// Reads a `--browser` value. An empty value is `local`.
+pub fn parse_browser(s: &str) -> Result<Target, String> {
+    let s = s.trim();
+    if s.is_empty() || s == "local" {
+        return Ok(Target::Local);
+    }
+    if s.starts_with("ssh://") {
+        return Ok(Target::Ssh(s.to_owned()));
+    }
+    if s.contains("://") {
+        return Err(format!(
+            "{s:?} is not a browser: local, a relay's name or r_… ID, or ssh://[user@]host[:port]"
+        ));
+    }
+    if pegboard_tunnel::log::check_name(s).is_err() && MemberId::parse(s).is_none() {
+        return Err(format!("{s:?} is not a relay name"));
+    }
+    Ok(Target::Relay(s.to_owned()))
+}
+
+/// A session handle: `<id>.<token>` and, for a remote session, `@r_…` or `@ssh-xxxxxxxx`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handle {
+    pub id: pegboard_protocol::SessionId,
+    pub token: String,
+    /// `None` for a local session; else the part after `@`.
+    pub at: Option<String>,
+}
+
+pub fn parse_handle(s: &str) -> Result<Handle, String> {
+    let bad = || {
+        "a session handle is <id>.<token>[@<relay>] (the first line printed by `pegboard session create`)".to_owned()
+    };
+    let (base, at) = match s.split_once('@') {
+        Some((b, a)) => (b, Some(a)),
+        None => (s, None),
+    };
+    let (id, token) = base.split_once('.').ok_or_else(bad)?;
+    let id = pegboard_protocol::SessionId::parse(id).ok_or_else(bad)?;
+    if token.is_empty() || token.contains(['.', '@']) {
+        return Err(bad());
+    }
+    let at = match at {
+        None => None,
+        Some(a) if MemberId::parse(a).is_some_and(|m| m.kind() == Kind::Relay) => {
+            Some(a.to_owned())
+        }
+        Some(a)
+            if a.len() == 12
+                && a.starts_with("ssh-")
+                && a[4..]
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) =>
+        {
+            Some(a.to_owned())
+        }
+        Some(_) => return Err(bad()),
+    };
+    Ok(Handle {
+        id,
+        token: token.to_owned(),
+        at,
+    })
+}
+
+impl Handle {
+    pub fn text(&self) -> String {
+        match &self.at {
+            Some(a) => format!("{}.{}@{a}", self.id.0, self.token),
+            None => format!("{}.{}", self.id.0, self.token),
+        }
+    }
+}
+
+/// The core API, wherever it is: the CLI and the MCP server hold one per browser.
+pub trait CoreLink: Send {
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError>;
+    /// What a session handle of this browser ends with (`@r_…`), none for local.
+    fn suffix(&self) -> Option<String>;
+}
+
+/// A relay's core API from this device: each call goes over an end-to-end stream (a new one
+/// per call, or one kept while it is used when `keep`).
+pub struct RemoteCore {
+    rt: Option<tokio::runtime::Runtime>,
+    home: std::path::PathBuf,
+    api: ServerApi,
+    st: crate::state::RemoteState,
+    verified: State,
+    pub relay: MemberId,
+    pub relay_name: String,
+    stream: Option<(Stream, std::time::Instant)>,
+    keep: bool,
+}
+
+impl Drop for RemoteCore {
+    fn drop(&mut self) {
+        // A runtime may not be dropped inside another's async context: off to a thread.
+        if let Some(rt) = self.rt.take() {
+            std::thread::spawn(move || drop(rt));
+        }
+    }
+}
+
+/// How long the MCP server keeps an idle stream.
+pub const KEEP_IDLE: Duration = Duration::from_secs(600);
+
+impl RemoteCore {
+    /// Verifies the account log (telling what changed through `tell`) and finds the relay
+    /// `spec` (a name or `r_…` ID) in it.
+    pub fn connect(
+        home: &std::path::Path,
+        store: &dyn crate::keystore::KeyStore,
+        spec: &str,
+        keep: bool,
+        tell: &mut dyn FnMut(&[String]),
+    ) -> Result<RemoteCore, RpcError> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| rpc(codes::INTERNAL, e.to_string()))?;
+        let mut st = crate::state::require(home, Kind::Device).map_err(RpcError::from)?;
+        let api = crate::account::api_for(home, store, &st).map_err(RpcError::from)?;
+        let (verified, notices) = rt
+            .block_on(crate::account::sync_log(home, &api, &mut st))
+            .map_err(RpcError::from)?;
+        tell(&notices);
+        let relay = resolve_relay(&verified, spec)?;
+        let relay_name = verified
+            .member(&relay)
+            .map(|m| m.name.clone())
+            .unwrap_or_default();
+        Ok(RemoteCore {
+            rt: Some(rt),
+            home: home.to_owned(),
+            api,
+            st,
+            verified,
+            relay,
+            relay_name,
+            stream: None,
+            keep,
+        })
+    }
+
+    pub fn verified(&self) -> &State {
+        &self.verified
+    }
+
+    fn rt(&self) -> &tokio::runtime::Runtime {
+        self.rt.as_ref().expect("a runtime until dropped")
+    }
+}
+
+/// A relay by name (case-insensitive) or ID, from the verified log only (never the
+/// server's presence).
+pub fn resolve_relay(verified: &State, spec: &str) -> Result<MemberId, RpcError> {
+    let id = match MemberId::parse(spec) {
+        Some(id) => Some(id),
+        None => verified.by_name(spec).map(|m| m.id.clone()),
+    };
+    match id.and_then(|id| {
+        verified
+            .member(&id)
+            .filter(|m| m.alive && m.kind == Kind::Relay)
+            .map(|m| m.id.clone())
+    }) {
+        Some(id) => Ok(id),
+        None => Err(rpc(
+            codes::RELAY_UNKNOWN,
+            format!("no relay {spec:?} in the account (pegboard browser list)"),
+        )),
+    }
+}
+
+impl CoreLink for RemoteCore {
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let fresh = |s: &Option<(Stream, std::time::Instant)>| {
+            s.as_ref().is_some_and(|(_, at)| at.elapsed() < KEEP_IDLE)
+        };
+        if !fresh(&self.stream) {
+            if let Some((old, _)) = self.stream.take() {
+                self.rt().block_on(old.close());
+            }
+            let head = self.st.head;
+            let s = self.rt().block_on(Stream::open(
+                &self.api,
+                &self.verified,
+                head,
+                &self.relay,
+                pegboard_core::version(),
+            ))?;
+            self.stream = Some((s, std::time::Instant::now()));
+        }
+        let (mut s, _) = self.stream.take().expect("opened above");
+        let r = self.rt().block_on(s.call(method, params));
+        let broken = matches!(&r, Err(e) if e.code == codes::RELAY_DISCONNECTED);
+        if self.keep && !broken {
+            self.stream = Some((s, std::time::Instant::now()));
+        } else if !broken {
+            self.rt().block_on(s.close());
+        }
+        let _ = &self.home;
+        r
+    }
+
+    fn suffix(&self) -> Option<String> {
+        Some(self.relay.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handle_forms_parse_and_local_handles_are_unchanged() {
+        let tok = "abcdefghijklmnopqrstuvwxyz";
+        let local = parse_handle(&format!("s_abcdefgh.{tok}")).unwrap();
+        assert_eq!(local.at, None);
+        assert_eq!(local.text(), format!("s_abcdefgh.{tok}"));
+        let r = MemberId::of(Kind::Relay, &[1; 32]);
+        let remote = parse_handle(&format!("s_abcdefgh.{tok}@{r}")).unwrap();
+        assert_eq!(remote.at.as_deref(), Some(r.as_str()));
+        assert_eq!(remote.text(), format!("s_abcdefgh.{tok}@{r}"));
+        let ssh = parse_handle(&format!("s_abcdefgh.{tok}@ssh-0123abcd")).unwrap();
+        assert_eq!(ssh.at.as_deref(), Some("ssh-0123abcd"));
+        let d = MemberId::of(Kind::Device, &[1; 32]);
+        for bad in [
+            "s_abcdefgh".to_string(),
+            format!("s_abcdefgh.{tok}@"),
+            format!("s_abcdefgh.{tok}@{d}"),
+            format!("s_abcdefgh.{tok}@office-mac"),
+            format!("s_abcdefgh.{tok}@ssh-0123ABCD"),
+            format!("s_abcdefgh.{tok}@ssh-0123"),
+            format!("../x.{tok}"),
+            "s_abcdefgh.".into(),
+            format!("s_abcdefgh.{tok}@{r}@{r}"),
+        ] {
+            assert!(parse_handle(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn browser_values() {
+        assert_eq!(parse_browser("").unwrap(), Target::Local);
+        assert_eq!(parse_browser("local").unwrap(), Target::Local);
+        assert_eq!(
+            parse_browser("office-mac").unwrap(),
+            Target::Relay("office-mac".into())
+        );
+        assert_eq!(
+            parse_browser("ssh://u@h:2222").unwrap(),
+            Target::Ssh("ssh://u@h:2222".into())
+        );
+        for bad in ["https://x", "a,b", "a@b", "x\u{202e}"] {
+            assert!(parse_browser(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn relay_version_mismatch_is_reported() {
+        assert!(versions_agree("0.1.0-dev", "0.1.3"));
+        assert!(versions_agree(
+            "156.0.8078.129-pb.9",
+            "156.0.8078.130-pb.10"
+        ));
+        assert!(!versions_agree("156.0.8078.129-pb.9", "157.0.1.1-pb.1"));
+        assert!(!versions_agree("0.1.0-dev", "0.2.0-dev"));
+        assert!(!versions_agree("0.1.0-dev", "156.0.8078.129-pb.9"));
     }
 }

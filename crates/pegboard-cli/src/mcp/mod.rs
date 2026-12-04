@@ -8,6 +8,7 @@
 //! only; logs go to standard error. Tool calls run one at a time (one connection to the
 //! daemon): a long command delays the next call, also one for another session.
 
+mod multi;
 mod tools;
 
 use std::collections::{HashMap, HashSet};
@@ -37,6 +38,8 @@ const INVALID_PARAMS: i64 = -32602;
 
 pub struct Options {
     pub operator: bool,
+    /// The browsers this server may use (`--browser`, default `local`).
+    pub browsers: Vec<String>,
     pub tools: Vec<Bundle>,
     pub policy: SessionPolicy,
 }
@@ -252,6 +255,29 @@ pub trait Core: Send {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError>;
     /// The files directory of a session (where its screenshots are saved).
     fn files_dir(&self, id: &SessionId) -> std::path::PathBuf;
+    /// The browser the next `session.create` or `browser.status` goes to (`None`: the
+    /// first). One this server was not given is refused.
+    fn choose(&mut self, browser: Option<&str>) -> Result<(), RpcError> {
+        match browser {
+            None | Some("local") => Ok(()),
+            Some(b) => Err(RpcError {
+                code: codes::INVALID_PARAMS.into(),
+                message: format!(
+                    "browser {} is not one this server may use (local); a person chooses them with pegboard mcp --browser",
+                    shown(b)
+                ),
+                data: None,
+            }),
+        }
+    }
+    /// A relay's member ID (connecting if need be); none for this machine.
+    fn relay_id(&mut self) -> Option<String> {
+        None
+    }
+    /// Whether the session is on another machine (its files come by `files.get`).
+    fn remote_of(&self, _id: &SessionId) -> bool {
+        false
+    }
 }
 
 /// Handles one message at a time.
@@ -751,6 +777,24 @@ const IN_FLIGHT_LIMIT: Duration = Duration::from_secs(10);
 /// Runs the server until stdin ends or SIGTERM, SIGHUP or SIGINT; returns the exit code.
 pub fn run(opts: Options, paths: Paths) -> i32 {
     let mut owned = Owned::default();
+    // A remote handle (`…@r_…`): the browser part is kept for routing, the rest adopted.
+    let mut remote_adopted = Vec::new();
+    if let Ok(h) = std::env::var("PEGBOARD_SESSION") {
+        if let Some((base, at)) = h.split_once('@') {
+            if let Some(id) = base
+                .split_once('.')
+                .and_then(|(id, _)| SessionId::parse(id))
+            {
+                if !opts.browsers.iter().any(|b| b != "local") {
+                    eprintln!("pegboard mcp: PEGBOARD_SESSION is a remote session; start pegboard mcp with --browser naming its relay");
+                    return 2;
+                }
+                remote_adopted.push((id, at.to_string()));
+            }
+            // SAFETY of the environment: this is the only thread so far.
+            std::env::set_var("PEGBOARD_SESSION", base);
+        }
+    }
     // First, while this is the only thread, before anything is started.
     if let Err(e) = owned.adopt_from_env() {
         eprintln!("pegboard mcp: {e}");
@@ -763,13 +807,18 @@ pub fn run(opts: Options, paths: Paths) -> i32 {
             return 1;
         }
     };
-    let code = runtime.block_on(serve(opts, paths, owned));
+    let code = runtime.block_on(serve(opts, paths, owned, remote_adopted));
     // A tool call or a write may still be blocked on a thread: do not wait for it.
     runtime.shutdown_background();
     code
 }
 
-pub async fn serve(opts: Options, paths: Paths, owned: Owned) -> i32 {
+pub async fn serve(
+    opts: Options,
+    paths: Paths,
+    owned: Owned,
+    remote_adopted: Vec<(SessionId, String)>,
+) -> i32 {
     let (mut lines, mut eof) = stdin_lines();
     let mut stops = match Stops::new() {
         Ok(stops) => stops,
@@ -779,7 +828,28 @@ pub async fn serve(opts: Options, paths: Paths, owned: Owned) -> i32 {
         }
     };
     let owned = Arc::new(Mutex::new(owned));
-    let core = ClientCore::starting(paths.clone());
+    let routes: multi::Routes = Default::default();
+    let make = |closing: bool, paths: &Paths, names: &[String], routes: &multi::Routes| {
+        let cores: Vec<Box<dyn Core>> = names
+            .iter()
+            .map(|n| -> Box<dyn Core> {
+                if n == "local" {
+                    if closing {
+                        Box::new(ClientCore::for_closing(paths.clone()))
+                    } else {
+                        Box::new(ClientCore::starting(paths.clone()))
+                    }
+                } else {
+                    Box::new(multi::RelayCore::new(paths.clone(), n))
+                }
+            })
+            .collect();
+        multi::MultiCore::new(names.to_vec(), cores, routes.clone())
+    };
+    let mut core = make(false, &paths, &opts.browsers, &routes);
+    for (id, at) in remote_adopted {
+        core.adopt_remote(id, at);
+    }
     let server = Arc::new(Mutex::new(Server::new(
         &opts,
         Box::new(core),
@@ -828,7 +898,8 @@ pub async fn serve(opts: Options, paths: Paths, owned: Owned) -> i32 {
     let closing = {
         let owned = owned.clone();
         tokio::task::spawn_blocking(move || {
-            let connect = move || Box::new(ClientCore::for_closing(paths.clone())) as Box<dyn Core>;
+            let names = opts.browsers.clone();
+            let connect = move || Box::new(make(true, &paths, &names, &routes)) as Box<dyn Core>;
             close_created(&owned, &connect);
         })
     };
