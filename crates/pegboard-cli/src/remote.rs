@@ -706,3 +706,25 @@ pub fn relay_uninstall() -> Result<(), RpcError> {
     println!("uninstalled {}", install::LABEL);
     Ok(())
 }
+
+/// `pegboard relay stdio`: serves ssh's standard input and output; the exit code.
+pub fn relay_stdio(paths: &Paths) -> i32 {
+    use pegboard_remote::relay::{audit::Audit, caps, filter::LocalDaemon, stdio};
+    let caps = match caps::load_caps(paths) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("pegboard relay stdio: relay.toml cannot be used: {e}");
+            return 1;
+        }
+    };
+    let _ = pegboard_core::paths::ensure_home(paths);
+    let link = LocalDaemon {
+        paths: paths.clone(),
+    };
+    let audit = Audit::new(&paths.home);
+    let peer = stdio::ssh_peer(std::env::var("SSH_CLIENT").ok().as_deref());
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    let mut output = std::io::stdout().lock();
+    stdio::serve(&mut input, &mut output, &link, &caps, &audit, &peer)
+}

@@ -197,6 +197,10 @@ enum RelayCmd {
     },
     /// Stop running the relay at login.
     Uninstall,
+    /// The relay's allow-list and caps over standard input and output (what `--browser
+    /// ssh://` runs on the other machine).
+    #[command(hide = true)]
+    Stdio,
     /// The relay's enrollment and its last connection.
     Status,
     /// Forget this machine's relay key and enrollment (it stays in the account's log until
@@ -703,6 +707,7 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
                 remote::relay_install(paths, allow_dev_binary)
             }
             RelayCmd::Uninstall => remote::relay_uninstall(),
+            RelayCmd::Stdio => std::process::exit(remote::relay_stdio(paths)),
             RelayCmd::Status => remote::relay_status(paths, json),
             RelayCmd::Forget => remote::relay_forget(paths),
             RelayCmd::Admin(c) => remote::relay_admin(paths, c),

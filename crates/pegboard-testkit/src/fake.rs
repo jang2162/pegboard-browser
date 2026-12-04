@@ -155,6 +155,7 @@ impl Fake {
 /// Serves a `Fake` on `paths`' socket; returns once the socket is there.
 pub async fn serve(paths: &Paths) -> (Arc<Fake>, tokio::task::JoinHandle<()>) {
     let fake = Arc::new(Fake::default());
+    let _ = std::fs::create_dir_all(&paths.home);
     let daemon = {
         let (paths, fake) = (paths.clone(), fake.clone());
         tokio::spawn(async move {
