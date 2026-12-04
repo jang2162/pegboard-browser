@@ -29,5 +29,11 @@
 | `sha2`, `hkdf` | 0.10, 0.12 | MIT OR Apache-2.0 | 해시, ID, 짝짓기 PSK 유도 | RustCrypto |
 | `zeroize`, `subtle` | 1, 2.6 | Apache-2.0 OR MIT / BSD-3-Clause | 비밀 지우기, 상수 시간 비교 | |
 | `security-framework` | 3 | MIT OR Apache-2.0 | macOS 키체인(구성원 키) | |
+| `rustls`, `tokio-rustls` | 0.23, 0.26 | Apache-2.0 OR ISC OR MIT / MIT OR Apache-2.0 | 서버와 클라이언트의 TLS | 2020년 Cure53 감사. 암호 공급자는 `aws-lc-rs`(기본값, 양자 내성 키 교환). `ring` 공급자는 rustls가 더는 권하지 않는다 |
+| `aws-lc-rs`, `aws-lc-sys` | 1 | ISC AND (Apache-2.0 OR ISC), 일부 OpenSSL | rustls의 암호 공급자 | AWS-LC(BoringSSL 계열), FIPS 검증 판이 따로 있다. C 코드를 함께 빌드한다 |
+| `rustls-native-certs`, `rustls-pki-types` | 0.8, 1 | Apache-2.0 OR ISC OR MIT / MIT OR Apache-2.0 | OS의 루트 인증서, PEM 읽기 | |
+| `axum`, `hyper`, `hyper-util`, `tower` | 0.8, 1, 0.1, 0.5 | MIT | 서버 HTTP와 웹소켓, 클라이언트 HTTP | |
+| `rusqlite`(`bundled`) | 0.37 | MIT(SQLite는 퍼블릭 도메인) | 서버 저장소 | |
+| `rcgen` | 0.14 | MIT OR Apache-2.0 | 시험 CA(시험에서만) | |
 
 계획은 "MIT/Apache-2.0만"이라 했지만 dalek 계열(`curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`)과 `subtle`은 BSD-3-Clause다. `snow`와 `spake2`가 이미 `curve25519-dalek`에 기대므로 피할 길이 없고, BSD-3-Clause는 고지만 남기면 되는 허용형이라 받아들였다.
