@@ -162,16 +162,25 @@ fn edited(text: Option<&str>, c: &RecordingConfig) -> Result<String, UiError> {
     Ok(doc.to_string())
 }
 
-/// Writes `bytes` to `path` as a new owner-only file renamed over it: a reader sees the old
-/// file or the new one, never a part.
-fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Writes `bytes` to `path` as a new owner-only file renamed over it (a reader sees the old
+/// file or the new one, never a part), then makes the rename durable (the directory is
+/// synced). `still_ours` is asked right before the rename (the file is unchanged since it
+/// was read); its error leaves the file alone. A hand edit landing between that look and
+/// the rename itself is lost (a window of a few system calls; Pegboard's own writes are one
+/// at a time, `save`).
+fn replace_file(
+    path: &Path,
+    bytes: &[u8],
+    still_ours: impl FnOnce() -> Result<(), UiError>,
+) -> Result<(), UiError> {
+    let io = |e: std::io::Error| UiError::internal(format!("writing config.toml: {e}"));
     let dir = path
         .parent()
-        .ok_or_else(|| std::io::Error::other("no directory"))?;
+        .ok_or_else(|| io(std::io::Error::other("no directory")))?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| std::io::Error::other("no file name"))?;
+        .ok_or_else(|| io(std::io::Error::other("no file name")))?;
     let tmp = dir.join(format!(".{name}.{}.tmp", random_hex()));
     let result = (|| {
         let mut f = std::fs::OpenOptions::new()
@@ -179,15 +188,22 @@ fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .create_new(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
+            .open(&tmp)
+            .map_err(io)?;
+        f.write_all(bytes).map_err(io)?;
+        f.sync_all().map_err(io)?;
+        still_ours()?;
+        std::fs::rename(&tmp, path).map_err(io)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
+        return result;
     }
-    result
+    // The rename itself survives a crash once the directory is synced (best effort).
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 fn random_hex() -> String {
@@ -223,9 +239,41 @@ pub fn set(
             ))
         }
     }
-    replace_file(&paths.config, text.as_bytes())
-        .map_err(|e| UiError::internal(format!("writing config.toml: {e}")))?;
+    let conflict = || UiError::new("conflict", "config.toml changed since the page read it");
+    replace_file(&paths.config, text.as_bytes(), || {
+        // Looked at again right before the rename.
+        match read(paths) {
+            Ok(now) if now.version == file.version => Ok(()),
+            Ok(_) => Err(conflict()),
+            Err(e) => Err(e),
+        }
+    })?;
     Ok((config, version_of(Some(&text))))
+}
+
+/// Writes the settings and puts them in force (`apply`), both under `lock`, so two saves
+/// never leave the file saying one thing and the settings in force another. `expected`:
+/// the version the page read; `None` takes the file as it is now (the test hook).
+pub async fn save(
+    lock: &tokio::sync::Mutex<()>,
+    paths: &Paths,
+    new: RecordingSettings,
+    expected: Option<String>,
+    apply: impl FnOnce(RecordingConfig),
+) -> Result<(RecordingConfig, String), UiError> {
+    let _one = lock.lock().await;
+    let paths = paths.clone();
+    let saved = tokio::task::spawn_blocking(move || {
+        let expected = match expected {
+            Some(v) => v,
+            None => read(&paths)?.version,
+        };
+        set(&paths, &new, &expected)
+    })
+    .await
+    .map_err(|e| UiError::internal(e.to_string()))??;
+    apply(saved.0.clone());
+    Ok(saved)
 }
 
 #[cfg(test)]
@@ -358,6 +406,50 @@ screen_off_domains = [\"bank.test\"]
         }))
         .is_err());
         assert!(serde_json::from_value::<RecordingSettings>(json!({ "maxAgeDays": 3 })).is_err());
+    }
+
+    /// A change landing after the file was read and before the rename: refused, the
+    /// change kept.
+    #[test]
+    fn a_change_right_before_the_rename_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, FILE).unwrap();
+        let e = replace_file(&path, b"new", || {
+            std::fs::write(&path, "edited").unwrap();
+            Err(UiError::new("conflict", "changed"))
+        })
+        .unwrap_err();
+        assert_eq!(e.code, "conflict");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    /// Concurrent saves: the settings in force are always the file's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_saves_leave_the_file_and_the_settings_in_force_alike() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        std::fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        let live = crate::recording::config::LiveConfig::new(RecordingConfig::default());
+        let mut saves = Vec::new();
+        for days in 1..=24u32 {
+            let (lock, paths, live) = (lock.clone(), paths.clone(), live.clone());
+            saves.push(tokio::spawn(async move {
+                save(&lock, &paths, settings(days, &[]), None, |c| {
+                    // A slow apply: an unlocked one would let a later write pass it.
+                    std::thread::sleep(std::time::Duration::from_millis(u64::from(days % 5)));
+                    live.set(c);
+                })
+                .await
+                .unwrap();
+            }));
+        }
+        for s in saves {
+            s.await.unwrap();
+        }
+        assert_eq!(*live.get(), get(&paths).unwrap().0);
     }
 
     #[test]

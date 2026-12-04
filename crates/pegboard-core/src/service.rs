@@ -131,7 +131,7 @@ pub struct Daemon {
     /// The page's past decisions, cached per recording.
     history: History,
     /// One settings write at a time.
-    settings_lock: Arc<Mutex<()>>,
+    settings_lock: tokio::sync::Mutex<()>,
     /// The recording settings in force (the recorder and the store read them).
     recording: LiveConfig,
     chrome_version: String,
@@ -533,7 +533,7 @@ impl Daemon {
                 confirm,
                 ui_notifier,
                 history: History::default(),
-                settings_lock: Arc::default(),
+                settings_lock: tokio::sync::Mutex::new(()),
                 recording,
                 chrome_version,
                 slots: Mutex::new(HashMap::new()),
@@ -837,15 +837,9 @@ impl Daemon {
                 let p: TestSettingsParams = params(p)?;
                 let id = checked_session(&p.session_id)?;
                 self.authorize(&id, p.token.as_deref())?;
-                let paths = self.paths.clone();
-                let version =
-                    tokio::task::spawn_blocking(move || crate::ui::settings::read(&paths))
-                        .await
-                        .map_err(|e| internal(e.to_string()))?
-                        .map_err(|e| invalid(e.message))?
-                        .version;
+                // The file as it is when the save takes its turn.
                 let (config, _) = self
-                    .save_settings(p.recording, version)
+                    .save_settings(p.recording, None)
                     .await
                     .map_err(|e| invalid(format!("{}: {}", e.code, e.message)))?;
                 Ok(json!({ "recording": crate::ui::settings::recording_json(&config) }))
@@ -1515,15 +1509,22 @@ impl Daemon {
                 let paths = self.paths.clone();
                 let (config, version) =
                     ui_blocking(move || crate::ui::settings::get(&paths)).await?;
+                // In force: what the recorder and the store use now. It differs from the file
+                // only after a hand edit (the file is read at start and when saved here).
+                let in_force = self.recording.get();
                 ui_json(json!({
                     "recording": crate::ui::settings::recording_json(&config),
                     "version": version,
+                    "inForce": crate::ui::settings::recording_json(&in_force),
+                    "fileMatches": *in_force == config,
                     "policyDefaults": pegboard_protocol::SessionPolicy::default(),
                 }))
             }
             "settings.set" => {
                 let p: UiSettingsParams = ui_params(p)?;
-                let (config, version) = self.save_settings(p.recording, p.expected_version).await?;
+                let (config, version) = self
+                    .save_settings(p.recording, Some(p.expected_version))
+                    .await?;
                 ui_json(json!({
                     "recording": crate::ui::settings::recording_json(&config),
                     "version": version,
@@ -1537,16 +1538,16 @@ impl Daemon {
     async fn save_settings(
         &self,
         new: crate::ui::settings::RecordingSettings,
-        expected_version: String,
+        expected_version: Option<String>,
     ) -> Result<(RecordingConfig, String), UiError> {
-        let paths = self.paths.clone();
-        let lock = self.settings_lock.clone();
-        let saved = ui_blocking(move || {
-            let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
-            crate::ui::settings::set(&paths, &new, &expected_version)
-        })
+        let saved = crate::ui::settings::save(
+            &self.settings_lock,
+            &self.paths,
+            new,
+            expected_version,
+            |config| self.apply_settings(config),
+        )
         .await?;
-        self.apply_settings(saved.0.clone());
         self.changed(&[Topic::Settings]);
         Ok(saved)
     }
@@ -1555,8 +1556,9 @@ impl Daemon {
     /// they close at once and opens what they open from the next navigation; shorter
     /// retention prunes now; a new per-recording limit counts from the next recording.
     fn apply_settings(&self, new: RecordingConfig) {
-        let old = self.recording.set(new.clone());
-        self.recorder.settings_changed(&old);
+        // The recorder puts them in force (its LiveConfig is `self.recording`) under its
+        // state lock.
+        let old = self.recorder.apply_settings(new.clone());
         if new.max_age_days < old.max_age_days || new.max_total_gb < old.max_total_gb {
             self.prune_soon();
         }
@@ -1706,8 +1708,18 @@ mod tests {
                 "{m} in the socket's dispatch"
             );
         }
-        for word in ["ui_call", "UiBackend", "methods::", "lookup("] {
-            assert!(!dispatch.contains(word), "{word} in the socket's dispatch");
+        // Of the page's code, only the settings save (the test hook) is reachable.
+        let rest = dispatch.replace("crate::ui::settings::recording_json", "");
+        let rest = rest.replace("save_settings(", "");
+        for word in [
+            "ui_call",
+            "UiBackend",
+            "ui::",
+            "methods::",
+            "lookup(",
+            "UiError",
+        ] {
+            assert!(!rest.contains(word), "{word} in the socket's dispatch");
         }
         assert!(dispatch.contains("codes::UNKNOWN_METHOD"));
     }

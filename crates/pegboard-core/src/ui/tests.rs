@@ -175,6 +175,51 @@ async fn at_most_eight_run_at_once() {
 }
 
 #[tokio::test]
+async fn more_than_the_queue_holds_is_busy_at_once() {
+    let backend = Arc::new(Echo {
+        gated: true,
+        ..Echo::default()
+    });
+    let (mut fake, _serving) = served(&backend).await;
+    let extra = 10;
+    for id in 0..(MAX_QUEUED + extra) as i64 {
+        fake.send(request(id, "overview", "{}"));
+    }
+    // The ones over the queue are answered at once, the others wait.
+    let mut busy = Vec::new();
+    for _ in 0..extra {
+        let p = responded(&mut fake).await;
+        assert_eq!(p["error"], "busy", "{p}");
+        busy.push(p["requestId"].as_i64().unwrap());
+    }
+    busy.sort();
+    assert_eq!(
+        busy,
+        (MAX_QUEUED as i64..(MAX_QUEUED + extra) as i64).collect::<Vec<_>>()
+    );
+    fake.quiet().await;
+    let mut answered = 0;
+    while answered < MAX_QUEUED {
+        backend.release.notify_waiters();
+        if let Ok(m) = tokio::time::timeout(Duration::from_millis(50), fake.next()).await {
+            assert!(m["params"].get("result").is_some(), "{m}");
+            fake.answer(&m, json!({}));
+            answered += 1;
+        }
+    }
+    // Room again.
+    fake.send(request(999, "overview", "{}"));
+    loop {
+        backend.release.notify_waiters();
+        if let Ok(m) = tokio::time::timeout(Duration::from_millis(50), fake.next()).await {
+            assert_eq!(m["params"]["requestId"], 999);
+            assert!(m["params"].get("result").is_some(), "{m}");
+            break;
+        }
+    }
+}
+
+#[tokio::test]
 async fn answers_over_the_limit_are_errors() {
     let backend = Arc::new(Echo::default());
     let (mut fake, _serving) = served(&backend).await;

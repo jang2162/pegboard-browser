@@ -207,6 +207,7 @@
 #[tokio::test] #[ignore] async fn method_lists_match()                       // 데몬의 ui::METHODS(시험이 링크해 읽음)를 페이지에서 하나씩 → 모두 uiRequest로 옴, ★표시 같음
 #[tokio::test] #[ignore] async fn changes_need_a_gesture()                   // ★메서드: userGesture 없이 → reject("needs a click"), 있으면 uiRequest
 #[tokio::test] #[ignore] async fn one_gesture_sends_one_change()             // 한 번의 userGesture 평가에서 ★ 둘 → 첫째만
+// (작업 1·2·7 검토 M6) 데몬은 ★요청의 사용자 활성화를 따로 보지 않는다(브라우저의 검사에만 기댄다): 위 둘이 그 유일한 방어를 고정하므로 반드시 넣는다
 #[tokio::test] #[ignore] async fn only_the_owner_may_answer_or_notify()      // 두 번째 세션의 uiRespond/uiNotify/openUi → -32601
 #[tokio::test] #[ignore] async fn late_unknown_and_oversized_answers_are_dropped() // 시간 넘긴 뒤 답, 없는 번호, 32 MiB 넘는 result → 페이지는 timeout/too_large
 #[tokio::test] #[ignore] async fn oversized_params_never_leave_the_browser() // 64 KiB 넘는 paramsJson → reject, uiRequest 없음

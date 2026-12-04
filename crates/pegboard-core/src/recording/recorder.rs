@@ -1138,7 +1138,11 @@ impl Recorder {
         // No separate hold check: a hold begins only with a navigation (which `capture_valid`
         // counts), an attach (another CDP session, checked above) or a settings change on a
         // tab the old settings kept closed (no capture of it was sent: `capture_ticket`).
-        if !gate.capture_valid(&self.opts.config.get(), key.navigation) {
+        // Held until the next navigation (the settings opened a page they had kept closed):
+        // nothing of that document.
+        if !gate.capture_valid(&self.opts.config.get(), key.navigation)
+            || gate.waits_for_navigation()
+        {
             return None;
         }
         let (reply, written) = oneshot::channel();
@@ -1161,15 +1165,24 @@ impl Recorder {
         })
     }
 
-    /// The settings changed (`opts.config` holds the new ones; `old` were in force before),
-    /// 3-3 design U19: what they close now closes at once (a tab on a newly screen-off
-    /// domain loses its held frame and gets its Off marker; a capture under way is dropped
-    /// when its answer comes, `keep_capture`); what they open waits for the tab's next
-    /// navigation (a tab closed under the old settings stays closed until then).
-    pub fn settings_changed(&self, old: &RecordingConfig) {
+    /// Puts `new` in force (3-3 design U19); the settings before. What they close closes at
+    /// once (a tab on a newly screen-off domain loses its held frame and gets its Off
+    /// marker; a capture under way is dropped when its answer comes, `keep_capture`); what
+    /// they open waits for the tab's next navigation (a tab closed under the old settings
+    /// stays closed until then). The settings change and every tab is judged under the
+    /// recorder's state lock, which every frame, ticket and capture is judged under too: none
+    /// sees the new settings before its tab's hold.
+    pub fn apply_settings(&self, new: RecordingConfig) -> Arc<RecordingConfig> {
+        let mut st = self.state();
+        let old = self.opts.config.set(new);
+        self.settings_changed_locked(&mut st, &old);
+        old
+    }
+
+    /// `apply_settings` once `opts.config` holds the new settings and the state is locked.
+    fn settings_changed_locked(&self, st: &mut State, old: &RecordingConfig) {
         let new = self.opts.config.get();
         let now = Instant::now();
-        let mut st = self.state();
         for sess in st.sessions.values_mut() {
             let Sess { rec, screens, .. } = sess;
             for (target, screen) in screens.iter_mut() {
@@ -3513,8 +3526,44 @@ mod tests {
 
     /// Puts `new` in force in the rig's recorder as the daemon does (`apply_settings`).
     fn change_settings(r: &Recorder, new: RecordingConfig) {
-        let old = r.opts.config.set(new);
-        r.settings_changed(&old);
+        r.apply_settings(new);
+    }
+
+    /// The race the state lock closes, played step by step: the settings already in force,
+    /// a ticket and a stream frame judged before the tabs were walked. The capture is still
+    /// dropped (`keep_capture` sees the hold); `apply_settings` leaves no such moment.
+    #[tokio::test]
+    async fn a_removed_off_domain_records_nothing_of_the_page_shown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (r, id, manifest) = rig(tmp.path(), "http://a.test/");
+        let t0 = Instant::now();
+        feed(
+            &r,
+            &id,
+            navigated("http://screen-off.test/", "L1", "Navigation"),
+            t0,
+        );
+        feed(&r, &id, fcp("L1"), t0);
+        let old = r.opts.config.set(off_list(&[]));
+        let Ticket::Ready(key) = r.ticket_now(&id, T1) else {
+            panic!("open under the new settings before the walk");
+        };
+        {
+            let mut st = r.state();
+            r.settings_changed_locked(&mut st, &old);
+        }
+        assert!(r.keep_capture(&key, frame(7)).is_none());
+        // Whole: a frame right after finds the hold.
+        r.apply_settings(off_list(&["screen-off.test"]));
+        r.apply_settings(off_list(&[]));
+        feed(&r, &id, shot_event(1), t0 + Duration::from_secs(1));
+        r.on_tick(t0 + Duration::from_secs(3));
+        r.end_session(&id).await;
+        assert!(
+            index(&manifest, T1).iter().all(|l| l.file.is_none()),
+            "{:?}",
+            index(&manifest, T1)
+        );
     }
 
     fn off_list(domains: &[&str]) -> RecordingConfig {

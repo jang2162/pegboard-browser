@@ -42,11 +42,14 @@ pub const MAX_RESULT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 /// Requests answered at once; more wait.
 pub const MAX_RUNNING: usize = 8;
+/// Requests running or waiting; more are answered `busy` at once (the browser keeps at
+/// most 64 waiting itself).
+pub const MAX_QUEUED: usize = 64;
 /// Changes within this long go out as one `uiNotify`.
 pub const NOTIFY_BATCH: Duration = Duration::from_millis(250);
 
 /// Why a request failed: a code the page turns into words (`bad_params`, `not_found`,
-/// `recording_running`, `conflict`, `too_large`, `internal`) and a short English message.
+/// `recording_running`, `conflict`, `too_large`, `busy`, `internal`) and a short English message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiError {
     pub code: &'static str,
@@ -179,6 +182,7 @@ pub fn serve_ui(
     let mut events = control.events();
     tokio::spawn(async move {
         let slots = Arc::new(Semaphore::new(MAX_RUNNING));
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         loop {
             let e = tokio::select! {
                 () = link.closed() => break,
@@ -199,7 +203,26 @@ pub fn serve_ui(
                     });
                 }
                 Some(Ok(req)) => {
+                    use std::sync::atomic::Ordering;
+                    if queued.fetch_add(1, Ordering::SeqCst) >= MAX_QUEUED {
+                        queued.fetch_sub(1, Ordering::SeqCst);
+                        let busy = UiError::new("busy", "too many requests at once");
+                        let params = respond_params(req.request_id, Err(busy));
+                        tokio::spawn(async move {
+                            let _ = conn.send(UI_RESPOND, params, None).await;
+                        });
+                        continue;
+                    }
+                    let queued = queued.clone();
                     tokio::spawn(async move {
+                        // Counted until answered (also when this task is cut short).
+                        struct Leave(Arc<std::sync::atomic::AtomicUsize>);
+                        impl Drop for Leave {
+                            fn drop(&mut self) {
+                                self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                        let _leave = Leave(queued);
                         let Ok(_slot) = slots.acquire_owned().await else {
                             return;
                         };
