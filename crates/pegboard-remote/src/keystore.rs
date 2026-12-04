@@ -95,6 +95,11 @@ impl KeyStore for FileStore {
             .recursive(true)
             .mode(0o700)
             .create(&self.dir)?;
+        // A directory that was there already gets the same: owner only.
+        std::fs::set_permissions(
+            &self.dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )?;
         let keys = MemberKeys::generate();
         let mut f = std::fs::OpenOptions::new()
             .write(true)
@@ -210,6 +215,17 @@ mod tests {
     use super::*;
 
     const SERVER: &str = "https://pegboard.example.invalid";
+
+    #[test]
+    fn file_store_tightens_an_existing_directory() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let keys = dir.path().join("keys");
+        std::fs::create_dir(&keys).unwrap();
+        std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o755)).unwrap();
+        FileStore::new(&keys).create(Kind::Device, SERVER).unwrap();
+        assert_eq!(std::fs::metadata(&keys).unwrap().mode() & 0o777, 0o700);
+    }
 
     #[test]
     fn file_store_creates_0600_and_refuses_overwrite() {

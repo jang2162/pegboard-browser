@@ -523,3 +523,52 @@ async fn remote_core_syncs_before_each_new_stream() {
     .unwrap();
     assert!(rig.audit().contains("log.brought"), "{}", rig.audit());
 }
+
+/// After a pairing that failed (here: the server tampered with it), the approver does not
+/// try the same code again (review M5): the one on the channel gets one guess per code.
+#[tokio::test]
+async fn approver_does_not_retry_a_failed_code() {
+    let s = pegboard_testkit::TestServer::start().await;
+    let a = first_device(&s, "me").await;
+    *s.app.hostile.pair_tamper.lock().unwrap() = true;
+    let b = Member::new();
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let mut tx = Some(tx);
+    let (_d, ca) = ca_file(&s);
+    let bhome = b.home();
+    let join = async {
+        let mut show = |code: &str| {
+            if let Some(t) = tx.take() {
+                let _ = t.send(code.to_owned());
+            }
+        };
+        account::join(
+            &bhome,
+            &b.store,
+            Kind::Device,
+            &s.url,
+            Some(&ca),
+            "laptop-2",
+            "0.1.0-dev",
+            &mut show,
+        )
+        .await
+    };
+    let ahome = a.home();
+    let approve = async {
+        let code = rx.await.unwrap();
+        let first = account::approve(&ahome, &a.store, &code, &mut Ui::new(true)).await;
+        (code, first)
+    };
+    let (joined, (code, first)) = tokio::join!(join, approve);
+    assert!(joined.is_err() && first.is_err());
+    *s.app.hostile.pair_tamper.lock().unwrap() = false;
+    let again = account::approve(&ahome, &a.store, &code, &mut Ui::new(true))
+        .await
+        .err()
+        .unwrap();
+    assert!(again.to_string().contains("tried already"), "{again}");
+    assert!(!std::fs::read_to_string(ahome.join("pair-tried"))
+        .unwrap()
+        .contains(&code));
+}

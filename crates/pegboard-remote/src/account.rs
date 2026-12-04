@@ -332,6 +332,26 @@ fn pair_failed(e: pegboard_tunnel::pair::PairError) -> RemoteError {
     RemoteError::Pair(format!("{e}"))
 }
 
+const TRIED_FILE: &str = "pair-tried";
+/// Codes remembered as tried.
+const TRIED_KEEP: usize = 64;
+
+fn tried_codes(home: &Path) -> Vec<String> {
+    std::fs::read_to_string(home.join(TRIED_FILE))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn remember_tried(home: &Path, code: &PairCode) -> Result<(), RemoteError> {
+    let mut v = tried_codes(home);
+    v.push(pegboard_tunnel::b64(&code.digest()));
+    let start = v.len().saturating_sub(TRIED_KEEP);
+    let text: String = v[start..].iter().map(|l| format!("{l}\n")).collect();
+    state::write_private(&home.join(TRIED_FILE), text.as_bytes())
+}
+
 /// Runs the handshake to the end.
 async fn handshake(ws: &mut Ws, p: &mut Pairing, wait: Duration) -> Result<(), RemoteError> {
     while !p.is_ready() {
@@ -474,6 +494,12 @@ pub async fn approve(
     let api = api_for(home, store, &st)?;
     let code = PairCode::parse(code)
         .ok_or_else(|| RemoteError::Usage("a pairing code looks like 4821-K7QM2X".into()))?;
+    // A code gets one try from this device: whoever sits on the channel gets one guess.
+    if tried_codes(home).contains(&pegboard_tunnel::b64(&code.digest())) {
+        return Err(RemoteError::Pair(
+            "this code was tried already; ask the newcomer for a new one".into(),
+        ));
+    }
     // The log is current before anything is asked.
     sync_log(home, &api, &mut st).await?;
     let mut ws = api
@@ -491,6 +517,7 @@ pub async fn approve(
             .unwrap_or_default(),
         _ => return Err(RemoteError::Pair("the pairing channel closed".into())),
     };
+    remember_tried(home, &code)?;
     let (mut p, m) = Pairing::start(Role::Approver, &api.origin.url(), &code);
     send_bin(&mut ws, m).await?;
     handshake(&mut ws, &mut p, PAIR_WAIT).await?;

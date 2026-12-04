@@ -59,7 +59,8 @@ impl MemberKeys {
         x.copy_from_slice(&seed[32..]);
         MemberKeys {
             ed: SigningKey::from_bytes(&ed),
-            x: StaticSecret::from(*x),
+            // Moved, not copied: the array leaves `x` zeroed (its drop zeroes it again).
+            x: StaticSecret::from(std::mem::take(&mut *x)),
         }
     }
 
@@ -103,6 +104,20 @@ pub fn verify(ed25519: &[u8; 32], purpose: &str, msg: &[u8], sig: &[u8; 64]) -> 
     };
     key.verify_strict(&signed_bytes(purpose, msg), &Signature::from_bytes(sig))
         .is_ok()
+}
+
+/// Whether a member's public keys are usable: an Ed25519 key that decodes and is not of
+/// small order, and an X25519 key that is not of low order (with one, a Diffie-Hellman
+/// result is a constant: no secret at all).
+pub fn keys_usable(k: &PublicKeys) -> bool {
+    let ed_ok = VerifyingKey::from_bytes(&k.ed25519).is_ok_and(|v| !v.is_weak());
+    // A clamped scalar is a multiple of 8: the result is all zero exactly for a low-order
+    // point.
+    let probe = StaticSecret::from([0x55u8; 32]);
+    let x_ok = probe
+        .diffie_hellman(&x25519_dalek::PublicKey::from(k.x25519))
+        .was_contributory();
+    ed_ok && x_ok
 }
 
 /// serde for `[u8; 32]` as base64url.
@@ -184,5 +199,36 @@ mod tests {
         ] {
             assert!(!shown.contains(&forms), "{shown}");
         }
+    }
+
+    #[test]
+    fn low_order_and_weak_keys_are_not_usable() {
+        let good = MemberKeys::generate().public();
+        assert!(keys_usable(&good));
+        // The X25519 low-order points: 0, 1, and an order-8 point.
+        let mut order8 = [0u8; 32];
+        order8.copy_from_slice(
+            &data_encoding::HEXLOWER
+                .decode(b"e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800")
+                .unwrap(),
+        );
+        for x in [
+            [0u8; 32],
+            {
+                let mut one = [0u8; 32];
+                one[0] = 1;
+                one
+            },
+            order8,
+        ] {
+            assert!(!keys_usable(&PublicKeys { x25519: x, ..good }), "{x:?}");
+        }
+        // The Ed25519 identity point (small order).
+        let mut id = [0u8; 32];
+        id[0] = 1;
+        assert!(!keys_usable(&PublicKeys {
+            ed25519: id,
+            ..good
+        }));
     }
 }
