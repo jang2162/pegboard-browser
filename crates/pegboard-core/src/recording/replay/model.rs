@@ -48,11 +48,16 @@ pub struct Incident {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Screen {
-    /// The frame `<targetId>/<file>` (its file is there), taken at `ts` on `url`.
+    /// The frame `<targetId>/<file>` (its file is there), taken at `ts` on `url`. `late`: no
+    /// capture came right after the command (it left a screen-off page and the screen was
+    /// still waiting for the new page to paint); this is the tab's first frame after it
+    /// ended ("직후 캡처 없음 · <시각>의 화면").
     Frame {
         name: String,
         ts: String,
         url: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        late: bool,
     },
     /// "화면 기록 꺼짐": the tab was on a screen-off domain.
     Off,
@@ -92,6 +97,32 @@ pub struct ActionView {
     pub console: [usize; 2],
 }
 
+/// How the page names a tab when it has no address for the moment shown: never by its id.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabInfo {
+    pub target_id: String,
+    /// The host of the tab's first address in the recording (`127.0.0.1:8765`), `탭 n`
+    /// when none is known, `팝업 · ...` for a tab another one opened.
+    pub label: String,
+    pub first_url: Option<String>,
+    /// The tab that opened it.
+    pub opener: Option<String>,
+}
+
+/// A page a tab went to (navigation.jsonl, addresses as logged: no query, fragment or
+/// userinfo).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Visit {
+    pub ts: String,
+    pub target_id: String,
+    pub url: String,
+    /// `human` (a person's intervention entry is this navigation), `command` (during a
+    /// command or within `GRACE` after it) or `other`.
+    pub by: &'static str,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplayModel {
@@ -115,6 +146,10 @@ pub struct ReplayModel {
     pub start_seq: Option<u64>,
     /// The recording's tabs, in the order they first appear.
     pub tabs: Vec<String>,
+    /// Same order as `tabs`.
+    pub tab_info: Vec<TabInfo>,
+    /// In time order.
+    pub visits: Vec<Visit>,
     /// One per action.
     pub views: Vec<ActionView>,
 }
@@ -152,10 +187,15 @@ pub enum FrameAt<'a> {
 /// before `ts`, unless something came after it:
 /// - a `capped` marker at or before `ts`: `Capped` (no frame is written after it);
 /// - an `off` marker after the frame (or with no frame before it): `Off`, until the next frame;
-/// - a navigation of that tab after the frame: `Missing` (the frame shows the page before).
+/// - a navigation of that tab after the frame and before `ts`: `Missing` (the frame shows
+///   the page before).
 ///
-/// Of two lines with the same time the later one in the index counts; a frame with the same
-/// time as a navigation is taken to show the new page. Nothing at or before `ts`: `Missing`.
+/// `ts` stands for "just before" something (an action, or the next action), so a navigation
+/// at `ts` itself has not reached the screen yet: the frame before it still shows (a
+/// person's navigation is judged at its own time, and its screen before is the page it
+/// left). Of two lines with the same time the later one in the index counts; a frame with
+/// the same time as a navigation is taken to show the new page. Nothing at or before `ts`:
+/// `Missing`.
 pub fn frame_at<'a>(
     index: &'a [IndexLine],
     navigation: &[NavLine],
@@ -177,6 +217,8 @@ struct Tab<'a> {
     navigated: Vec<String>,
     /// (key, url) of the tab's navigations with an address, sorted.
     urls: Vec<(String, String)>,
+    /// The hosts of the addresses its `off` markers name.
+    off_hosts: HashSet<String>,
     /// The frame files present in its directory.
     files: HashSet<String>,
 }
@@ -210,11 +252,17 @@ impl<'a> Tab<'a> {
             .filter_map(|n| Some((ts_key(&n.ts), n.url.clone()?)))
             .collect();
         urls.sort_by(|a, b| a.0.cmp(&b.0));
+        let off_hosts = lines
+            .iter()
+            .filter(|(_, l)| l.kind == FrameKind::Off)
+            .filter_map(|(_, l)| host_of(l.url.as_deref()?))
+            .collect();
         Tab {
             lines,
             capped,
             navigated,
             urls,
+            off_hosts,
             files,
         }
     }
@@ -232,12 +280,40 @@ impl<'a> Tab<'a> {
         if line.kind == FrameKind::Off {
             return FrameAt::Off;
         }
-        // The first navigation strictly after the frame, if it is not after `at`.
+        // The first navigation strictly after the frame, if it is before `at` (one at `at`
+        // itself has not reached the screen yet).
         let next = self.navigated.partition_point(|k| k.as_str() <= key);
         match self.navigated.get(next) {
-            Some(k) if k.as_str() <= at => FrameAt::Missing,
+            Some(k) if k.as_str() < at => FrameAt::Missing,
             _ => FrameAt::Frame(line),
         }
+    }
+
+    /// The screen "after" a command of this tab that started on a screen-off page and named
+    /// no frame after it: the tab's first index line from `from` (the command's end) to
+    /// `until`, when that line is a frame whose file is there, not after a `capped` marker,
+    /// and not on a host one of the tab's `off` markers names. Anything else (an `off` or
+    /// `capped` marker first, nothing in time, a frame of an off host): none.
+    fn late_after(&self, target: &str, from: &str, until: &str) -> Option<Screen> {
+        let i = self.lines.partition_point(|(k, _)| k.as_str() < from);
+        let (key, line) = self.lines.get(i)?;
+        if key.as_str() > until || line.kind == FrameKind::Off || line.kind == FrameKind::Capped {
+            return None;
+        }
+        if self.capped.as_deref().is_some_and(|c| c <= key.as_str()) {
+            return None;
+        }
+        let host = host_of(line.url.as_deref()?)?;
+        if self.off_hosts.contains(&host) {
+            return None;
+        }
+        let file = line.file.as_ref()?;
+        self.files.contains(file).then(|| Screen::Frame {
+            name: format!("{target}/{file}"),
+            ts: line.ts.clone(),
+            url: line.url.clone(),
+            late: true,
+        })
     }
 
     /// The tab's address at `at`: its last navigation then.
@@ -256,6 +332,7 @@ impl<'a> Tab<'a> {
                         name: format!("{target}/{file}"),
                         ts: line.ts.clone(),
                         url: line.url.clone(),
+                        late: false,
                     }
                 } else {
                     Screen::Missing
@@ -278,6 +355,7 @@ impl<'a> Tab<'a> {
                 name: name.to_string(),
                 ts: ts.to_string(),
                 url: url.clone(),
+                late: false,
             }
         } else {
             Screen::Missing
@@ -431,10 +509,172 @@ fn tabs_of(
 /// After every key, so "after" the last action of a running recording is everything so far.
 const END: &str = "9999-12-31T23:59:59.999999999";
 
-/// What the page shows around each action, for every tab.
+/// How long after a command's end its tab's first frame still counts as the screen right
+/// after it, when no capture came (`Screen::Frame::late`).
+const LATE_AFTER_MS: i64 = 3000;
+
+/// How long before a person's navigation entry its navigation line may be (the recorder
+/// writes the two from the same event, the line first).
+const HUMAN_NAV_MS: i64 = 1000;
+
+/// How long after a command a navigation still counts as the command's (the recorder's
+/// own rule for a person's intervention, `events::GRACE`).
+const COMMAND_GRACE_MS: i64 = 1000;
+
+/// The host (and port) of `url`, as the page shows it (`127.0.0.1:8765`); none for an
+/// address without a host (`about:blank`).
+pub fn host_of(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let host = u.host_str().filter(|h| !h.is_empty())?;
+    Some(match u.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    })
+}
+
+/// The key of `ts` moved by `ms` milliseconds; none when `ts` is not an RFC 3339 time.
+fn shifted_key(ts: &str, ms: i64) -> Option<String> {
+    use time::format_description::well_known::Rfc3339;
+    let t = time::OffsetDateTime::parse(ts, &Rfc3339).ok()?;
+    let moved = (t + time::Duration::milliseconds(ms)).to_offset(time::UtcOffset::UTC);
+    moved.format(&Rfc3339).ok().map(|s| ts_key(&s))
+}
+
+/// For each action, the moment its screen "before" is judged at (and the previous action's
+/// "after"): its time, except for a person's navigation, which is judged at its navigation
+/// line's time (written just before the entry, from the same event). Also which navigation
+/// lines are a person's.
+fn moments(actions: &[ActionEntry], navigation: &[NavLine]) -> (Vec<String>, HashSet<usize>) {
+    let nav_keys: Vec<String> = navigation.iter().map(|n| ts_key(&n.ts)).collect();
+    let mut human_navs = HashSet::new();
+    let keys = actions
+        .iter()
+        .map(|a| {
+            let key = ts_key(&a.ts);
+            if a.kind != EntryKind::Human {
+                return key;
+            }
+            let (Some(target), Some(url)) = (a.target_id.as_deref(), a.url.as_deref()) else {
+                return key;
+            };
+            let Some(earliest) = shifted_key(&a.ts, -HUMAN_NAV_MS) else {
+                return key;
+            };
+            // The latest navigation of that tab to that address, at or before the entry.
+            let found = (0..navigation.len()).rev().find(|&i| {
+                let n = &navigation[i];
+                nav_keys[i] <= key
+                    && nav_keys[i] >= earliest
+                    && n.event == NavEvent::Navigated
+                    && n.target_id == target
+                    && n.url.as_deref() == Some(url)
+            });
+            match found {
+                Some(i) => {
+                    human_navs.insert(i);
+                    nav_keys[i].clone()
+                }
+                None => key,
+            }
+        })
+        .collect();
+    (keys, human_navs)
+}
+
+/// How each tab is named when the page has no address for it at the moment shown.
+fn tab_info(
+    tabs: &[(String, String)],
+    actions: &[ActionEntry],
+    navigation: &[NavLine],
+    screens: &BTreeMap<String, Vec<IndexLine>>,
+) -> Vec<TabInfo> {
+    tabs.iter()
+        .enumerate()
+        .map(|(n, (target, _))| {
+            let with_host = |u: &Option<String>| u.clone().filter(|u| host_of(u).is_some());
+            let from_nav = navigation
+                .iter()
+                .filter(|l| &l.target_id == target && l.event != NavEvent::Closed)
+                .find_map(|l| with_host(&l.url));
+            let from_screen = || {
+                let mut lines: Vec<&IndexLine> = screens.get(target)?.iter().collect();
+                lines.sort_by_cached_key(|l| ts_key(&l.ts));
+                lines.into_iter().find_map(|l| with_host(&l.url))
+            };
+            let from_actions = || {
+                actions
+                    .iter()
+                    .filter(|a| a.target_id.as_deref() == Some(target.as_str()))
+                    .find_map(|a| with_host(&a.url))
+            };
+            let first_url = from_nav.or_else(from_screen).or_else(from_actions);
+            let opener = navigation
+                .iter()
+                .find(|l| &l.target_id == target && l.opener.is_some())
+                .and_then(|l| l.opener.clone());
+            let base = first_url
+                .as_deref()
+                .and_then(host_of)
+                .unwrap_or_else(|| format!("탭 {}", n + 1));
+            TabInfo {
+                target_id: target.clone(),
+                label: if opener.is_some() {
+                    format!("팝업 · {base}")
+                } else {
+                    base
+                },
+                first_url,
+                opener,
+            }
+        })
+        .collect()
+}
+
+/// The pages the tabs went to, and who took them there.
+fn visits(
+    actions: &[ActionEntry],
+    navigation: &[NavLine],
+    human_navs: &HashSet<usize>,
+) -> Vec<Visit> {
+    let windows: Vec<(String, String)> = actions
+        .iter()
+        .filter(|a| a.kind != EntryKind::Human)
+        .filter_map(|a| {
+            let end = shifted_key(&a.ts, a.duration_ms as i64 + COMMAND_GRACE_MS)?;
+            Some((ts_key(&a.ts), end))
+        })
+        .collect();
+    navigation
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.event == NavEvent::Navigated && valid_target_id(&n.target_id))
+        .filter_map(|(i, n)| {
+            let url = n.url.clone()?;
+            let key = ts_key(&n.ts);
+            let by = if human_navs.contains(&i) {
+                "human"
+            } else if windows.iter().any(|(from, to)| *from <= key && key <= *to) {
+                "command"
+            } else {
+                "other"
+            };
+            Some(Visit {
+                ts: n.ts.clone(),
+                target_id: n.target_id.clone(),
+                url,
+                by,
+            })
+        })
+        .collect()
+}
+
+/// What the page shows around each action, for every tab. `moments[i]` is the moment
+/// action `i` is judged at (see `moments`).
+#[allow(clippy::too_many_arguments)]
 fn views(
     manifest: &Manifest,
     actions: &[ActionEntry],
+    moments: &[String],
     tabs: &[(String, String)],
     tab: &HashMap<&str, Tab<'_>>,
     network: &[NetworkLine],
@@ -454,8 +694,15 @@ fn views(
             Some(next) => Some(next.ts.clone()),
             None => manifest.ended_at.clone(),
         };
-        let before_key = ts_key(&a.ts);
-        let after_key = after_ts.as_deref().map_or(END.to_string(), ts_key);
+        let before_key = moments[i].clone();
+        let after_key = match moments.get(i + 1) {
+            Some(next) => next.clone(),
+            None => manifest.ended_at.as_deref().map_or(END.to_string(), ts_key),
+        };
+        // A command's end, for the screen right after it when no capture came.
+        let end_key = (a.kind != EntryKind::Human)
+            .then(|| shifted_key(&a.ts, a.duration_ms as i64))
+            .flatten();
         let mut by_tab = BTreeMap::new();
         for (t, first) in tabs {
             // Not there yet (a tab opened later): nothing to show.
@@ -473,8 +720,25 @@ fn views(
                     (Some(name), true) => view.named(t, name, &a.ts, &a.url),
                     _ => view.screen_at(t, &before_key),
                 };
-                let after = match (&a.frame_after, own) {
-                    (Some(name), true) => view.named(t, name, &a.ts, &a.url),
+                let started_off = own
+                    && a.frame_before.is_none()
+                    && matches!(view.frame_at(&before_key), FrameAt::Off);
+                let after = match (&a.frame_after, own, &end_key) {
+                    (Some(name), true, _) => view.named(t, name, &a.ts, &a.url),
+                    // It left a screen-off page and no capture came: the first frame after
+                    // it, if one came soon enough; never a frame of a later moment.
+                    (None, true, Some(end)) if started_off => {
+                        let soon = shifted_key(&a.ts, a.duration_ms as i64 + LATE_AFTER_MS)
+                            .unwrap_or_else(|| end.clone());
+                        let until = soon.min(after_key.clone());
+                        match view.late_after(t, end, &until) {
+                            Some(late) => late,
+                            None => match view.screen_at(t, &after_key) {
+                                Screen::Frame { .. } => Screen::Missing,
+                                other => other,
+                            },
+                        }
+                    }
                     _ => view.screen_at(t, &after_key),
                 };
                 (before, after)
@@ -488,7 +752,7 @@ fn views(
                 },
             );
         }
-        let from = i.checked_sub(1).map(|p| ts_key(&actions[p].ts));
+        let from = i.checked_sub(1).map(|p| moments[p].clone());
         out.push(ActionView {
             seq: a.seq,
             after_ts,
@@ -548,12 +812,19 @@ pub fn build(paths: &Paths, recording_id: &str) -> std::io::Result<ReplayModel> 
             (t.as_str(), Tab::new(index, &navigation, t, present))
         })
         .collect();
-    let views = views(&manifest, &actions, &tabs, &per_tab, &network, &console);
+    let (moments, human_navs) = moments(&actions, &navigation);
+    let views = views(
+        &manifest, &actions, &moments, &tabs, &per_tab, &network, &console,
+    );
     drop(per_tab);
+    let tab_info = tab_info(&tabs, &actions, &navigation, &screens);
+    let visits = visits(&actions, &navigation, &human_navs);
     Ok(ReplayModel {
         start_seq: incidents.first().map(|i| i.seq),
         incidents,
         tabs: tabs.into_iter().map(|(t, _)| t).collect(),
+        tab_info,
+        visits,
         views,
         network,
         console,
@@ -773,9 +1044,20 @@ mod tests {
             frame_at(&index, &none, T1, &ts(8)),
             FrameAt::Frame(&index[3])
         );
-        // A navigation of that tab after the frame: the frame shows the page before.
+        // A navigation of that tab after the frame and before the time: the frame shows the
+        // page before.
         let navs = vec![nav(2, T1)];
-        assert_eq!(frame_at(&index, &navs, T1, &ts(2)), FrameAt::Missing);
+        assert_eq!(
+            frame_at(&index, &navs, T1, "2026-11-17T10:00:02.5Z"),
+            FrameAt::Missing
+        );
+        // Changed in 3-3 (was Missing): a navigation at the time itself has not reached the
+        // screen yet, so the frame before it still shows (P1: a person's link click showed
+        // "화면 없음" before it).
+        assert_eq!(
+            frame_at(&index, &navs, T1, &ts(2)),
+            FrameAt::Frame(&index[0])
+        );
         assert_eq!(
             frame_at(&index, &navs, T1, &ts(3)),
             FrameAt::Frame(&index[1])
@@ -995,10 +1277,11 @@ mod tests {
         assert_eq!(m.views[0].after_ts.as_deref(), Some(ts(2).as_str()));
         // seq 1 names its frames: the one on disk is shown, the one that never came is missing.
         assert_eq!(judged(1, T1), (f(T1, 1), "missing".into()));
-        // seq 2 at :03, a person's action in T1: T1 navigated at :03 after its :01 frame, so
-        // nothing shows it; after (:04) the :03.5 frame. T2: a frame and a navigation both at
-        // :03: the frame counts as the new page.
-        assert_eq!(judged(2, T1), ("missing".into(), f(T1, 3)));
+        // seq 2 at :03, a person's action in T1: T1 navigated at :03 after its :01 frame.
+        // Changed in 3-3 (was "missing"): that navigation is at the action's own moment, so
+        // the :01 frame (the page it left) is the screen before; after (:04) the :03.5 frame.
+        // T2: a frame and a navigation both at :03: the frame counts as the new page.
+        assert_eq!(judged(2, T1), (f(T1, 1), f(T1, 3)));
         assert_eq!(judged(2, T2), (f(T2, 2), f(T2, 2)));
         assert_eq!(
             m.views[2].tabs[T1].url.as_deref(),
@@ -1022,9 +1305,10 @@ mod tests {
             json["views"][2]["tabs"][T1]["after"],
             serde_json::json!({ "kind": "frame", "name": format!("{T1}/000003.jpg"), "ts": at("03.5"), "url": "https://example.test/" })
         );
+        // `late` is sent only when true.
         assert_eq!(
             json["views"][2]["tabs"][T1]["before"],
-            serde_json::json!({ "kind": "missing" })
+            serde_json::json!({ "kind": "frame", "name": format!("{T1}/000001.jpg"), "ts": ts(1), "url": "https://example.test/" })
         );
         assert_eq!(json["views"][1]["afterTs"], ts(3).to_string());
     }
@@ -1168,5 +1452,373 @@ mod tests {
         );
         // The page gets the views, not the raw index and navigation.
         assert!(json.get("screens").is_none() && json.get("navigation").is_none());
+    }
+
+    // ---- 3-3: the five replay problems of the 2b manual check P1 ----
+
+    const T3: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const ANIM: &str = "http://127.0.0.1:8765/anim.html";
+    const COUNTER: &str = "http://127.0.0.1:8765/counter.html";
+    const OFF: &str = "http://localhost:8765/off.html";
+
+    /// A command at `ts` taking `ms`, naming no frames (none was taken).
+    fn bare(seq: u64, ts: &str, ms: u64) -> ActionEntry {
+        ActionEntry {
+            ts: ts.into(),
+            duration_ms: ms,
+            frame_before: None,
+            frame_after: None,
+            url: Some(ANIM.into()),
+            ..command(seq, 0, "open", true, None)
+        }
+    }
+
+    /// A person's navigation of T1 to `url`, as the recorder writes it: the navigation line
+    /// at `nav_ts`, the entry a moment later (`entry_ts`) from the same event.
+    fn person(seq: u64, nav_ts: &str, entry_ts: &str, url: &str) -> (ActionEntry, NavLine) {
+        let entry = ActionEntry {
+            seq,
+            ..ActionEntry::human(
+                "s_abcdefgh",
+                entry_ts,
+                T1,
+                Some(url.into()),
+                "followed a link or form outside a command",
+                false,
+            )
+        };
+        let line = NavLine {
+            ts: nav_ts.into(),
+            target_id: T1.into(),
+            event: NavEvent::Navigated,
+            url: Some(url.into()),
+            opener: None,
+        };
+        (entry, line)
+    }
+
+    fn page(ts: &str, n: u32, url: &str) -> IndexLine {
+        IndexLine {
+            ts: ts.into(),
+            url: Some(url.into()),
+            ..frame(0, n)
+        }
+    }
+
+    fn off_mark(ts: &str, url: &str) -> IndexLine {
+        IndexLine {
+            ts: ts.into(),
+            url: Some(url.into()),
+            ..marker(0, FrameKind::Off)
+        }
+    }
+
+    fn with_navigation(dir: &Path, navs: &[NavLine]) {
+        std::fs::write(dir.join("navigation.jsonl"), lines(navs)).unwrap();
+    }
+
+    fn own(m: &ReplayModel, seq: u64) -> (&Screen, &Screen) {
+        let i = m.actions.iter().position(|a| a.seq == seq).unwrap();
+        let v = &m.views[i].tabs[T1];
+        (&v.before, v.after.as_ref().unwrap_or(&v.before))
+    }
+
+    #[test]
+    fn a_human_navigation_shows_the_page_before_it() {
+        // R-e. The entry is written a moment after its navigation line: judged at the
+        // line's time, the frame of the page it left shows.
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let (entry, line) = person(2, &at("05.000100"), &at("05.000150"), COUNTER);
+        let dir = plant(
+            &paths,
+            RA_ID,
+            &[bare(1, &at("01"), 100), entry],
+            &[page(&at("01.5"), 1, ANIM), page(&at("06"), 2, COUNTER)],
+        );
+        with_navigation(&dir, &[line]);
+        let m = build(&paths, RA_ID).unwrap();
+        let (before, after) = own(&m, 2);
+        assert_eq!(word(before), format!("frame:{T1}/000001.jpg"));
+        assert_eq!(word(after), format!("frame:{T1}/000002.jpg"));
+        // Its tab's address at the entry is the page it went to.
+        assert_eq!(m.views[1].tabs[T1].url.as_deref(), Some(COUNTER));
+        // An entry with another address, or one too long after the line, is judged at its
+        // own time: the navigation is before it.
+        let (far, far_line) = person(2, &at("05.000100"), &at("06.5"), COUNTER);
+        let dir = plant(
+            &paths,
+            "r_bbbbbbbb",
+            &[bare(1, &at("01"), 100), far],
+            &[page(&at("01.5"), 1, ANIM)],
+        );
+        with_navigation(&dir, &[far_line]);
+        let m = build(&paths, "r_bbbbbbbb").unwrap();
+        assert_eq!(word(own(&m, 2).0), "missing");
+    }
+
+    #[test]
+    fn after_ending_at_a_human_navigation_is_the_page_before() {
+        // R-d (2), and any command followed by a person's navigation: "after" is judged just
+        // before that navigation.
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let (entry, line) = person(2, &at("05.000100"), &at("05.000150"), COUNTER);
+        let dir = plant(
+            &paths,
+            RA_ID,
+            &[bare(1, &at("02"), 100), entry],
+            &[
+                page(&at("01"), 1, ANIM),
+                page(&at("03"), 2, ANIM),
+                page(&at("06"), 3, COUNTER),
+            ],
+        );
+        with_navigation(&dir, &[line]);
+        let m = build(&paths, RA_ID).unwrap();
+        assert_eq!(word(own(&m, 1).1), format!("frame:{T1}/000002.jpg"));
+    }
+
+    /// P1 step 6 and 7: `open` of the off page, `open` back to anim (leaving the off page:
+    /// no capture while the new page had not painted), a person's link click.
+    fn p1_off_steps(paths: &Paths, id: &str, after_frames: &[IndexLine]) -> ReplayModel {
+        let (entry, line) = person(3, &at("12.000100"), &at("12.000150"), COUNTER);
+        let mut leave = bare(2, &at("06"), 500);
+        leave.frame_before = None;
+        let mut enter = bare(1, &at("03"), 300);
+        enter.frame_before = Some(format!("{T1}/000001.jpg"));
+        enter.url = Some(OFF.into());
+        let mut index = vec![page(&at("01"), 1, ANIM), off_mark(&at("03.1"), OFF)];
+        index.extend_from_slice(after_frames);
+        let dir = plant(paths, id, &[enter, leave, entry], &index);
+        with_navigation(
+            &dir,
+            &[
+                NavLine {
+                    ts: at("03.1"),
+                    target_id: T1.into(),
+                    event: NavEvent::Navigated,
+                    url: Some(OFF.into()),
+                    opener: None,
+                },
+                NavLine {
+                    ts: at("06.2"),
+                    target_id: T1.into(),
+                    event: NavEvent::Navigated,
+                    url: Some(ANIM.into()),
+                    opener: None,
+                },
+                line,
+            ],
+        );
+        build(paths, id).unwrap()
+    }
+
+    #[test]
+    fn leaving_an_off_page_takes_the_first_frame_after() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        // The new page painted at :06.8, after the command ended (:06.5).
+        let m = p1_off_steps(
+            &paths,
+            RA_ID,
+            &[page(&at("06.8"), 2, ANIM), page(&at("09"), 3, ANIM)],
+        );
+        let (before, after) = own(&m, 2);
+        assert_eq!(*before, Screen::Off);
+        assert_eq!(
+            *after,
+            Screen::Frame {
+                name: format!("{T1}/000002.jpg"),
+                ts: at("06.8"),
+                url: Some(ANIM.into()),
+                late: true,
+            }
+        );
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["views"][1]["tabs"][T1]["after"]["late"], true);
+        // The command that went to the off page: after it the screen is off.
+        assert_eq!(*own(&m, 1).1, Screen::Off);
+
+        // The first frame more than 3 s after the end: not the screen right after it.
+        let m = p1_off_steps(&paths, "r_bbbbbbbb", &[page(&at("10"), 2, ANIM)]);
+        assert_eq!(*own(&m, 2).1, Screen::Missing);
+        // No frame at all before the next action: still off then.
+        let m = p1_off_steps(&paths, "r_cccccccc", &[]);
+        assert_eq!(*own(&m, 2).1, Screen::Off);
+    }
+
+    #[test]
+    fn a_command_staying_on_an_off_page_is_off_both_sides() {
+        // R-d (1): nothing of an off page is recorded; both sides say so ("화면 기록 꺼짐"),
+        // never "화면 없음", whether the next action is a command or a person's navigation.
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let mut get = bare(2, &at("04"), 50);
+        get.command = "get".into();
+        let next = bare(3, &at("06"), 50);
+        plant(
+            &paths,
+            RA_ID,
+            &[bare(1, &at("02"), 300), get.clone(), next],
+            &[page(&at("01"), 1, ANIM), off_mark(&at("02.1"), OFF)],
+        );
+        let m = build(&paths, RA_ID).unwrap();
+        assert_eq!(own(&m, 2), (&Screen::Off, &Screen::Off));
+        let (entry, line) = person(3, &at("07.000100"), &at("07.000150"), OFF);
+        let dir = plant(
+            &paths,
+            "r_bbbbbbbb",
+            &[bare(1, &at("02"), 300), get, entry],
+            &[page(&at("01"), 1, ANIM), off_mark(&at("02.1"), OFF)],
+        );
+        with_navigation(&dir, &[line]);
+        let m = build(&paths, "r_bbbbbbbb").unwrap();
+        assert_eq!(own(&m, 2), (&Screen::Off, &Screen::Off));
+        assert_eq!(*own(&m, 3).0, Screen::Off);
+    }
+
+    #[test]
+    fn the_late_frame_is_never_from_an_off_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        // An off marker first after the end (it went to another off page): no frame.
+        let m = p1_off_steps(
+            &paths,
+            RA_ID,
+            &[off_mark(&at("06.6"), OFF), page(&at("07"), 2, ANIM)],
+        );
+        assert_eq!(*own(&m, 2).1, Screen::Missing);
+        // A frame on a host the tab was off on: not shown (whatever wrote it).
+        let m = p1_off_steps(
+            &paths,
+            "r_bbbbbbbb",
+            &[page(&at("06.8"), 2, "http://localhost:8765/other.html")],
+        );
+        assert_eq!(*own(&m, 2).1, Screen::Missing);
+        // A frame with no address: not shown.
+        let mut nameless = page(&at("06.8"), 2, ANIM);
+        nameless.url = None;
+        let m = p1_off_steps(&paths, "r_cccccccc", &[nameless]);
+        assert_eq!(*own(&m, 2).1, Screen::Missing);
+        // After the recording was capped: capped.
+        let m = p1_off_steps(
+            &paths,
+            "r_dddddddd",
+            &[marker(6, FrameKind::Capped), page(&at("06.8"), 2, ANIM)],
+        );
+        assert_eq!(*own(&m, 2).1, Screen::Capped);
+        // Never anything before the command ended.
+        let m = p1_off_steps(&paths, "r_eeeeeeee", &[page(&at("06.3"), 2, ANIM)]);
+        assert_eq!(*own(&m, 2).1, Screen::Missing);
+    }
+
+    #[test]
+    fn every_tab_has_a_label_that_is_not_its_id() {
+        // R-a. T1: attached before its first navigation, named by its frames' address; T2:
+        // a popup T1 opened that went somewhere later; T3: nothing with a host.
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let mut in_t3 = bare(2, &at("05"), 10);
+        in_t3.target_id = Some(T3.into());
+        in_t3.url = Some("about:blank".into());
+        let dir = plant(
+            &paths,
+            RA_ID,
+            &[bare(1, &at("01"), 10), in_t3],
+            &[page(&at("00.5"), 1, ANIM)],
+        );
+        let line = |ts: &str, target: &str, event: NavEvent, url: Option<&str>| NavLine {
+            ts: ts.into(),
+            target_id: target.into(),
+            event,
+            url: url.map(String::from),
+            opener: (event == NavEvent::Created && target == T2).then(|| T1.to_string()),
+        };
+        with_navigation(
+            &dir,
+            &[
+                line(&at("02"), T2, NavEvent::Created, None),
+                line(&at("02.1"), T2, NavEvent::Navigated, Some("about:blank")),
+                line(
+                    &at("03"),
+                    T2,
+                    NavEvent::Navigated,
+                    Some("https://pop.test:8443/x"),
+                ),
+                line(&at("04"), T3, NavEvent::Created, Some("about:blank")),
+            ],
+        );
+        let m = build(&paths, RA_ID).unwrap();
+        let labels: Vec<(&str, &str)> = m
+            .tab_info
+            .iter()
+            .map(|t| (t.target_id.as_str(), t.label.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                (T1, "127.0.0.1:8765"),
+                (T2, "팝업 · pop.test:8443"),
+                (T3, "탭 3"),
+            ]
+        );
+        assert_eq!(m.tab_info[1].opener.as_deref(), Some(T1));
+        assert_eq!(m.tab_info[0].first_url.as_deref(), Some(ANIM));
+        let json = serde_json::to_string(&m.tab_info).unwrap();
+        for t in &m.tab_info {
+            assert!(!t.label.contains(&t.target_id[..8]), "{json}");
+        }
+        // Only from what was recorded: actions name T1's address when nothing else does.
+        let dir = plant(&paths, "r_bbbbbbbb", &[bare(1, &at("01"), 10)], &[]);
+        std::fs::remove_dir_all(dir.join("screen")).unwrap();
+        let m = build(&paths, "r_bbbbbbbb").unwrap();
+        assert_eq!(m.tab_info[0].label, "127.0.0.1:8765");
+    }
+
+    #[test]
+    fn visits_list_navigations_with_who() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let (entry, human_line) = person(2, &at("05.000100"), &at("05.000150"), COUNTER);
+        let dir = plant(&paths, RA_ID, &[bare(1, &at("02"), 500), entry], &[]);
+        let nav = |ts: &str, url: &str| NavLine {
+            ts: ts.into(),
+            target_id: T1.into(),
+            event: NavEvent::Navigated,
+            url: Some(url.into()),
+            opener: None,
+        };
+        with_navigation(
+            &dir,
+            &[
+                nav(&at("09"), "https://later.test/"),
+                human_line,
+                nav(&at("02.3"), ANIM),
+                // Within the second after the command ended.
+                nav(&at("03.2"), "https://redirected.test/"),
+                // Not a navigation.
+                NavLine {
+                    event: NavEvent::Closed,
+                    url: None,
+                    ..nav(&at("10"), "")
+                },
+            ],
+        );
+        let m = build(&paths, RA_ID).unwrap();
+        let got: Vec<(&str, &str, &str)> = m
+            .visits
+            .iter()
+            .map(|v| (v.ts.as_str(), v.url.as_str(), v.by))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (at("02.3").as_str(), ANIM, "command"),
+                (at("03.2").as_str(), "https://redirected.test/", "command"),
+                (at("05.000100").as_str(), COUNTER, "human"),
+                (at("09").as_str(), "https://later.test/", "other"),
+            ]
+        );
     }
 }

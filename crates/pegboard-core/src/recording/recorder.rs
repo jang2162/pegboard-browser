@@ -1013,7 +1013,9 @@ impl Recorder {
             match self.ticket_now(id, target) {
                 Ticket::Ready(key) => return Some(CaptureTicket { conn, key }),
                 Ticket::Never => return None,
-                Ticket::Wait => tokio::time::sleep(TICKET_POLL).await,
+                // A held screen that does not open within the limit marks the tab like a
+                // frozen one (`capture_after`): the next commands do not wait for it again.
+                Ticket::Wait | Ticket::Held => tokio::time::sleep(TICKET_POLL).await,
                 Ticket::Attach if !attached => {
                     attached = true;
                     // In a task of its own: a limit reached meanwhile does not cut the attach.
@@ -1025,7 +1027,8 @@ impl Recorder {
     }
 
     /// Whether `target` may be captured now for the session `id` (F5: only on a document
-    /// the gate lets through, sent after its frameNavigated; here also not while held).
+    /// the gate lets through, sent after its frameNavigated; here also not while held: then
+    /// `Held`, and the capture waits until the new document painted).
     fn ticket_now(&self, id: &SessionId, target: &str) -> Ticket {
         let st = self.state();
         let Some(sess) = st.sessions.get(id) else {
@@ -1055,7 +1058,7 @@ impl Recorder {
             return Ticket::Wait;
         }
         if screen.gate.held_at(Instant::now()) {
-            return Ticket::Never;
+            return Ticket::Held;
         }
         match screen.gate.capture_ticket(&self.opts.config) {
             Some(navigation) => Ticket::Ready(CaptureKey {
@@ -1626,12 +1629,21 @@ impl Recorder {
                 };
                 let signal = follow.committed(url);
                 if let Some(rec) = &sess.rec {
-                    rec.nav(target, NavEvent::Navigated, Some(url), None);
+                    // One time for both: a person's navigation is judged at its own moment
+                    // (replay `moments`).
+                    let ts = now_ts();
+                    rec.line(Line::Nav(nav_line(
+                        &ts,
+                        target,
+                        NavEvent::Navigated,
+                        Some(url),
+                        None,
+                    )));
                     let mark = signal
                         .filter(|_| !announced)
                         .and_then(|s| classify(&s, sess.windows.covers(now), false));
                     if let Some((what, certain)) = mark {
-                        rec.human(session, &now_ts(), target, Some(url), &what, certain);
+                        rec.human(session, &ts, target, Some(url), &what, certain);
                     }
                 }
             }
@@ -1901,6 +1913,10 @@ enum Ticket {
     Wait,
     /// In the recording's scope, not attached, and no attach under way.
     Attach,
+    /// Its screen is held (a new document after a screen-off page, not painted yet): waited
+    /// for within the capture limit, then captured like any open page (3-3: before, a
+    /// command leaving a screen-off page never had a frame after it).
+    Held,
     Never,
 }
 
@@ -3061,7 +3077,7 @@ mod tests {
             navigated("http://c.test/", "L3", "Navigation"),
             ms(30),
         );
-        assert!(matches!(r.ticket_now(&id, T1), Ticket::Never));
+        assert!(matches!(r.ticket_now(&id, T1), Ticket::Held));
         feed(&r, &id, fcp("L3"), ms(40));
         let Ticket::Ready(on_c) = r.ticket_now(&id, T1) else {
             panic!("c painted");
@@ -3403,6 +3419,60 @@ mod tests {
         assert_eq!(after.name, format!("{T1}/000001.jpg"));
     }
 
+    /// A command that leaves a screen-off page: its capture waits for the new document's
+    /// paint (taken after it, never before), within the limit.
+    #[tokio::test]
+    async fn leaving_an_off_page_the_capture_waits_for_the_paint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (r, id) = rig_on(tmp.path(), &fake_browser(true, 0).await).await;
+        let now = Instant::now();
+        feed(
+            &r,
+            &id,
+            navigated("http://screen-off.test/", "L1", "Navigation"),
+            now,
+        );
+        feed(
+            &r,
+            &id,
+            navigated("http://c.test/", "L2", "Navigation"),
+            now,
+        );
+        let t = Instant::now();
+        let waiting = {
+            let r = r.clone();
+            let id = id.clone();
+            tokio::spawn(async move { r.after_command(&id, Some(T1)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!waiting.is_finished(), "captured before the paint");
+        feed(&r, &id, fcp("L2"), Instant::now());
+        let after = waiting.await.unwrap().expect("a capture after the paint");
+        assert!(after.written.await.unwrap());
+        assert!(t.elapsed() < CAPTURE_LIMIT + Duration::from_millis(50));
+
+        // A page that never paints: nothing, within the limit; the next command does not
+        // wait again.
+        feed(
+            &r,
+            &id,
+            navigated("http://screen-off.test/", "L3", "Navigation"),
+            now,
+        );
+        feed(
+            &r,
+            &id,
+            navigated("http://d.test/", "L4", "Navigation"),
+            now,
+        );
+        let t = Instant::now();
+        assert!(r.after_command(&id, Some(T1)).await.is_none());
+        assert!(t.elapsed() < CAPTURE_LIMIT + Duration::from_millis(100));
+        let t = Instant::now();
+        assert!(r.after_command(&id, Some(T1)).await.is_none());
+        assert!(t.elapsed() < Duration::from_millis(20), "{:?}", t.elapsed());
+    }
+
     // ---- navigation, people, extras (task 5) ----
 
     fn lines<T: serde::de::DeserializeOwned>(manifest: &ManifestHandle, file: &str) -> Vec<T> {
@@ -3578,6 +3648,13 @@ mod tests {
             .map(|u| (NavEvent::Navigated, Some(u.to_string())))
             .collect::<Vec<_>>()
         );
+        // A mark has its navigation line's time (the replay judges it at that moment).
+        for mark in &marks {
+            assert!(
+                nav.iter().any(|l| l.ts == mark.ts && l.url == mark.url),
+                "{mark:?} {nav:?}"
+            );
+        }
         let text = std::fs::read_to_string(manifest.dir().join("navigation.jsonl")).unwrap();
         assert!(!text.contains("SECRET") && !text.contains("u:p@"), "{text}");
         assert_eq!(mode(&manifest.dir().join("navigation.jsonl")), 0o600);
