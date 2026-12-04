@@ -137,9 +137,9 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 
 | 자리 | 하는 일 |
 |---|---|
-| `pegboard/webui/pegboard_ui_config`, `pegboard_ui` | 호스트 `pegboard`를 `MainParts::PreProfileInit`에서 등록(업스트림 0줄). WebUI는 사람의 일반 프로필에서만 켜진다. 데이터 소스는 넣어 둔 리소스(`embed_resources.py`, grit 없음)와 `frame/<녹화>/<탭>/<번호>.jpg`(꼴이 맞을 때만 데몬에 묻는다), 자기 CSP(Trusted Types, `connect-src 'none'`, `frame-ancestors 'none'`) |
+| `pegboard/webui/pegboard_ui_config`, `pegboard_ui` | 호스트 `pegboard`를 `MainParts::PreProfileInit`에서 등록(업스트림 0줄). WebUI는 사람의 일반 프로필에서만 켜진다. 데이터 소스(`URLDataSource`)는 넣어 둔 리소스(`embed_resources.py`, grit 없음)와 `frame/<녹화>/<탭>/<번호>.jpg`(꼴이 맞고, 요청한 화면(`wc_getter`)이 있고 캡처 중이 아닐 때만 그 화면의 요청으로 데몬에 묻는다), 자기 CSP(Trusted Types, `connect-src 'none'`, `frame-ancestors 'none'`)와 `Cross-Origin-Resource-Policy: same-origin` |
 | `pegboard/webui/pegboard_ui_methods.h` | 페이지가 부를 수 있는 메서드 12개와 바꾸는 것 표시(★). 데몬의 `ui::METHODS`와 같아야 한다(시험 `method_lists_match`) |
-| `pegboard/webui/ui_handler` | 메서드 목록 밖 거부, ★는 그 프레임의 사용자 활성화를 소비해야 나감, `showSession`(에이전트 탭만 앞으로), `copy`(4 KiB까지, 클릭 필요) |
+| `pegboard/webui/ui_handler` | 메서드 목록 밖 거부, ★는 그 프레임의 사용자 활성화를 소비해야 나감, 탭이 앞으로 오거나 창이 활성화되거나 문서가 뜬 뒤 1초는 거부(`too_soon`, 100ms마다와 클릭 때 탭을 본다), 캡처 중에는 읽기 거부(`being_captured`, 페이지에 `pegboard-capture`), `showSession`(에이전트 탭만 앞으로), `copy`(4 KiB까지, 제어·서식·안 보이는 글자 없이, 클릭 필요) |
 | `pegboard/webui/ui_broker` | 요청 번호, 크기(64 KiB / 32 MiB / 프레임 8 MiB)·개수(페이지 16, 전체 64)·시간(15초, `recordings.get` 30초) 한도, 주인이 떠나면 기다리던 요청 실패와 페이지의 연결 표시 |
 | `pegboard/webui/open_ui`, `menu_mac.mm` | `openUi`와 앱 메뉴 "Pegboard 열기": 사람 창(없으면 새로)에 열고 같은 경로의 탭을 다시 쓴다. 경로는 ``, `recordings`, `recordings/r_…`, `confirmations`, `settings`만 |
 | `pegboard/webui/resources/` | `index.html`, `app.js`, `app.css`, `replay_view.js`(재생 보기 ES 모듈. 순정 모드의 루프백 재생 페이지도 같은 파일을 쓴다) |

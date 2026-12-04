@@ -1987,3 +1987,17 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 - `rebase/watch`에 화면이 기대는 업스트림 파일(WebUI 설정·데이터 소스·CSP, 확장 열기·찍기, 사용자 활성화). `rebase.sh check` 보고서에 "chrome://pegboard host upstream"(패치 뒤 `webui_url_constants.cc`의 `"pegboard"` 수). `test_rebase.sh` 49개(새 `pegboard_host_collision_reported`, 세기를 없애는 변형이 실패).
 - 159 미리 보기(빌드 없이 임시 인덱스): `pegboard-ui.patch`는 `159.0.8154.59`에 깨끗이 얹힌다. 159에 `pegboard` 호스트는 없다.
+
+### 3-3 보안 검토 반영 (2026-12-04)
+
+- **I-1 클릭 보호.** 브라우저: `UiHandler`가 100ms마다(그리고 클릭이 셀 때) 탭을 보고, 탭이 앞으로 나오거나(보임 + 활성 탭) 창이 활성화되거나 문서가 뜬(`ready`) 뒤 1초 동안 바꾸는 요청·`showSession`·`copy`를 `too_soon`으로 거부한다(확인 창 `kLock` 1초와 같음). 페이지: 확인 카드는 확인마다 한 번 만들어 자리를 지키고(같은 목록이면 다시 만들지 않음, 새 카드는 뒤에), 같은 자리(문서 좌표와 폭)에 1초 머문 뒤에야 단추가 켜진다. 지금 화면에서 확인을 세션 위로. 녹화 삭제는 두 번(600ms~5초 사이의 두 번째 클릭). 카드는 확인 창처럼 세션·프로필, 분류와 문장, 남은 시간(1초마다).
+  - 관찰: 거부 알림(`#notice`)이 뜨면 카드가 밀려 다시 1초를 기다린다(의도한 동작. `confirmation_buttons_answer_with_a_click`가 그것을 기다리게 고침).
+  - 창 활성화를 따로 세는 까닭: 테스트 기기처럼 창이 비활성인 채로 합성 입력이 오면 탭 바뀜만 센다. 비활성 창으로의 실제 클릭은 먼저 창을 활성화하므로 보호된다.
+- **I-2 캡처.** 탭 캡처는 탭을 따라간다: 웹 페이지(탭 B)의 `getDisplayMedia`가 고른 탭 A가 웹 페이지에서 뒤로 가기로 `chrome://pegboard`에 와도 트랙은 `live`였다(`a_captured_tab_shows_no_data`, 소스는 `--auto-select-tab-capture-source-by-title`). 대책: `IsBeingCaptured`이면 읽기 거부(`being_captured`), 프레임 안 내줌, 페이지는 "화면 공유 중"만. 트랙을 멈추면 페이지가 다시 읽는다. 바뀜 알림이 없어 100ms마다 본다. `IsBeingCaptured`는 썸네일·공유 선택 창의 탭 미리 보기에도 켜지므로 그동안도 내용이 사라진다(그쪽이 안전하다). 화면 전체·창 공유는 알아채지 못한다(M-3, architecture 11절 남는 위험).
+- **작은 것.** 데몬이 개요의 세션 이름·프로필, 녹화 목록, 재생 모델의 manifest, 지난 결정의 세션 이름을 `display_text`로 넘긴다. `plain()`의 글자 집합을 데몬의 `is_format`·`is_invisible`과 맞췄다. `copy`는 제어·서식·안 보이는 글자가 든 글을 거부하고 페이지는 보이는 주소 그대로일 때만 복사 단추를 켠다. 데이터 소스를 `WebUIDataSource`에서 `URLDataSource`로 바꿔 프레임 요청의 화면을 `wc_getter`로 알고, 페이지마다 한도(16)를 그 화면에 세고 화면이 닫히면 기다리던 것을 실패로 끝낸다(`page_gone`). 모든 응답에 `Cross-Origin-Resource-Policy: same-origin`. `URLDataSource`의 기본값은 `Content-Type`을 보내지 않아 모듈 스크립트가 안 떴다(첫 실행 45개 중 34개 실패) → `ShouldServeMimeTypeAsContentTypeHeader`.
+- 시험 기기 `webui` 45/45(새 시험 4개: `a_click_right_after_the_tab_comes_back_changes_nothing`, `a_card_that_comes_under_the_pointer_is_not_answered`, `frames_count_against_their_own_page`, `a_captured_tab_shows_no_data`).
+- 변형(묶음마다 한 번 빌드, 되돌린 뒤 `//pegboard` 전체 `touch`):
+  - 묶음 X(6개 실패, 변형마다 하나): 브라우저의 1초 검사 → `a_click_right_after_the_tab_comes_back_changes_nothing`; 캡처 중 읽기 거부 → `a_captured_tab_shows_no_data`(읽기 단언); `copy`의 글자 검사 → `copy_needs_a_gesture_and_a_short_text`; 프레임을 모두 한 페이지 번호로 → `frames_count_against_their_own_page`; CORP 빼기 → `every_response_has_the_csp_and_no_store`; 페이지 카드의 1초 → `a_card_that_comes_under_the_pointer_is_not_answered`.
+  - 묶음 Y(3개 실패): 캡처 중 프레임 거부 → `a_captured_tab_shows_no_data`(프레임 단언); 카드를 늘 다시 만들기 → `a_card_that_comes_under_the_pointer_is_not_answered`; 삭제 한 번에 → `keep_and_delete_need_a_click`.
+  - Rust: 목록·manifest의 `display_text` 빼기 → `recording_names_are_escaped_for_the_page`, `the_session_name_is_escaped`.
+- 반영 뒤(깨끗한 트리에서 다시 빌드한 Sparkle 포함 개발 앱): `fork-core` **362 통과, 0 실패**(1,355초, `e2e_webui` 45 포함), `fork-cli` **15 통과, 0 실패**(63초). 배포 빌드 증분 2분 29초, 정적 확인 그대로(`PEGBOARD_TEST_` 접두어 하나, `PEGBOARD_TEST_UI_`·시험 명령 이름 없음, `frame-ancestors 'none'`·`same-origin` 있음, "Pegboard Safe Storage" 있고 "Chromium Safe Storage" 없음). 개발 증분 1분 37초~2분 44초. Rust 단위 시험 `pegboard-core` 553.
