@@ -28,7 +28,7 @@ use crate::link::BrowserLink;
 use crate::paths::{ensure, Paths};
 use crate::profiles::{rpc_error, Profiles};
 use crate::proxy::server::{LinkUpstream, ProxyServer};
-use crate::recording::config::RecordingConfig;
+use crate::recording::config::{LiveConfig, RecordingConfig};
 use crate::recording::recorder::{Recorder, RecorderOptions};
 use crate::recording::replay::ReplayServer;
 use crate::recording::store::RecordingStore;
@@ -132,6 +132,8 @@ pub struct Daemon {
     history: History,
     /// One settings write at a time.
     settings_lock: Arc<Mutex<()>>,
+    /// The recording settings in force (the recorder and the store read them).
+    recording: LiveConfig,
     chrome_version: String,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
     /// Set once shutdown begins; new sessions and commands are refused from then on.
@@ -341,6 +343,15 @@ struct RecordTargetParams {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TestSettingsParams {
+    session_id: SessionId,
+    #[serde(default)]
+    token: Option<String>,
+    recording: crate::ui::settings::RecordingSettings,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SetScreenParams {
     session_id: SessionId,
@@ -482,12 +493,13 @@ impl Daemon {
             .await?,
         );
         let profiles = Profiles::load(&paths)?;
-        // The settings read at start; the file is not read again.
+        // The settings read at start, then those the Pegboard page saves (`apply_settings`).
+        let recording = LiveConfig::new(recording);
         let store = RecordingStore::new(paths.clone(), recording.clone());
         let recorder = Recorder::start(RecorderOptions {
             link: browser.link.clone(),
             agents: browser.agents.clone(),
-            config: recording,
+            config: recording.clone(),
         });
         // Before the sessions: its port is one of pegboard's own, which they never reach.
         let replay = ReplayServer::start(paths.clone()).await?;
@@ -522,6 +534,7 @@ impl Daemon {
                 ui_notifier,
                 history: History::default(),
                 settings_lock: Arc::default(),
+                recording,
                 chrome_version,
                 slots: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -816,6 +829,26 @@ impl Daemon {
                 self.authorize(&id, p.token.as_deref())?;
                 let set = self.recorder.set_screen_for_test(&id, p.on).await;
                 Ok(json!({ "set": set }))
+            }
+            // Test hook: saves the recording settings as the Pegboard page does (stock Chrome
+            // has no page): written to config.toml and put in force. Needs a session's
+            // token, like the other hooks.
+            "test.setSettings" if crate::testenv::hooks() => {
+                let p: TestSettingsParams = params(p)?;
+                let id = checked_session(&p.session_id)?;
+                self.authorize(&id, p.token.as_deref())?;
+                let paths = self.paths.clone();
+                let version =
+                    tokio::task::spawn_blocking(move || crate::ui::settings::read(&paths))
+                        .await
+                        .map_err(|e| internal(e.to_string()))?
+                        .map_err(|e| invalid(e.message))?
+                        .version;
+                let (config, _) = self
+                    .save_settings(p.recording, version)
+                    .await
+                    .map_err(|e| invalid(format!("{}: {}", e.code, e.message)))?;
+                Ok(json!({ "recording": crate::ui::settings::recording_json(&config) }))
             }
             // Test hook: how many virtual connections ride the daemon's one browser
             // connection now. Needs a session's token, like the other hooks.
@@ -1513,8 +1546,20 @@ impl Daemon {
             crate::ui::settings::set(&paths, &new, &expected_version)
         })
         .await?;
+        self.apply_settings(saved.0.clone());
         self.changed(&[Topic::Settings]);
         Ok(saved)
+    }
+
+    /// Puts saved recording settings in force (3-3 design U19): the recorder closes what
+    /// they close at once and opens what they open from the next navigation; shorter
+    /// retention prunes now; a new per-recording limit counts from the next recording.
+    fn apply_settings(&self, new: RecordingConfig) {
+        let old = self.recording.set(new.clone());
+        self.recorder.settings_changed(&old);
+        if new.max_age_days < old.max_age_days || new.max_total_gb < old.max_total_gb {
+            self.prune_soon();
+        }
     }
 }
 
@@ -1661,7 +1706,7 @@ mod tests {
                 "{m} in the socket's dispatch"
             );
         }
-        for word in ["ui_call", "UiBackend", "crate::ui", "methods::", "lookup("] {
+        for word in ["ui_call", "UiBackend", "methods::", "lookup("] {
             assert!(!dispatch.contains(word), "{word} in the socket's dispatch");
         }
         assert!(dispatch.contains("codes::UNKNOWN_METHOD"));

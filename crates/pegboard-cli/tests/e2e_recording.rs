@@ -2630,3 +2630,202 @@ fn socket_does_not_offer_ui_methods() {
         );
     }
 }
+
+// ---- settings applied while recording (phase 3-3 task 7) ----
+
+/// Saves the recording settings as the Pegboard page does (test hook `test.setSettings`).
+fn set_settings(home: &Home, handle: &str, domains: &[&str], max_age_days: u32) -> Value {
+    hook(
+        home,
+        "test.setSettings",
+        json!({
+            "sessionId": id_of(handle),
+            "token": token_of(handle),
+            "recording": {
+                "maxAgeDays": max_age_days,
+                "maxTotalGb": 5.0,
+                "maxPerRecordingGb": 1.0,
+                "screenOffDomains": domains,
+            },
+        }),
+    )
+}
+
+/// The `ts` (ms) of the target's first `off` line at or after `since`.
+fn off_after(dir: &Path, target: &str, since: i64) -> Option<i64> {
+    index(dir, target)
+        .iter()
+        .filter(|l| l["kind"] == "off")
+        .map(|l| ts_ms(l["ts"].as_str().unwrap()))
+        .find(|t| *t >= since)
+}
+
+/// Frame lines (with a file) of the target after `since` (ms).
+fn frames_after(dir: &Path, target: &str, since: i64) -> Vec<Value> {
+    index(dir, target)
+        .into_iter()
+        .filter(|l| l["file"].is_string() && ts_ms(l["ts"].as_str().unwrap()) > since)
+        .collect()
+}
+
+#[test]
+#[ignore]
+fn adding_a_screen_off_domain_closes_open_tabs_now() {
+    let origin = fixture();
+    let home = screen_home(SCREEN_OFF_CONFIG);
+    let h = create(&home, &format!("{origin}/animated"));
+    let a = targets(&home, &h)[0].clone();
+    std::thread::sleep(Duration::from_millis(1500));
+    let before = now_ms();
+    let r = set_settings(&home, &h, &["screen-off.test", "127.0.0.1"], 14);
+    let applied = now_ms();
+    assert_eq!(
+        r["recording"]["screenOffDomains"],
+        json!(["127.0.0.1", "screen-off.test"]),
+        "{r}"
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    close(&home, &h);
+    let dir = recording_dir(&home, &h);
+    assert_index_matches_files(&dir);
+    let off = off_after(&dir, &a, before).unwrap_or_else(|| panic!("{:?}", index(&dir, &a)));
+    assert!(
+        off <= applied + 1000,
+        "the off marker came {} ms late",
+        off - applied
+    );
+    assert!(
+        frames_after(&dir, &a, off).is_empty(),
+        "{:?}",
+        frames_after(&dir, &a, off)
+    );
+    assert!(!changes(&dir, &a).is_empty(), "frames before the change");
+    // The file keeps its other table and has the new list.
+    let text = std::fs::read_to_string(home.path().join("config.toml")).unwrap();
+    assert!(
+        text.contains("[browser]") && text.contains("127.0.0.1"),
+        "{text}"
+    );
+}
+
+#[test]
+#[ignore]
+fn a_capture_in_flight_when_closing_is_dropped() {
+    let origin = fixture();
+    let home = screen_home_with(
+        SCREEN_OFF_CONFIG,
+        &[("PEGBOARD_TEST_CAPTURE_DELAY_MS", "350")],
+    );
+    let h = create(&home, &format!("{origin}/animated"));
+    let a = targets(&home, &h)[0].clone();
+    std::thread::sleep(Duration::from_millis(1500));
+    // The command's capture is held 350 ms before it is sent; the change comes meanwhile.
+    let running = {
+        let path = home.path().to_path_buf();
+        let h = h.clone();
+        std::thread::spawn(move || {
+            let out = std::process::Command::new(bin())
+                .env("PEGBOARD_HOME", &path)
+                .args(["--session", &h, "get", "title"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        })
+    };
+    std::thread::sleep(Duration::from_millis(150));
+    let before = now_ms();
+    set_settings(&home, &h, &["screen-off.test", "127.0.0.1"], 14);
+    running.join().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    close(&home, &h);
+    let dir = recording_dir(&home, &h);
+    let entry = actions(&dir)
+        .into_iter()
+        .rfind(|e| e["command"] == "get")
+        .unwrap();
+    if let Some(name) = entry["frameAfter"].as_str() {
+        assert!(
+            !dir.join("screen").join(name).exists(),
+            "a capture answered after the change was kept: {entry}"
+        );
+    }
+    let off = off_after(&dir, &a, before).expect("no off marker");
+    assert!(
+        frames_after(&dir, &a, off).is_empty(),
+        "{:?}",
+        index(&dir, &a)
+    );
+}
+
+#[test]
+#[ignore]
+fn removing_a_screen_off_domain_waits_for_the_next_navigation() {
+    let origin = fixture();
+    let port = origin.rsplit(':').next().unwrap().to_string();
+    let home = screen_home(SCREEN_OFF_CONFIG);
+    let h = create(&home, &format!("{origin}/animated"));
+    let a = targets(&home, &h)[0].clone();
+    ok(
+        &home,
+        &h,
+        &["open", &format!("http://{SCREEN_OFF_NAME}:{port}/off")],
+    );
+    std::thread::sleep(Duration::from_millis(1000));
+    set_settings(&home, &h, &[], 14);
+    // Still on the page the old settings kept off: nothing of it.
+    std::thread::sleep(Duration::from_millis(2000));
+    ok(&home, &h, &["get", "title"]);
+    let left = now_ms();
+    ok(&home, &h, &["open", &format!("{origin}/animated")]);
+    std::thread::sleep(Duration::from_millis(2000));
+    close(&home, &h);
+    let dir = recording_dir(&home, &h);
+    assert_index_matches_files(&dir);
+    for line in index(&dir, &a) {
+        if line["file"].is_string() {
+            let url = line["url"].as_str().unwrap_or("");
+            assert_ne!(host_of(url), SCREEN_OFF_NAME, "{line}");
+        }
+    }
+    let get = actions(&dir)
+        .into_iter()
+        .rfind(|e| e["command"] == "get")
+        .unwrap();
+    assert!(has_no_frames(&get), "{get}");
+    // The next page is recorded again.
+    assert!(
+        !frames_after(&dir, &a, left).is_empty(),
+        "{:?}",
+        index(&dir, &a)
+    );
+}
+
+#[test]
+#[ignore]
+fn shorter_retention_prunes_now() {
+    let origin = fixture();
+    let home = screen_home(SCREEN_OFF_CONFIG);
+    let old = create(&home, &format!("{origin}/animated"));
+    close(&home, &old);
+    let dir = recording_dir(&home, &old);
+    // Ended ten days ago.
+    let mut m = manifest(&dir);
+    let ten_days_ago = time::OffsetDateTime::now_utc() - time::Duration::days(10);
+    let stamp = ten_days_ago
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    m["startedAt"] = json!(stamp);
+    m["endedAt"] = json!(stamp);
+    std::fs::write(dir.join("manifest.json"), m.to_string()).unwrap();
+    let h = create(&home, &format!("{origin}/animated"));
+    assert!(dir.exists(), "pruned before the change (14 days)");
+    set_settings(&home, &h, &["screen-off.test"], 3);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while dir.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!dir.exists(), "not pruned within 5 s");
+    // The open session's recording stays.
+    assert!(recording_dir(&home, &h).exists());
+    close(&home, &h);
+}

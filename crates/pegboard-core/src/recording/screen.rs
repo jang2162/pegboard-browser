@@ -143,6 +143,10 @@ enum Hold {
     /// The recorder is (re)attaching and does not know yet what the tab showed meanwhile
     /// (`attaching` .. `attached`).
     Unknown,
+    /// Until the main frame commits another document: the tab was on a screen-off page and
+    /// the settings no longer say so (a loosened setting applies from the next navigation,
+    /// 3-3 design U19).
+    Navigation,
 }
 
 /// Whether frames of a target may be written now: the main frame's URL is known and not
@@ -325,6 +329,23 @@ impl ScreenGate {
         self.unseen_past = true;
     }
 
+    /// The settings changed and this tab was closed under the old ones: it stays closed
+    /// until its main frame commits another document (a page the old settings kept off is
+    /// not recorded because they changed while it is shown). While an attach is resolving,
+    /// the same document found again gets this hold back.
+    pub fn hold_until_navigation(&mut self) {
+        if self.resolving() {
+            self.resume = Some(Some(Hold::Navigation));
+        } else {
+            self.hold = Some(Hold::Navigation);
+        }
+    }
+
+    /// Held until the next navigation (`hold_until_navigation`): no paint will open it.
+    pub fn waits_for_navigation(&self) -> bool {
+        self.hold == Some(Hold::Navigation)
+    }
+
     /// Whether stream frames are held although the URL is not screen-off (for daemon.log).
     pub fn held_at(&self, now: Instant) -> bool {
         self.held(now)
@@ -350,7 +371,7 @@ impl ScreenGate {
     fn held(&self, now: Instant) -> bool {
         match &self.hold {
             None => false,
-            Some(Hold::Paint(_) | Hold::Unknown) => true,
+            Some(Hold::Paint(_) | Hold::Unknown | Hold::Navigation) => true,
             Some(Hold::Until(t)) => now < *t,
         }
     }

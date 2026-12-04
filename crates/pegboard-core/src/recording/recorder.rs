@@ -35,7 +35,7 @@ use crate::actionlog::{url_for_log, ActionEntry, ManifestHandle, ScreenStatus, S
 use crate::cdp::{CdpConn, CdpEvent};
 use crate::contexts::AgentContexts;
 use crate::link::BrowserLink;
-use crate::recording::config::RecordingConfig;
+use crate::recording::config::{LiveConfig, RecordingConfig};
 use crate::recording::events::{
     classify, console_line, nav_line, CommandWindows, NavFollow, Requests, Signal,
 };
@@ -174,7 +174,8 @@ pub struct RecorderOptions {
     pub link: BrowserLink,
     /// The agent profiles' contexts: only their tabs are recorded.
     pub agents: AgentContexts,
-    pub config: RecordingConfig,
+    /// The settings in force (the Pegboard page may change them while recordings run).
+    pub config: LiveConfig,
 }
 
 /// A stream frame held by the throttle: when it came, the page it showed, its base64 JPEG.
@@ -644,7 +645,7 @@ impl Recorder {
                 return;
             }
             sess.context = context.to_string();
-            let budget = ScreenBudget::new(self.opts.config.max_per_recording_bytes());
+            let budget = ScreenBudget::new(self.opts.config.get().max_per_recording_bytes());
             let rid = manifest.get().recording_id;
             let abandoned = Arc::new(AtomicBool::new(false));
             let last = LastFrames::default();
@@ -884,7 +885,7 @@ impl Recorder {
             .screens
             .get(target)?
             .gate
-            .stream_open(&self.opts.config, Instant::now())
+            .stream_open(&self.opts.config.get(), Instant::now())
         {
             return None;
         }
@@ -1058,9 +1059,14 @@ impl Recorder {
             return Ticket::Wait;
         }
         if screen.gate.held_at(Instant::now()) {
-            return Ticket::Held;
+            // A hold until the next navigation does not end with a paint.
+            return if screen.gate.waits_for_navigation() {
+                Ticket::Never
+            } else {
+                Ticket::Held
+            };
         }
-        match screen.gate.capture_ticket(&self.opts.config) {
+        match screen.gate.capture_ticket(&self.opts.config.get()) {
             Some(navigation) => Ticket::Ready(CaptureKey {
                 cdp_session: tab.cdp.clone(),
                 target: target.to_string(),
@@ -1131,7 +1137,7 @@ impl Recorder {
         let gate = &sess.screens.get(&key.target)?.gate;
         // No separate hold check: a hold begins only with a navigation (which `capture_valid`
         // counts) or an attach (another CDP session, checked above).
-        if !gate.capture_valid(&self.opts.config, key.navigation) {
+        if !gate.capture_valid(&self.opts.config.get(), key.navigation) {
             return None;
         }
         let (reply, written) = oneshot::channel();
@@ -1152,6 +1158,31 @@ impl Recorder {
             name: frame_name(&key.target, number),
             written,
         })
+    }
+
+    /// The settings changed (`opts.config` holds the new ones; `old` were in force before),
+    /// 3-3 design U19: what they close now closes at once (a tab on a newly screen-off
+    /// domain loses its held frame and gets its Off marker; a capture under way is dropped
+    /// when its answer comes, `keep_capture`); what they open waits for the tab's next
+    /// navigation (a tab closed under the old settings stays closed until then).
+    pub fn settings_changed(&self, old: &RecordingConfig) {
+        let new = self.opts.config.get();
+        let now = Instant::now();
+        let mut st = self.state();
+        for sess in st.sessions.values_mut() {
+            let Sess { rec, screens, .. } = sess;
+            for (target, screen) in screens.iter_mut() {
+                if !screen.gate.open(old) {
+                    screen.gate.hold_until_navigation();
+                }
+                if !screen.gate.stream_open(&new, now) {
+                    match rec.as_ref() {
+                        Some(rec) => self.closed(rec, target, screen),
+                        None => screen.throttle.discard(),
+                    }
+                }
+            }
+        }
     }
 
     /// Test hook (`test.setScreen`): switches the session's screen off (streams stopped, no
@@ -1425,10 +1456,10 @@ impl Recorder {
         }
         let gate = &mut sess.screens.get_mut(target)?.gate;
         let neighbours: Vec<&str> = neighbours.iter().map(String::as_str).collect();
-        gate.attached(&self.opts.config, url, loader, painted, &neighbours);
+        gate.attached(&self.opts.config.get(), url, loader, painted, &neighbours);
         if crate::testenv::hooks() {
             let now = Instant::now();
-            let stream = if gate.stream_open(&self.opts.config, now) {
+            let stream = if gate.stream_open(&self.opts.config.get(), now) {
                 "open"
             } else if gate.held_at(now) {
                 "held until the page paints"
@@ -1462,7 +1493,8 @@ impl Recorder {
         let frame = &tree["frameTree"]["frame"];
         let url = frame["url"].as_str().unwrap_or_default();
         let loader = frame["loaderId"].as_str().unwrap_or_default();
-        let cfg = &self.opts.config;
+        let config = self.opts.config.get();
+        let cfg = &*config;
         // Only a list of screen-off domains can make a document wait for its paint.
         let judged = !cfg.screen_off_domains.is_empty() && !cfg.screen_off(url);
         let painted = judged && painted(conn, cdp, target).await;
@@ -1498,7 +1530,9 @@ impl Recorder {
 
     /// Hands the target's held frame to the writer when it may be written.
     fn flush_into(&self, rec: &Rec, target: &str, screen: &mut Screen) {
-        let open = screen.gate.stream_open(&self.opts.config, Instant::now());
+        let open = screen
+            .gate
+            .stream_open(&self.opts.config.get(), Instant::now());
         match screen.throttle.flush() {
             Some(shot) if open && !rec.budget.capped() => {
                 rec.send_frame(target, shot, FrameKind::Change);
@@ -1660,7 +1694,8 @@ impl Recorder {
         };
         // None while the tab is only watched: its navigations count, its frames do not.
         let rec = rec.as_ref();
-        let cfg = &self.opts.config;
+        let config = self.opts.config.get();
+        let cfg = &*config;
         match e.method.as_str() {
             "Page.screencastFrame" => {
                 let Some(rec) = rec.filter(|_| !*paused) else {
@@ -1785,7 +1820,7 @@ impl Recorder {
                 if !screen.throttle.due().is_some_and(|due| due <= now) {
                     continue;
                 }
-                if !screen.gate.stream_open(&self.opts.config, now) || rec.budget.capped() {
+                if !screen.gate.stream_open(&self.opts.config.get(), now) || rec.budget.capped() {
                     screen.throttle.discard();
                     continue;
                 }
@@ -2459,7 +2494,7 @@ mod tests {
         let recorder = Recorder::start(RecorderOptions {
             link: BrowserLink::ended_for_test(),
             agents: AgentContexts::default(),
-            config: off_config(),
+            config: off_config().into(),
         });
         let (log, manifest) = open_log(dir);
         let id = SessionId("s_abcdefgh".into());
@@ -2790,7 +2825,7 @@ mod tests {
         let r = Recorder::start(RecorderOptions {
             link: BrowserLink::ended_for_test(),
             agents: AgentContexts::default(),
-            config: off_config(),
+            config: off_config().into(),
         });
         let id = SessionId("s_abcdefgh".into());
         {
@@ -3473,6 +3508,132 @@ mod tests {
         assert!(t.elapsed() < Duration::from_millis(20), "{:?}", t.elapsed());
     }
 
+    // ---- settings changed while recording (3-3 task 7) ----
+
+    /// Puts `new` in force in the rig's recorder as the daemon does (`apply_settings`).
+    fn change_settings(r: &Recorder, new: RecordingConfig) {
+        let old = r.opts.config.set(new);
+        r.settings_changed(&old);
+    }
+
+    fn off_list(domains: &[&str]) -> RecordingConfig {
+        RecordingConfig {
+            screen_off_domains: domains.iter().map(|d| d.to_string()).collect(),
+            ..RecordingConfig::default()
+        }
+    }
+
+    fn kinds_of(manifest: &ManifestHandle) -> Vec<(FrameKind, Option<String>)> {
+        index(manifest, T1)
+            .into_iter()
+            .map(|l| (l.kind, l.url))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn adding_a_screen_off_domain_closes_open_tabs_now() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (r, id, manifest) = rig(tmp.path(), "http://a.test/");
+        let t0 = Instant::now();
+        feed(&r, &id, shot_event(1), t0);
+        eventually(|| r.before_command(&id, Some(T1))).await;
+        // A frame held by the throttle (the screen changed again at once).
+        feed(&r, &id, shot_event(2), t0 + Duration::from_millis(10));
+        change_settings(&r, off_list(&["screen-off.test", "a.test"]));
+        // At once: the Off marker, nothing before a command, the held frame gone.
+        eventually(|| {
+            kinds_of(&manifest)
+                .iter()
+                .any(|(k, _)| *k == FrameKind::Off)
+                .then_some(())
+        })
+        .await;
+        assert_eq!(r.before_command(&id, Some(T1)), None);
+        feed(&r, &id, shot_event(3), t0 + Duration::from_secs(2));
+        r.on_tick(t0 + Duration::from_secs(5));
+        r.end_session(&id).await;
+        assert_eq!(
+            kinds_of(&manifest),
+            [
+                (FrameKind::Change, Some("http://a.test/".into())),
+                (FrameKind::Off, Some("http://a.test/".into())),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_capture_in_flight_when_closing_is_dropped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (r, id, manifest) = rig(tmp.path(), "http://a.test/");
+        let Ticket::Ready(key) = r.ticket_now(&id, T1) else {
+            panic!("an open tab can be captured");
+        };
+        // Sent before the change, answered after it.
+        change_settings(&r, off_list(&["a.test"]));
+        assert!(r.keep_capture(&key, frame(7)).is_none());
+        assert!(matches!(r.ticket_now(&id, T1), Ticket::Never));
+        r.end_session(&id).await;
+        assert!(index(&manifest, T1).iter().all(|l| l.file.is_none()));
+    }
+
+    #[tokio::test]
+    async fn removing_a_screen_off_domain_waits_for_the_next_navigation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (r, id, manifest) = rig(tmp.path(), "http://a.test/");
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        feed(
+            &r,
+            &id,
+            navigated("http://screen-off.test/", "L1", "Navigation"),
+            ms(0),
+        );
+        feed(&r, &id, fcp("L1"), ms(10));
+        feed(&r, &id, shot_event(1), ms(20));
+        // The domain is taken off the list while the tab shows it: still nothing.
+        change_settings(&r, off_list(&[]));
+        feed(&r, &id, shot_event(2), ms(1000));
+        r.on_tick(ms(3000));
+        assert_eq!(r.before_command(&id, Some(T1)), None);
+        assert!(matches!(r.ticket_now(&id, T1), Ticket::Never));
+        // A same-document navigation is not the next page.
+        feed(
+            &r,
+            &id,
+            event(
+                "Page.navigatedWithinDocument",
+                json!({ "frameId": T1, "url": "http://screen-off.test/#x" }),
+            ),
+            ms(3100),
+        );
+        feed(&r, &id, shot_event(3), ms(4000));
+        // The next page: recorded once it painted.
+        feed(
+            &r,
+            &id,
+            navigated("http://screen-off.test/next", "L2", "Navigation"),
+            ms(5000),
+        );
+        feed(&r, &id, shot_event(4), ms(5010));
+        feed(&r, &id, fcp("L2"), ms(5020));
+        feed(&r, &id, shot_event(5), ms(6000));
+        r.end_session(&id).await;
+        let files: Vec<(FrameKind, Option<String>)> = kinds_of(&manifest)
+            .into_iter()
+            .filter(|(k, _)| *k != FrameKind::Off)
+            .collect();
+        // Only the next page's (its painted screen, and the settled one at the end).
+        assert!(!files.is_empty());
+        assert!(
+            files.iter().all(|f| *f
+                == (
+                    FrameKind::Change,
+                    Some("http://screen-off.test/next".into())
+                )),
+            "{files:?}"
+        );
+    }
+
     // ---- navigation, people, extras (task 5) ----
 
     fn lines<T: serde::de::DeserializeOwned>(manifest: &ManifestHandle, file: &str) -> Vec<T> {
@@ -3933,7 +4094,7 @@ mod tests {
         let r = Recorder::start(RecorderOptions {
             link: BrowserLink::ended_for_test(),
             agents: AgentContexts::default(),
-            config: off_config(),
+            config: off_config().into(),
         });
         let (log, manifest) = open_log(tmp.path());
         let id = SessionId("s_abcdefgh".into());

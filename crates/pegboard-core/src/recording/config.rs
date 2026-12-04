@@ -150,6 +150,36 @@ impl RecordingConfig {
     }
 }
 
+/// The recording settings in force, shared by the recorder and the store: the file's at
+/// start, then each one the Pegboard page saves (3-3 design U19). Readers take a snapshot.
+#[derive(Clone, Default)]
+pub struct LiveConfig(std::sync::Arc<std::sync::RwLock<std::sync::Arc<RecordingConfig>>>);
+
+impl LiveConfig {
+    pub fn new(config: RecordingConfig) -> LiveConfig {
+        LiveConfig(std::sync::Arc::new(std::sync::RwLock::new(
+            std::sync::Arc::new(config),
+        )))
+    }
+
+    /// The settings now.
+    pub fn get(&self) -> std::sync::Arc<RecordingConfig> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Puts `config` in force; the settings before.
+    pub fn set(&self, config: RecordingConfig) -> std::sync::Arc<RecordingConfig> {
+        let mut now = self.0.write().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *now, std::sync::Arc::new(config))
+    }
+}
+
+impl From<RecordingConfig> for LiveConfig {
+    fn from(config: RecordingConfig) -> LiveConfig {
+        LiveConfig::new(config)
+    }
+}
+
 /// A TOML error on one line: where it is, what is wrong, and the line itself (which names
 /// the key when the message does not).
 fn toml_error(text: &str, e: &toml::de::Error) -> String {
