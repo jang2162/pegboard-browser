@@ -116,4 +116,8 @@ pub fn forget(home: &Path, kind: Kind) {
     ] {
         let _ = std::fs::remove_file(p);
     }
+    if kind == Kind::Relay {
+        // A relay's claims are of that enrolment only.
+        let _ = std::fs::remove_file(home.join(crate::relay::claims::FILE));
+    }
 }
