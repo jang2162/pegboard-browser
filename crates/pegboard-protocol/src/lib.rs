@@ -31,6 +31,26 @@ pub mod codes {
     /// No confirmation with that id is waiting (it was answered, timed out or never was).
     pub const CONFIRM_NOT_FOUND: &str = "confirm_not_found";
     pub const INTERNAL: &str = "internal";
+    /// A file asked for by name is not there, not a plain file, or too big.
+    pub const FILE_NOT_FOUND: &str = "file_not_found";
+    pub const FILE_TOO_LARGE: &str = "file_too_large";
+    // Remote control (phase 4).
+    /// This device is not in an account (`pegboard login`).
+    pub const NOT_LOGGED_IN: &str = "not_logged_in";
+    /// No relay of that name or ID in the verified account log.
+    pub const RELAY_UNKNOWN: &str = "relay_unknown";
+    /// The relay is not connected to the server.
+    pub const RELAY_OFFLINE: &str = "relay_offline";
+    /// The relay refused the stream (no permission, or its checks failed).
+    pub const RELAY_REFUSED: &str = "relay_refused";
+    /// The stream broke before the answer came: the command may still have run.
+    pub const RELAY_DISCONNECTED: &str = "relay_disconnected";
+    /// The relay runs a pegboard version this one cannot talk to.
+    pub const RELAY_VERSION: &str = "relay_version";
+    /// The server's account log forks from the verified one.
+    pub const LOG_FORK: &str = "log_fork";
+    /// The server does not give the log head another member has seen.
+    pub const LOG_WITHHELD: &str = "log_withheld";
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -217,6 +237,9 @@ pub struct SessionInfo {
     /// part of the policy, which stays as the session was created.
     #[serde(default)]
     pub allowed_for_session: Vec<ActionClass>,
+    /// Where a remote session came from (none for a local one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<SessionOrigin>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +258,38 @@ pub struct SessionCreateParams {
     pub profile: Option<String>,
     #[serde(default)]
     pub policy: SessionPolicy,
+    /// Where a remote session came from. Only a relay (or `relay stdio`) sets it; the relay
+    /// refuses it from its clients (design K11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<SessionOrigin>,
+}
+
+/// How a remote session reached this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OriginVia {
+    Relay,
+    Ssh,
+}
+
+/// Who made a remote session: stored by the daemon as given, shown filtered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionOrigin {
+    pub via: OriginVia,
+    /// The device's member ID (`d_…`), or `ssh`.
+    pub device: String,
+    pub device_name: String,
+}
+
+/// A session file's contents (`files.get`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileData {
+    pub name: String,
+    pub bytes: u64,
+    /// Standard base64.
+    pub data: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -444,6 +499,7 @@ mod tests {
             token: None,
             policy: SessionPolicy::default(),
             allowed_for_session: Vec::new(),
+            origin: None,
         }
     }
 
@@ -592,5 +648,50 @@ mod tests {
         let r: Request =
             serde_json::from_str(r#"{"jsonrpc":"2.0","id":1,"method":"browser.status"}"#).unwrap();
         assert!(r.params.is_null());
+    }
+
+    #[test]
+    fn session_create_params_accept_origin_and_still_refuse_unknown_fields() {
+        let p: SessionCreateParams = serde_json::from_value(serde_json::json!({
+            "name": "x", "url": null, "profile": null,
+            "origin": { "via": "relay", "device": "d_abc", "deviceName": "laptop" }
+        }))
+        .unwrap();
+        let o = p.origin.unwrap();
+        assert_eq!(
+            (o.via, o.device.as_str(), o.device_name.as_str()),
+            (OriginVia::Relay, "d_abc", "laptop")
+        );
+        let none: SessionCreateParams = serde_json::from_value(
+            serde_json::json!({ "name": null, "url": null, "profile": null }),
+        )
+        .unwrap();
+        assert_eq!(none.origin, None);
+        for bad in [
+            serde_json::json!({ "name": null, "url": null, "profile": null, "orign": {} }),
+            serde_json::json!({ "name": null, "url": null, "profile": null,
+                "origin": { "via": "relay", "device": "d", "deviceName": "x", "admin": true } }),
+            serde_json::json!({ "name": null, "url": null, "profile": null,
+                "origin": { "via": "server", "device": "d", "deviceName": "x" } }),
+        ] {
+            assert!(serde_json::from_value::<SessionCreateParams>(bad).is_err());
+        }
+        // Without an origin the params serialise as before.
+        assert!(!serde_json::to_string(&none).unwrap().contains("origin"));
+    }
+
+    #[test]
+    fn session_info_carries_origin_only_when_set() {
+        let mut info = sample_session_info();
+        assert!(!serde_json::to_string(&info).unwrap().contains("origin"));
+        info.origin = Some(SessionOrigin {
+            via: OriginVia::Ssh,
+            device: "ssh".into(),
+            device_name: String::new(),
+        });
+        let v = serde_json::to_value(&info).unwrap();
+        assert_eq!(v["origin"]["via"], "ssh");
+        let back: SessionInfo = serde_json::from_value(v).unwrap();
+        assert_eq!(back.origin, info.origin);
     }
 }

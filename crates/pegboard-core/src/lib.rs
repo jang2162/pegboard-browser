@@ -10,6 +10,7 @@ pub mod contexts;
 pub mod daemon;
 pub mod downloads;
 pub mod guard;
+pub mod launcher;
 pub mod link;
 pub mod lock;
 pub mod paths;

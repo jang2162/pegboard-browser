@@ -1238,3 +1238,97 @@ fn cli_through_a_symlink_finds_its_bundle() {
         std::fs::canonicalize(&inside).unwrap()
     );
 }
+
+/// Phase 4 (task 8): a session with an origin keeps it (filtered), its tab group says it is
+/// remote, and `files.get` returns a file of the session only with its token.
+#[test]
+#[ignore]
+fn remote_origin_prefixes_the_tab_group_title_and_files_get_needs_the_token() {
+    use pegboard_protocol::{FileData, SessionInfo};
+    let home = shared_home();
+    assert_eq!(home.run(&["browser", "start"]).0, 0);
+    let paths = pegboard_core::paths::paths_in(home.path());
+    let mut c = pegboard_core::api::Client::connect(&paths).unwrap();
+    let info: SessionInfo = c
+        .call(
+            "session.create",
+            serde_json::json!({
+                "name": "원격 시험", "url": null, "profile": null,
+                "origin": { "via": "relay", "device": "d_abcdefgh23456712", "deviceName": "lap\u{202e}top" }
+            }),
+        )
+        .unwrap();
+    let token = info.token.clone().unwrap();
+    let origin = info.origin.clone().expect("the origin is kept");
+    assert_eq!(origin.device, "d_abcdefgh23456712");
+    assert!(!origin.device_name.contains('\u{202e}'), "{origin:?}");
+    // The tab group's title, as the session list reports the group (the browser has it).
+    let mut c = pegboard_core::api::Client::connect(&paths).unwrap();
+    let again: SessionInfo = c
+        .call(
+            "session.info",
+            serde_json::json!({ "sessionId": info.id, "token": token }),
+        )
+        .unwrap();
+    assert_eq!(again.origin, info.origin);
+    let title = tab_group_title(home, &again.targets, info.tab_group_id);
+    assert_eq!(title.as_deref(), Some("[원격] 원격 시험"));
+    // files.get: the right token, a wrong one, and a name outside.
+    std::fs::write(paths.session_files(&info.id).join("shot.png"), b"PNG!").unwrap();
+    let mut c = pegboard_core::api::Client::connect(&paths).unwrap();
+    let f: FileData = c
+        .call(
+            "files.get",
+            serde_json::json!({ "sessionId": info.id, "token": token, "name": "shot.png" }),
+        )
+        .unwrap();
+    assert_eq!(
+        (f.name.as_str(), f.bytes, f.data.as_str()),
+        ("shot.png", 4, "UE5HIQ==")
+    );
+    for (tok, name) in [("wrong", "shot.png"), (token.as_str(), "../files/shot.png")] {
+        let mut c = pegboard_core::api::Client::connect(&paths).unwrap();
+        let e = c
+            .call::<_, FileData>(
+                "files.get",
+                serde_json::json!({ "sessionId": info.id, "token": tok, "name": name }),
+            )
+            .unwrap_err();
+        assert!(
+            e.code == "session_not_found" || e.code == "file_not_found",
+            "{e:?}"
+        );
+    }
+    let mut c = pegboard_core::api::Client::connect(&paths).unwrap();
+    let _: serde_json::Value = c
+        .call(
+            "session.close",
+            serde_json::json!({ "sessionId": info.id, "token": token, "keepTabs": false }),
+        )
+        .unwrap();
+    // The recording's manifest says where the session came from.
+    let rid = format!("r_{}", &info.id.0[2..]);
+    let (code, out, _) = home.run(&["recording", "show", &rid, "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        json(&out)["manifest"]["origin"]["device"],
+        "d_abcdefgh23456712"
+    );
+}
+
+/// The title of a tab group as Chrome reports it (through the bridge's worker, test-only).
+fn tab_group_title(home: &Home, targets: &[String], group: i64) -> Option<String> {
+    let human = Human::attach(home);
+    let ctx = human
+        .pages()
+        .into_iter()
+        .find(|t| targets.contains(&t.target_id))
+        .and_then(|t| t.browser_context_id)?;
+    let state = human.agent_tab_state(&ctx);
+    state["groups"]
+        .as_array()?
+        .iter()
+        .find(|g| g["id"] == group)
+        .and_then(|g| g["title"].as_str())
+        .map(str::to_owned)
+}
