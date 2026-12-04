@@ -208,17 +208,26 @@ impl App {
         (exp > now).then_some(m)
     }
 
+    /// Test-only (`hostile-test`): the server hides removals: a removed member keeps its
+    /// tokens, sockets and streams, and may open new ones.
+    pub fn hides_removals(&self) -> bool {
+        #[cfg(feature = "hostile-test")]
+        if *self.hostile.no_kick.lock().unwrap() {
+            return true;
+        }
+        false
+    }
+
     /// A removed member loses its tokens, sockets and streams at once (design 6.5).
     pub fn kick(&self, account: i64, member: &MemberId, ip: &str) {
+        if self.hides_removals() {
+            return;
+        }
         let _ = self
             .store
             .lock()
             .unwrap()
             .tokens_drop_member(account, member);
-        #[cfg(feature = "hostile-test")]
-        if *self.hostile.no_kick.lock().unwrap() {
-            return;
-        }
         self.hub.kick(account, member);
         self.pairs.kick(account, member);
         self.audit(
