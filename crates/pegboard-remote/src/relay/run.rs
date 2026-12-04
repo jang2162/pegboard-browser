@@ -527,7 +527,9 @@ async fn stream_task(
     // Heads: the client's must be in the log this relay has (else fetch); same hash.
     let ours = shared.log.lock().unwrap().state.head;
     if open.head.seq > ours.seq {
-        let _ = shared.sync().await;
+        if shared.sync().await.is_ok() {
+            shared.close_revoked();
+        }
         let now = shared.log.lock().unwrap().state.head;
         if now.seq < open.head.seq {
             shared.audit.event(
