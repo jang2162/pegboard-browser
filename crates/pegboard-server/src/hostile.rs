@@ -22,6 +22,8 @@ pub struct Hostile {
     pub hide_tail: Mutex<Option<(MemberId, u64)>>,
     /// Flip a byte of every pairing message.
     pub pair_tamper: Mutex<bool>,
+    /// A removed member keeps its sockets and streams (the server hides the removal).
+    pub no_kick: Mutex<bool>,
     /// Extra presence rows: (relay, version).
     pub presence_lie: Mutex<Vec<(MemberId, String)>>,
 }

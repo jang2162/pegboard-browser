@@ -286,3 +286,31 @@ async fn hostile_replayed_stream() {
     assert_eq!(rig.fake.methods().len(), before, "{:?}", rig.fake.methods());
     assert!(rig.audit().contains("bad_record"), "{}", rig.audit());
 }
+
+/// The server hides a removal from the relay (no notice, its log cut at the old head); the
+/// removing device tells the relay itself by opening a stream with its newer head (design 11).
+#[tokio::test]
+async fn removal_reaches_the_relay_through_the_removing_device() {
+    let rig = Rig::new().await;
+    let d2 = rig.device("laptop-2", true).await;
+    let mut c2 = rig.stream(&d2).await.unwrap();
+    c2.call("session.list", json!({})).await.unwrap();
+    *rig.s.app.hub.no_notices.lock().unwrap() = true;
+    *rig.s.app.hostile.no_kick.lock().unwrap() = true;
+    let relay_head = rig.a.state(Kind::Device).unwrap().head.seq;
+    // The relay is shown only the log it had; the server also keeps d2's stream open (it is the attacker's, and the device's token).
+    // Only the relay's own check can end it.
+    let _ = relay_head;
+    account::remove(
+        &rig.a.home(),
+        &rig.a.store,
+        "laptop-2",
+        Kind::Device,
+        "stolen",
+    )
+    .await
+    .unwrap();
+    let e = c2.call("session.list", json!({})).await.unwrap_err();
+    assert_eq!(e.code, codes::RELAY_DISCONNECTED);
+    assert!(rig.audit().contains("revoked"), "{}", rig.audit());
+}

@@ -611,14 +611,47 @@ pub async fn remove(
     let (verified, _) = sync_log(home, &api, &mut st).await?;
     let id = resolve(&verified, what, kind)?;
     let target = id.clone();
-    append(home, &api, &mut st, |_| {
+    let after = append(home, &api, &mut st, |_| {
         Ok(Op::Remove {
             id: target.clone(),
             reason: reason.to_owned(),
         })
     })
     .await?;
+    tell_relays(&api, &st, &after).await;
     Ok(id)
+}
+
+/// After taking access away, this device opens a stream to each connected relay it may
+/// use: the handshake carries its head, so a relay the server did not tell (design 11,
+/// "tail hiding") fetches the log and closes what it must. Failures change nothing.
+pub async fn tell_relays(api: &ServerApi, st: &RemoteState, verified: &State) {
+    let online: Vec<MemberId> = match api.presence().await {
+        Ok(p) => p
+            .into_iter()
+            .filter(|p| p.online)
+            .map(|p| p.relay)
+            .collect(),
+        Err(_) => return,
+    };
+    for m in verified
+        .members()
+        .filter(|m| m.alive && m.kind == Kind::Relay && online.contains(&m.id))
+    {
+        if !verified.levels(&m.id, &st.me).contains(&Level::Use) {
+            continue;
+        }
+        let open = crate::client::Stream::open(
+            api,
+            verified,
+            verified.head,
+            &m.id,
+            pegboard_core::version(),
+        );
+        if let Ok(Ok(s)) = tokio::time::timeout(Duration::from_secs(10), open).await {
+            s.close().await;
+        }
+    }
 }
 
 /// Gives or takes levels on a relay.
@@ -636,7 +669,7 @@ pub async fn grant(
     let r = resolve(&verified, relay, Kind::Relay)?;
     let d = resolve(&verified, device, Kind::Device)?;
     let (r2, d2) = (r.clone(), d.clone());
-    append(home, &api, &mut st, |_| {
+    let after = append(home, &api, &mut st, |_| {
         Ok(if give {
             Op::Grant {
                 relay: r2.clone(),
@@ -652,6 +685,9 @@ pub async fn grant(
         })
     })
     .await?;
+    if !give {
+        tell_relays(&api, &st, &after).await;
+    }
     Ok((r, d))
 }
 

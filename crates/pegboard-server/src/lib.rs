@@ -213,6 +213,10 @@ impl App {
             .lock()
             .unwrap()
             .tokens_drop_member(account, member);
+        #[cfg(feature = "hostile-test")]
+        if *self.hostile.no_kick.lock().unwrap() {
+            return;
+        }
         self.hub.kick(account, member);
         self.pairs.kick(account, member);
         self.audit(
