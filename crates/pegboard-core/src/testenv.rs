@@ -46,7 +46,7 @@ fn hooks_in(release: bool, hooks_on: bool) -> bool {
 
 /// A test variable's `value` as the hooks see it: `None` in a release build, or with test
 /// hooks off.
-pub(crate) fn var_in(release: bool, hooks_on: bool, value: Option<String>) -> Option<String> {
+pub fn var_in(release: bool, hooks_on: bool, value: Option<String>) -> Option<String> {
     value.filter(|_| hooks_in(release, hooks_on))
 }
 
