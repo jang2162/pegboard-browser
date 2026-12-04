@@ -968,3 +968,84 @@ fn an_external_link_opens_in_a_persons_profile() {
     eprintln!("OBSERVED cookie of /external: {cookie:?}");
     assert!(cookie.contains("who=person"), "{cookie:?}");
 }
+
+// ---- 3-3 task 8: recording open shows chrome://pegboard; no replay server on the fork ----
+
+/// On the fork the daemon listens for the session proxy only: no loopback replay server, with
+/// or without a session, and before and after `recording open`.
+#[test]
+#[ignore]
+fn daemon_listens_only_for_session_proxies() {
+    let Some(app) = app_under_test() else { return };
+    let mut a = App::new(app);
+    a.open(&[]);
+    let daemon = a.wait_for_daemon(None, DAEMON_START);
+    let before = tcp_listeners(daemon);
+    assert!(before.len() <= 1, "{before:?}");
+    let s = a.create_session("/page");
+    let (code, _, err) = a.cli(&["get", "url"], Some(&s));
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = a.cli(&["--json", "session", "info", &s], None);
+    assert_eq!(code, 0, "{err}");
+    let rid = json(&out)["recordingId"].as_str().unwrap().to_string();
+    let (code, _, err) = a.cli(&["recording", "open", &rid], None);
+    assert_eq!(code, 0, "{err}");
+    let after = tcp_listeners(daemon);
+    assert_eq!(after.len(), 1, "the session proxy only: {after:?}");
+    assert!(
+        before.is_empty() || before == after,
+        "{before:?} -> {after:?}"
+    );
+}
+
+/// `recording open` on the fork opens the recording in the person's window's built-in page
+/// (test hooks: the browser's tab list), not a link in the default browser.
+#[test]
+#[ignore]
+fn recording_open_shows_the_builtin_page() {
+    let Some(app) = app_under_test() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let commands = dir.path().join("ui-commands.jsonl");
+    let log = dir.path().join("ui-log.jsonl");
+    std::fs::write(&commands, "").unwrap();
+    let mut a = App::new(app).with_env(&[
+        ("PEGBOARD_TEST_UI_COMMANDS", &commands.display().to_string()),
+        ("PEGBOARD_TEST_UI_LOG", &log.display().to_string()),
+    ]);
+    a.open(&[&a.server.url("/mark/person")]);
+    a.wait_for_daemon(None, DAEMON_START);
+    let s = a.create_session("/mark/agent");
+    let (code, _, err) = a.cli(&["get", "url"], Some(&s));
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = a.cli(&["--json", "session", "info", &s], None);
+    assert_eq!(code, 0, "{err}");
+    let rid = json(&out)["recordingId"].as_str().unwrap().to_string();
+    let (code, out, err) = a.cli(&["recording", "open", &rid], None);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim(), format!("opened {rid} in Pegboard"));
+    let (code, out, _) = a.cli(&["--json", "recording", "open", &rid], None);
+    assert_eq!(code, 0);
+    assert_eq!(json(&out), serde_json::json!({ "opened": "pegboard" }));
+    // The browser's tabs: the page in the person's profile, as a WebUI, once.
+    let want = format!("chrome://pegboard/recordings/{rid}");
+    let mut tabs = Value::Null;
+    let mut asked = String::new();
+    let found = eventually(SETTLE, || {
+        // The browser runs each new line once.
+        asked.push_str("{\"cmd\":\"tabs\"}\n");
+        std::fs::write(&commands, &asked).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let Some(last) = text.lines().rfind(|l| !l.is_empty()) else {
+            return false;
+        };
+        tabs = json(last)["tabs"].clone();
+        tabs.as_array().is_some_and(|t| {
+            t.iter()
+                .filter(|t| t["url"] == want.as_str())
+                .all(|t| t["agent"] == false && t["webui"] == true)
+                && t.iter().filter(|t| t["url"] == want.as_str()).count() == 1
+        })
+    });
+    assert!(found, "{tabs}");
+}

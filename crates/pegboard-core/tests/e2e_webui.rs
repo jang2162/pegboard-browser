@@ -1176,12 +1176,14 @@ async fn show_session_focuses_agent_tabs_only() {
     let Some(f) = Fork::start().await else { return };
     let (owner, mut events) = f.owner().await;
     let person = person_context(&owner).await;
-    let agent = agent_context(&owner).await;
     let c = f.session().await;
-    let (agent_tab, agent_s) = agent_tab(&owner, &c, &agent, "about:blank").await;
+    // The person's tabs first (Target.createTarget no longer finds the person's context once
+    // an agent window is in front).
     let (person_tab, _) = tab_in(&c, &person, "about:blank").await;
     let (_, s) = open_page(&c, &person).await;
     serve_start(&owner, &mut events).await;
+    let agent = agent_context(&owner).await;
+    let (agent_tab, agent_s) = agent_tab(&owner, &c, &agent, "about:blank").await;
     let call = |gesture: bool| {
         let (c, s) = (c.clone(), s.clone());
         let js = "import('chrome://resources/js/cr.js').then(cr => cr.sendWithPromise('showSession', 's_aaaaaaaa'))\
@@ -1406,7 +1408,7 @@ async fn extension_cannot_capture_the_page() {
     let out = probe(&c, &worker, "capture").await;
     let e = out["capture"].as_str().unwrap();
     assert_ne!(e, "ok", "{out}");
-    assert!(e.contains("Cannot access contents of url"), "{out}");
+    assert!(e.contains("Cannot access a chrome:// URL"), "{out}");
 }
 
 #[tokio::test]
@@ -1827,7 +1829,12 @@ async fn recording_detail_starts_at_the_first_incident_and_holds_the_replay_fixe
         return;
     };
     eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
-    let seq = until(&c, &s, "document.body.dataset.seq || null").await;
+    let seq = until(
+        &c,
+        &s,
+        "(document.querySelector('.replay-root') || {dataset: {}}).dataset.seq || null",
+    )
+    .await;
     assert_eq!(seq, json!("2"));
     // The frame loads through frame/<id>/<name>.
     until(&c, &s, "(() => { const i = document.getElementById('frame'); return i && !i.hidden && i.complete && i.naturalWidth > 0 ? 1 : null; })()").await;

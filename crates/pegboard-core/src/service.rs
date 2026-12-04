@@ -120,8 +120,10 @@ pub struct Daemon {
     recorder: Arc<Recorder>,
     /// The recordings on disk and their retention.
     store: Arc<RecordingStore>,
-    /// Serves the replay page (`recording.open`); its tokens end with the daemon.
-    replay: Arc<ReplayServer>,
+    /// Serves the replay page (`recording.open`) on stock Chrome; its tokens end with the
+    /// daemon. None on the fork: chrome://pegboard shows recordings there (3-3 U18), and the
+    /// daemon listens for nothing but the session proxies.
+    replay: Option<Arc<ReplayServer>>,
     /// Kept alive for the daemon's lifetime (it serves the session endpoints).
     _proxy: Arc<ProxyServer>,
     /// Commands that ask a person wait here (`confirm.*`).
@@ -502,14 +504,18 @@ impl Daemon {
             config: recording.clone(),
         });
         // Before the sessions: its port is one of pegboard's own, which they never reach.
-        let replay = ReplayServer::start(paths.clone()).await?;
+        let replay = if browser.is_fork() {
+            None
+        } else {
+            Some(ReplayServer::start(paths.clone()).await?)
+        };
         let sessions = SessionManager::new(
             browser.clone(),
             proxy.clone(),
             profiles,
             paths.clone(),
             recorder.clone(),
-            vec![replay.port()],
+            replay.iter().map(|r| r.port()).collect(),
         );
         // Once, here: it is what lets the runner tell `tab_gone` from other failures.
         runner.set_session_targets_provider(sessions.targets_fn());
@@ -885,7 +891,22 @@ impl Daemon {
                 let p: OpenParams = params(p)?;
                 // Checks the id and that the recording is there (and not being deleted).
                 self.store.get(&p.recording_id)?;
-                let (url, expires) = self.replay.grant(&p.recording_id);
+                // The fork: the person's window shows chrome://pegboard/recordings/<id>.
+                let Some(replay) = &self.replay else {
+                    self.browser
+                        .conn
+                        .send(
+                            "Pegboard.openUi",
+                            json!({ "path": format!("recordings/{}", p.recording_id) }),
+                            None,
+                        )
+                        .await
+                        .map_err(|e| {
+                            internal(format!("could not open the Pegboard page: {e:#}"))
+                        })?;
+                    return Ok(json!({ "opened": "pegboard" }));
+                };
+                let (url, expires) = replay.grant(&p.recording_id);
                 let expires_at = expires
                     .format(&time::format_description::well_known::Rfc3339)
                     .unwrap_or_default();
@@ -1256,7 +1277,7 @@ impl Daemon {
             return;
         }
         *done = true;
-        stop_taking_requests(&self.stopping, &self.replay);
+        stop_taking_requests(&self.stopping, self.replay.as_deref());
         let slots: Vec<(SessionId, Arc<Slot>)> = self.slots.lock().unwrap().drain().collect();
         let browser_alive = !self.browser.has_exited();
         for (id, slot) in slots {
@@ -1282,9 +1303,11 @@ fn with_grants(confirm: &ConfirmBroker, info: SessionInfo) -> SessionInfo {
 
 /// The first step of shutting down: new sessions and commands are refused, and no replay
 /// link outlives the daemon.
-fn stop_taking_requests(stopping: &AtomicBool, replay: &ReplayServer) {
+fn stop_taking_requests(stopping: &AtomicBool, replay: Option<&ReplayServer>) {
     stopping.store(true, Ordering::SeqCst);
-    replay.revoke_all();
+    if let Some(replay) = replay {
+        replay.revoke_all();
+    }
 }
 
 /// The retention rules, now; what was done goes to daemon.log.
@@ -1821,7 +1844,7 @@ mod tests {
         };
         assert_eq!(status(&path), "200");
         let stopping = AtomicBool::new(false);
-        stop_taking_requests(&stopping, &replay);
+        stop_taking_requests(&stopping, Some(&replay));
         assert!(stopping.load(Ordering::SeqCst));
         assert_eq!(status(&path), "404");
     }

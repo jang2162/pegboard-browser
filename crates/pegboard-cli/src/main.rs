@@ -1043,6 +1043,16 @@ fn open_replay(paths: &Paths, recording_id: &str, json: bool) -> Result<(), RpcE
         "recording.open",
         json!({ "recordingId": recording_id }),
     )?;
+    // The fork shows it in its own page (chrome://pegboard/recordings/<id>, a person's
+    // window): no link, no default browser.
+    if v["opened"] == "pegboard" {
+        if json {
+            print_json(&json!({ "opened": "pegboard" }));
+        } else {
+            println!("opened {recording_id} in Pegboard");
+        }
+        return Ok(());
+    }
     let url = v["url"].as_str().unwrap_or_default().to_string();
     if !is_replay_link(&url) {
         return Err(error(
