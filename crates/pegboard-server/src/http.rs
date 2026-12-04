@@ -236,13 +236,37 @@ async fn log_get(
         .state(who.account)
         .map_err(ApiError::internal)?
         .ok_or_else(ApiError::not_found)?;
-    let entries = app
+    #[allow(unused_mut)]
+    let mut entries = app
         .store
         .lock()
         .unwrap()
         .log(who.account, q.after)
         .map_err(ApiError::internal)?;
-    Ok(Json(log_json(&entries, &st.head)))
+    #[allow(unused_mut)]
+    let mut head = st.head;
+    #[cfg(feature = "hostile-test")]
+    {
+        let mut changed = false;
+        if let Some(forged) = app.hostile.log_override.lock().unwrap().clone() {
+            entries = forged;
+            changed = true;
+        }
+        let hide = app.hostile.hide_tail.lock().unwrap().clone();
+        if let Some((m, seq)) = hide {
+            if m == who.member {
+                entries.retain(|e| log::Entry::parse(&e.entry).is_ok_and(|p| p.seq <= seq));
+                changed = true;
+            }
+        }
+        if let (true, Some(last)) = (changed, entries.last()) {
+            head = log::Head {
+                seq: entries.len() as u64 - 1,
+                hash: last.hash(),
+            };
+        }
+    }
+    Ok(Json(log_json(&entries, &head)))
 }
 
 #[derive(Deserialize)]
@@ -345,7 +369,8 @@ async fn presence(
         .unwrap()
         .presence(who.account)
         .map_err(ApiError::internal)?;
-    let out: Vec<_> = rows
+    #[allow(unused_mut)]
+    let mut out: Vec<_> = rows
         .into_iter()
         .filter(|r| st.alive(&r.relay))
         .map(|r| {
@@ -358,5 +383,9 @@ async fn presence(
             })
         })
         .collect();
+    #[cfg(feature = "hostile-test")]
+    for (relay, version) in app.hostile.presence_lie.lock().unwrap().iter() {
+        out.push(serde_json::json!({ "relay": relay, "online": true, "lastSeen": "", "version": version, "os": "macos-arm64" }));
+    }
     Ok(Json(serde_json::Value::Array(out)))
 }

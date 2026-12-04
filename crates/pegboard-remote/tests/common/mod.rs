@@ -1,13 +1,22 @@
 //! A member on this machine for the tests: its own home and a file key store.
 #![allow(dead_code)]
 
+use pegboard_core::paths::paths_in;
+use pegboard_protocol::RpcError;
 use pegboard_remote::account::{self, ApproveRequest, ApproveUi, Approved};
+use pegboard_remote::client::Stream;
 use pegboard_remote::keystore::FileStore;
+use pegboard_remote::relay::filter::LocalDaemon;
+use pegboard_remote::relay::run::{run, Opts};
 use pegboard_remote::state::{self, RemoteState};
+use pegboard_testkit::fake::Fake;
 use pegboard_testkit::TestServer;
+use pegboard_tunnel::log::Level;
 use pegboard_tunnel::Kind;
+use pegboard_tunnel::MemberId;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub struct Member {
     pub dir: tempfile::TempDir,
@@ -120,4 +129,150 @@ pub async fn pair(
         account::approve(&ahome, &approver.store, &code.to_lowercase(), ui).await
     };
     tokio::join!(join, approve)
+}
+
+pub struct Rig {
+    pub s: TestServer,
+    pub a: Member,
+    pub relay: Member,
+    pub relay_id: MemberId,
+    pub fake: Arc<Fake>,
+    pub task: tokio::task::JoinHandle<i32>,
+    pub _daemon: tokio::task::JoinHandle<()>,
+}
+
+pub fn short_home() -> tempfile::TempDir {
+    // A unix socket path must be short: a temporary directory under /tmp.
+    tempfile::Builder::new()
+        .prefix("pbr")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+pub async fn start_relay(
+    relay: &Member,
+    opts: Opts,
+) -> (
+    Arc<Fake>,
+    tokio::task::JoinHandle<i32>,
+    tokio::task::JoinHandle<()>,
+) {
+    let paths = paths_in(&relay.home());
+    std::fs::create_dir_all(&paths.home).unwrap();
+    let (fake, daemon) = pegboard_testkit::fake::serve(&paths).await;
+    let keys = relay.dir.path().join("keys");
+    let task = tokio::spawn(async move {
+        let store = FileStore::new(keys);
+        run(
+            &paths,
+            &store,
+            Arc::new(LocalDaemon {
+                paths: paths.clone(),
+            }),
+            opts,
+        )
+        .await
+    });
+    (fake, task, daemon)
+}
+
+impl Rig {
+    pub async fn new() -> Rig {
+        Self::with(
+            Opts {
+                check_binary: None,
+                ..Opts::default()
+            },
+            None,
+        )
+        .await
+    }
+
+    pub async fn with(opts: Opts, relay_toml: Option<&str>) -> Rig {
+        let s = TestServer::start().await;
+        let a = first_device(&s, "me").await;
+        let relay = Member::at(short_home());
+        let rst = pair(
+            &s,
+            &a,
+            &relay,
+            Kind::Relay,
+            "office-mac",
+            &mut Ui::new(true),
+        )
+        .await
+        .0
+        .unwrap();
+        if let Some(t) = relay_toml {
+            std::fs::write(relay.home().join("relay.toml"), t).unwrap();
+        }
+        let (fake, task, daemon) = start_relay(&relay, opts).await;
+        let rig = Rig {
+            s,
+            a,
+            relay,
+            relay_id: rst.me,
+            fake,
+            task,
+            _daemon: daemon,
+        };
+        rig.wait_online(true).await;
+        rig
+    }
+
+    pub async fn wait_online(&self, want: bool) {
+        for _ in 0..200 {
+            if self.s.app.hub.is_online(1, &self.relay_id) == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!(
+            "the relay is not {}",
+            if want { "online" } else { "offline" }
+        );
+    }
+
+    /// A device member's stream to the relay.
+    pub async fn stream(&self, m: &Member) -> Result<Stream, RpcError> {
+        let mut st = m.state(Kind::Device).unwrap();
+        let api = account::api_for(&m.home(), &m.store, &st).unwrap();
+        let (v, _) = account::sync_log(&m.home(), &api, &mut st).await.unwrap();
+        Stream::open(&api, &v, st.head, &self.relay_id, pegboard_core::version()).await
+    }
+
+    /// A second device in the account, with `use` on the relay if `grant`.
+    pub async fn device(&self, name: &str, grant: bool) -> Member {
+        let d = Member::new();
+        pair(&self.s, &self.a, &d, Kind::Device, name, &mut Ui::new(true))
+            .await
+            .0
+            .unwrap();
+        if grant {
+            account::grant(
+                &self.a.home(),
+                &self.a.store,
+                "office-mac",
+                name,
+                vec![Level::Use],
+                true,
+            )
+            .await
+            .unwrap();
+        }
+        // Let the relay take in the log change.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        d
+    }
+
+    pub fn audit(&self) -> String {
+        std::fs::read_to_string(self.relay.home().join("relay-audit.jsonl")).unwrap_or_default()
+    }
+}
+
+impl Member {
+    pub fn at(dir: tempfile::TempDir) -> Member {
+        let store = FileStore::new(dir.path().join("keys"));
+        Member { dir, store }
+    }
 }

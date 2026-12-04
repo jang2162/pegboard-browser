@@ -4,6 +4,8 @@
 
 pub mod admin;
 pub mod auth;
+#[cfg(feature = "hostile-test")]
+pub mod hostile;
 pub mod http;
 pub mod limits;
 pub mod pair;
@@ -98,6 +100,9 @@ pub struct App {
     pub limits: limits::Limits,
     pub hub: tunnel::Hub,
     pub pairs: pair::Rendezvous,
+    /// Test-only misbehaviour (the `hostile-test` feature).
+    #[cfg(feature = "hostile-test")]
+    pub hostile: hostile::Hostile,
     challenges: Mutex<HashMap<[u8; 32], (MemberId, i64)>>,
     states: Mutex<HashMap<i64, State>>,
     sink: LogSink,
@@ -112,6 +117,8 @@ impl App {
             limits: limits::Limits::default(),
             hub: tunnel::Hub::default(),
             pairs: pair::Rendezvous::default(),
+            #[cfg(feature = "hostile-test")]
+            hostile: hostile::Hostile::default(),
             challenges: Mutex::new(HashMap::new()),
             states: Mutex::new(HashMap::new()),
             sink,

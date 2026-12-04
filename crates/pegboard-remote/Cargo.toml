@@ -37,5 +37,5 @@ security-framework = "3"
 async-trait = "0.1"
 tempfile.workspace = true
 pegboard-testkit = { path = "../pegboard-testkit" }
-pegboard-server = { path = "../pegboard-server" }
+pegboard-server = { path = "../pegboard-server", features = ["hostile-test"] }
 rusqlite = { version = "0.37", features = ["bundled"] }

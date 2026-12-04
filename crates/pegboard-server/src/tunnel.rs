@@ -72,6 +72,9 @@ struct RelayConn {
 pub struct Hub {
     relays: Mutex<HashMap<MemberId, RelayConn>>,
     gen: AtomicU64,
+    /// Test-only: no `log.updated` notices (the `hostile-test` feature).
+    #[cfg(feature = "hostile-test")]
+    pub no_notices: Mutex<bool>,
 }
 
 /// A closed stream, for the audit.
@@ -171,6 +174,10 @@ impl Hub {
 
     /// Tells an account's connected relays that its log has a new entry.
     pub fn log_updated(&self, account: i64, seq: u64) {
+        #[cfg(feature = "hostile-test")]
+        if *self.no_notices.lock().unwrap() {
+            return;
+        }
         let frame = RelayFrame::Notice(Notice::LogUpdated { seq }).encode();
         for c in self
             .relays
@@ -539,10 +546,16 @@ pub async fn client_socket(
         );
         conn.streams.insert(id, s);
         // The server's word, for the relay's early refusal only.
+        #[allow(unused_mut)]
+        let mut device = who.member.clone();
+        #[cfg(feature = "hostile-test")]
+        if let Some(d) = app.hostile.open_device.lock().unwrap().clone() {
+            device = d;
+        }
         let _ = conn.out.send(RelayOut::Frame(
             RelayFrame::Open {
                 stream: id,
-                device: who.member.clone(),
+                device,
                 channel: "core".into(),
             }
             .encode(),
@@ -649,40 +662,27 @@ async fn client_run(
                 if bytes.len() > pegboard_tunnel::channel::MAX_RECORD {
                     break;
                 }
-                let mut relays = app.hub.relays.lock().unwrap();
-                let Some(conn) = relays.get_mut(&relay) else {
-                    break;
-                };
-                let Some(s) = conn.streams.get_mut(&stream_id) else {
-                    break;
-                };
-                let n = bytes.len();
-                up.fetch_add(n as u64, Ordering::Relaxed);
-                let overflow = if let Some((buf, size)) = &mut s.pending {
-                    *size += n;
-                    buf.push(bytes);
-                    *size > MAX_PENDING
-                } else if to_relay_bytes.fetch_add(n, Ordering::Relaxed) + n > MAX_BUFFERED {
-                    true
-                } else {
-                    let f = RelayFrame::Data {
-                        stream: stream_id,
+                #[cfg(feature = "hostile-test")]
+                let frames = app.hostile.client_data(bytes);
+                #[cfg(not(feature = "hostile-test"))]
+                let frames = vec![bytes];
+                let mut ended = None;
+                for bytes in frames {
+                    ended = forward_client_data(
+                        &app,
+                        &relay,
+                        stream_id,
                         bytes,
+                        &up,
+                        &to_relay_bytes,
+                        &ip,
+                    );
+                    if ended.is_some() {
+                        break;
                     }
-                    .encode();
-                    let _ = conn
-                        .out
-                        .send(RelayOut::Frame(f, Some((to_relay_bytes.clone(), n))));
-                    false
-                };
-                if overflow {
-                    reason = "overflow";
-                    if let Some(e) =
-                        Hub::end_stream(conn, stream_id, Some("overflow"), Some("overflow"))
-                    {
-                        drop(relays);
-                        audit_close(&app, &e, &ip, "overflow");
-                    }
+                }
+                if let Some(r) = ended {
+                    reason = r;
                     break;
                 }
             }
@@ -708,4 +708,93 @@ async fn client_run(
     }
     let _ = who;
     let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+}
+
+/// Passes one DATA payload of a client to its relay (held until ACCEPT); the reason when
+/// that ends the stream.
+fn forward_client_data(
+    app: &App,
+    relay: &MemberId,
+    stream_id: u32,
+    bytes: Vec<u8>,
+    up: &AtomicU64,
+    to_relay_bytes: &Arc<AtomicUsize>,
+    ip: &str,
+) -> Option<&'static str> {
+    let mut relays = app.hub.relays.lock().unwrap();
+    let Some(conn) = relays.get_mut(relay) else {
+        return Some("relay_disconnected");
+    };
+    let Some(s) = conn.streams.get_mut(&stream_id) else {
+        return Some("closed");
+    };
+    let n = bytes.len();
+    up.fetch_add(n as u64, Ordering::Relaxed);
+    let overflow = if let Some((buf, size)) = &mut s.pending {
+        *size += n;
+        buf.push(bytes);
+        *size > MAX_PENDING
+    } else if to_relay_bytes.fetch_add(n, Ordering::Relaxed) + n > MAX_BUFFERED {
+        true
+    } else {
+        let f = RelayFrame::Data {
+            stream: stream_id,
+            bytes,
+        }
+        .encode();
+        let _ = conn
+            .out
+            .send(RelayOut::Frame(f, Some((to_relay_bytes.clone(), n))));
+        false
+    };
+    if overflow {
+        if let Some(e) = Hub::end_stream(conn, stream_id, Some("overflow"), Some("overflow")) {
+            drop(relays);
+            audit_close(app, &e, ip, "overflow");
+        }
+        return Some("overflow");
+    }
+    None
+}
+
+/// Test-only (the `hostile-test` feature): the server opens a stream to `relay` on its own,
+/// naming `device`, and sends it `frames` (a recording of an earlier stream).
+#[cfg(feature = "hostile-test")]
+pub fn hostile_replay(
+    app: &App,
+    relay: &MemberId,
+    device: &MemberId,
+    frames: Vec<Vec<u8>>,
+) -> bool {
+    let mut relays = app.hub.relays.lock().unwrap();
+    let Some(conn) = relays.get_mut(relay) else {
+        return false;
+    };
+    let id = conn.next;
+    conn.next += 1;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let size = frames.iter().map(Vec::len).sum();
+    conn.streams.insert(
+        id,
+        Stream {
+            device: device.clone(),
+            pending: Some((frames, size)),
+            to_client: tx,
+            to_client_bytes: Arc::new(AtomicUsize::new(0)),
+            to_relay_bytes: Arc::new(AtomicUsize::new(0)),
+            up: Arc::new(AtomicU64::new(0)),
+            down: Arc::new(AtomicU64::new(0)),
+            opened: Instant::now(),
+        },
+    );
+    let _ = conn.out.send(RelayOut::Frame(
+        RelayFrame::Open {
+            stream: id,
+            device: device.clone(),
+            channel: "core".into(),
+        }
+        .encode(),
+        None,
+    ));
+    true
 }
