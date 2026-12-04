@@ -1935,3 +1935,55 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 12: 이름 창의 글자 칸이 높이 0(`SetPreferredSize(가로, 0)`). 고친 뒤 새 시험 `name_field_has_room_for_its_text`, 되돌리는 변형은 실패(`fieldHeight` 0). `e2e_bookmark_sets` 53 통과. 증분 빌드 42초~1분 32초.
 - 사이드 패널의 "(13명)"은 업스트림 한국어 번역(`(<COUNT>명)`, 156 태그 그대로)이다.
 - `remote-test.sh`: 앞 실행의 rsync가 끝나지 않고 1시간 49분 남아 있었다(사람이 끔). 이제 ssh는 `ConnectTimeout=20`, `ServerAliveInterval=15`, `ServerAliveCountMax=4`, rsync는 `--timeout=300`. `test_remote_test.sh` 9개(rsync 하나에서 시간 제한을 빼면 실패).
+
+## 3-3단계 측정
+
+설계는 [3-3 설계](./plans/2026-12-04-phase3-3-builtin-ui-design.md), 계획은 [3-3 계획](./plans/2026-12-04-phase3-3-builtin-ui.md). 작업 1~9, 11, 13을 2026-12-04에 했다. 12(canary)는 사용자 승인을 기다리고, 10(사이드 패널)은 관문에서 멈췄다.
+
+### 3-3 작업 1·2·7: 재생 고치기, 데몬 화면 통로, 설정 적용 (2026-12-04)
+
+- 0단계 재현(P1과 같은 녹화를 모델에 심음): 끈 페이지를 **떠나는** 명령의 직후와 사람 링크 클릭의 직전이 "화면 없음"이었고, 끈 도메인에 머문 명령은 앞뒤 모두 이미 "화면 기록 꺼짐"이었다. 사용자가 본 "화면 없음"은 떠나는 경우다.
+- 경계를 `< at`로 바꾸는 것만으로는 사람 탐색의 직전이 고쳐지지 않았다(녹화기가 사람 개입 항목을 탐색 줄보다 마이크로초 늦게 따로 찍음). 모델은 "같은 탭, 같은 주소, 1초 안에 앞선 탐색 줄"의 시각으로 판정하고, 녹화기는 두 줄에 같은 시각을 쓴다. 끈 페이지를 떠나는 명령의 직후 캡처는 첫 그림 이벤트를 기다린다(500ms 한도, 넘으면 30초 건너뜀).
+- 변형(Rust 단위 시험): 경계를 `<= at` → 4개, 사람 탐색 시각 맞추기 끔 → 3개, 늦은 프레임의 끈 호스트 검사 제거 → `the_late_frame_is_never_from_an_off_page`, 늦은 프레임 끔 → 2개, 탭 이름을 ID로 → `every_tab_has_a_label_that_is_not_its_id`, 녹화기가 두 줄 시각을 따로 → 1개, 보류 중 캡처를 Never로·보류 무시 → 각 2개. 화면 통로: 메서드 검사 제거, `sessionId` 붙은 이벤트 처리, 판 확인 제거, 소켓에 ui 메서드, 동시 처리 한도·답 크기 한도·대기 한도 제거 → 각각 해당 시험 실패. 프레임 이름 검사는 `ui::read_frame`과 `replay::read_frame` 두 겹이라 한쪽만 빼면 잡히지 않는다. 설정 적용: 더할 때 열린 탭 판정 제거, 뺄 때 바로 문 열기, `keep_capture`의 탐색 대기 검사 제거(검토 I1), 저장 락 제거(검토 I2, 세 번 모두 실패) → 각각 해당 시험 실패.
+- 시험 기기(순정 모드): `e2e_replay` 10/10, `e2e_recording` 42/42(설정 적용 4개 포함. `a_capture_in_flight_when_closing_is_dropped`는 시간에 기대는 시험).
+
+### 3-3 작업 3·4: 브라우저 통로, WebUI 뼈대, 여는 길 (2026-12-04)
+
+- 업스트림 0줄. 등록은 `MainParts::PreProfileInit`, 리소스는 `embed_resources.py`(grit 없음). PDL에 `uiRequest`/`uiRespond`/`uiNotify`/`openUi`를 더하고 새 `BUILD.gn`을 넣은 첫 증분 빌드 8분 39초(어림 10~20분 안).
+- 캐시 머리글은 `no-cache`(데이터 소스의 `no-store`는 업스트림 줄이 든다. `chrome://` 응답은 HTTP 캐시에 들어가지 않는다).
+- 파이프 부하(`measure_pipe_load`, 시험이 데몬 노릇, 시험 기기): 다른 세션의 `Runtime.evaluate 1+1` 왕복이 쉴 때 중앙값 0.8ms·최대 2.6ms(128번). 프레임 400 KB 100번 왕복 2,567ms(하나 25.7ms), 모델 JSON 5 MB 548ms·20 MB 2,196ms. 그동안 evaluate 중앙값 3.1ms·**최대 667.7ms**(107번, 20 MB 모델이 지나가는 동안). 중앙값은 2b 기준(60ms) 안이라 미리 읽기 끄기·모델 나눠 읽기는 하지 않았다. 아주 큰 녹화를 여는 순간에는 에이전트 명령 하나가 0.7초쯤 늦을 수 있다.
+- 확장 프로그램의 다시 여는 길(`extension_reopen_paths_change_nothing`): 이미 열린 화면 탭의 `tabs.duplicate`와 `tabs.reload`는 된다(`{"duplicate":"ok","reload":"ok"}`). 다시 열린 화면은 읽기만 하고 바꾸는 요청은 나가지 않는다(사람 입력이 없으므로).
+- `e2e_webui` 41개 통과(124초).
+
+### 3-3 작업 5: `pegboard-ui.patch` (2026-12-04)
+
+- `chrome://feedback`과 같은 두 자리에 한 줄씩: `ExtensionTabUtil::PrepareURLForNavigation`(`tabs.create`·`update`, `windows.create`)과 `ChromeExtensionsClient::IsCapturableURL`(`captureVisibleTab`). 업스트림 2파일 6줄, **손 패치 합계 27파일 203줄**(3-2의 197에서 +6). 패치를 얹은 뒤(`apply.sh`) 빌드 14분 21초. 스크립트와 `chrome.debugger`는 업스트림이 이미 막는다(`Cannot access a chrome:// URL`).
+
+### 3-3 작업 3~6 변형 (2026-12-04, 시험 기기, 묶음마다 한 번 빌드)
+
+- 묶음 A(12개 실패): 설정의 에이전트 디렉터리 검사 제거(A1) → `agent_profile_gets_no_webui`; 브라우저의 메서드 목록 검사 무력화(A2) → `browser_refuses_methods_off_its_list`, `method_lists_match`; 바꾸는 요청의 사람 입력 검사 무력화(A3) → `changes_need_a_gesture`, `one_gesture_sends_one_change`, `confirmation_buttons_answer_with_a_click`, `keep_and_delete_need_a_click`; 주인 검사(A4) → `only_the_owner_may_answer_or_notify`; 프레임 경로 꼴 검사(A5) → `frames_load_by_well_formed_names_only`; `openUi` 경로 검사(A7) → `open_ui_accepts_only_its_paths`; `showSession`의 에이전트 탭 검사(A8) → `show_session_focuses_agent_tabs_only`; 패치의 열기 줄(A9) → `extension_cannot_open_the_page`. A6(`trusted-types` 지시어 줄 지움)은 실패를 내지 않았다: WebUI 데이터 소스의 기본값이 같은 `trusted-types;`라 같은 동작이다(같은 변형).
+- 묶음 B: 시크릿 검사 제거(B1) → `incognito_and_guest_get_no_webui`; 사용자 활성화를 소비 대신 보기만(B2) → `one_gesture_sends_one_change`; 주인이 떠날 때 기다리던 요청 실패 제거(B3) → `pending_requests_end_when_the_owner_goes`; `openUi`가 사람 프로필이 아닌 창도 고름(B4) → `agent_session_cannot_see_or_open_the_page`; 패치의 찍기 줄(B5) → `extension_cannot_capture_the_page`.
+- 묶음 C: Trusted Types 두 지시어를 모두 비움(C1) → `every_response_has_the_csp_and_no_store`.
+- **주의(빌드)**: 변형을 되돌릴 때 `rsync -a`로 원본을 다시 덮으면 원본의 옛 수정 시각이 남아 빌드가 그 파일을 다시 컴파일하지 않는다. 그래서 묶음 B·C와 그 뒤 첫 일반 빌드에는 앞 묶음의 변형이 남아 있었다(B·C의 실패 목록에 앞 묶음 시험이 섞임, 일반 빌드 `e2e_webui` 33/41). 위 목록은 묶음마다 새로 넣은 변형의 시험만 적었다. 되돌린 뒤 `//pegboard`와 패치 파일을 모두 `touch`하고 다시 빌드하니 41/41이다. 변형을 되돌릴 때는 `rsync`에 `--no-times`를 주거나 `touch`한다.
+
+### 3-3 작업 6·8 (2026-12-04)
+
+- 화면 시험(`e2e_webui`의 작업 6 시험 11개, 시험이 데몬 노릇): 지금·확인 카드의 클릭 답, 머리글 흉내 막기, 녹화 거르기와 열기, 첫 사고에서 시작하는 재생과 다섯 고침, 방문한 페이지는 글과 복사, 보존·삭제의 클릭, 설정 왕복과 충돌, 데몬 없음 띠와 회복, 녹화 중 녹화의 2초 다시 읽기, 데몬 글이 링크·HTML이 되지 않음.
+- 작업 8: `e2e_bootstrap`의 `daemon_listens_only_for_session_proxies`(포크의 데몬이 듣는 TCP는 세션 프록시 하나), `recording_open_shows_the_builtin_page`. 뒤의 시험은 처음 전체 묶음에서 한 번 실패했다: 시험 훅의 `tabs`가 창의 활성 탭을 두 번 적었다(활성 탭이 목록의 첫 탭이 아니면). 시험 훅을 고쳤다.
+
+### 3-3 작업 9: 전체 확인과 배포 빌드 (2026-12-04)
+
+- 개발 빌드 증분(위 두 번 말고) 16초~2분 48초(`//pegboard` 전체 `touch` 뒤 1분 59초), `package-dev.sh` 약 1~2분. 배포 빌드 증분 **15분 20초**.
+- 배포 빌드 정적 확인: 프레임워크에 `PEGBOARD_TEST_UI_`와 시험 명령 이름 없음(개발 빌드에는 `PEGBOARD_TEST_UI_COMMANDS`·`LOG`), `PEGBOARD_TEST_` 문자열은 접두어 하나뿐(3d와 같음), 호스트 `pegboard`와 CSP 글(`trusted-types;`, `frame-ancestors 'none'`) 있음, "Pegboard Safe Storage" 있고 "Chromium Safe Storage" 없음.
+- 표준 묶음(Sparkle 포함 개발 앱): `fork-cli` 15/15(62초), `webui` 41/41(124초), `fork-core` 356 통과·2 실패(1,276초): `recording_open_shows_the_builtin_page`(시험 훅 결함, 작업 6·8 절)와 `e2e_link`의 `download_behavior_fetch_and_screencast_are_per_session`("P1 still got frames after stopScreencast", 3a부터 있던 시험으로 3-3과 닿는 곳이 없다). 시험 훅을 고친 앱으로 다시 돌린 `fork-core` **358 통과, 0 실패**(1,241초, `e2e_webui` 41 포함). 시간에 기대는 흔들림으로 보고 따로 고치지 않았다.
+- 사람 확인 목록: [phase3-3-notes/manual-check.md](./plans/phase3-3-notes/manual-check.md)(아직 안 함).
+
+### 3-3 작업 10: 사이드 패널 관문 (2026-12-04, 멈춤)
+
+- 156 소스 읽기. 사이드 패널 항목은 `SidePanelEntryId`(`side_panel_entry_id.h`의 `V(...)` 한 줄)와, 머리글이 `CHECK(action_item_)`로 요구하는 동작 ID(`chrome_action_id.h` 한 줄과 실행 중 동작 항목 만들기)가 있어야 한다. 보기 `SidePanelWebUIViewT`/`WebUIContentsWrapperT<T>`는 `TopChromeWebUIConfig::From`과 `static_assert(IsValidWebUIName(".Pegboard"))`(목록은 `tools/metrics/histograms/metadata/ui/histograms.xml`의 `TopChromeWebUIName`에서 생성) 때문에 WebUI 이름 한 줄과 `TopChromeWebUIController`·`TopChromeWebUIConfig`를 요구한다. 업스트림은 3줄 안팎으로 관문(10줄) 안이다.
+- 멈춘 이유: 같은 호스트의 탭 화면도 `TopChromeWebUIController`가 되어 `WebUIPrimaryPageChanged`가 확대를 끄고(`ZoomDisableLock`, 100% 고정) 표시 방식이 `kUIElement`가 된다. 탭 화면의 확대는 접근성 항목이다. 피하려면 탭에서는 그 처리를 건너뛰는 덮어쓰기나 패널 전용 호스트(그러면 확장 막기 패치가 는다)가 필요해 설계를 다시 정해야 한다. 열린 항목으로 넘겼다.
+
+### 3-3 작업 11: 감시와 159 미리 보기 (2026-12-04)
+
+- `rebase/watch`에 화면이 기대는 업스트림 파일(WebUI 설정·데이터 소스·CSP, 확장 열기·찍기, 사용자 활성화). `rebase.sh check` 보고서에 "chrome://pegboard host upstream"(패치 뒤 `webui_url_constants.cc`의 `"pegboard"` 수). `test_rebase.sh` 49개(새 `pegboard_host_collision_reported`, 세기를 없애는 변형이 실패).
+- 159 미리 보기(빌드 없이 임시 인덱스): `pegboard-ui.patch`는 `159.0.8154.59`에 깨끗이 얹힌다. 159에 `pegboard` 호스트는 없다.
