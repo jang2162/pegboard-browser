@@ -61,6 +61,31 @@ pub struct Config {
     pub public_url: String,
     /// Believe `X-Forwarded-For` (behind a proxy).
     pub trust_proxy: bool,
+    pub timings: Timings,
+}
+
+/// Times the tunnel and pairing use (design 8); the tests shorten them.
+#[derive(Clone, Copy, Debug)]
+pub struct Timings {
+    /// How often the server pings a WebSocket.
+    pub ping: std::time::Duration,
+    /// A WebSocket that sends nothing for this long is dropped.
+    pub dead: std::time::Duration,
+    /// How long a client stream waits for the relay's ACCEPT.
+    pub accept: std::time::Duration,
+    /// How long a pairing channel lives, in seconds.
+    pub pair_secs: i64,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        Timings {
+            ping: std::time::Duration::from_secs(20),
+            dead: std::time::Duration::from_secs(60),
+            accept: std::time::Duration::from_secs(10),
+            pair_secs: 600,
+        }
+    }
 }
 
 /// Where the server's log lines go (stderr in the binary; captured in tests).

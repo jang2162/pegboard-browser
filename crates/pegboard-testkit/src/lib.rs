@@ -67,6 +67,10 @@ impl TestServer {
     }
 
     pub async fn start_with(trust_proxy: bool) -> TestServer {
+        Self::start_opts(trust_proxy, pegboard_server::Timings::default()).await
+    }
+
+    pub async fn start_opts(trust_proxy: bool, timings: pegboard_server::Timings) -> TestServer {
         let ca = TestCa::new();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -81,6 +85,7 @@ impl TestServer {
             Config {
                 public_url: url.clone(),
                 trust_proxy,
+                timings,
             },
             Store::open(dir.path()).unwrap(),
             sink,
@@ -306,5 +311,78 @@ impl Account {
         let (s, v) = self.add(api, None, op).await;
         assert_eq!(s, 200, "{v}");
         k
+    }
+}
+
+/// Seconds to wait for a frame in the tests.
+pub const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A WebSocket used raw by a test (a relay, a client or a pairing side).
+pub struct RawWs {
+    pub ws: net::Ws,
+}
+
+impl RawWs {
+    pub async fn connect(
+        api: &Api,
+        path: &str,
+        bearer: Option<&str>,
+    ) -> Result<RawWs, net::NetError> {
+        Ok(RawWs {
+            ws: net::websocket(&api.cfg, &api.origin, path, bearer).await?,
+        })
+    }
+
+    pub async fn send(&mut self, b: Vec<u8>) {
+        use futures_util::SinkExt;
+        self.ws
+            .send(tokio_tungstenite::tungstenite::Message::Binary(b.into()))
+            .await
+            .unwrap();
+    }
+
+    /// The next binary or text message; `None` when the socket closes (or after `WAIT`).
+    pub async fn recv(&mut self) -> Option<tokio_tungstenite::tungstenite::Message> {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        loop {
+            match tokio::time::timeout(WAIT, self.ws.next()).await {
+                Ok(Some(Ok(m @ (Message::Binary(_) | Message::Text(_))))) => return Some(m),
+                Ok(Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)))) => continue,
+                _ => return None,
+            }
+        }
+    }
+
+    pub async fn recv_bin(&mut self) -> Option<Vec<u8>> {
+        loop {
+            match self.recv().await? {
+                tokio_tungstenite::tungstenite::Message::Binary(b) => return Some(b.to_vec()),
+                _ => continue,
+            }
+        }
+    }
+
+    pub async fn send_relay(&mut self, f: pegboard_tunnel::frame::RelayFrame) {
+        self.send(f.encode()).await
+    }
+
+    pub async fn recv_relay(&mut self) -> Option<pegboard_tunnel::frame::RelayFrame> {
+        let b = self.recv_bin().await?;
+        Some(pegboard_tunnel::frame::RelayFrame::decode(&b).unwrap())
+    }
+
+    pub async fn send_client(&mut self, f: pegboard_tunnel::frame::ClientFrame) {
+        self.send(f.encode()).await
+    }
+
+    pub async fn recv_client(&mut self) -> Option<pegboard_tunnel::frame::ClientFrame> {
+        let b = self.recv_bin().await?;
+        Some(pegboard_tunnel::frame::ClientFrame::decode(&b).unwrap())
+    }
+
+    /// Whether the server closed this socket within `WAIT`.
+    pub async fn closed(&mut self) -> bool {
+        self.recv().await.is_none()
     }
 }

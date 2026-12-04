@@ -218,6 +218,17 @@ pub async fn websocket(
     path: &str,
     bearer: Option<&str>,
 ) -> Result<Ws, NetError> {
+    websocket_with(cfg, origin, path, bearer, Some(SUBPROTOCOL)).await
+}
+
+/// The same with any subprotocol, or none (tests).
+pub async fn websocket_with(
+    cfg: &Arc<rustls::ClientConfig>,
+    origin: &Origin,
+    path: &str,
+    bearer: Option<&str>,
+    subprotocol: Option<&str>,
+) -> Result<Ws, NetError> {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let tls = tls_connect(cfg, origin).await?;
     let url = format!("wss://{}{path}", origin.authority());
@@ -225,10 +236,13 @@ pub async fn websocket(
         .into_client_request()
         .map_err(|e| NetError::Http(e.to_string()))?;
     let h = req.headers_mut();
-    h.insert(
-        "sec-websocket-protocol",
-        SUBPROTOCOL.parse().expect("a header value"),
-    );
+    if let Some(p) = subprotocol {
+        h.insert(
+            "sec-websocket-protocol",
+            p.parse()
+                .map_err(|_| NetError::Http("bad subprotocol".into()))?,
+        );
+    }
     if let Some(t) = bearer {
         h.insert(
             "authorization",
@@ -252,11 +266,12 @@ pub async fn websocket(
         }
         e => NetError::Http(e.to_string()),
     })?;
-    if resp
-        .headers()
-        .get("sec-websocket-protocol")
-        .and_then(|v| v.to_str().ok())
-        != Some(SUBPROTOCOL)
+    if subprotocol.is_some()
+        && resp
+            .headers()
+            .get("sec-websocket-protocol")
+            .and_then(|v| v.to_str().ok())
+            != subprotocol
     {
         return Err(NetError::Http("the server did not take pegboard.v1".into()));
     }
