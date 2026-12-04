@@ -39,6 +39,8 @@ clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
 
 [dev-dependencies]
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
 pegboard-remote = { path = "../pegboard-remote" }
 tempfile.workspace = true
 pegboard-testkit = { path = "../pegboard-testkit" }

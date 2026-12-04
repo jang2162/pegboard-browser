@@ -103,15 +103,15 @@ async fn approver_cannot_claim_a_channel_twice() {
     let _n = newcomer(&api, ch, &ticket).await;
     let _first = approver(&api, ch, &a.token).await.unwrap();
     let e = approver(&api, ch, &b.token).await.err().unwrap();
-    assert!(e.contains("409"), "{e}");
+    assert!(e.contains("404"), "{e}");
     let e = approver(&api, ch, &a.token).await.err().unwrap();
-    assert!(e.contains("409"), "{e}");
+    assert!(e.contains("404"), "{e}");
     // Nor a second newcomer.
     let e = RawWs::connect(&api, &format!("/v1/pair/{ch}?role=newcomer"), Some(&ticket))
         .await
         .err()
         .unwrap();
-    assert!(e.to_string().contains("409"), "{e}");
+    assert!(e.to_string().contains("404"), "{e}");
 }
 
 #[tokio::test]
@@ -220,7 +220,7 @@ async fn newcomer_side_needs_no_token_but_approver_does() {
     .await
     .err()
     .unwrap();
-    assert!(e.to_string().contains("401"), "{e}");
+    assert!(e.to_string().contains("404"), "{e}");
     let _n = newcomer(&api, ch, &ticket).await;
     let _a = approver(&api, ch, &acct.token).await.unwrap();
     let _ = MemberId::of(Kind::Device, &[0; 32]);
@@ -242,4 +242,23 @@ async fn pairing_needs_the_subprotocol() {
     .err()
     .unwrap();
     assert!(e.to_string().contains("400"), "{e}");
+}
+
+/// A member of some account cannot sweep the four-digit channels: 10 joins an hour, and
+/// misses count as authentication failures of its address.
+#[tokio::test]
+async fn approvers_cannot_enumerate_channels() {
+    let s = TestServer::start().await;
+    let api = s.api();
+    let acct = Account::new(&s, "me").await;
+    let mut codes = Vec::new();
+    for ch in 0..10u16 {
+        let e = approver(&api, ch, &acct.token).await.err().unwrap();
+        codes.push(e);
+    }
+    assert!(codes.iter().all(|e| e.contains("404")), "{codes:?}");
+    let e = approver(&api, 11, &acct.token).await.err().unwrap();
+    assert!(e.contains("429"), "{e}");
+    let rows = s.app.store.lock().unwrap().audit_rows(None, 0).unwrap();
+    assert_eq!(rows.iter().filter(|r| r.event == "pair.miss").count(), 10);
 }

@@ -83,6 +83,8 @@ impl IntoResponse for ApiError {
 #[derive(Clone, Debug)]
 pub struct Client {
     pub ip: String,
+    /// What rate limits count by (`limits::key_of`).
+    pub key: String,
 }
 
 pub fn client_ip(app: &App, headers: &HeaderMap, peer: Option<Peer>) -> String {
@@ -106,8 +108,10 @@ impl FromRequestParts<Arc<App>> for Client {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
         let peer = parts.extensions.get::<Peer>().copied();
+        let ip = client_ip(app, &parts.headers, peer);
         Ok(Client {
-            ip: client_ip(app, &parts.headers, peer),
+            key: crate::limits::key_of(&ip),
+            ip,
         })
     }
 }
@@ -162,7 +166,7 @@ async fn bootstrap(
     Json(req): Json<BootstrapReq>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let now = app.clock.unix();
-    if app.limits.auth_failures.blocked(&client.ip, now) {
+    if app.limits.auth_failures.blocked(&client.key, now) {
         return Err(ApiError::too_many());
     }
     let code = req.code.trim().to_ascii_lowercase();
@@ -173,7 +177,7 @@ async fn bootstrap(
         .bootstrap_account(&crate::admin::code_hash(&code), now)
         .map_err(ApiError::internal)?;
     let Some(account) = account else {
-        app.limits.auth_failures.fail(&client.ip, now);
+        app.limits.auth_failures.fail(&client.key, now);
         app.audit(
             None,
             None,

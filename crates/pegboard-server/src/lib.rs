@@ -31,6 +31,8 @@ pub const BOOTSTRAP_SECS: i64 = 24 * 3600;
 /// How long audit rows are kept.
 pub const AUDIT_DAYS: i64 = 90;
 const MAX_CHALLENGES: usize = 10_000;
+/// TCP connections served at once.
+pub const MAX_CONNECTIONS: usize = 4096;
 
 /// The server's clock: the system clock plus an offset the tests can move.
 #[derive(Default)]
@@ -268,17 +270,29 @@ pub async fn serve(app: Arc<App>, listener: TcpListener, tls: Option<Arc<tls::Tl
             }
         });
     }
+    // Connections at once; one more waits (then closes when its peer gives up).
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let Ok((tcp, addr)) = listener.accept().await else {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            continue;
+        };
+        let Ok(permit) = slots.clone().try_acquire_owned() else {
+            drop(tcp);
             continue;
         };
         let _ = tcp.set_nodelay(true);
         let svc = router.clone().layer(axum::Extension(Peer(addr)));
         let tls = tls.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             let svc = TowerToHyperService::new(svc);
-            let builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+            let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+            // A peer that sends no complete request head in time is dropped.
+            builder
+                .http1()
+                .timer(hyper_util::rt::TokioTimer::new())
+                .header_read_timeout(std::time::Duration::from_secs(15));
             match tls {
                 Some(tls) => {
                     let Ok(Ok(stream)) = tokio::time::timeout(

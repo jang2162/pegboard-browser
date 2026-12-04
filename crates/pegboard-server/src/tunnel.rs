@@ -34,6 +34,25 @@ pub const MAX_BUFFERED: usize = 8 << 20;
 /// What a client may send before the relay accepts.
 pub const MAX_PENDING: usize = 1 << 20;
 
+/// Ends a registered stream whose client socket never started.
+struct StreamGuard {
+    app: Arc<App>,
+    relay: MemberId,
+    id: u32,
+    armed: bool,
+}
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut relays = self.app.hub.relays.lock().unwrap();
+            if let Some(c) = relays.get_mut(&self.relay) {
+                Hub::end_stream(c, self.id, Some("client_closed"), None);
+            }
+        }
+    }
+}
+
 /// What goes out on a relay's WebSocket.
 enum RelayOut {
     /// A frame, and the stream counter to take its payload's size off once it is sent.
@@ -61,6 +80,7 @@ struct Stream {
 }
 
 struct RelayConn {
+    last_pong: Mutex<Instant>,
     account: i64,
     gen: u64,
     out: mpsc::UnboundedSender<RelayOut>,
@@ -239,6 +259,7 @@ async fn relay_run(app: Arc<App>, who: Authed, ip: String, socket: WebSocket) {
         let old = relays.insert(
             who.member.clone(),
             RelayConn {
+                last_pong: Mutex::new(Instant::now() - std::time::Duration::from_secs(2)),
                 account: who.account,
                 gen,
                 out: out_tx.clone(),
@@ -449,7 +470,12 @@ fn relay_frame(
             }
         }
         RelayFrame::Ping => {
-            let _ = out.send(RelayOut::Frame(RelayFrame::Pong.encode(), None));
+            // At most one answer a second.
+            let mut last = conn.last_pong.lock().unwrap();
+            if last.elapsed() >= std::time::Duration::from_secs(1) {
+                *last = Instant::now();
+                let _ = out.send(RelayOut::Frame(RelayFrame::Pong.encode(), None));
+            }
         }
         RelayFrame::Pong => {}
         // A relay never sends these.
@@ -563,7 +589,17 @@ pub async fn client_socket(
         ));
         handles
     };
+    // Registered before the upgrade (so that limits hold); a failed upgrade must not leave
+    // the stream behind: the guard ends it unless the socket task takes over.
+    let guard = StreamGuard {
+        app: app.clone(),
+        relay: relay.clone(),
+        id: stream_id,
+        armed: true,
+    };
     Ok(ws_limits(ws).on_upgrade(move |socket| {
+        let mut guard = guard;
+        guard.armed = false;
         client_run(
             app,
             who,
@@ -640,6 +676,7 @@ async fn client_run(
     }
     let dead = app.cfg.timings.dead;
     let mut reason = "client_closed";
+    let mut last_pong = Instant::now() - std::time::Duration::from_secs(2);
     loop {
         let msg = match tokio::time::timeout(dead, stream.next()).await {
             Ok(Some(Ok(m))) => m,
@@ -688,10 +725,14 @@ async fn client_run(
             }
             ClientFrame::Close { .. } => break,
             ClientFrame::Ping => {
-                // Answered through the stream's own queue, in order with its data.
-                let relays = app.hub.relays.lock().unwrap();
-                if let Some(s) = relays.get(&relay).and_then(|c| c.streams.get(&stream_id)) {
-                    let _ = s.to_client.send(ClientOut::Pong);
+                // Answered through the stream's own queue, in order with its data; at most
+                // one a second (a peer cannot fill the queue with answers).
+                if last_pong.elapsed() >= std::time::Duration::from_secs(1) {
+                    last_pong = Instant::now();
+                    let relays = app.hub.relays.lock().unwrap();
+                    if let Some(s) = relays.get(&relay).and_then(|c| c.streams.get(&stream_id)) {
+                        let _ = s.to_client.send(ClientOut::Pong);
+                    }
                 }
             }
             ClientFrame::Pong => {}

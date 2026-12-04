@@ -43,8 +43,8 @@ pub async fn challenge(
     if app
         .limits
         .auth_failures
-        .blocked(&client.ip, app.clock.unix())
-        || !app.limits.challenge.take(&client.ip, app.clock.unix_f())
+        .blocked(&client.key, app.clock.unix())
+        || !app.limits.challenge.take(&client.key, app.clock.unix_f())
     {
         return Err(ApiError::too_many());
     }
@@ -74,11 +74,11 @@ pub async fn token(
     Json(req): Json<TokenReq>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let now = app.clock.unix();
-    if app.limits.auth_failures.blocked(&client.ip, now) {
+    if app.limits.auth_failures.blocked(&client.key, now) {
         return Err(ApiError::too_many());
     }
     let fail = |account: Option<i64>, member: Option<&MemberId>, why: &str| {
-        app.limits.auth_failures.fail(&client.ip, now);
+        app.limits.auth_failures.fail(&client.key, now);
         app.audit(
             account,
             member,

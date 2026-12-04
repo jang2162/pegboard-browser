@@ -2,14 +2,15 @@
 #   docker build -f server/Dockerfile -t pegboard-server:local .
 # No secret is in the image: the data (accounts, logs) lives in the /data volume.
 
-FROM rust:1.99-bookworm AS build
+# Base images pinned by digest (the multi-platform index): update both together.
+FROM rust:1.99-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS build
 WORKDIR /src
 COPY . .
 RUN cargo build --locked --release -p pegboard-server \
  && install -D -m 0755 target/release/pegboard-server /out/pegboard-server \
  && mkdir -p /out/data
 
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 COPY --from=build /out/pegboard-server /usr/local/bin/pegboard-server
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 ENV PEGBOARD_SERVER_DATA=/data
@@ -17,5 +18,7 @@ VOLUME /data
 EXPOSE 8443
 USER nonroot
 ENTRYPOINT ["/usr/local/bin/pegboard-server"]
-# Behind the TLS proxy of compose.example.yaml; PEGBOARD_PUBLIC_URL says the public address.
-CMD ["serve", "--listen", "0.0.0.0:8443", "--plain-http", "--trust-proxy"]
+# Plain HTTP for a TLS proxy in front; PEGBOARD_PUBLIC_URL says the public address. Whoever
+# runs a proxy adds --trust-proxy (compose.example.yaml does): believing X-Forwarded-For
+# without one would let any client choose its address.
+CMD ["serve", "--listen", "0.0.0.0:8443", "--plain-http"]

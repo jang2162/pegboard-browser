@@ -103,6 +103,8 @@ pub struct Limits {
     pub auth_failures: Failures,
     /// Log appends, per account: 30 an hour.
     pub log_append: Bucket,
+    /// Pairing channels an approving member joins: 10 an hour.
+    pub pair_join: Bucket,
 }
 
 impl Default for Limits {
@@ -112,12 +114,34 @@ impl Default for Limits {
             challenge: Bucket::new(60, 60),
             auth_failures: Failures::new(20, 900, 900),
             log_append: Bucket::new(30, 3600),
+            pair_join: Bucket::new(10, 3600),
         }
+    }
+}
+
+/// The key an address is limited by: the address, or its /64 for IPv6 (one host usually
+/// has a whole /64).
+pub fn key_of(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(std::net::IpAddr::V6(v6)) => v6.to_ipv4_mapped().expect("mapped").to_string(),
+        _ => ip.to_owned(),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ipv6_is_limited_by_its_64() {
+        assert_eq!(super::key_of("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+        assert_eq!(super::key_of("2001:db8:1:2:bbbb::9"), "2001:db8:1:2::/64");
+        assert_eq!(super::key_of("::ffff:203.0.113.9"), "203.0.113.9");
+        assert_eq!(super::key_of("203.0.113.9"), "203.0.113.9");
+    }
+
     use super::*;
 
     #[test]

@@ -27,7 +27,9 @@ curl https://pegboard.example.invalid/v1/health                                 
 
 - 빌드 시간: 개발 기기(Apple Silicon)의 arm64 빌드가 약 5분, amd64 에뮬레이션 빌드는 그보다 몇 배(측정값은 [spike-findings](./spike-findings.md) "4단계 작업 14"). 서버 머신에서 직접 빌드하면 그 아키텍처로 바로 된다.
 - `server/Caddyfile.example`은 웹소켓을 그대로 넘기고(터널은 오래 사는 연결이다), 클라이언트 주소를 `X-Forwarded-For`에 붙인다. 서버는 `--trust-proxy`로 그 마지막 값을 쓴다(속도 제한과 감사의 IP).
-- 이미 다른 리버스 프록시(nginx 등)가 있으면 Caddy 대신 그것을 쓴다: 웹소켓 업그레이드(`Upgrade`, `Connection` 헤더)를 넘기고, 유휴 끊기를 120초 이상으로, 응답 버퍼링을 끈다. 서버는 `--plain-http --trust-proxy`로 내부 주소에서만 듣게 한다.
+- 이미 다른 리버스 프록시(nginx 등)가 있으면 Caddy 대신 그것을 쓴다: 웹소켓 업그레이드(`Upgrade`, `Connection` 헤더)를 넘기고, 유휴 끊기를 120초 이상으로, 응답 버퍼링을 끈다. 서버는 `--plain-http --trust-proxy`로 내부 주소에서만 듣게 한다. 프록시는 클라이언트 주소를 `X-Forwarded-For`의 **끝에 덧붙여야** 한다(nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). 서버는 마지막 값을 믿으므로, 클라이언트가 보낸 값을 그대로 넘기는 설정이면 누구나 주소를 고를 수 있다.
+- 이미지의 기본 명령은 `--trust-proxy` 없이 평문 HTTP다. 프록시 뒤에서만 `--trust-proxy`를 붙인다(compose 예시는 붙인다).
+- compose 예시의 서버는 읽기 전용 파일 시스템, 모든 권한 뺌(`cap_drop: ALL`), `no-new-privileges`로 돈다. Caddy는 443·80을 열 권한(`NET_BIND_SERVICE`)만 받는다. 기본 이미지는 다이제스트로 고정했다.
 
 ## 3. 인증서 파일로 직접 띄우기
 
@@ -84,6 +86,7 @@ git pull && $C up -d --build
 
 - 바깥으로 여는 것: 443(TCP, UDP), Caddy의 인증서 발급에 80.
 - 열지 않는 것: 8443(서버의 내부 포트). compose 예시는 Caddy만 포트를 낸다.
+- 주의: Docker가 낸 포트(`-p`, compose의 `ports`)는 Docker가 iptables에 직접 넣어 **ufw 규칙을 지나친다**. ufw로 막았다고 믿지 말고 내지 않을 포트는 아예 내지 않는다(3절처럼 직접 띄울 때 `-p 127.0.0.1:…`로 루프백에만 묶는 방법도 있다).
 - 원격 맥(릴레이)은 어떤 포트도 열지 않는다. 바깥 방향 연결 하나뿐이다.
 
 ## 8. 집 머신과 터널 서비스

@@ -17,7 +17,7 @@ pub const SCHEMA: i64 = 1;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE accounts(
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE,
   account_id TEXT UNIQUE,
   created_at INTEGER NOT NULL,
