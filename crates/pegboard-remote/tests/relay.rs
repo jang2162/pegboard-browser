@@ -2,11 +2,9 @@
 
 mod common;
 
-use async_trait::async_trait;
 use common::*;
-use pegboard_core::api::{serve_with, Handler, ServeOptions};
 use pegboard_core::paths::{paths_in, Paths};
-use pegboard_protocol::{codes, Request, Response, RpcError};
+use pegboard_protocol::{codes, RpcError};
 use pegboard_remote::account;
 use pegboard_remote::client::Stream;
 use pegboard_remote::keystore::{FileStore, KeyStore};
@@ -17,140 +15,10 @@ use pegboard_testkit::TestServer;
 use pegboard_tunnel::log::{Level, Op};
 use pegboard_tunnel::{Kind, MemberId};
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-/// A daemon that keeps sessions in memory and remembers every request.
-#[derive(Default)]
-struct Fake {
-    seen: Mutex<Vec<(String, Value)>>,
-    sessions: Mutex<HashMap<String, Value>>,
-}
-
-fn err(code: &str, m: String) -> Response {
-    Response {
-        jsonrpc: "2.0".into(),
-        id: 0,
-        result: None,
-        error: Some(RpcError {
-            code: code.into(),
-            message: m,
-            data: None,
-        }),
-    }
-}
-
-#[async_trait]
-impl Handler for Fake {
-    async fn handle(&self, req: Request) -> Response {
-        self.seen
-            .lock()
-            .unwrap()
-            .push((req.method.clone(), req.params.clone()));
-        let p = &req.params;
-        let sid = p["sessionId"].as_str().unwrap_or("").to_owned();
-        let ok = |v: Value| Response {
-            jsonrpc: "2.0".into(),
-            id: req.id,
-            result: Some(v),
-            error: None,
-        };
-        let mut r = match req.method.as_str() {
-            "browser.status" => ok(
-                json!({ "running": true, "pid": 1, "chromeVersion": "156", "sessions": 0, "stopping": false, "hosted": false, "version": pegboard_core::version() }),
-            ),
-            "browser.stop" | "browser.quit" => ok(json!({})),
-            "profile.list" => ok(
-                json!([{ "name": "default", "kind": "default", "sessions": [] }, { "name": "work", "kind": "named", "sessions": [] }]),
-            ),
-            "session.create" => {
-                let n = self.sessions.lock().unwrap().len();
-                let id = format!("s_{:08}", n + 10_000_000)
-                    .replace('1', "b")
-                    .replace('0', "a");
-                let id = format!("s_{}", &id[2..]);
-                let mut info = json!({
-                    "id": id, "name": p["name"].as_str().unwrap_or(""), "profile": p["profile"].as_str().unwrap_or("default"),
-                    "tabGroupId": 1, "targets": [], "state": "active", "recordingId": format!("r_{}", &id[2..]),
-                    "createdAt": "2026-12-04T00:00:00Z", "lastActivityAt": "2026-12-04T00:00:00Z",
-                    "policy": p["policy"], "allowedForSession": [],
-                });
-                if !p["origin"].is_null() {
-                    info["origin"] = p["origin"].clone();
-                }
-                let mut stored = info.clone();
-                stored["token"] = json!(format!("tok{}", n));
-                self.sessions
-                    .lock()
-                    .unwrap()
-                    .insert(id.clone(), stored.clone());
-                ok(stored)
-            }
-            "session.list" => ok(Value::Array(
-                self.sessions
-                    .lock()
-                    .unwrap()
-                    .values()
-                    .map(|v| {
-                        let mut v = v.clone();
-                        v.as_object_mut().unwrap().remove("token");
-                        v
-                    })
-                    .collect(),
-            )),
-            "session.info_any" => match self.sessions.lock().unwrap().get(&sid) {
-                Some(v) => {
-                    let mut v = v.clone();
-                    v.as_object_mut().unwrap().remove("token");
-                    ok(v)
-                }
-                None => err(codes::SESSION_NOT_FOUND, format!("no session {sid}")),
-            },
-            "session.info" | "session.close" | "command.exec" | "files.list" | "files.get" => {
-                let s = self.sessions.lock().unwrap().get(&sid).cloned();
-                match s {
-                    Some(v) if v["token"] == p["token"] => match req.method.as_str() {
-                        "command.exec" => {
-                            ok(json!({ "exitCode": 0, "output": { "data": "ran" }, "stderr": "" }))
-                        }
-                        "files.get" => {
-                            ok(json!({ "name": "shot.png", "bytes": 4, "data": "UE5HIQ==" }))
-                        }
-                        "files.list" => ok(json!([])),
-                        "session.close" => {
-                            self.sessions.lock().unwrap().remove(&sid);
-                            ok(json!({}))
-                        }
-                        _ => {
-                            let mut v = v.clone();
-                            v.as_object_mut().unwrap().remove("token");
-                            ok(v)
-                        }
-                    },
-                    _ => err(codes::SESSION_NOT_FOUND, format!("no session {sid}")),
-                }
-            }
-            other => err(codes::UNKNOWN_METHOD, format!("unknown method {other:?}")),
-        };
-        r.id = req.id;
-        r
-    }
-}
-
-impl Fake {
-    fn methods(&self) -> Vec<String> {
-        self.seen
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(m, _)| m.clone())
-            .collect()
-    }
-    fn clear(&self) {
-        self.seen.lock().unwrap().clear();
-    }
-}
+use pegboard_testkit::fake::Fake;
 
 struct Rig {
     s: TestServer,
@@ -180,19 +48,7 @@ async fn start_relay(
 ) {
     let paths = paths_in(&relay.home());
     std::fs::create_dir_all(&paths.home).unwrap();
-    let fake = Arc::new(Fake::default());
-    let daemon = {
-        let (paths, fake) = (paths.clone(), fake.clone());
-        tokio::spawn(async move {
-            let _ = serve_with(&paths, fake, ServeOptions::default()).await;
-        })
-    };
-    for _ in 0..100 {
-        if paths.socket.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    let (fake, daemon) = pegboard_testkit::fake::serve(&paths).await;
     let keys = relay.dir.path().join("keys");
     let task = tokio::spawn(async move {
         let store = FileStore::new(keys);
@@ -919,4 +775,144 @@ async fn relay_audit_has_no_tokens_or_args() {
         reason: String::new(),
     };
     let _: Option<Paths> = None;
+}
+
+#[tokio::test]
+async fn relay_disconnect_mid_call_says_it_may_have_run() {
+    let rig = Rig::new().await;
+    let mut c = rig.stream(&rig.a).await.unwrap();
+    let info = c
+        .call(
+            "session.create",
+            json!({ "name": "x", "url": null, "profile": null }),
+        )
+        .await
+        .unwrap();
+    *rig.fake.exec_delay.lock().unwrap() = Some(Duration::from_secs(3));
+    let call = c.call("command.exec", json!({ "sessionId": info["id"], "token": info["token"], "argv": ["click", "#buy"], "timeoutMs": 10000 }));
+    let kick = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        rig.s.app.hub.kick(1, &rig.relay_id);
+    };
+    let (r, _) = tokio::join!(call, kick);
+    let e = r.unwrap_err();
+    assert_eq!(e.code, codes::RELAY_DISCONNECTED);
+    assert!(e.message.contains("may still have run"), "{}", e.message);
+}
+
+#[tokio::test]
+async fn names_resolve_from_the_verified_log() {
+    let rig = Rig::new().await;
+    let st = rig.a.state(Kind::Device).unwrap();
+    let api = account::api_for(&rig.a.home(), &rig.a.store, &st).unwrap();
+    let mut st2 = st.clone();
+    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st2)
+        .await
+        .unwrap();
+    assert_eq!(
+        pegboard_remote::client::resolve_relay(&v, "OFFICE-MAC").unwrap(),
+        rig.relay_id
+    );
+    assert_eq!(
+        pegboard_remote::client::resolve_relay(&v, rig.relay_id.as_str()).unwrap(),
+        rig.relay_id
+    );
+    assert_eq!(
+        pegboard_remote::client::resolve_relay(&v, "home-mac")
+            .unwrap_err()
+            .code,
+        codes::RELAY_UNKNOWN
+    );
+    // The server's presence names nobody: a relay it says is there but the log lacks is
+    // unknown, whatever presence says.
+    {
+        let db = rig.s.app.store.lock().unwrap();
+        db.presence_set(1, &MemberId::of(Kind::Relay, &[7; 32]), 1, "1", "macos")
+            .unwrap();
+    }
+    assert_eq!(
+        pegboard_remote::client::resolve_relay(&v, MemberId::of(Kind::Relay, &[7; 32]).as_str())
+            .unwrap_err()
+            .code,
+        codes::RELAY_UNKNOWN
+    );
+    // Renamed in the log: the new name works, the old one does not.
+    account::rename(
+        &rig.a.home(),
+        &rig.a.store,
+        "office-mac",
+        Kind::Relay,
+        "work-mac",
+    )
+    .await
+    .unwrap();
+    let mut st3 = rig.a.state(Kind::Device).unwrap();
+    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st3)
+        .await
+        .unwrap();
+    assert_eq!(
+        pegboard_remote::client::resolve_relay(&v, "work-mac").unwrap(),
+        rig.relay_id
+    );
+    assert!(pegboard_remote::client::resolve_relay(&v, "office-mac").is_err());
+}
+
+/// How long a call takes through a relay on loopback: run with `-- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn per_call_overhead_is_measured() {
+    let rig = Rig::new().await;
+    let st = rig.a.state(Kind::Device).unwrap();
+    let api = account::api_for(&rig.a.home(), &rig.a.store, &st).unwrap();
+    let mut st2 = st.clone();
+    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st2)
+        .await
+        .unwrap();
+    // A new stream per call (the CLI), token cached.
+    let mut fresh = Vec::new();
+    for _ in 0..20 {
+        let t = std::time::Instant::now();
+        let mut s = Stream::open(&api, &v, st2.head, &rig.relay_id, pegboard_core::version())
+            .await
+            .unwrap();
+        s.call("session.list", json!({})).await.unwrap();
+        s.close().await;
+        fresh.push(t.elapsed());
+    }
+    // One kept stream (the MCP server).
+    let mut s = Stream::open(&api, &v, st2.head, &rig.relay_id, pegboard_core::version())
+        .await
+        .unwrap();
+    let mut kept = Vec::new();
+    for _ in 0..50 {
+        let t = std::time::Instant::now();
+        s.call("session.list", json!({})).await.unwrap();
+        kept.push(t.elapsed());
+    }
+    // The fake daemon alone.
+    let paths = paths_in(&rig.relay.home());
+    let direct = tokio::task::spawn_blocking(move || {
+        let mut direct = Vec::new();
+        for _ in 0..50 {
+            let t = std::time::Instant::now();
+            let _: Value = pegboard_core::api::Client::connect(&paths)
+                .unwrap()
+                .call("session.list", json!({}))
+                .unwrap();
+            direct.push(t.elapsed());
+        }
+        direct
+    })
+    .await
+    .unwrap();
+    let p50 = |mut v: Vec<Duration>| {
+        v.sort();
+        v[v.len() / 2]
+    };
+    println!(
+        "per call p50: new stream {:?}, kept stream {:?}, daemon alone {:?}",
+        p50(fresh),
+        p50(kept),
+        p50(direct)
+    );
 }

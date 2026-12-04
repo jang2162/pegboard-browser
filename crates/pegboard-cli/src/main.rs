@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 mod mcp;
 mod remote;
+mod target;
 
 use clap::{Parser, Subcommand};
 use pegboard_core::actionlog::{valid_recording_id, ActionEntry, EntryKind};
@@ -25,8 +26,8 @@ use pegboard_core::service::{launch_config, DaemonStart};
 use pegboard_core::settings::{BrowserKind, BrowserSettings};
 use pegboard_protocol::{
     codes, ActionClass, BrowserStatus, CommandExecParams, CommandExecResult, FileInfo, ProfileInfo,
-    RecordExtra, RecordingList, RecordingSummary, RpcError, SessionCreateParams, SessionId,
-    SessionInfo, SessionPolicy,
+    RecordExtra, RecordingList, RecordingSummary, RpcError, SessionCreateParams, SessionInfo,
+    SessionPolicy,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -64,6 +65,10 @@ struct Cli {
     /// Session for an agent-browser command (else $PEGBOARD_SESSION).
     #[arg(long, value_name = "ID")]
     session: Option<String>,
+    /// The browser of an agent-browser command (else $PEGBOARD_BROWSER): it must agree with
+    /// the session handle, which names its browser.
+    #[arg(long, value_name = "BROWSER", env = "PEGBOARD_BROWSER")]
+    browser: Option<String>,
     #[command(subcommand)]
     command: Cmd,
 }
@@ -115,6 +120,15 @@ enum Cmd {
         /// The policy of every session this server creates.
         #[command(flatten)]
         policy: PolicyArgs,
+        /// The browsers the agent may use: local, relays by name or ID (a person chooses;
+        /// the agent cannot reach any other). The first is the default.
+        #[arg(
+            long = "browser",
+            value_delimiter = ',',
+            value_name = "BROWSER,...",
+            default_value = "local"
+        )]
+        browsers: Vec<String>,
     },
     /// Join an account on a Pegboard server: with --bootstrap, as its first device; without,
     /// by pairing (approve the code on a device of the account).
@@ -186,21 +200,53 @@ enum RelayCmd {
 
 #[derive(Subcommand)]
 enum BrowserCmd {
-    Start,
+    Start {
+        #[command(flatten)]
+        at: At,
+    },
     Stop {
         /// Do not ask before closing the Pegboard browser (it closes every window of it).
         #[arg(long)]
         yes: bool,
+        #[command(flatten)]
+        at: At,
     },
-    Status,
+    Status {
+        #[command(flatten)]
+        at: At,
+    },
+    /// This machine's browser and the account's relays.
+    List {
+        /// Ask each connected relay for its browser and sessions (5 s each).
+        #[arg(long)]
+        details: bool,
+    },
+}
+
+/// `--browser`: where a command goes.
+#[derive(clap::Args, Debug, Default, Clone)]
+struct At {
+    /// local (default), a relay's name or r_… ID, or ssh://[user@]host[:port]
+    /// (else $PEGBOARD_BROWSER).
+    #[arg(long, value_name = "BROWSER", env = "PEGBOARD_BROWSER")]
+    browser: Option<String>,
 }
 
 #[derive(Subcommand)]
 enum ProfileCmd {
-    List,
-    Create { name: String },
-    Open { name: String },
-    Delete { name: String },
+    List {
+        #[command(flatten)]
+        at: At,
+    },
+    Create {
+        name: String,
+    },
+    Open {
+        name: String,
+    },
+    Delete {
+        name: String,
+    },
 }
 
 /// The session policy options, the same for `session create` and `mcp`.
@@ -283,16 +329,25 @@ enum SessionCmd {
         profile: Option<String>,
         #[command(flatten)]
         policy: PolicyArgs,
+        #[command(flatten)]
+        at: At,
     },
-    List,
+    List {
+        #[command(flatten)]
+        at: At,
+    },
     Info {
         id: String,
+        #[command(flatten)]
+        at: At,
     },
     Close {
         id: String,
         /// Leave the session's tabs open (ungrouped).
         #[arg(long)]
         keep_tabs: bool,
+        #[command(flatten)]
+        at: At,
     },
 }
 
@@ -475,15 +530,25 @@ fn usage(message: &str) -> ! {
 
 /// A session as the user gives it: the id, and the token after a `.` when there is one.
 /// A wrong or missing token is for the daemon to refuse; a malformed id is a usage error.
-fn parse_handle(text: &str) -> (SessionId, Option<String>) {
-    let (id, token) = match text.split_once('.') {
-        Some((id, token)) => (id, Some(token.to_string())),
-        None => (text, None),
-    };
-    match SessionId::parse(id) {
-        Some(id) => (id, token),
-        None => usage(&format!("{id:?} is not a session id")),
+/// A session handle (`<id>.<token>[@<browser>]`), or a usage error.
+fn parse_handle(text: &str) -> target::Handle {
+    match target::handle(text) {
+        Ok(h) => h,
+        Err(e) => usage(&e.message),
     }
+}
+
+/// The core API for `at` and, when the command names a session, that session's handle.
+fn core_at(
+    paths: &Paths,
+    at: &At,
+    handle: Option<&target::Handle>,
+) -> Result<target::Core, RpcError> {
+    target::core_for(
+        paths,
+        at.browser.as_deref(),
+        handle.and_then(|h| h.at.as_deref()),
+    )
 }
 
 fn call<P: Serialize, R: DeserializeOwned>(
@@ -507,7 +572,25 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
             operator,
             tools,
             policy,
+            browsers,
         } => {
+            let mut seen: Vec<String> = Vec::new();
+            for b in &browsers {
+                match pegboard_remote::client::parse_browser(b) {
+                    Ok(pegboard_remote::client::Target::Ssh(_)) => usage(
+                        "pegboard mcp --browser takes local and relays (ssh:// is for the CLI)",
+                    ),
+                    Ok(_) => {}
+                    Err(e) => usage(&e),
+                }
+                if seen.contains(b) {
+                    usage(&format!("--browser lists {b} twice"));
+                }
+                seen.push(b.clone());
+            }
+            if operator && seen.iter().any(|b| b != "local") {
+                usage("pegboard mcp --operator drives this machine's browser only");
+            }
             let mut bundles: Vec<mcp::Bundle> = Vec::new();
             for b in tools {
                 if !bundles.contains(&b) {
@@ -516,13 +599,27 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
             }
             let opts = mcp::Options {
                 operator,
+                browsers: seen,
                 tools: bundles,
                 policy: policy.checked(),
             };
             std::process::exit(mcp::run(opts, paths.clone()))
         }
         Cmd::Browser { command } => match command {
-            BrowserCmd::Start => {
+            BrowserCmd::Start { at } if at.browser.as_deref().is_some_and(|b| b != "local") => {
+                let mut core = core_at(paths, &at, None)?;
+                let v: Value = core.call("browser.start", json!({}))?;
+                println!(
+                    "{}",
+                    if v["started"] == true {
+                        "started"
+                    } else {
+                        "already running"
+                    }
+                );
+                Ok(())
+            }
+            BrowserCmd::Start { .. } => {
                 let started = browser_start(paths)?;
                 println!(
                     "{}",
@@ -534,9 +631,17 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
                 );
                 Ok(())
             }
-            BrowserCmd::Stop { yes } => browser_stop(paths, yes),
-            BrowserCmd::Status => {
-                let s: BrowserStatus = call(paths, "browser.status", json!({}))?;
+            BrowserCmd::Stop { at, .. } if at.browser.as_deref().is_some_and(|b| b != "local") => {
+                let mut core = core_at(paths, &at, None)?;
+                let _: Value = core.call("browser.stop", json!({}))?;
+                println!("stopped");
+                Ok(())
+            }
+            BrowserCmd::Stop { yes, .. } => browser_stop(paths, yes),
+            BrowserCmd::List { details } => remote::browser_list(paths, json, details),
+            BrowserCmd::Status { at } => {
+                let s: BrowserStatus =
+                    core_at(paths, &at, None)?.call("browser.status", json!({}))?;
                 if json {
                     print_json(&s);
                 } else {
@@ -567,8 +672,8 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
         Cmd::Recording { command } => recording(paths, command, json),
         Cmd::Files {
             command: FilesCmd::List,
-        } => files_list(paths, session_of(cli.session), json),
-        Cmd::Agent(argv) => agent_command(paths, session_of(cli.session), argv, json),
+        } => files_list(paths, session_of(cli.session), json, cli.browser),
+        Cmd::Agent(argv) => agent_command(paths, session_of(cli.session), argv, json, cli.browser),
         Cmd::Login {
             server,
             bootstrap,
@@ -608,13 +713,15 @@ fn session_of(flag: Option<String>) -> String {
     id
 }
 
-fn files_list(paths: &Paths, session: String, json: bool) -> Result<(), RpcError> {
-    let (id, token) = parse_handle(&session);
-    let files: Vec<FileInfo> = call(
-        paths,
-        "files.list",
-        json!({ "sessionId": id, "token": token }),
-    )?;
+fn files_list(
+    paths: &Paths,
+    session: String,
+    json: bool,
+    browser: Option<String>,
+) -> Result<(), RpcError> {
+    let h = parse_handle(&session);
+    let files: Vec<FileInfo> = core_at(paths, &At { browser }, Some(&h))?
+        .call("files.list", json!({ "sessionId": h.id, "token": h.token }))?;
     if json {
         print_json(&files);
     } else {
@@ -651,8 +758,9 @@ pub(crate) fn download_lines(output: &Value) -> Vec<String> {
 
 fn profile(paths: &Paths, command: ProfileCmd, json: bool) -> Result<(), RpcError> {
     match command {
-        ProfileCmd::List => {
-            let list: Vec<ProfileInfo> = call(paths, "profile.list", json!({}))?;
+        ProfileCmd::List { at } => {
+            let list: Vec<ProfileInfo> =
+                core_at(paths, &at, None)?.call("profile.list", json!({}))?;
             if json {
                 print_json(&list);
             }
@@ -921,11 +1029,12 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
             url,
             profile,
             policy,
+            at,
         } => {
             // The daemon judges it again; this saves a round trip and works without one.
             let policy = policy.checked();
-            let s: SessionInfo = call(
-                paths,
+            let mut core = core_at(paths, &at, None)?;
+            let s: SessionInfo = core.call(
                 "session.create",
                 SessionCreateParams {
                     name,
@@ -935,8 +1044,12 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
                     origin: None,
                 },
             )?;
-            // The handle is `<id>.<token>`; this is the only place a token is printed.
-            let handle = format!("{}.{}", s.id.0, s.token.clone().unwrap_or_default());
+            // The handle is `<id>.<token>` (and `@<relay>` for a remote session); this is the
+            // only place a token is printed.
+            let mut handle = format!("{}.{}", s.id.0, s.token.clone().unwrap_or_default());
+            if let Some(at) = core.suffix() {
+                handle = format!("{handle}@{at}");
+            }
             if json {
                 let mut v = serde_json::to_value(&s).unwrap_or_default();
                 if let Some(map) = v.as_object_mut() {
@@ -949,8 +1062,9 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
                 println!("{handle}");
             }
         }
-        SessionCmd::List => {
-            let list: Vec<SessionInfo> = call(paths, "session.list", json!({}))?;
+        SessionCmd::List { at } => {
+            let list: Vec<SessionInfo> =
+                core_at(paths, &at, None)?.call("session.list", json!({}))?;
             if json {
                 print_json(&list);
             }
@@ -958,12 +1072,11 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
                 println!("{}", describe(s));
             }
         }
-        SessionCmd::Info { id } => {
-            let (id, token) = parse_handle(&id);
-            let s: SessionInfo = call(
-                paths,
+        SessionCmd::Info { id, at } => {
+            let h = parse_handle(&id);
+            let s: SessionInfo = core_at(paths, &at, Some(&h))?.call(
                 "session.info",
-                json!({ "sessionId": id, "token": token }),
+                json!({ "sessionId": h.id, "token": h.token }),
             )?;
             if json {
                 print_json(&s);
@@ -975,12 +1088,11 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
                 }
             }
         }
-        SessionCmd::Close { id, keep_tabs } => {
-            let (id, token) = parse_handle(&id);
-            let s: SessionInfo = call(
-                paths,
+        SessionCmd::Close { id, keep_tabs, at } => {
+            let h = parse_handle(&id);
+            let s: SessionInfo = core_at(paths, &at, Some(&h))?.call(
                 "session.close",
-                json!({ "sessionId": id, "keepTabs": keep_tabs, "token": token }),
+                json!({ "sessionId": h.id, "keepTabs": keep_tabs, "token": h.token }),
             )?;
             if json {
                 print_json(&s);
@@ -1244,16 +1356,16 @@ fn agent_command(
     session: String,
     argv: Vec<String>,
     json: bool,
+    browser: Option<String>,
 ) -> Result<(), RpcError> {
-    let (session_id, token) = parse_handle(&session);
-    let r: CommandExecResult = call(
-        paths,
+    let h = parse_handle(&session);
+    let r: CommandExecResult = core_at(paths, &At { browser }, Some(&h))?.call(
         "command.exec",
         CommandExecParams {
-            session_id,
+            session_id: h.id,
             argv,
             timeout_ms: None,
-            token,
+            token: Some(h.token),
         },
     )?;
     if json {

@@ -7,6 +7,9 @@ publish = false
 description = "Test helpers for the remote-control crates: an in-process server with a test CA"
 
 [dependencies]
+pegboard-core = { path = "../pegboard-core" }
+pegboard-protocol = { path = "../pegboard-protocol" }
+async-trait = "0.1"
 pegboard-server = { path = "../pegboard-server" }
 pegboard-remote = { path = "../pegboard-remote" }
 pegboard-tunnel = { path = "../pegboard-tunnel" }

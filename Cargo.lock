@@ -1600,7 +1600,10 @@ dependencies = [
 name = "pegboard-testkit"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "futures-util",
+ "pegboard-core",
+ "pegboard-protocol",
  "pegboard-remote",
  "pegboard-server",
  "pegboard-tunnel",
