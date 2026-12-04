@@ -280,6 +280,26 @@ async fn logout_removes_itself_and_forgets_keys() {
     assert!(matches!(e, pegboard_remote::RemoteError::NotLoggedIn));
 }
 
+/// A device another one removed logs out all the same: its key and state are forgotten.
+#[tokio::test]
+async fn logout_after_being_removed_forgets_keys() {
+    let s = TestServer::start().await;
+    let a = first_device(&s, "me").await;
+    let b = Member::new();
+    pair(&s, &a, &b, Kind::Device, "laptop-2", &mut Ui::new(true))
+        .await
+        .0
+        .unwrap();
+    account::remove(&a.home(), &a.store, "laptop-2", Kind::Device, "lost")
+        .await
+        .unwrap();
+    // Its cached token is gone server-side; the next one is refused as removed.
+    std::fs::remove_file(state::token_path(&b.home(), Kind::Device)).ok();
+    account::logout(&b.home(), &b.store).await.unwrap();
+    assert!(b.state(Kind::Device).is_none());
+    assert!(b.store.load(Kind::Device, &s.url).unwrap().is_none());
+}
+
 #[tokio::test]
 async fn device_remove_by_name_and_id() {
     let s = TestServer::start().await;
