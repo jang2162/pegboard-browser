@@ -1,0 +1,435 @@
+//! Remote-control commands (phase 4): the account (`login`, `logout`, `whoami`,
+//! `approve`, `device`), and a person's changes to relays (`relay grant|ungrant|remove|
+//! rename`). The work is in `pegboard_remote`; this is the command line around it.
+
+use clap::Subcommand;
+use pegboard_core::paths::Paths;
+use pegboard_protocol::{codes, RpcError};
+use pegboard_remote::account::{self, ApproveRequest, ApproveUi, Approved};
+use pegboard_remote::keystore::{default_store, KeyStore};
+use pegboard_remote::state;
+use pegboard_remote::RemoteError;
+use pegboard_tunnel::log::{Level, State};
+use pegboard_tunnel::Kind;
+use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
+
+#[derive(Subcommand)]
+pub enum DeviceCmd {
+    /// The account's members and what each device may do.
+    List,
+    /// The account log, as a person reads it.
+    Log,
+    /// Remove a device from the account (by name or ID). Its streams close at once.
+    Remove { device: String },
+}
+
+#[derive(Subcommand)]
+pub enum RelayAdminCmd {
+    /// Let a device use (or manage) a relay.
+    Grant {
+        relay: String,
+        device: String,
+        #[arg(long, value_enum, default_value = "use")]
+        level: LevelArg,
+    },
+    /// Take a level back.
+    Ungrant {
+        relay: String,
+        device: String,
+        #[arg(long, value_enum, default_value = "use")]
+        level: LevelArg,
+    },
+    /// Remove a relay from the account. It stops and forgets its key.
+    Remove { relay: String },
+    /// Give a relay another name.
+    Rename { relay: String, name: String },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum LevelArg {
+    Use,
+    Manage,
+}
+
+impl LevelArg {
+    fn level(self) -> Level {
+        match self {
+            LevelArg::Use => Level::Use,
+            LevelArg::Manage => Level::Manage,
+        }
+    }
+}
+
+fn rpc(e: RemoteError) -> RpcError {
+    e.into()
+}
+
+/// A runtime for one command.
+pub fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(f)
+}
+
+/// This machine's name as a member name: the host name without `.local`, with characters
+/// a name cannot have replaced.
+pub fn default_name() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most buf.len() bytes.
+    let n = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+    let host = if n == 0 {
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        String::from_utf8_lossy(&buf[..end]).into_owned()
+    } else {
+        String::new()
+    };
+    let host = host.strip_suffix(".local").unwrap_or(&host);
+    let name: String = host
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(40)
+        .collect();
+    let name = name.trim_matches('-').to_owned();
+    if pegboard_tunnel::log::check_name(&name).is_ok() {
+        name
+    } else {
+        "device".into()
+    }
+}
+
+/// Prints what changed in the account since this device last looked (design K16).
+pub fn tell(notices: &[String]) {
+    for n in notices {
+        eprintln!("pegboard: account: {n}");
+    }
+}
+
+/// The verified log, with its notices told.
+pub fn synced(
+    paths: &Paths,
+    store: &dyn KeyStore,
+) -> Result<(state::RemoteState, State), RpcError> {
+    let mut st = state::require(&paths.home, Kind::Device).map_err(rpc)?;
+    let api = account::api_for(&paths.home, store, &st).map_err(rpc)?;
+    let (v, notices) = block_on(account::sync_log(&paths.home, &api, &mut st)).map_err(rpc)?;
+    tell(&notices);
+    Ok((st, v))
+}
+
+pub fn login(
+    paths: &Paths,
+    server: &str,
+    bootstrap: Option<String>,
+    name: Option<String>,
+    ca_file: Option<PathBuf>,
+) -> Result<(), RpcError> {
+    pegboard_core::paths::ensure_home(paths).map_err(|e| RpcError {
+        code: codes::INTERNAL.into(),
+        message: e.to_string(),
+        data: None,
+    })?;
+    let store = default_store();
+    let name = name.unwrap_or_else(default_name);
+    let st = match bootstrap {
+        Some(code) => block_on(account::login_bootstrap(
+            &paths.home,
+            &*store,
+            server,
+            ca_file.as_deref(),
+            &code,
+            &name,
+        ))
+        .map_err(rpc)?,
+        None => {
+            let mut show = |code: &str| {
+                eprintln!("On a device of the account, run:\n\n    pegboard approve {code}\n\nWaiting for the approval (10 minutes)…");
+            };
+            block_on(account::join(
+                &paths.home,
+                &*store,
+                Kind::Device,
+                server,
+                ca_file.as_deref(),
+                &name,
+                pegboard_core::version(),
+                &mut show,
+            ))
+            .map_err(rpc)?
+        }
+    };
+    println!(
+        "logged in: {} in account {} on {}",
+        name, st.account, st.server
+    );
+    Ok(())
+}
+
+pub fn logout(paths: &Paths) -> Result<(), RpcError> {
+    let store = default_store();
+    block_on(account::logout(&paths.home, &*store)).map_err(rpc)?;
+    println!("logged out");
+    Ok(())
+}
+
+pub fn whoami(paths: &Paths, json: bool) -> Result<(), RpcError> {
+    let store = default_store();
+    let (st, v) = synced(paths, &*store)?;
+    let name = v
+        .member(&st.me)
+        .map(|m| account::shown(&m.name, 40))
+        .unwrap_or_default();
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({ "server": st.server, "account": st.account, "me": st.me, "name": name, "head": st.head.seq })
+        );
+    } else {
+        println!(
+            "server   {}\naccount  {}\ndevice   {} ({})\nlog      {} entries",
+            st.server,
+            st.account,
+            name,
+            st.me,
+            st.head.seq + 1
+        );
+    }
+    Ok(())
+}
+
+/// Asks on the terminal (design K22): only at a terminal, and only `y` or `yes`.
+struct TtyUi;
+
+fn ask(question: &str) -> bool {
+    eprint!("{question}");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err() {
+        return false;
+    }
+    matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+impl ApproveUi for TtyUi {
+    fn confirm(&mut self, r: &ApproveRequest) -> bool {
+        eprintln!(
+            "\nA new {} asks to join the account:\n  name           {}\n  OS             {}\n  version        {}\n  fingerprint    {}\n  connects from  {} (as the server saw it)\n\nApprove only what you are adding yourself, right now. The name and fingerprint must match\nthe other machine's screen.",
+            r.kind.as_str(),
+            r.name,
+            r.os,
+            r.version,
+            r.fingerprint,
+            if r.ip.is_empty() { "-" } else { &r.ip }
+        );
+        ask("Approve? [y/N] ")
+    }
+
+    fn grant_use(&mut self, relay: &str) -> bool {
+        ask(&format!("Let it use the relay {relay}? [y/N] "))
+    }
+}
+
+/// Whether approving may ask a person: stdin and stderr are terminals.
+pub fn at_a_terminal() -> bool {
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+pub fn approve(paths: &Paths, code: &str) -> Result<(), RpcError> {
+    if !at_a_terminal() {
+        return Err(RpcError {
+            code: codes::INVALID_PARAMS.into(),
+            message: "pegboard approve asks a person: run it at a terminal".into(),
+            data: None,
+        });
+    }
+    let store = default_store();
+    synced(paths, &*store)?;
+    match block_on(account::approve(&paths.home, &*store, code, &mut TtyUi)).map_err(rpc)? {
+        Approved::Added {
+            kind,
+            id,
+            name,
+            granted,
+        } => {
+            println!(
+                "added {} {} ({id})",
+                kind.as_str(),
+                account::shown(&name, 40)
+            );
+            for r in granted {
+                println!("it may use relay {}", account::shown(&r, 40));
+            }
+        }
+        Approved::Declined => println!("not approved"),
+    }
+    Ok(())
+}
+
+pub fn device(paths: &Paths, cmd: DeviceCmd, json: bool) -> Result<(), RpcError> {
+    let store = default_store();
+    match cmd {
+        DeviceCmd::List => {
+            let (st, v) = synced(paths, &*store)?;
+            let relays: Vec<_> = v
+                .members()
+                .filter(|m| m.alive && m.kind == Kind::Relay)
+                .collect();
+            let rows: Vec<serde_json::Value> = v
+                .members()
+                .filter(|m| m.alive)
+                .map(|m| {
+                    let access: Vec<String> = if m.kind == Kind::Device {
+                        relays
+                            .iter()
+                            .filter_map(|r| {
+                                let l = v.levels(&r.id, &m.id);
+                                (!l.is_empty()).then(|| {
+                                    format!(
+                                        "{}:{}",
+                                        account::shown(&r.name, 40),
+                                        l.iter().map(|x| x.as_str()).collect::<Vec<_>>().join("+")
+                                    )
+                                })
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    serde_json::json!({
+                        "name": account::shown(&m.name, 40), "kind": m.kind.as_str(), "id": m.id,
+                        "os": account::shown(&m.os, 40), "me": m.id == st.me, "access": access,
+                    })
+                })
+                .collect();
+            if json {
+                println!("{}", serde_json::Value::Array(rows));
+            } else {
+                println!("{:<24} {:<7} {:<20} ACCESS", "NAME", "KIND", "ID");
+                for r in rows {
+                    let name = format!(
+                        "{}{}",
+                        r["name"].as_str().unwrap_or(""),
+                        if r["me"] == true { " *" } else { "" }
+                    );
+                    let access: Vec<&str> = r["access"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|a| a.as_str())
+                        .collect();
+                    println!(
+                        "{:<24} {:<7} {:<20} {}",
+                        name,
+                        r["kind"].as_str().unwrap_or(""),
+                        r["id"].as_str().unwrap_or(""),
+                        if access.is_empty() {
+                            "-".into()
+                        } else {
+                            access.join(", ")
+                        }
+                    );
+                }
+            }
+            Ok(())
+        }
+        DeviceCmd::Log => {
+            let st = state::require(&paths.home, Kind::Device).map_err(rpc)?;
+            let api = account::api_for(&paths.home, &*store, &st).map_err(rpc)?;
+            let mut st = st;
+            let (v, notices) =
+                block_on(account::sync_log(&paths.home, &api, &mut st)).map_err(rpc)?;
+            tell(&notices);
+            let (entries, _) = block_on(api.log()).map_err(rpc)?;
+            for line in account::describe(&v, &entries, None)
+                .into_iter()
+                .enumerate()
+            {
+                println!("{:>4}  {}", line.0, line.1);
+            }
+            Ok(())
+        }
+        DeviceCmd::Remove { device } => {
+            synced(paths, &*store)?;
+            let id = block_on(account::remove(
+                &paths.home,
+                &*store,
+                &device,
+                Kind::Device,
+                "removed",
+            ))
+            .map_err(rpc)?;
+            println!("removed device {id}");
+            Ok(())
+        }
+    }
+}
+
+pub fn relay_admin(paths: &Paths, cmd: RelayAdminCmd) -> Result<(), RpcError> {
+    let store = default_store();
+    synced(paths, &*store)?;
+    match cmd {
+        RelayAdminCmd::Grant {
+            relay,
+            device,
+            level,
+        } => {
+            let (r, d) = block_on(account::grant(
+                &paths.home,
+                &*store,
+                &relay,
+                &device,
+                vec![level.level()],
+                true,
+            ))
+            .map_err(rpc)?;
+            println!("{d} may {} {r}", level.level().as_str());
+        }
+        RelayAdminCmd::Ungrant {
+            relay,
+            device,
+            level,
+        } => {
+            let (r, d) = block_on(account::grant(
+                &paths.home,
+                &*store,
+                &relay,
+                &device,
+                vec![level.level()],
+                false,
+            ))
+            .map_err(rpc)?;
+            println!("{d} may no longer {} {r}", level.level().as_str());
+        }
+        RelayAdminCmd::Remove { relay } => {
+            let id = block_on(account::remove(
+                &paths.home,
+                &*store,
+                &relay,
+                Kind::Relay,
+                "removed",
+            ))
+            .map_err(rpc)?;
+            println!("removed relay {id}");
+        }
+        RelayAdminCmd::Rename { relay, name } => {
+            let id = block_on(account::rename(
+                &paths.home,
+                &*store,
+                &relay,
+                Kind::Relay,
+                &name,
+            ))
+            .map_err(rpc)?;
+            println!("renamed {id}");
+        }
+    }
+    Ok(())
+}

@@ -26,9 +26,13 @@ http-body-util.workspace = true
 bytes.workspace = true
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
+time.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
 [dev-dependencies]
 tempfile.workspace = true
+pegboard-testkit = { path = "../pegboard-testkit" }
+pegboard-server = { path = "../pegboard-server" }
+rusqlite = { version = "0.37", features = ["bundled"] }

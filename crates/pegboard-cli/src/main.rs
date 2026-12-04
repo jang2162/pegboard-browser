@@ -6,6 +6,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::time::{Duration, Instant};
 
 mod mcp;
+mod remote;
 
 use clap::{Parser, Subcommand};
 use pegboard_core::actionlog::{valid_recording_id, ActionEntry, EntryKind};
@@ -115,6 +116,38 @@ enum Cmd {
         #[command(flatten)]
         policy: PolicyArgs,
     },
+    /// Join an account on a Pegboard server: with --bootstrap, as its first device; without,
+    /// by pairing (approve the code on a device of the account).
+    Login {
+        /// The server, https://host[:port].
+        #[arg(long)]
+        server: String,
+        /// The bootstrap code the server's admin gave (first device only).
+        #[arg(long)]
+        bootstrap: Option<String>,
+        /// This device's name in the account (default: the host name).
+        #[arg(long)]
+        name: Option<String>,
+        /// A CA certificate (PEM) for a server with a private CA.
+        #[arg(long)]
+        ca_file: Option<std::path::PathBuf>,
+    },
+    /// Take this device out of its account and forget its key.
+    Logout,
+    /// The account, this device and the server.
+    Whoami,
+    /// Approve a new device or relay by the code its screen shows (at a terminal only).
+    Approve { code: String },
+    /// The account's devices.
+    Device {
+        #[command(subcommand)]
+        command: remote::DeviceCmd,
+    },
+    /// Relays: on a remote machine (enroll, run, …) and a person's changes to them.
+    Relay {
+        #[command(subcommand)]
+        command: RelayCmd,
+    },
     #[command(hide = true)]
     Daemon {
         /// Run hosted by the browser, on the DevTools pipe it hands over: read fd 3, write
@@ -124,6 +157,12 @@ enum Cmd {
     },
     #[command(external_subcommand)]
     Agent(Vec<String>),
+}
+
+#[derive(Subcommand)]
+enum RelayCmd {
+    #[command(flatten)]
+    Admin(remote::RelayAdminCmd),
 }
 
 #[derive(Subcommand)]
@@ -511,6 +550,19 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
             command: FilesCmd::List,
         } => files_list(paths, session_of(cli.session), json),
         Cmd::Agent(argv) => agent_command(paths, session_of(cli.session), argv, json),
+        Cmd::Login {
+            server,
+            bootstrap,
+            name,
+            ca_file,
+        } => remote::login(paths, &server, bootstrap, name, ca_file),
+        Cmd::Logout => remote::logout(paths),
+        Cmd::Whoami => remote::whoami(paths, json),
+        Cmd::Approve { code } => remote::approve(paths, &code),
+        Cmd::Device { command } => remote::device(paths, command, json),
+        Cmd::Relay { command } => match command {
+            RelayCmd::Admin(c) => remote::relay_admin(paths, c),
+        },
     }
 }
 
