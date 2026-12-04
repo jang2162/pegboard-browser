@@ -12,7 +12,7 @@
 //! connected.
 
 use pegboard_tunnel::log::{Entry, Head, Level, SignedEntry, State};
-use pegboard_tunnel::MemberId;
+use pegboard_tunnel::{AccountId, MemberId};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -22,7 +22,7 @@ pub const MAX_CHAIN: usize = 10_000;
 pub const MAX_CALL: usize = 1000;
 /// Claims kept at once (one per claimant).
 pub const MAX_CLAIMS: usize = 64;
-const FILE: &str = "relay-claims.json";
+pub const FILE: &str = "relay-claims.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,32 +37,111 @@ pub enum Status {
     Disputed,
 }
 
+/// A claim. What is saved is the claim itself (who, which head, its status), not its chain:
+/// after a restart a device brings the entries again (until then the relay fails closed).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Claim {
     pub claimant: MemberId,
     pub head: Head,
     /// The canonical sequence number the chain continues.
     pub base: u64,
-    /// Entries `base + 1 ..`, verified from the canonical state at `base`.
-    pub chain: Vec<SignedEntry>,
     pub status: Status,
-    /// The canonical state with the chain applied (rebuilt, never saved).
+    /// Entries `base + 1 ..`, verified from the canonical state at `base`.
+    #[serde(skip)]
+    pub chain: Vec<SignedEntry>,
+    /// Their hashes.
+    #[serde(skip)]
+    hashes: Vec<[u8; 32]>,
+    /// The canonical state with the chain applied.
     #[serde(skip)]
     pub overlay: Option<State>,
+    /// Bumped on every change (to notice a concurrent one).
+    #[serde(skip)]
+    pub rev: u64,
 }
 
 impl Claim {
+    fn new(claimant: &MemberId, head: Head, base: u64) -> Claim {
+        Claim {
+            claimant: claimant.clone(),
+            head,
+            base,
+            status: Status::Pending,
+            chain: Vec::new(),
+            hashes: Vec::new(),
+            overlay: None,
+            rev: 0,
+        }
+    }
+
     fn hash_at(&self, seq: u64) -> Option<[u8; 32]> {
         if seq <= self.base {
             return None;
         }
-        self.chain
-            .get((seq - self.base - 1) as usize)
-            .map(|e| e.hash())
+        self.hashes.get((seq - self.base - 1) as usize).copied()
     }
 
-    fn top(&self) -> u64 {
+    pub fn top(&self) -> u64 {
         self.base + self.chain.len() as u64
+    }
+
+    fn clear(&mut self) {
+        self.chain.clear();
+        self.hashes.clear();
+        self.overlay = None;
+    }
+
+    /// Verifies `entries` from the canonical state and adds those the chain lacks; settles
+    /// the status once the chain reaches the claimed height.
+    pub fn extend(&mut self, canon: &Canon, entries: &[SignedEntry]) -> Result<Events, String> {
+        if entries.len() > MAX_CALL {
+            return Err("too many entries".into());
+        }
+        rebase(self, canon)?;
+        let mut st = match self.overlay.take() {
+            Some(s) => s,
+            None => overlay_of(canon, &self.chain)?,
+        };
+        for e in entries {
+            let seq = Entry::parse(&e.entry).map_err(|e| e.to_string())?.seq;
+            if seq <= canon.state.head.seq {
+                if canon.hash_at(seq) != Some(e.hash()) {
+                    return Err("an entry forks from the relay's log".into());
+                }
+                continue;
+            }
+            if seq <= self.top() {
+                if self.hash_at(seq) != Some(e.hash()) {
+                    return Err("an entry forks from the entries brought before".into());
+                }
+                continue;
+            }
+            if self.chain.len() >= MAX_CHAIN {
+                return Err("too many entries".into());
+            }
+            st.apply(e).map_err(|e| e.to_string())?;
+            self.chain.push(e.clone());
+            self.hashes.push(e.hash());
+        }
+        self.overlay = Some(st);
+        let mut ev = Events::new();
+        if self.status == Status::Pending && self.top() >= self.head.seq {
+            if self.hash_at(self.head.seq) == Some(self.head.hash) {
+                self.status = Status::Complete;
+                ev.push((
+                    "log.brought",
+                    serde_json::json!({ "device": self.claimant, "seq": self.head.seq }),
+                ));
+            } else {
+                self.status = Status::Disputed;
+                ev.push((
+                    "claim.disputed",
+                    serde_json::json!({ "device": self.claimant, "seq": self.head.seq }),
+                ));
+            }
+        }
+        self.rev += 1;
+        Ok(ev)
     }
 }
 
@@ -81,23 +160,40 @@ impl Canon<'_> {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Claims {
+    /// The relay and account these claims are of (a file of another enrolment is not read).
+    #[serde(default)]
+    pub owner: Option<(MemberId, AccountId)>,
     pub list: Vec<Claim>,
+    /// A claim could not be kept (the list was full): fail closed until no claim is left.
+    #[serde(default)]
+    pub overflow: bool,
 }
 
 /// What a check found, for the audit.
 pub type Events = Vec<(&'static str, serde_json::Value)>;
 
 impl Claims {
-    pub fn load(home: &Path) -> Claims {
-        std::fs::read(home.join(FILE))
+    /// The saved claims of this relay in this account (none of another). Their chains are not
+    /// saved: a complete claim waits again for its entries.
+    pub fn load(home: &Path, relay: &MemberId, account: &AccountId) -> Claims {
+        let owner = Some((relay.clone(), account.clone()));
+        let mut c: Claims = std::fs::read(home.join(FILE))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .filter(|c: &Claims| c.owner == owner)
+            .unwrap_or_default();
+        c.owner = owner;
+        for x in &mut c.list {
+            if x.status == Status::Complete {
+                x.status = Status::Pending;
+            }
+        }
+        c
     }
 
     pub fn save(&self, home: &Path) {
         let p = home.join(FILE);
-        if self.list.is_empty() {
+        if self.list.is_empty() && !self.overflow {
             let _ = std::fs::remove_file(p);
             return;
         }
@@ -111,33 +207,37 @@ impl Claims {
 
     /// Whether the relay must serve nothing.
     pub fn stale(&self) -> bool {
-        self.list.iter().any(|c| c.status != Status::Complete)
+        self.overflow || self.list.iter().any(|c| c.status != Status::Complete)
+    }
+
+    /// What is saved (who claims what, and the statuses): written only when it changes.
+    pub fn saved_part(&self) -> (Vec<(MemberId, Head, Status)>, bool) {
+        (
+            self.list
+                .iter()
+                .map(|c| (c.claimant.clone(), c.head, c.status))
+                .collect(),
+            self.overflow,
+        )
     }
 
     pub fn of(&self, who: &MemberId) -> Option<&Claim> {
         self.list.iter().find(|c| &c.claimant == who)
     }
 
-    /// Whether `head` is a head the relay knows: in the canonical log, or in a complete
-    /// claim's chain. `None`: beyond everything known.
+    /// Whether `head` is a head the relay knows: `Some(true)` in the canonical log or in a
+    /// complete claim's chain, `Some(false)` a fork of the canonical log. `None`: anything
+    /// else beyond the canonical log, even where a brought chain says otherwise (that chain
+    /// proves nothing: the device makes a claim, and disagreeing chains dispute each other).
     pub fn knows(&self, canon: &Canon, head: &Head) -> Option<bool> {
         if head.seq <= canon.state.head.seq {
             return Some(canon.hash_at(head.seq) == Some(head.hash));
         }
-        let mut beyond = true;
-        for c in self.list.iter().filter(|c| c.status == Status::Complete) {
-            if head.seq <= c.top() {
-                beyond = false;
-                if c.hash_at(head.seq) == Some(head.hash) {
-                    return Some(true);
-                }
-            }
-        }
-        if beyond {
-            None
-        } else {
-            Some(false)
-        }
+        self.list
+            .iter()
+            .filter(|c| c.status == Status::Complete)
+            .any(|c| c.hash_at(head.seq) == Some(head.hash))
+            .then_some(true)
     }
 
     /// A device that may use the relay shows `head`, beyond everything known. Its claim is
@@ -159,30 +259,16 @@ impl Claims {
                 }
                 return ev;
             }
-            // Higher: a new claim from the canonical head (the old chain's effects stay until
-            // the new one is complete only through the dispute check below).
-            *c = Claim {
-                claimant: who.clone(),
-                head,
-                base: canon.state.head.seq,
-                chain: Vec::new(),
-                status: Status::Pending,
-                overlay: None,
-            };
+            // Higher: a new claim from the canonical head.
+            *c = Claim::new(who, head, canon.state.head.seq);
         } else {
             if self.list.len() >= MAX_CLAIMS {
-                // Fail closed without growing: the oldest pending one stands for it.
+                // Not kept, but not forgotten either: fail closed.
+                self.overflow = true;
                 ev.push(("claim.full", serde_json::json!({ "device": who })));
                 return ev;
             }
-            self.list.push(Claim {
-                claimant: who.clone(),
-                head,
-                base: canon.state.head.seq,
-                chain: Vec::new(),
-                status: Status::Pending,
-                overlay: None,
-            });
+            self.list.push(Claim::new(who, head, canon.state.head.seq));
         }
         ev.push((
             "relay.stale",
@@ -199,60 +285,19 @@ impl Claims {
         who: &MemberId,
         entries: &[SignedEntry],
     ) -> Result<Events, String> {
-        if entries.len() > MAX_CALL {
-            return Err("too many entries".into());
-        }
-        let i = self
-            .list
-            .iter()
-            .position(|c| &c.claimant == who)
-            .ok_or("no claim")?;
-        let mut c = self.list[i].clone();
-        rebase(&mut c, canon)?;
-        let mut st = match c.overlay.take() {
-            Some(s) => s,
-            None => overlay_of(canon, &c.chain)?,
-        };
-        for e in entries {
-            let seq = Entry::parse(&e.entry).map_err(|e| e.to_string())?.seq;
-            if seq <= canon.state.head.seq {
-                if canon.hash_at(seq) != Some(e.hash()) {
-                    return Err("an entry forks from the relay's log".into());
-                }
-                continue;
-            }
-            if seq <= c.top() {
-                if c.hash_at(seq) != Some(e.hash()) {
-                    return Err("an entry forks from the entries brought before".into());
-                }
-                continue;
-            }
-            if c.chain.len() >= MAX_CHAIN {
-                return Err("too many entries".into());
-            }
-            st.apply(e).map_err(|e| e.to_string())?;
-            c.chain.push(e.clone());
-        }
-        c.overlay = Some(st);
-        let mut ev = Events::new();
-        if c.status == Status::Pending && c.top() >= c.head.seq {
-            if c.hash_at(c.head.seq) == Some(c.head.hash) {
-                c.status = Status::Complete;
-                ev.push((
-                    "log.brought",
-                    serde_json::json!({ "device": who, "seq": c.head.seq }),
-                ));
-            } else {
-                c.status = Status::Disputed;
-                ev.push((
-                    "claim.disputed",
-                    serde_json::json!({ "device": who, "seq": c.head.seq }),
-                ));
-            }
-        }
-        self.list[i] = c;
-        self.cross_check(&mut ev);
+        let mut c = self.of(who).ok_or("no claim")?.clone();
+        let mut ev = c.extend(canon, entries)?;
+        self.put(c, &mut ev);
         Ok(ev)
+    }
+
+    /// Puts back a claim changed (by [`Claim::extend`]) on a copy, and checks it against the
+    /// others.
+    pub fn put(&mut self, c: Claim, ev: &mut Events) {
+        if let Some(x) = self.list.iter_mut().find(|x| x.claimant == c.claimant) {
+            *x = c;
+        }
+        self.cross_check(ev);
     }
 
     /// Two chains that disagree at a height: both disputed. A waiting claim whose head
@@ -338,7 +383,7 @@ impl Claims {
                     Ok(s) => c.overlay = Some(s),
                     Err(why) => {
                         c.status = Status::Disputed;
-                        c.chain.clear();
+                        c.clear();
                         ev.push((
                             "claim.disputed",
                             serde_json::json!({ "device": c.claimant, "why": why }),
@@ -346,9 +391,14 @@ impl Claims {
                     }
                 }
             }
+            c.rev += 1;
             keep.push(c);
         }
         self.list = keep;
+        if self.list.is_empty() && self.overflow {
+            self.overflow = false;
+            ev.push(("relay.fresh", serde_json::json!({ "why": "no claim left" })));
+        }
         self.cross_check(&mut ev);
         ev
     }
@@ -374,9 +424,8 @@ fn rebase(c: &mut Claim, canon: &Canon) -> Result<(), String> {
     }
     if c.base > top {
         // The canonical log went back: never (sync refuses a rollback). Start again.
-        c.chain.clear();
+        c.clear();
         c.base = top;
-        c.overlay = None;
         return Ok(());
     }
     let have = (top - c.base) as usize;
@@ -385,7 +434,9 @@ fn rebase(c: &mut Claim, canon: &Canon) -> Result<(), String> {
             return Err("the brought entries fork from the server's log".into());
         }
     }
-    c.chain.drain(..have.min(c.chain.len()));
+    let n = have.min(c.chain.len());
+    c.chain.drain(..n);
+    c.hashes.drain(..n);
     c.base = top;
     c.overlay = None;
     Ok(())
@@ -681,6 +732,42 @@ mod tests {
         assert!(c.stale());
     }
 
+    /// More claims than are kept: fail closed, not forgotten (review q1); it ends when no
+    /// claim is left.
+    #[test]
+    fn a_full_list_fails_closed() {
+        let f = Fx::new();
+        let mut c = Claims::default();
+        for i in 0..MAX_CLAIMS {
+            let who = MemberId::of(Kind::Device, &[i as u8; 32]);
+            c.claim(
+                &f.canon(),
+                &who,
+                Head {
+                    seq: 99,
+                    hash: [1; 32],
+                },
+            );
+        }
+        for x in &mut c.list {
+            x.status = Status::Complete;
+        }
+        assert!(!c.stale());
+        c.claim(
+            &f.canon(),
+            &f.did(),
+            Head {
+                seq: 99,
+                hash: [1; 32],
+            },
+        );
+        assert!(c.stale());
+        // The claimants have no use: all end, and with them the overflow.
+        c.reconcile(&f.canon(), &f.r);
+        assert!(c.list.is_empty());
+        assert!(!c.stale());
+    }
+
     /// A claim ends when the server's log holds its head with the same hash.
     #[test]
     fn a_claim_ends_when_the_server_log_holds_it() {
@@ -787,7 +874,8 @@ mod tests {
     fn claims_are_saved() {
         let f = Fx::new();
         let dir = tempfile::tempdir().unwrap();
-        let mut c = Claims::default();
+        let acct = f.st.account.clone();
+        let mut c = Claims::load(dir.path(), &f.r, &acct);
         c.claim(
             &f.canon(),
             &f.did(),
@@ -797,6 +885,11 @@ mod tests {
             },
         );
         c.save(dir.path());
-        assert!(Claims::load(dir.path()).stale());
+        assert!(Claims::load(dir.path(), &f.r, &acct).stale());
+        // Not another relay's, nor another account's.
+        let other = MemberId::of(Kind::Relay, &[5; 32]);
+        assert!(!Claims::load(dir.path(), &other, &acct).stale());
+        let g = Fx::new();
+        assert!(!Claims::load(dir.path(), &f.r, &g.st.account).stale());
     }
 }

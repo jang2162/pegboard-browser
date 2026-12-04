@@ -95,7 +95,7 @@ struct Shared {
     /// streams in their handshake or bringing entries are checked on their own).
     serving: Mutex<HashSet<u32>>,
     link: Arc<dyn DaemonLink>,
-    log: Mutex<LogView>,
+    log: Mutex<Arc<LogView>>,
     /// Bumped whenever `log` changes.
     log_gen: AtomicU64,
     streams: Mutex<HashMap<u32, StreamHandle>>,
@@ -144,11 +144,11 @@ impl Shared {
             state::save(&self.home, &remote)?;
         }
         let seq = verified.head.seq;
-        *self.log.lock().unwrap() = LogView {
+        *self.log.lock().unwrap() = Arc::new(LogView {
             remote,
             state: verified,
             entries,
-        };
+        });
         self.log_gen.fetch_add(1, Ordering::SeqCst);
         *self.api.known.lock().unwrap() = Some(seq);
         let me = self.me();
@@ -176,8 +176,46 @@ impl Shared {
             if held.0 != rev || self.log_gen.load(Ordering::SeqCst) != gen {
                 continue;
             }
-            claims.save(&self.home);
+            if claims.saved_part() != held.1.saved_part() {
+                claims.save(&self.home);
+            }
             *held = (rev + 1, claims);
+            drop(held);
+            for (name, v) in &ev {
+                self.audit.event(name, v.clone());
+            }
+            self.enforce();
+            return Ok(ev);
+        }
+    }
+
+    /// Entries `who` brought: only its own claim is copied and changed (verifying outside
+    /// the locks), then put back unless it or the log changed meanwhile.
+    fn bring_entries(&self, who: &MemberId, entries: &[SignedEntry]) -> Result<Events, String> {
+        loop {
+            let gen = self.log_gen.load(Ordering::SeqCst);
+            let view = self.log.lock().unwrap().clone();
+            let Some(mut c) = self.claims.lock().unwrap().1.of(who).cloned() else {
+                return Err("no claim".into());
+            };
+            let canon = Canon {
+                state: &view.state,
+                entries: &view.entries,
+            };
+            let rev = c.rev;
+            let mut ev = c.extend(&canon, entries)?;
+            let mut held = self.claims.lock().unwrap();
+            if self.log_gen.load(Ordering::SeqCst) != gen
+                || held.1.of(who).map(|x| x.rev) != Some(rev)
+            {
+                continue;
+            }
+            let before = held.1.saved_part();
+            held.1.put(c, &mut ev);
+            if held.1.saved_part() != before {
+                held.1.save(&self.home);
+            }
+            held.0 += 1;
             drop(held);
             for (name, v) in &ev {
                 self.audit.event(name, v.clone());
@@ -225,25 +263,45 @@ impl Shared {
         if device.kind() != Kind::Device {
             return Vec::new();
         }
-        let state = self.log.lock().unwrap().state.clone();
-        if !state.alive(device) {
+        let view = self.log.lock().unwrap().clone();
+        if !view.state.alive(device) {
             return Vec::new();
         }
         self.claims
             .lock()
             .unwrap()
             .1
-            .levels(&state, &self.me(), device)
+            .levels(&view.state, &self.me(), device)
+    }
+
+    /// The canonical log's levels alone: who may make a claim (a brought chain cannot take
+    /// that away, or a forged chain would silence the honest device).
+    fn canonical_levels(&self, device: &MemberId) -> Vec<Level> {
+        if device.kind() != Kind::Device {
+            return Vec::new();
+        }
+        self.log.lock().unwrap().state.levels(&self.me(), device)
     }
 
     /// Closes the streams of devices that lost `use` (or were removed).
+    /// Streams being served are judged by the canonical log less what brought chains took
+    /// away; the others (in their handshake, or bringing entries) by the canonical log, so a
+    /// forged chain cannot cut off the device that comes to dispute it.
     fn close_revoked(&self) {
+        let serving = self.serving.lock().unwrap().clone();
         let revoked: Vec<(u32, MemberId)> = self
             .streams
             .lock()
             .unwrap()
             .iter()
-            .filter(|(_, h)| !self.levels_of(&h.device).contains(&Level::Use))
+            .filter(|(id, h)| {
+                let lv = if serving.contains(id) {
+                    self.levels_of(&h.device)
+                } else {
+                    self.canonical_levels(&h.device)
+                };
+                !lv.contains(&Level::Use)
+            })
             .map(|(id, h)| (*id, h.device.clone()))
             .collect();
         for (id, dev) in revoked {
@@ -292,7 +350,7 @@ impl Shared {
         if view.entries.is_empty() {
             return false;
         }
-        let mut st = view.state;
+        let mut st = view.state.clone();
         for e in entries {
             let Ok(p) = log::Entry::parse(&e.entry) else {
                 return false;
@@ -355,19 +413,20 @@ pub async fn run(
             return EXIT_RESTART;
         }
     };
+    let claims = Claims::load(&home, &api.me, &remote.account);
     let shared = Arc::new(Shared {
         home: home.clone(),
         api,
         caps,
         audit: Arc::new(Audit::new(&home)),
-        claims: Mutex::new((0, Claims::load(&home))),
+        claims: Mutex::new((0, claims)),
         serving: Mutex::new(HashSet::new()),
         link,
-        log: Mutex::new(LogView {
+        log: Mutex::new(Arc::new(LogView {
             state: empty_state(&remote),
             remote,
             entries: Vec::new(),
-        }),
+        })),
         log_gen: AtomicU64::new(0),
         streams: Mutex::new(HashMap::new()),
         out: Mutex::new(None),
@@ -413,6 +472,7 @@ pub async fn run(
                 let server = shared.log.lock().unwrap().remote.server.clone();
                 let _ = store.delete(Kind::Relay, &server);
                 state::forget(&home, Kind::Relay);
+                let _ = std::fs::remove_file(home.join(super::claims::FILE));
                 shared.audit.event("relay.removed", serde_json::json!({}));
                 write_state(&home, None, Some("removed from the account"));
                 eprintln!(
@@ -590,7 +650,10 @@ fn open_stream(shared: &Arc<Shared>, id: u32, device: MemberId, channel: &str) {
     if shared.draining.load(Ordering::SeqCst) {
         return refuse("busy", "restarting");
     }
-    if channel != Channel::Core.as_str() || !shared.levels_of(&device).contains(&Level::Use) {
+    // The quick check by the canonical log: a device a brought chain silenced may still
+    // come to make its claim (the handshake's checks decide).
+    if channel != Channel::Core.as_str() || !shared.canonical_levels(&device).contains(&Level::Use)
+    {
         return refuse("not_allowed", "no use on this relay");
     }
     if shared.streams.lock().unwrap().len() >= MAX_STREAMS {
@@ -700,8 +763,8 @@ async fn stream_task(
                 "log.withheld",
                 serde_json::json!({ "device": device, "theirs": open.head.seq }),
             );
-            // Only a device that may use this relay can make it wait (else any member could).
-            if !shared.levels_of(&device).contains(&Level::Use) {
+            // Only a device that may use this relay (in the canonical log) can make it wait.
+            if !shared.canonical_levels(&device).contains(&Level::Use) {
                 return refuse("not_allowed", "no use on this relay".into());
             }
             let (d, h) = (device.clone(), open.head);
@@ -713,7 +776,13 @@ async fn stream_task(
     if !catch_up && shared.stale() {
         return refuse("log_withheld", "waiting for a newer verified log".into());
     }
-    let levels = shared.levels_of(&device);
+    // A stream that brings entries is judged by the canonical log; one that is served, also
+    // by what brought chains took away.
+    let levels = if catch_up {
+        shared.canonical_levels(&device)
+    } else {
+        shared.levels_of(&device)
+    };
     if !levels.contains(&Level::Use) {
         return refuse("not_allowed", "no use on this relay".into());
     }
@@ -773,8 +842,7 @@ async fn stream_task(
             else {
                 return "bad_request".into();
             };
-            let d = device.clone();
-            if let Err(why) = shared.update_claims(move |c, canon| c.bring(canon, &d, &entries)) {
+            if let Err(why) = shared.bring_entries(&device, &entries) {
                 shared.audit.event(
                     "log.reject",
                     serde_json::json!({ "device": device, "why": why }),
@@ -782,7 +850,7 @@ async fn stream_task(
                 return "log_withheld".into();
             }
             let (status, top) = match shared.claims.lock().unwrap().1.of(&device) {
-                Some(c) => (c.status, c.base + c.chain.len() as u64),
+                Some(c) => (c.status, c.top()),
                 None => (Status::Complete, open.head.seq),
             };
             match status {

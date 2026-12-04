@@ -710,3 +710,112 @@ async fn approver_does_not_retry_a_failed_code() {
         .unwrap()
         .contains(&code));
 }
+
+/// A device brings a chain it forged (here: one that removes the honest device) while the
+/// server hides the honest removal of that device from the relay. The honest device, coming
+/// with the real head, is not refused as a fork: its claim and its entries dispute the forged
+/// chain, and the relay stops serving the forger (review P1).
+#[tokio::test]
+async fn a_forged_chain_does_not_silence_the_honest_device() {
+    let rig = Rig::new().await;
+    let d2 = rig.device("laptop-2", true).await;
+    let relay_head = rig.a.state(Kind::Device).unwrap().head.seq;
+    *rig.s.app.hub.no_notices.lock().unwrap() = true;
+    *rig.s.app.hostile.no_kick.lock().unwrap() = true;
+    *rig.s.app.hostile.hide_tail.lock().unwrap() = Some((rig.relay_id.clone(), relay_head));
+    // d2's forged next entry: a removed.
+    let mut st = d2.state(Kind::Device).unwrap();
+    let api = account::api_for(&d2.home(), &d2.store, &st).unwrap();
+    let (v, _, mut entries) = account::sync_log_entries(&d2.home(), &api, &mut st)
+        .await
+        .unwrap();
+    let keys = d2.store.load(Kind::Device, &rig.s.url).unwrap().unwrap();
+    let a_id = rig.a.state(Kind::Device).unwrap().me;
+    let fake = log::build(
+        Some(&v),
+        &keys,
+        Op::Remove {
+            id: a_id,
+            reason: "forged".into(),
+        },
+        time::OffsetDateTime::now_utc(),
+    );
+    let mut forged = v.clone();
+    forged.apply(&fake).unwrap();
+    entries.push(fake);
+    let mut cd = pegboard_remote::client::Stream::open_with(
+        &api,
+        &forged,
+        forged.head,
+        Some(&entries),
+        &rig.relay_id,
+        pegboard_core::version(),
+    )
+    .await
+    .unwrap();
+    cd.call("session.list", json!({})).await.unwrap();
+    // a removes d2 for real; the server hides it from the relay. a tells the relay itself.
+    account::remove(
+        &rig.a.home(),
+        &rig.a.store,
+        "laptop-2",
+        Kind::Device,
+        "stolen",
+    )
+    .await
+    .unwrap();
+    assert!(rig.audit().contains("claim.disputed"), "{}", rig.audit());
+    assert!(!rig.audit().contains("log.fork"), "{}", rig.audit());
+    // d2 is served no more: its stream ended, and a new one serves nothing.
+    assert!(cd.call("session.list", json!({})).await.is_err());
+    let mut cd = rig.stream_at(&d2, forged.head).await.unwrap();
+    assert_eq!(
+        cd.call("session.list", json!({})).await.unwrap_err().code,
+        codes::LOG_WITHHELD
+    );
+    // Connected all along.
+    assert!(rig.s.app.hub.is_online(1, &rig.relay_id));
+}
+
+/// A removed relay's claims go with its key: an enrolment in the same home starts clean
+/// (review q2).
+#[tokio::test]
+async fn a_removed_relay_forgets_its_claims() {
+    let rig = Rig::new().await;
+    let path = rig.relay.home().join("relay-claims.json");
+    let relay_head = rig.a.state(Kind::Device).unwrap().head.seq;
+    *rig.s.app.hub.no_notices.lock().unwrap() = true;
+    *rig.s.app.hostile.hide_tail.lock().unwrap() = Some((rig.relay_id.clone(), relay_head));
+    let m = Member::new();
+    pair(
+        &rig.s,
+        &rig.a,
+        &m,
+        Kind::Device,
+        "tablet",
+        &mut Ui::new(true),
+    )
+    .await
+    .0
+    .unwrap();
+    let mut c = rig.stream(&rig.a).await.unwrap();
+    assert!(c.call("session.list", json!({})).await.is_err());
+    assert!(path.exists());
+    // Removed: its claims go with its key.
+    *rig.s.app.hostile.hide_tail.lock().unwrap() = None;
+    account::remove(
+        &rig.a.home(),
+        &rig.a.store,
+        "office-mac",
+        Kind::Relay,
+        "gone",
+    )
+    .await
+    .unwrap();
+    let code = tokio::time::timeout(Duration::from_secs(10), rig.task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(code, 0);
+    assert!(!path.exists());
+}
