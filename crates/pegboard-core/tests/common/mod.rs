@@ -970,6 +970,7 @@ impl Shared {
                 url: Some(self.url(path)),
                 profile: None,
                 policy,
+                origin: None,
             })
             .await
             .unwrap();

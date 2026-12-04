@@ -1119,6 +1119,7 @@ impl Registry {
             url: a.string("url")?,
             profile: a.string("profile")?,
             policy,
+            origin: None,
         };
         if lock(ctx.owned).created_count() >= MAX_CREATED_SESSIONS {
             // Sessions closed elsewhere (idle expiry, a person) no longer count.

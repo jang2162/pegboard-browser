@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use pegboard_protocol::{FileInfo, SessionId};
+use pegboard_protocol::{codes, FileInfo, RpcError, SessionId};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -347,6 +347,60 @@ pub fn list_files(dir: &Path) -> Vec<FileInfo> {
         .collect();
     files.sort_by(|a, b| a.name.cmp(&b.name));
     files
+}
+
+/// The most `files.get` returns (as the MCP's screenshot images, design 6.10).
+pub const MAX_FILE_GET: u64 = 5 * 1024 * 1024;
+
+/// Whether `name` names a file directly inside a directory: one path component, not `.` or
+/// `..`, no NUL.
+pub fn plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\0'])
+}
+
+/// Reads the regular file `name` directly inside `dir`: a link is not followed
+/// (`O_NOFOLLOW`), a directory or other non-file is refused, and so is a file over `max`.
+pub fn read_session_file(dir: &Path, name: &str, max: u64) -> Result<Vec<u8>, RpcError> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let missing =
+        || crate::profiles::rpc_error(codes::FILE_NOT_FOUND, "no such file in the session's files");
+    if !plain_file_name(name) {
+        return Err(missing());
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(name))
+        .map_err(|_| missing())?;
+    let meta = file.metadata().map_err(|_| missing())?;
+    if !meta.file_type().is_file() {
+        return Err(missing());
+    }
+    if meta.len() > max {
+        return Err(crate::profiles::rpc_error(
+            codes::FILE_TOO_LARGE,
+            format!(
+                "the file is {} bytes; at most {max} are returned",
+                meta.len()
+            ),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| missing())?;
+    if bytes.len() as u64 > max {
+        return Err(crate::profiles::rpc_error(
+            codes::FILE_TOO_LARGE,
+            format!("the file is over {max} bytes"),
+        ));
+    }
+    Ok(bytes)
 }
 
 // ---- the browser side: one policy connection per agent profile ----
@@ -2236,5 +2290,57 @@ mod tests {
         assert!(judge_running(&l, &run(Some(&a), "P", 75), &crowd, 0).is_none());
         let unattributed = run(None, "P", 10);
         assert!(judge_running(&l, &unattributed, &crowd, 0).is_none());
+    }
+
+    #[test]
+    fn files_get_returns_a_file_of_the_session() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("shot.png"), b"PNG").unwrap();
+        assert_eq!(read_session_file(d.path(), "shot.png", 10).unwrap(), b"PNG");
+        assert_eq!(
+            read_session_file(d.path(), "missing.png", 10)
+                .unwrap_err()
+                .code,
+            codes::FILE_NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn files_get_refuses_symlinks_dirs_dotdot_and_big_files() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret"), b"s").unwrap();
+        let dir = d.path().join("files");
+        std::fs::create_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret"), dir.join("link")).unwrap();
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/inner"), b"i").unwrap();
+        std::fs::write(d.path().join("above"), b"a").unwrap();
+        std::fs::write(dir.join("big"), vec![0u8; 11]).unwrap();
+        for name in [
+            "link",
+            "sub",
+            "sub/inner",
+            "../above",
+            "..",
+            ".",
+            "",
+            "a\0b",
+        ] {
+            let e = read_session_file(&dir, name, 10).unwrap_err();
+            assert_eq!(e.code, codes::FILE_NOT_FOUND, "{name:?}");
+        }
+        assert_eq!(
+            read_session_file(&dir, "big", 10).unwrap_err().code,
+            codes::FILE_TOO_LARGE
+        );
+        assert_eq!(read_session_file(&dir, "big", 11).unwrap().len(), 11);
+        // A FIFO is not a file (and opening it does not hang).
+        let fifo = std::ffi::CString::new(dir.join("fifo").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert_eq!(
+            read_session_file(&dir, "fifo", 10).unwrap_err().code,
+            codes::FILE_NOT_FOUND
+        );
     }
 }
