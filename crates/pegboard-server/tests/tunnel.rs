@@ -537,30 +537,40 @@ async fn early_client_data_waits_for_accept_and_refuse_closes() {
 /// registered (it would hold the relay's, device's and account's slots).
 #[tokio::test]
 async fn an_upgrade_that_never_happens_frees_its_stream() {
-    use tokio::io::AsyncWriteExt;
     let s = TestServer::start().await;
     let api = s.api();
     let mut a = Account::new(&s, "a").await;
     let mut r = relay(&api, &mut a, "office").await;
-    for _ in 0..20 {
-        let tcp = tokio::net::TcpStream::connect((api.origin.host.as_str(), api.origin.port))
-            .await
-            .unwrap();
-        let name = rustls_pki_types::ServerName::try_from(api.origin.host.clone()).unwrap();
-        let mut tls = tokio_rustls::TlsConnector::from(api.cfg.clone())
-            .connect(name, tcp)
-            .await
-            .unwrap();
-        let req = format!(
-            "GET /v1/tunnel/client?relay={} HTTP/1.1\\r\\nHost: {}:{}\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\nSec-WebSocket-Protocol: pegboard.v1\\r\\nAuthorization: Bearer {}\\r\\n\\r\\n",
-            r.id, api.origin.host, api.origin.port, a.token
-        );
-        tls.write_all(req.as_bytes()).await.unwrap();
-        drop(tls);
+    *s.app.hostile.fail_upgrade.lock().unwrap() = true;
+    // More than the relay's 32 streams.
+    for _ in 0..40 {
+        assert!(client(&api, &a.token, &r.id).await.is_err());
     }
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(s.app.hub.streams_open(), 0);
     // The slots are free: a real stream still opens.
+    *s.app.hostile.fail_upgrade.lock().unwrap() = false;
     let _c = client(&api, &a.token, &r.id).await.unwrap();
     let _ = accept(&mut r).await;
+}
+
+/// Pings are answered at most once a second: a peer cannot fill the server's queue with
+/// answers it never reads.
+#[tokio::test]
+async fn pings_are_answered_at_most_once_a_second() {
+    let s = TestServer::start().await;
+    let api = s.api();
+    let mut a = Account::new(&s, "a").await;
+    let mut r = relay(&api, &mut a, "office").await;
+    for _ in 0..50 {
+        r.ws.send_relay(RelayFrame::Ping).await;
+    }
+    let mut pongs = 0;
+    while let Ok(Some(f)) =
+        tokio::time::timeout(std::time::Duration::from_millis(700), r.ws.recv_relay()).await
+    {
+        if f == RelayFrame::Pong {
+            pongs += 1;
+        }
+    }
+    assert!((1..=2).contains(&pongs), "{pongs}");
 }

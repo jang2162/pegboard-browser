@@ -597,6 +597,16 @@ pub async fn client_socket(
         id: stream_id,
         armed: true,
     };
+    // A test stands in for an upgrade that never completes.
+    #[cfg(feature = "hostile-test")]
+    if *app.hostile.fail_upgrade.lock().unwrap() {
+        drop(guard);
+        return Err(ApiError::new(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "upgrade_failed",
+            "the upgrade did not happen",
+        ));
+    }
     Ok(ws_limits(ws).on_upgrade(move |socket| {
         let mut guard = guard;
         guard.armed = false;

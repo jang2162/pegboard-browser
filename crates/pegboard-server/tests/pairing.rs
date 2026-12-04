@@ -251,6 +251,8 @@ async fn approvers_cannot_enumerate_channels() {
     let s = TestServer::start().await;
     let api = s.api();
     let acct = Account::new(&s, "me").await;
+    let other = Account::new(&s, "other").await;
+    let third = Account::new(&s, "third").await;
     let mut codes = Vec::new();
     for ch in 0..10u16 {
         let e = approver(&api, ch, &acct.token).await.err().unwrap();
@@ -261,4 +263,15 @@ async fn approvers_cannot_enumerate_channels() {
     assert!(e.contains("429"), "{e}");
     let rows = s.app.store.lock().unwrap().audit_rows(None, 0).unwrap();
     assert_eq!(rows.iter().filter(|r| r.event == "pair.miss").count(), 10);
+    // Misses are failures of the address: other accounts' members there get 10 more, then
+    // the address is blocked whoever asks.
+    for ch in 20..30u16 {
+        assert!(approver(&api, ch, &other.token)
+            .await
+            .err()
+            .unwrap()
+            .contains("404"));
+    }
+    let e = approver(&api, 40, &third.token).await.err().unwrap();
+    assert!(e.contains("429"), "{e}");
 }

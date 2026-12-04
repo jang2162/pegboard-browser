@@ -26,6 +26,8 @@ pub struct Hostile {
     pub no_kick: Mutex<bool>,
     /// `POST /v1/auth/token` tells this member it was removed (with no log to show it).
     pub say_removed: Mutex<Option<MemberId>>,
+    /// A client stream's upgrade never happens (after the stream is registered).
+    pub fail_upgrade: Mutex<bool>,
     /// Extra presence rows: (relay, version).
     pub presence_lie: Mutex<Vec<(MemberId, String)>>,
 }
