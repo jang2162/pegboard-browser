@@ -916,3 +916,141 @@ async fn per_call_overhead_is_measured() {
         p50(direct)
     );
 }
+
+// ---- the ssh path (task 13) ----
+
+fn stdio_run(
+    paths: Paths,
+    input: Vec<u8>,
+    caps: pegboard_remote::relay::caps::Caps,
+) -> (i32, Vec<Value>) {
+    use pegboard_remote::relay::{audit::Audit, stdio};
+    let mut out = Vec::new();
+    let link = LocalDaemon {
+        paths: paths.clone(),
+    };
+    let audit = Audit::new(&paths.home);
+    let peer = stdio::ssh_peer(Some("203.0.113.9 52000 22"));
+    let code = stdio::serve(
+        &mut std::io::Cursor::new(input),
+        &mut out,
+        &link,
+        &caps,
+        &audit,
+        &peer,
+    );
+    let lines = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    (code, lines)
+}
+
+fn lines(reqs: &[Value]) -> Vec<u8> {
+    reqs.iter()
+        .map(|r| format!("{r}\n"))
+        .collect::<String>()
+        .into_bytes()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stdio_applies_the_same_filter_and_caps() {
+    let home = short_home();
+    let paths = paths_in(home.path());
+    std::fs::create_dir_all(&paths.home).unwrap();
+    let (fake, _d) = pegboard_testkit::fake::serve(&paths).await;
+    let req = |id: u64, m: &str, p: Value| json!({ "jsonrpc": "2.0", "id": id, "method": m, "params": p });
+    let input = lines(&[
+        req(
+            1,
+            "session.create",
+            json!({ "name": "s", "url": null, "profile": null }),
+        ),
+        req(
+            2,
+            "session.create",
+            json!({ "name": "s", "url": null, "profile": null, "origin": { "via": "ssh", "device": "ssh", "deviceName": "x" } }),
+        ),
+        req(3, "confirm.list", json!({})),
+        req(
+            4,
+            "session.create",
+            json!({ "name": "s", "url": null, "profile": "work" }),
+        ),
+        req(5, "session.close_any", json!({ "sessionId": "s_abcdefgh" })),
+    ]);
+    let p2 = paths.clone();
+    let (code, out) = tokio::task::spawn_blocking(move || stdio_run(p2, input, Default::default()))
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(out.len(), 5);
+    assert!(out[0]["result"]["id"].is_string(), "{}", out[0]);
+    assert_eq!(out[1]["error"]["code"], codes::INVALID_PARAMS);
+    assert_eq!(out[2]["error"]["code"], codes::UNKNOWN_METHOD);
+    assert_eq!(out[3]["error"]["code"], codes::POLICY_DENIED);
+    assert_eq!(out[4]["error"]["code"], codes::UNKNOWN_METHOD);
+    let seen = fake.seen.lock().unwrap().clone();
+    let creates: Vec<&Value> = seen
+        .iter()
+        .filter(|(m, _)| m == "session.create")
+        .map(|(_, p)| p)
+        .collect();
+    assert_eq!(creates.len(), 1);
+    assert_eq!(
+        creates[0]["origin"],
+        json!({ "via": "ssh", "device": "ssh", "deviceName": "203.0.113.9" })
+    );
+    assert_eq!(creates[0]["policy"]["noLocalhost"], true);
+    assert!(!seen
+        .iter()
+        .any(|(m, _)| m == "confirm.list" || m == "session.close_any"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stdio_line_limit_and_eof() {
+    let home = short_home();
+    let paths = paths_in(home.path());
+    std::fs::create_dir_all(&paths.home).unwrap();
+    let (fake, _d) = pegboard_testkit::fake::serve(&paths).await;
+    // The end of input ends it, after answering what came before.
+    let input =
+        lines(&[json!({ "jsonrpc": "2.0", "id": 1, "method": "session.list", "params": {} })]);
+    let p2 = paths.clone();
+    let (code, out) = tokio::task::spawn_blocking(move || stdio_run(p2, input, Default::default()))
+        .await
+        .unwrap();
+    assert_eq!((code, out.len()), (0, 1));
+    // A line over 4 MiB: refused, and the end.
+    let mut big = vec![b' '; pegboard_remote::ssh::MAX_LINE + 10];
+    big.push(b'\n');
+    let p2 = paths.clone();
+    let (code, out) = tokio::task::spawn_blocking(move || stdio_run(p2, big, Default::default()))
+        .await
+        .unwrap();
+    assert_eq!(code, 1);
+    assert_eq!(out[0]["error"]["code"], codes::INVALID_PARAMS);
+    assert_eq!(fake.methods(), ["session.list"]);
+}
+
+/// From the development machine to the test machine over ssh (its `pegboard` built
+/// there): `PEGBOARD_TEST_SSH_URL=ssh://… PEGBOARD_SSH_REMOTE_BIN=… cargo test -p
+/// pegboard-remote ssh_roundtrip -- --ignored`.
+#[test]
+#[ignore]
+fn ssh_roundtrip_to_the_test_machine() {
+    use pegboard_remote::client::CoreLink;
+    let url = std::env::var("PEGBOARD_TEST_SSH_URL").expect("PEGBOARD_TEST_SSH_URL");
+    let t = pegboard_remote::ssh::SshTarget::parse(&url).unwrap();
+    let mut c = pegboard_remote::ssh::SshCore::connect(&t).unwrap();
+    let r = c.call("browser.status", json!({}));
+    match r {
+        Ok(v) => println!("browser.status over ssh: {v}"),
+        Err(e) => assert_eq!(e.code, codes::NOT_RUNNING, "{e:?}"),
+    }
+    assert_eq!(
+        c.call("confirm.list", json!({})).unwrap_err().code,
+        codes::UNKNOWN_METHOD
+    );
+}

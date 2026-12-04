@@ -98,7 +98,28 @@ pub fn core_for(paths: &Paths, browser: Option<&str>, at: Option<&str>) -> Resul
     }
 }
 
-/// `--browser ssh://…` (task 13).
-fn ssh_core(_paths: &Paths, _spec: &str, _flag: Option<&Target>) -> Result<Core, RpcError> {
-    Err(usage_error("ssh:// browsers are not available yet"))
+/// `--browser ssh://…`, or a handle's `@ssh-…` (design 6.11): `ssh … pegboard relay stdio`.
+/// The URL is remembered so that the handle's alias finds it again.
+fn ssh_core(paths: &Paths, spec: &str, flag: Option<&Target>) -> Result<Core, RpcError> {
+    use pegboard_remote::ssh::{self, SshCore, SshTarget};
+    let t = if spec.starts_with("ssh://") {
+        SshTarget::parse(spec).map_err(usage_error)?
+    } else {
+        ssh::lookup(&paths.home, spec).map_err(usage_error)?
+    };
+    if !spec.starts_with("ssh://") {
+        match flag {
+            None => {}
+            Some(Target::Ssh(u))
+                if SshTarget::parse(u).map(|f| f.alias()).ok().as_deref() == Some(spec) => {}
+            Some(_) => {
+                return Err(usage_error(
+                    "--browser does not agree with the session handle, which names its browser",
+                ))
+            }
+        }
+    }
+    let _ = pegboard_core::paths::ensure_home(paths);
+    ssh::remember(&paths.home, &t).map_err(usage_error)?;
+    Ok(Core::Remote(Box::new(SshCore::connect(&t)?)))
 }

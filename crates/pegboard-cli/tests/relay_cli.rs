@@ -326,3 +326,102 @@ async fn browser_list_shows_log_members_and_server_presence() {
     );
     let _ = &rig.s;
 }
+
+/// `--browser ssh://…` through a stand-in `ssh` on PATH that checks its arguments and runs
+/// the "remote" `pegboard relay stdio` here, with a fake daemon behind it (task 13).
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_browser_runs_relay_stdio_with_the_relays_filter() {
+    let dir = tempfile::Builder::new()
+        .prefix("pbs")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let remote_home = dir.path().join("r");
+    let local_home = dir.path().join("l");
+    std::fs::create_dir_all(&local_home).unwrap();
+    std::fs::write(
+        local_home.join("config.toml"),
+        "[browser]\nkind = \"stock\"\n",
+    )
+    .unwrap();
+    let (fake, _daemon) =
+        pegboard_testkit::fake::serve(&pegboard_core::paths::paths_in(&remote_home)).await;
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    std::fs::write(
+        &ssh,
+        format!(
+            "#!/bin/sh\n[ \"$1 $2 $3\" = \"-T -o BatchMode=yes\" ] || {{ echo bad args >&2; exit 9; }}\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nSSH_CLIENT='203.0.113.7 5000 22' PEGBOARD_HOME='{}' exec \"$@\"\n",
+            remote_home.display()
+        ),
+    )
+    .unwrap();
+    std::os::unix::fs::PermissionsExt::set_mode(
+        &mut std::fs::metadata(&ssh).unwrap().permissions(),
+        0o755,
+    );
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run = |args: Vec<String>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_pegboard"));
+        c.args(&args)
+            .env("PEGBOARD_HOME", &local_home)
+            .env("PATH", &path)
+            .env("PEGBOARD_SSH_REMOTE_BIN", env!("CARGO_BIN_EXE_pegboard"))
+            .env_remove("PEGBOARD_SESSION")
+            .env_remove("PEGBOARD_BROWSER")
+            .stdin(Stdio::null());
+        async move {
+            let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+                .await
+                .unwrap();
+            (
+                out.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            )
+        }
+    };
+    let url = "ssh://me@office.example.invalid:2222";
+    let (code, out, err) = run(vec![
+        "session".into(),
+        "create".into(),
+        "--browser".into(),
+        url.into(),
+    ])
+    .await;
+    assert_eq!(code, 0, "{err}");
+    let handle = out.lines().next().unwrap().to_owned();
+    let alias = pegboard_remote::ssh::SshTarget::parse(url).unwrap().alias();
+    assert!(handle.ends_with(&format!("@{alias}")), "{handle}");
+    // The handle alone finds the way back (the alias is remembered).
+    let (code, out, err) = run(vec![
+        "--session".into(),
+        handle.clone(),
+        "get".into(),
+        "url".into(),
+    ])
+    .await;
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("ran"), "{out}");
+    let seen = fake.seen.lock().unwrap().clone();
+    let (_, create) = seen.iter().find(|(m, _)| m == "session.create").unwrap();
+    assert_eq!(
+        create["origin"],
+        serde_json::json!({ "via": "ssh", "device": "ssh", "deviceName": "203.0.113.7" })
+    );
+    // Methods outside the allow-list stay out, as through a relay.
+    let (code, _, _) = run(vec![
+        "profile".into(),
+        "list".into(),
+        "--browser".into(),
+        url.into(),
+    ])
+    .await;
+    assert_eq!(code, 0);
+    assert!(!fake.methods().iter().any(|m| m.starts_with("confirm.")));
+}

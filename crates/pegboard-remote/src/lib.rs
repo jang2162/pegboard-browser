@@ -8,6 +8,7 @@ pub mod keystore;
 pub mod net;
 pub mod relay;
 pub mod server_api;
+pub mod ssh;
 pub mod state;
 
 pub use error::RemoteError;
