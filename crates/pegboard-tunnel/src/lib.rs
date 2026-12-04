@@ -7,6 +7,7 @@
 
 pub mod id;
 pub mod keys;
+pub mod log;
 
 pub use id::{fingerprint, AccountId, Kind, MemberId};
 pub use keys::{verify, MemberKeys, PublicKeys};
