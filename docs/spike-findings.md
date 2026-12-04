@@ -1935,3 +1935,22 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 12: 이름 창의 글자 칸이 높이 0(`SetPreferredSize(가로, 0)`). 고친 뒤 새 시험 `name_field_has_room_for_its_text`, 되돌리는 변형은 실패(`fieldHeight` 0). `e2e_bookmark_sets` 53 통과. 증분 빌드 42초~1분 32초.
 - 사이드 패널의 "(13명)"은 업스트림 한국어 번역(`(<COUNT>명)`, 156 태그 그대로)이다.
 - `remote-test.sh`: 앞 실행의 rsync가 끝나지 않고 1시간 49분 남아 있었다(사람이 끔). 이제 ssh는 `ConnectTimeout=20`, `ServerAliveInterval=15`, `ServerAliveCountMax=4`, rsync는 `--timeout=300`. `test_remote_test.sh` 9개(rsync 하나에서 시간 제한을 빼면 실패).
+
+## 4단계 측정
+
+### 4단계 작업 1: 의존성 (2026-12-04)
+
+- 고른 판: `snow` 0.10.3, `spake2` 0.4.0(0.5는 아직 pre), `ed25519-dalek` 2.2, `x25519-dalek` 2.0.1, `sha2` 0.10, `hkdf` 0.12, `rustls` 0.23(공급자 `aws-lc-rs`, `ring`은 rustls가 더는 권하지 않음), `tokio-rustls` 0.26, `axum` 0.8, `rusqlite` 0.37(`bundled`), `security-framework` 3, 시험 `rcgen` 0.14, `proptest` 1. 툴체인 1.99에서 모두 빌드된다.
+- 라이선스: 계획은 MIT/Apache-2.0만이라 했으나 dalek 계열과 `subtle`은 BSD-3-Clause, `aws-lc-sys`는 ISC·OpenSSL 섞임. `snow`, `spake2`가 이미 `curve25519-dalek`에 기대므로 피할 수 없다. `THIRD_PARTY.md`에 적었다.
+- `snow` 0.10은 `curve25519-dalek` 5와 `digest` 0.11을, `spake2` 0.4와 dalek 2는 4와 0.10을 쓴다. 두 판이 함께 들어간다(크기 문제일 뿐).
+
+### 4단계 작업 11: 명령마다 덧붙는 시간 (2026-12-04, 개발 기기 루프백)
+
+- `per_call_overhead_is_measured`(가짜 데몬, 시험 서버, 릴레이 모두 한 프로세스): 새 스트림마다(CLI, 토큰 캐시 있음) p50 **9.3ms**, 붙든 스트림(MCP) p50 **0.86ms**, 데몬만 0.09ms. 루프백이라 TLS 왕복 지연이 0에 가깝다. 실제 서버를 거치면 새 스트림은 TLS·웹소켓 연결 2왕복 + Noise 1왕복이 더해진다(설계 7절 위험 5의 목표 p50 1초 안은 같은 지역이면 넉넉할 것으로 본다 [미확인: 두 기기 측정은 작업 16]).
+
+### 4단계 작업 14: 이미지 (2026-12-04, 개발 기기, colima)
+
+- `docker build -f server/Dockerfile -t pegboard-server:local .`(linux/arm64, 빈 캐시): **4분 47초**, 이미지 **62.7MB**(distroless `cc-debian12:nonroot` + 9.7MB 실행 파일).
+- 컨테이너 확인: 인증서 파일로 띄운 이미지에 `account add` → 바깥의 `pegboard login --bootstrap --ca-file` → `whoami`, 감사 `account.add`, `bootstrap`, `auth.ok`, `check` 0, `backup` 0. 기본 CMD(`--plain-http --trust-proxy`)는 경고 줄을 내고 `health`가 0. 사용자는 `nonroot`.
+- `docker compose config`, `caddy validate`(caddy 2.8.4) 통과.
+- linux/amd64: 개발 기기의 docker CLI에 buildx가 없어 옛 빌더가 `--platform`의 중간 이미지를 찾지 못했고(`does not provide the specified platform`), amd64 컨테이너 안의 직접 빌드는 qemu 에뮬레이션에서 `aws-lc-sys`를 컴파일하던 `cc`가 SIGSEGV로 죽었다. 코드 문제가 아니라 에뮬레이션 문제로 보고, amd64 이미지는 서버 머신에서 직접 빌드한다(그 머신의 아키텍처로 된다).
