@@ -300,7 +300,15 @@ async fn run(
                     if b.len() > MAX_PAIR_MESSAGE || !count_one(&app, channel) {
                         break;
                     }
-                    if tx.try_send(b.to_vec()).is_err() {
+                    #[allow(unused_mut)]
+                    let mut b = b.to_vec();
+                    #[cfg(feature = "hostile-test")]
+                    if *app.hostile.pair_tamper.lock().unwrap() {
+                        if let Some(x) = b.get_mut(5) {
+                            *x ^= 0x40;
+                        }
+                    }
+                    if tx.try_send(b).is_err() {
                         break;
                     }
                 }

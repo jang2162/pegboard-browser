@@ -4,167 +4,18 @@ mod common;
 
 use common::*;
 use pegboard_core::paths::{paths_in, Paths};
-use pegboard_protocol::{codes, RpcError};
+use pegboard_protocol::codes;
 use pegboard_remote::account;
 use pegboard_remote::client::Stream;
-use pegboard_remote::keystore::{FileStore, KeyStore};
+use pegboard_remote::keystore::KeyStore;
 use pegboard_remote::relay::filter::LocalDaemon;
-use pegboard_remote::relay::run::{run, Opts};
+use pegboard_remote::relay::run::Opts;
 use pegboard_remote::state::{self, RemoteState};
 use pegboard_testkit::TestServer;
 use pegboard_tunnel::log::{Level, Op};
 use pegboard_tunnel::{Kind, MemberId};
 use serde_json::{json, Value};
-use std::sync::Arc;
 use std::time::Duration;
-
-use pegboard_testkit::fake::Fake;
-
-struct Rig {
-    s: TestServer,
-    a: Member,
-    relay: Member,
-    relay_id: MemberId,
-    fake: Arc<Fake>,
-    task: tokio::task::JoinHandle<i32>,
-    _daemon: tokio::task::JoinHandle<()>,
-}
-
-fn short_home() -> tempfile::TempDir {
-    // A unix socket path must be short: a temporary directory under /tmp.
-    tempfile::Builder::new()
-        .prefix("pbr")
-        .tempdir_in("/tmp")
-        .unwrap()
-}
-
-async fn start_relay(
-    relay: &Member,
-    opts: Opts,
-) -> (
-    Arc<Fake>,
-    tokio::task::JoinHandle<i32>,
-    tokio::task::JoinHandle<()>,
-) {
-    let paths = paths_in(&relay.home());
-    std::fs::create_dir_all(&paths.home).unwrap();
-    let (fake, daemon) = pegboard_testkit::fake::serve(&paths).await;
-    let keys = relay.dir.path().join("keys");
-    let task = tokio::spawn(async move {
-        let store = FileStore::new(keys);
-        run(
-            &paths,
-            &store,
-            Arc::new(LocalDaemon {
-                paths: paths.clone(),
-            }),
-            opts,
-        )
-        .await
-    });
-    (fake, task, daemon)
-}
-
-impl Rig {
-    async fn new() -> Rig {
-        Self::with(
-            Opts {
-                check_binary: None,
-                ..Opts::default()
-            },
-            None,
-        )
-        .await
-    }
-
-    async fn with(opts: Opts, relay_toml: Option<&str>) -> Rig {
-        let s = TestServer::start().await;
-        let a = first_device(&s, "me").await;
-        let relay = Member::at(short_home());
-        let rst = pair(
-            &s,
-            &a,
-            &relay,
-            Kind::Relay,
-            "office-mac",
-            &mut Ui::new(true),
-        )
-        .await
-        .0
-        .unwrap();
-        if let Some(t) = relay_toml {
-            std::fs::write(relay.home().join("relay.toml"), t).unwrap();
-        }
-        let (fake, task, daemon) = start_relay(&relay, opts).await;
-        let rig = Rig {
-            s,
-            a,
-            relay,
-            relay_id: rst.me,
-            fake,
-            task,
-            _daemon: daemon,
-        };
-        rig.wait_online(true).await;
-        rig
-    }
-
-    async fn wait_online(&self, want: bool) {
-        for _ in 0..200 {
-            if self.s.app.hub.is_online(1, &self.relay_id) == want {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        panic!(
-            "the relay is not {}",
-            if want { "online" } else { "offline" }
-        );
-    }
-
-    /// A device member's stream to the relay.
-    async fn stream(&self, m: &Member) -> Result<Stream, RpcError> {
-        let mut st = m.state(Kind::Device).unwrap();
-        let api = account::api_for(&m.home(), &m.store, &st).unwrap();
-        let (v, _) = account::sync_log(&m.home(), &api, &mut st).await.unwrap();
-        Stream::open(&api, &v, st.head, &self.relay_id, pegboard_core::version()).await
-    }
-
-    /// A second device in the account, with `use` on the relay if `grant`.
-    async fn device(&self, name: &str, grant: bool) -> Member {
-        let d = Member::new();
-        pair(&self.s, &self.a, &d, Kind::Device, name, &mut Ui::new(true))
-            .await
-            .0
-            .unwrap();
-        if grant {
-            account::grant(
-                &self.a.home(),
-                &self.a.store,
-                "office-mac",
-                name,
-                vec![Level::Use],
-                true,
-            )
-            .await
-            .unwrap();
-        }
-        // Let the relay take in the log change.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        d
-    }
-
-    fn audit(&self) -> String {
-        std::fs::read_to_string(self.relay.home().join("relay-audit.jsonl")).unwrap_or_default()
-    }
-}
-
-impl Member {
-    fn at(dir: tempfile::TempDir) -> Member {
-        let store = FileStore::new(dir.path().join("keys"));
-        Member { dir, store }
-    }
-}
 
 #[tokio::test]
 async fn enroll_pairs_and_writes_relay_json() {
