@@ -37,12 +37,11 @@ using FrameCallback =
 // The owner of the Pegboard CDP domain (the daemon's control session), as the
 // broker sees it: something that sends Pegboard.uiRequest.
 class UiOwner {
- public:
-  virtual void SendUiRequest(int request_id,
-                             const std::string& method,
-                             const std::string& params) = 0;
+public:
+  virtual void SendUiRequest(int request_id, const std::string &method,
+                             const std::string &params) = 0;
 
- protected:
+protected:
   virtual ~UiOwner() = default;
 };
 
@@ -53,11 +52,11 @@ class UiOwner {
 // (answered, timed out, from before this owner) is dropped. When the owner
 // goes every waiting request fails (daemon_unavailable).
 class UiBroker {
- public:
+public:
   class Observer : public base::CheckedObserver {
-   public:
+  public:
     // Topics the daemon says changed (known ones only).
-    virtual void OnUiTopics(const std::vector<std::string>& topics) {}
+    virtual void OnUiTopics(const std::vector<std::string> &topics) {}
     // An owner came (true) or went (false).
     virtual void OnUiConnection(bool connected) {}
   };
@@ -71,50 +70,47 @@ class UiBroker {
   static constexpr size_t kMaxPerPage = 16;
   static constexpr size_t kMaxWaiting = 64;
 
-  static UiBroker& Get();
+  static UiBroker &Get();
 
   UiBroker();
-  UiBroker(const UiBroker&) = delete;
-  UiBroker& operator=(const UiBroker&) = delete;
+  UiBroker(const UiBroker &) = delete;
+  UiBroker &operator=(const UiBroker &) = delete;
   ~UiBroker();
 
   // A number for a page's requests (its limit and its cancel).
   int NewPage();
-  // The page went: its waiting requests are forgotten (their answers dropped).
+  // The page went: its waiting requests fail at once (page_gone) and their
+  // answers are dropped.
   void ForgetPage(int page);
 
   // Asks the owner `method` (one of kUiMethods) with `params` (a JSON
   // object). Answers `done` once: the result, or an error.
-  void Request(int page,
-               const std::string& method,
-               const std::string& params,
+  void Request(int page, const std::string &method, const std::string &params,
                JsonCallback done);
   // Asks the owner for frame `name` of recording `recording_id` (forms
-  // checked by the caller).
-  void RequestFrame(const std::string& recording_id,
-                    const std::string& name,
-                    FrameCallback done);
+  // checked by the caller) for `page` (the page that shows it: its limit).
+  void RequestFrame(int page, const std::string &recording_id,
+                    const std::string &name, FrameCallback done);
 
   // From the domain (the owner's own calls; the handler checked it is the
   // owner).
-  void SetOwner(UiOwner* owner);
-  void ClearOwner(UiOwner* owner);
-  void OnRespond(UiOwner* owner,
-                 int request_id,
+  void SetOwner(UiOwner *owner);
+  void ClearOwner(UiOwner *owner);
+  void OnRespond(UiOwner *owner, int request_id,
                  std::optional<std::string> result,
                  std::optional<std::string> data,
                  std::optional<std::string> error,
                  std::optional<std::string> message);
-  void OnNotify(UiOwner* owner, const std::vector<std::string>& topics);
+  void OnNotify(UiOwner *owner, const std::vector<std::string> &topics);
 
   bool connected() const { return owner_ != nullptr; }
   // How many requests wait (test hook `state`).
   size_t waiting() const { return pending_.size(); }
 
-  void AddObserver(Observer* observer);
-  void RemoveObserver(Observer* observer);
+  void AddObserver(Observer *observer);
+  void RemoveObserver(Observer *observer);
 
- private:
+private:
   struct Pending {
     Pending();
     ~Pending();
@@ -123,9 +119,7 @@ class UiBroker {
     base::OneShotTimer timer;
   };
 
-  void Send(int page,
-            const std::string& method,
-            const std::string& params,
+  void Send(int page, const std::string &method, const std::string &params,
             std::variant<JsonCallback, FrameCallback> done);
   void Fail(int request_id, UiError error);
   static void Answer(
@@ -140,6 +134,6 @@ class UiBroker {
   base::ObserverList<Observer> observers_;
 };
 
-}  // namespace pegboard::webui
+} // namespace pegboard::webui
 
-#endif  // PEGBOARD_WEBUI_UI_BROKER_H_
+#endif // PEGBOARD_WEBUI_UI_BROKER_H_

@@ -151,7 +151,7 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
 #top { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
 #brand { font-weight: 700; }
 #status { color: var(--muted); font-size: 13px; }
-#banner { margin: 0; padding: 8px 16px; background: var(--denied); color: #fff; }
+#banner, #captured { margin: 0; padding: 8px 16px; background: var(--denied); color: #fff; }
 #layout { display: grid; grid-template-columns: 140px minmax(0, 1fr); min-height: calc(100vh - 40px); }
 #nav { display: flex; flex-direction: column; gap: 4px; padding: 12px 8px; border-right: 1px solid var(--line); }
 #nav button { text-align: left; border: none; background: none; padding: 6px 10px; }
@@ -191,3 +191,6 @@ ul.domains li { display: flex; gap: 8px; align-items: center; }
 #save { margin-top: 10px; }
 .replay-view #head { border: 1px solid var(--line); border-radius: 6px; }
 .replay-view #main { padding: 12px 0; }
+button:disabled { opacity: 0.5; cursor: default; }
+.card.confirm .sentence { font-weight: 600; }
+.card.confirm .left { color: var(--muted, inherit); }

@@ -42,6 +42,9 @@ const ERROR_WORD = {
   busy: '요청이 너무 많습니다',
   bad_params: '잘못된 요청입니다',
   internal: '데몬 오류',
+  too_soon: '화면이 막 바뀌었습니다. 잠시 뒤 다시 누르세요',
+  being_captured: '이 탭이 캡처되는 동안에는 보이지 않습니다',
+  page_gone: '페이지가 바뀌었습니다',
 };
 const SCREEN_WORD = {
   none: '화면 기록 없음', recorded: '화면 있음', capped: '화면 멈춤(용량)', pruned: '화면 지워짐',
@@ -63,12 +66,22 @@ function button(text, onClick, className) {
   return b;
 }
 
-// Text an agent chose (a session name), safe to show on one line: control and direction
-// characters become visible marks, and it is cut to `max` characters.
+// Format (bidi, joiners, separators) and invisible characters: the set the daemon's
+// display_text escapes (crates/pegboard-core/src/confirm/details.rs is_format, is_invisible)
+// and the browser refuses to copy.
+const HIDDEN = new RegExp(
+    '[\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u180e' +
+    '\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb' +
+    '\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}' +
+    '\\u{e0001}\\u{e0020}-\\u{e007f}\\u034f\\u115f\\u1160\\u3164\\uffa0\\ufe00-\\ufe0f' +
+    '\\u{e0100}-\\u{e01ef}]', 'gu');
+
+// Text an agent chose (a session name), safe to show on one line: control characters
+// become '·', format and invisible ones '�', and it is cut to `max` characters.
 function plain(text, max) {
   const s = String(text == null ? '' : text)
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, '·')
-      .replace(/[‎‏‪-‮⁦-⁩]/g, '�');
+      .replace(HIDDEN, '�');
   const m = max || 80;
   return s.length > m ? s.slice(0, m) + '…' : s;
 }
@@ -96,7 +109,13 @@ function errorText(e) {
 }
 
 function request(method, params) {
-  return sendWithPromise('request', method, JSON.stringify(params || {}));
+  return sendWithPromise('request', method, JSON.stringify(params || {})).catch((e) => {
+    if (e && e.code === 'being_captured' && !state.captured) {
+      setCaptured(true);
+      route();
+    }
+    throw e;
+  });
 }
 
 // ---- state ----
@@ -109,6 +128,7 @@ const state = {
   classDefaults: {},
   replay: null,
   refresh: null,
+  captured: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -161,7 +181,8 @@ function route() {
 // ---- views ----
 
 function render() {
-  if (!state.connected) {
+  // Nothing is shown while the daemon is away or the tab is being captured.
+  if (!state.connected || state.captured) {
     $('app').replaceChildren();
     return Promise.resolve();
   }
@@ -223,32 +244,131 @@ function secondsLeft(expiresAt) {
   return Number.isNaN(t) ? null : Math.max(0, Math.round((t - Date.now()) / 1000));
 }
 
+// ---- waiting confirmations: cards that hold still ----
+//
+// A card's buttons work only once the card has stayed where it is for SETTLE_MS: a card that
+// just came, or moved, under the pointer is not answered by a click meant for what was there
+// (the browser also refuses a change for a second after the page came forward). A card is
+// made once per confirmation and kept in place while it waits; new ones go last.
+const SETTLE_MS = 1000;
+// confirmId -> {card, buttons, left, expiresAt, where, since}
+const cards = new Map();
+// The one box the cards live in (the now and confirmations views place it).
+const confirmBox = el('div', 'confirms');
+
+// The confirmation as the browser's own dialog says it (//pegboard/ui/confirm_dialog.cc
+// Sentence).
+function confirmSentence(c) {
+  const details = c.details || [];
+  const value = (label) => {
+    const d = details.find((x) => x.label === label);
+    return d ? plain(d.value, 1000) : null;
+  };
+  if (c.class === 'upload') {
+    const files = details.filter((d) => d.label === '파일').length;
+    const page = value('대상 페이지');
+    return '파일 ' + files + '개를 ' + (page ? page + ' 에 ' : '') + '올리려 합니다';
+  }
+  const origin = value('출처');
+  if (origin) return origin + ' 의 저장소를 바꾸려 합니다';
+  const host = value('호스트');
+  if (host) return host + ' 의 쿠키를 쓰려 합니다';
+  return '쿠키나 저장소를 바꾸려 합니다';
+}
+
 function confirmCard(c) {
   const card = el('article', 'card confirm');
   card.dataset.confirm = String(c.confirmId);
-  const left = secondsLeft(c.expiresAt);
+  card.dataset.ready = 'false';
+  // First what the daemon knows (the session's ID and profile), as the dialog does; the
+  // name an agent chose after, on its own line.
   const head = el('h3', 'card-head');
-  head.append(el('span', 'id', '세션 ' + String(c.sessionId)),
-              el('span', 'meta', ' · ' + (CLASS_WORD[c.class] || plain(c.class)) +
-                                     (left === null ? '' : ' · ' + left + '초 남음')));
+  const left = el('span', 'left', '');
+  head.append(el('span', 'id', '세션 ' + plain(c.sessionId, 64)),
+              el('span', 'meta', ' · 프로필 ' + plain(c.profile, 60)), left);
   card.append(head);
   card.append(el('p', 'name', '에이전트가 붙인 이름: «' + plain(c.sessionName) + '»'));
+  card.append(el('p', 'sentence',
+                 '[' + (CLASS_WORD[c.class] || plain(c.class, 40)) + '] ' + confirmSentence(c)));
   const lines = el('dl', 'details');
   for (const d of c.details || []) {
     lines.append(el('dt', null, plain(d.label, 40)), el('dd', null, plain(d.value, 1000)));
   }
   card.append(lines);
+  const entry = {card, buttons: [], left, expiresAt: c.expiresAt, where: '', since: 0};
   const answer = (a) => () => {
+    if (card.dataset.ready !== 'true') return;
     request('confirmations.respond', {confirmId: c.confirmId, answer: a})
         .then(() => say('답했습니다'))
         .catch((e) => say(errorText(e), true));
   };
   const actions = el('div', 'actions');
-  actions.append(button('허용', answer('approve')), button('거부', answer('deny'), 'danger'));
-  if (c.offerAllowForSession) actions.append(button('이 세션에서 계속 허용', answer('allowForSession')));
+  entry.buttons.push(button('허용', answer('approve')), button('거부', answer('deny'), 'danger'));
+  if (c.offerAllowForSession) entry.buttons.push(button('이 세션에서 계속 허용', answer('allowForSession')));
+  for (const b of entry.buttons) {
+    b.disabled = true;
+    actions.append(b);
+  }
   card.append(actions);
-  return card;
+  return entry;
 }
+
+// Puts the waiting confirmations in the box: cards that still wait stay where they are,
+// gone ones go, new ones are added last.
+function fillConfirms(pending) {
+  const ids = new Set(pending.map((c) => String(c.confirmId)));
+  for (const [id, e] of cards) {
+    if (!ids.has(id)) {
+      e.card.remove();
+      cards.delete(id);
+    }
+  }
+  for (const c of pending) {
+    const id = String(c.confirmId);
+    let e = cards.get(id);
+    if (!e) {
+      e = confirmCard(c);
+      cards.set(id, e);
+    }
+    if (e.card.parentNode !== confirmBox) confirmBox.append(e.card);
+  }
+}
+
+// Places `before`, the box, `after` in `main`, leaving the box (and a focused button in it)
+// in the document when it is there already.
+function placeAroundConfirms(main, before, after) {
+  if (confirmBox.parentNode === main) {
+    while (confirmBox.previousSibling) confirmBox.previousSibling.remove();
+    while (confirmBox.nextSibling) confirmBox.nextSibling.remove();
+    confirmBox.before(...before);
+    confirmBox.after(...after);
+  } else {
+    main.replaceChildren(...before, confirmBox, ...after);
+  }
+}
+
+// Every 100 ms: a card's buttons work once it has been shown at the same place for
+// SETTLE_MS; the time left counts down.
+function tickConfirms() {
+  const now = performance.now();
+  for (const e of cards.values()) {
+    const r = e.card.getBoundingClientRect();
+    const where = e.card.isConnected && document.visibilityState === 'visible' && r.width > 0 ?
+        Math.round(r.left + scrollX) + ',' + Math.round(r.top + scrollY) + ',' + Math.round(r.width) :
+        '';
+    if (where !== e.where) {
+      e.where = where;
+      e.since = now;
+    }
+    const ready = where !== '' && now - e.since >= SETTLE_MS;
+    e.card.dataset.ready = ready ? 'true' : 'false';
+    for (const b of e.buttons) b.disabled = !ready;
+    const left = secondsLeft(e.expiresAt);
+    const text = left === null ? '' : left > 0 ? ' · ' + left + '초 남음' : ' · 시간 끝';
+    if (e.left.textContent !== text) e.left.textContent = text;
+  }
+}
+setInterval(tickConfirms, 100);
 
 async function loadOverview() {
   const o = await request('overview');
@@ -268,11 +388,11 @@ async function renderNow(main) {
     if (state.view !== 'now') return;
     const sessions = o.sessions || [];
     const pending = o.pending || [];
-    const parts = [el('h2', null, '열린 세션 ' + sessions.length)];
-    for (const s of sessions) parts.push(sessionCard(s));
-    parts.push(el('h2', null, '기다리는 확인 ' + pending.length));
-    for (const c of pending) parts.push(confirmCard(c));
-    main.replaceChildren(...parts);
+    // Confirmations first: a session that comes or goes does not move them.
+    fillConfirms(pending);
+    const after = [el('h2', null, '열린 세션 ' + sessions.length)];
+    for (const s of sessions) after.push(sessionCard(s));
+    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + pending.length)], after);
   } catch (e) {
     main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
   }
@@ -351,15 +471,22 @@ function visitsList(model, view) {
     const li = el('li', 'visit');
     li.dataset.by = String(v.by);
     // The address is text: never a link (it would open with the person's cookies).
-    const url = el('span', 'url', plain(v.url, 2000));
+    const shown = plain(v.url, 2000);
+    const url = el('span', 'url', shown);
     li.append(el('span', 'when', clock(v.ts)), el('span', 'tab', plain(label.get(v.targetId) || '탭', 60)),
               el('span', 'by', by[v.by] || v.by), url);
-    li.append(button('복사', (e) => {
+    const copy = button('복사', (e) => {
       e.stopPropagation();
       sendWithPromise('copy', String(v.url))
           .then(() => say('주소를 복사했습니다'))
           .catch((err) => say(errorText(err), true));
-    }, 'copy'));
+    }, 'copy');
+    // Only what is shown is copied: an address with hidden characters (or cut) is not.
+    if (shown !== String(v.url)) {
+      copy.disabled = true;
+      copy.title = '보이지 않는 글자가 들어 있거나 너무 길어 복사하지 않습니다';
+    }
+    li.append(copy);
     li.addEventListener('click', () => view && view.selectNear(v.ts));
     list.append(li);
   }
@@ -381,7 +508,26 @@ async function renderRecording(main, id) {
         .catch((e) => say(errorText(e), true));
   });
   keep.id = 'keep';
+  // Deleting takes two clicks: the first arms the button for 5 s, the second (not part of
+  // a double click) deletes.
+  let armedAt = 0;
   const del = button('삭제', () => {
+    const now = performance.now();
+    if (!armedAt || now - armedAt > 5000) {
+      armedAt = now;
+      del.dataset.armed = 'true';
+      del.textContent = '정말 삭제 (한 번 더 누르기)';
+      setTimeout(() => {
+        if (performance.now() - armedAt >= 5000) {
+          armedAt = 0;
+          del.dataset.armed = 'false';
+          del.textContent = '삭제';
+        }
+      }, 5000);
+      return;
+    }
+    if (now - armedAt < 600) return;
+    armedAt = 0;
     request('recordings.delete', {recordingId: id})
         .then(() => go('recordings'))
         .catch((e) => say(errorText(e), true));
@@ -428,9 +574,8 @@ async function renderConfirmations(main) {
   try {
     const [o, h] = await Promise.all([loadOverview(), request('confirmations.history')]);
     if (state.view !== 'confirmations') return;
-    const parts = [el('h2', null, '기다리는 확인 ' + (o.pending || []).length)];
-    for (const c of o.pending || []) parts.push(confirmCard(c));
-    parts.push(el('h2', null, '지난 결정'));
+    fillConfirms(o.pending || []);
+    const parts = [el('h2', null, '지난 결정')];
     const table = el('table', 'history');
     const head = el('tr');
     for (const t of ['시각', '세션', '명령', '결과', '누가', '']) head.append(el('th', null, t));
@@ -449,7 +594,7 @@ async function renderConfirmations(main) {
       table.append(row);
     }
     parts.push(table);
-    main.replaceChildren(...parts);
+    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + (o.pending || []).length)], parts);
   } catch (e) {
     main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
   }
@@ -570,6 +715,17 @@ function setConnected(connected) {
   if (!connected) $('status').textContent = '데몬 연결 없음';
 }
 
+// While the tab is being captured (tab capture, sharing this tab) the page shows nothing
+// but why; the browser refuses its reads meanwhile.
+function setCaptured(captured) {
+  state.captured = captured;
+  document.body.dataset.captured = captured ? 'true' : 'false';
+  const b = $('captured');
+  b.textContent = captured ?
+      '화면 공유 중: 이 탭이 캡처되거나 공유되는 동안 Pegboard 화면은 내용을 보이지 않습니다.' : '';
+  b.hidden = !captured;
+}
+
 function build() {
   const nav = $('nav');
   for (const [view, word] of VIEWS) {
@@ -593,6 +749,10 @@ addWebUiListener('pegboard-connection', (connected) => {
   setConnected(connected);
   render();
 });
+addWebUiListener('pegboard-capture', (captured) => {
+  setCaptured(!!captured);
+  route();
+});
 addWebUiListener('pegboard-changed', (topics) => {
   document.body.dataset.changed = (topics || []).join(' ');
   // A recording's detail reads itself (2 s while it runs); the others read again.
@@ -601,6 +761,7 @@ addWebUiListener('pegboard-changed', (topics) => {
 });
 sendWithPromise('ready').then((s) => {
   setConnected(!!s.connected);
+  setCaptured(!!s.captured);
   document.body.dataset.ready = 'true';
   route();
 });

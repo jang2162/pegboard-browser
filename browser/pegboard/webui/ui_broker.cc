@@ -23,20 +23,17 @@ namespace {
 constexpr base::TimeDelta kTimeout = base::Seconds(15);
 constexpr base::TimeDelta kLongTimeout = base::Seconds(30);
 
-// The page number of frame requests (pages count from 1).
-constexpr int kFramePage = 0;
-
 UiError Error(std::string code, std::string message) {
   return UiError{std::move(code), std::move(message)};
 }
 
-}  // namespace
+} // namespace
 
 UiBroker::Pending::Pending() = default;
 UiBroker::Pending::~Pending() = default;
 
 // static
-UiBroker& UiBroker::Get() {
+UiBroker &UiBroker::Get() {
   static base::NoDestructor<UiBroker> broker;
   return *broker;
 }
@@ -44,19 +41,22 @@ UiBroker& UiBroker::Get() {
 UiBroker::UiBroker() = default;
 UiBroker::~UiBroker() = default;
 
-int UiBroker::NewPage() {
-  return next_page_++;
-}
+int UiBroker::NewPage() { return next_page_++; }
 
 void UiBroker::ForgetPage(int page) {
-  std::erase_if(pending_,
-                [page](const auto& p) { return p.second->page == page; });
+  std::vector<int> ids;
+  for (const auto &[id, pending] : pending_) {
+    if (pending->page == page) {
+      ids.push_back(id);
+    }
+  }
+  for (int id : ids) {
+    Fail(id, Error("page_gone", "the page went"));
+  }
 }
 
-void UiBroker::Request(int page,
-                       const std::string& method,
-                       const std::string& params,
-                       JsonCallback done) {
+void UiBroker::Request(int page, const std::string &method,
+                       const std::string &params, JsonCallback done) {
   if (!FindUiMethod(method)) {
     std::move(done).Run(base::unexpected(
         Error("bad_params", "not a method of the Pegboard page")));
@@ -65,19 +65,17 @@ void UiBroker::Request(int page,
   Send(page, method, params, std::move(done));
 }
 
-void UiBroker::RequestFrame(const std::string& recording_id,
-                            const std::string& name,
-                            FrameCallback done) {
+void UiBroker::RequestFrame(int page, const std::string &recording_id,
+                            const std::string &name, FrameCallback done) {
   base::DictValue params;
   params.Set("recordingId", recording_id);
   params.Set("name", name);
   std::optional<std::string> json = base::WriteJson(params);
-  Send(kFramePage, "recordings.frame", json.value_or("{}"), std::move(done));
+  Send(page, "recordings.frame", json.value_or("{}"), std::move(done));
 }
 
-void UiBroker::Send(int page,
-                    const std::string& method,
-                    const std::string& params,
+void UiBroker::Send(int page, const std::string &method,
+                    const std::string &params,
                     std::variant<JsonCallback, FrameCallback> done) {
   if (params.size() > kMaxParamsBytes) {
     Answer(std::move(done),
@@ -91,7 +89,7 @@ void UiBroker::Send(int page,
     return;
   }
   const size_t of_page = std::ranges::count_if(
-      pending_, [page](const auto& p) { return p.second->page == page; });
+      pending_, [page](const auto &p) { return p.second->page == page; });
   if (pending_.size() >= kMaxWaiting || of_page >= kMaxPerPage) {
     Answer(std::move(done),
            base::unexpected(Error("busy", "too many requests at once")));
@@ -124,10 +122,10 @@ void UiBroker::Fail(int request_id, UiError error) {
 void UiBroker::Answer(
     std::variant<JsonCallback, FrameCallback> done,
     base::expected<std::variant<base::Value, std::string>, UiError> answer) {
-  if (auto* json = std::get_if<JsonCallback>(&done)) {
+  if (auto *json = std::get_if<JsonCallback>(&done)) {
     if (!answer.has_value()) {
       std::move(*json).Run(base::unexpected(std::move(answer.error())));
-    } else if (auto* value = std::get_if<base::Value>(&*answer)) {
+    } else if (auto *value = std::get_if<base::Value>(&*answer)) {
       std::move(*json).Run(std::move(*value));
     } else {
       std::move(*json).Run(
@@ -135,10 +133,10 @@ void UiBroker::Answer(
     }
     return;
   }
-  auto& frame = std::get<FrameCallback>(done);
+  auto &frame = std::get<FrameCallback>(done);
   if (!answer.has_value()) {
     std::move(frame).Run(base::unexpected(std::move(answer.error())));
-  } else if (auto* bytes = std::get_if<std::string>(&*answer)) {
+  } else if (auto *bytes = std::get_if<std::string>(&*answer)) {
     std::move(frame).Run(std::move(*bytes));
   } else {
     std::move(frame).Run(
@@ -146,36 +144,35 @@ void UiBroker::Answer(
   }
 }
 
-void UiBroker::SetOwner(UiOwner* owner) {
+void UiBroker::SetOwner(UiOwner *owner) {
   if (owner_ == owner) {
     return;
   }
   owner_ = owner;
-  for (Observer& o : observers_) {
+  for (Observer &o : observers_) {
     o.OnUiConnection(true);
   }
 }
 
-void UiBroker::ClearOwner(UiOwner* owner) {
+void UiBroker::ClearOwner(UiOwner *owner) {
   if (owner_ != owner || !owner) {
     return;
   }
   owner_ = nullptr;
   // Nobody will answer what waits.
   std::vector<int> ids;
-  for (const auto& [id, pending] : pending_) {
+  for (const auto &[id, pending] : pending_) {
     ids.push_back(id);
   }
   for (int id : ids) {
     Fail(id, Error("daemon_unavailable", "the Pegboard daemon went away"));
   }
-  for (Observer& o : observers_) {
+  for (Observer &o : observers_) {
     o.OnUiConnection(false);
   }
 }
 
-void UiBroker::OnRespond(UiOwner* owner,
-                         int request_id,
+void UiBroker::OnRespond(UiOwner *owner, int request_id,
                          std::optional<std::string> result,
                          std::optional<std::string> data,
                          std::optional<std::string> error,
@@ -219,13 +216,13 @@ void UiBroker::OnRespond(UiOwner* owner,
   Answer(std::move(pending->done), std::move(answer));
 }
 
-void UiBroker::OnNotify(UiOwner* owner,
-                        const std::vector<std::string>& topics) {
+void UiBroker::OnNotify(UiOwner *owner,
+                        const std::vector<std::string> &topics) {
   if (owner != owner_ || !owner) {
     return;
   }
   std::vector<std::string> known;
-  for (const std::string& t : topics) {
+  for (const std::string &t : topics) {
     if (std::ranges::find(kUiTopics, t) != kUiTopics.end() &&
         std::ranges::find(known, t) == known.end()) {
       known.push_back(t);
@@ -234,17 +231,17 @@ void UiBroker::OnNotify(UiOwner* owner,
   if (known.empty()) {
     return;
   }
-  for (Observer& o : observers_) {
+  for (Observer &o : observers_) {
     o.OnUiTopics(known);
   }
 }
 
-void UiBroker::AddObserver(Observer* observer) {
+void UiBroker::AddObserver(Observer *observer) {
   observers_.AddObserver(observer);
 }
 
-void UiBroker::RemoveObserver(Observer* observer) {
+void UiBroker::RemoveObserver(Observer *observer) {
   observers_.RemoveObserver(observer);
 }
 
-}  // namespace pegboard::webui
+} // namespace pegboard::webui

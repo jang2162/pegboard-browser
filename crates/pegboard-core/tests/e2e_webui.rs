@@ -193,7 +193,12 @@ async fn until(c: &CdpConn, session: &str, expr: &str) -> Value {
     panic!("{expr} stayed null");
 }
 
-/// The page in a person's tab, once its script is up.
+/// How long the browser refuses a change after the page loaded or came forward, and a
+/// confirmation card's buttons stay off after it came or moved, with room to spare.
+const SETTLE: Duration = Duration::from_millis(1300);
+
+/// The page in a person's tab, once its script is up and it has settled (a change sooner
+/// is refused: too_soon).
 async fn open_page(c: &CdpConn, ctx: &str) -> (String, String) {
     let (target, session) = tab_in(c, ctx, PAGE).await;
     assert_eq!(
@@ -205,6 +210,7 @@ async fn open_page(c: &CdpConn, ctx: &str) -> (String, String) {
         .await,
         json!("true")
     );
+    tokio::time::sleep(SETTLE).await;
     (target, session)
 }
 
@@ -860,6 +866,11 @@ async fn every_response_has_the_csp_and_no_store() {
         // chrome:// responses never enter the HTTP cache (WebUIURLLoaderFactory); the data
         // source says no-cache (3-3: no-store needs an upstream line).
         assert_eq!(header("cache-control"), "no-cache", "{url}");
+        assert_eq!(
+            header("cross-origin-resource-policy"),
+            "same-origin",
+            "{url}"
+        );
     }
 }
 
@@ -1254,6 +1265,18 @@ async fn copy_needs_a_gesture_and_a_short_text() {
         .unwrap()
         .get("ok")
         .is_some());
+    // What is copied is what is shown: nothing hidden (3-3 review).
+    for hidden in [
+        "https://a.test/\u{202e}gpj",
+        "https://a.test/\u{200b}",
+        "a\nb",
+    ] {
+        assert_eq!(
+            copy(hidden.into(), true).await.unwrap()["err"]["code"],
+            "bad_params",
+            "{hidden:?}"
+        );
+    }
 }
 
 /// An agent's session (the session proxy) neither sees nor reaches the page.
@@ -1531,7 +1554,9 @@ fn session_json(id: &str, name: &str, recording: &str) -> Value {
 fn pending_json(id: &str, name: &str) -> Value {
     json!({
         "confirmId": id, "sessionId": "s_aaaaaaaa", "sessionName": name, "profile": "PegboardAgent",
-        "class": "upload", "details": [{ "label": "host", "value": EVIL }],
+        "class": "upload", "details": [{ "label": "host", "value": EVIL },
+                                       { "label": "대상 페이지", "value": "https://upload.test" },
+                                       { "label": "파일", "value": "a.pdf" }],
         "offerAllowForSession": true, "expiresAt": "2099-01-01T00:00:00Z",
     })
 }
@@ -1721,6 +1746,38 @@ async fn now_lists_sessions_and_pending_confirmations() {
         texts(&c, &s, "#nav button[data-view=\"confirmations\"]").await,
         ["확인 (1)"]
     );
+    // The card as the dialog: session and profile first, what is asked in a sentence, the
+    // time left counting down; above the sessions.
+    let head = texts(&c, &s, "[data-confirm] .card-head").await;
+    assert!(
+        head[0].starts_with("세션 s_aaaaaaaa · 프로필 PegboardAgent · "),
+        "{head:?}"
+    );
+    assert_eq!(
+        texts(&c, &s, "[data-confirm] .sentence").await,
+        ["[업로드] 파일 1개를 https://upload.test 에 올리려 합니다"]
+    );
+    let left = || async {
+        let t = texts(&c, &s, "[data-confirm] .left").await;
+        t[0].trim_start_matches(" · ")
+            .trim_end_matches("초 남음")
+            .parse::<u64>()
+            .unwrap()
+    };
+    let first = left().await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    assert!(left().await < first);
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "document.querySelector('[data-confirm]').compareDocumentPosition(\
+             document.querySelector('[data-session]')) & Node.DOCUMENT_POSITION_FOLLOWING",
+            false
+        )
+        .await,
+        json!(4)
+    );
 }
 
 #[tokio::test]
@@ -1750,7 +1807,7 @@ async fn confirmation_buttons_answer_with_a_click() {
     let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
         return;
     };
-    wait_for(&c, &s, "[data-confirm=\"c1\"] button").await;
+    wait_for(&c, &s, "[data-confirm=\"c1\"][data-ready=\"true\"] button").await;
     // Without a person's input the request stops in the browser.
     eval(
         &c,
@@ -1761,6 +1818,8 @@ async fn confirmation_buttons_answer_with_a_click() {
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(d.asked("confirmations.respond").is_empty());
+    // The refusal's notice moved the card: it holds still again first.
+    wait_for(&c, &s, "[data-confirm=\"c1\"][data-ready=\"true\"] button").await;
     click(&c, &s, "[data-confirm=\"c1\"] button").await;
     for _ in 0..50 {
         if !d.asked("confirmations.respond").is_empty() {
@@ -1923,6 +1982,32 @@ async fn keep_and_delete_need_a_click() {
         d.asked("recordings.keep"),
         [json!({ "recordingId": "r_aaaaaaaa", "keep": true })]
     );
+    // Deleting takes two clicks, and a double click is not two.
+    click(&c, &s, "#delete").await;
+    click(&c, &s, "#delete").await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(d.asked("recordings.delete").is_empty());
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "document.getElementById('delete').dataset.armed",
+            false
+        )
+        .await,
+        json!("true")
+    );
+    click(&c, &s, "#delete").await;
+    for _ in 0..50 {
+        if !d.asked("recordings.delete").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        d.asked("recordings.delete"),
+        [json!({ "recordingId": "r_aaaaaaaa" })]
+    );
 }
 
 #[tokio::test]
@@ -2063,4 +2148,286 @@ async fn no_link_or_html_from_daemon_text_anywhere() {
         got,
         json!({ "pwned": "undefined", "links": 0, "foreignImgs": 0 })
     );
+}
+
+// ---- 3-3 review: input protection, capture, frames per page ----
+
+/// A click that comes right after the tab came forward again changes nothing (the browser
+/// says too_soon); a second later the same click goes through (review I-1).
+#[tokio::test]
+#[ignore]
+async fn a_click_right_after_the_tab_comes_back_changes_nothing() {
+    let Some(f) = Fork::start().await else { return };
+    let (owner, events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let d = FakeDaemon::start(owner.clone(), events, standard_daemon("n"));
+    let c = f.session().await;
+    let (page, s) = open_page(&c, &ctx).await;
+    let change = request_js(
+        "confirmations.respond",
+        r#"{"confirmId":"c1","answer":"approve"}"#,
+    );
+    // Another tab in front, then the page again: at once a change is refused.
+    let (_, _other) = tab_in(&c, &ctx, "about:blank").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    c.send("Target.activateTarget", json!({ "targetId": page }), None)
+        .await
+        .unwrap();
+    let soon = eval(&c, &s, &change, true).await;
+    assert_eq!(soon["err"]["code"], "too_soon", "{soon}");
+    assert!(d.asked("confirmations.respond").is_empty());
+    // A read is not held back.
+    assert!(eval(&c, &s, &request_js("overview", "{}"), false)
+        .await
+        .get("ok")
+        .is_some());
+    tokio::time::sleep(SETTLE).await;
+    let later = eval(&c, &s, &change, true).await;
+    assert!(later.get("ok").is_some(), "{later}");
+    assert_eq!(d.asked("confirmations.respond").len(), 1);
+}
+
+/// A daemon whose waiting confirmations the test sets.
+fn daemon_with_pending(pending: Arc<Mutex<Vec<Value>>>) -> Arc<Answerer> {
+    let base = standard_daemon("n");
+    Arc::new(move |method: &str, p: &Value| {
+        let mut v = base(method, p)?;
+        if method == "overview" {
+            v["pending"] = Value::Array(pending.lock().unwrap().clone());
+        }
+        Ok(v)
+    })
+}
+
+async fn notify(owner: &CdpConn, topic: &str) {
+    owner
+        .send("Pegboard.uiNotify", json!({ "topics": [topic] }), None)
+        .await
+        .unwrap();
+}
+
+/// A confirmation card that takes the place of another under the pointer is not answered
+/// by the click meant for the first; a list that did not change is not built again (the
+/// card and its working buttons stay) (review I-1).
+#[tokio::test]
+#[ignore]
+async fn a_card_that_comes_under_the_pointer_is_not_answered() {
+    let pending = Arc::new(Mutex::new(vec![pending_json("c1", "n")]));
+    let Some((_f, c, s, d, owner)) = page_with(daemon_with_pending(pending.clone())).await else {
+        return;
+    };
+    wait_for(&c, &s, "[data-confirm=\"c1\"][data-ready=\"true\"]").await;
+    eval(
+        &c,
+        &s,
+        "document.querySelector('[data-confirm=\"c1\"]').mark = 1; true",
+        false,
+    )
+    .await;
+    // The same list again: the same card, still ready.
+    let asked = d.asked("overview").len();
+    notify(&owner, "confirmations").await;
+    for _ in 0..50 {
+        if d.asked("overview").len() > asked {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "(() => { const e = document.querySelector('[data-confirm=\"c1\"]'); \
+               return [e.mark, e.dataset.ready, e.querySelector('button').disabled]; })()",
+            false
+        )
+        .await,
+        json!([1, "true", false])
+    );
+    // c2 takes c1's place: a click at once does nothing.
+    *pending.lock().unwrap() = vec![pending_json("c2", "n")];
+    notify(&owner, "confirmations").await;
+    wait_for(&c, &s, "[data-confirm=\"c2\"] button").await;
+    click(&c, &s, "[data-confirm=\"c2\"] button").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        d.asked("confirmations.respond").is_empty(),
+        "{:?}",
+        d.asked("confirmations.respond")
+    );
+    // Once it has held still, it answers.
+    wait_for(&c, &s, "[data-confirm=\"c2\"][data-ready=\"true\"]").await;
+    click(&c, &s, "[data-confirm=\"c2\"] button").await;
+    for _ in 0..50 {
+        if !d.asked("confirmations.respond").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        d.asked("confirmations.respond"),
+        [json!({ "confirmId": "c2", "answer": "approve" })]
+    );
+}
+
+/// Frames count against the page that shows them: one page that asks for many does not stop
+/// another page's frames (review, minor).
+#[tokio::test]
+#[ignore]
+async fn frames_count_against_their_own_page() {
+    let Some(f) = Fork::start().await else { return };
+    let (owner, mut events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let c = f.session().await;
+    let (_, a) = open_page(&c, &ctx).await;
+    serve_start(&owner, &mut events).await;
+    let t = "0123456789ABCDEF0123456789ABCDEF";
+    let many = format!(
+        "for (let n = 1; n <= 20; n++) {{ const i = document.createElement('img'); \
+           i.src = 'frame/r_aaaaaaaa/{t}/' + String(n).padStart(6, '0') + '.jpg'; \
+           document.body.append(i); }} true"
+    );
+    eval(&c, &a, &many, false).await;
+    // Unanswered: at most the page's 16 reach the owner.
+    let mut first = 0;
+    while let Some(r) = next_request(&mut events, 2).await {
+        if r["method"] == "recordings.frame" {
+            first += 1;
+        }
+    }
+    assert_eq!(first, 16);
+    // Another page's frame still goes.
+    let (_, b) = open_page(&c, &ctx).await;
+    serve_start(&owner, &mut events).await;
+    let one = format!(
+        "new Promise(ok => {{ const i = document.createElement('img'); i.onload = () => ok(i.naturalWidth); \
+           i.onerror = () => ok(-1); i.src = 'frame/r_aaaaaaaa/{t}/000099.jpg'; document.body.append(i); }})"
+    );
+    let loading = {
+        let (c, b) = (c.clone(), b.clone());
+        tokio::spawn(async move { eval(&c, &b, &one, false).await })
+    };
+    let r = expect_request(&owner, &mut events, "recordings.frame").await;
+    owner
+        .send(
+            "Pegboard.uiRespond",
+            json!({ "requestId": r["requestId"], "data": data_encoding::BASE64.encode(JPEG) }),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(loading.await.unwrap().as_i64().unwrap() > 0);
+}
+
+/// A tab capture that began on a web page goes on when the tab goes back to chrome://pegboard
+/// (observed); the page then shows "화면 공유 중" and nothing else, the browser refuses its
+/// reads and frames, and when the capture ends the page reads again (review I-2). The capture
+/// is a web page's getDisplayMedia in another tab, the source picked by the tab's title.
+#[tokio::test]
+#[ignore]
+async fn a_captured_tab_shows_no_data() {
+    let Some(f) =
+        Fork::start_with(&["--auto-select-tab-capture-source-by-title=pb-captured".to_string()])
+            .await
+    else {
+        return;
+    };
+    let (owner, events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let d = FakeDaemon::start(owner.clone(), events, standard_daemon("n"));
+    let fx = common::fixture().await;
+    let c = f.session().await;
+    // Tab A: the page, then a web page (A's history goes back to the page).
+    let (a_target, a) = open_page(&c, &ctx).await;
+    wait_for(&c, &a, "[data-session]").await;
+    c.navigate(&a, &format!("{}/", fx.origin)).await.unwrap();
+    until(&c, &a, "document.readyState === 'complete' ? 1 : null").await;
+    eval(&c, &a, "document.title = 'pb-captured'; true", false).await;
+    // Tab B captures tab A.
+    let (_, b) = tab_in(&c, &ctx, &format!("{}/", fx.origin)).await;
+    until(&c, &b, "document.readyState === 'complete' ? 1 : null").await;
+    let started = eval(
+        &c,
+        &b,
+        "navigator.mediaDevices.getDisplayMedia({ video: true }).then(st => { window.st = st; \
+           return st.getVideoTracks()[0].label || 'live'; }, e => 'error: ' + e.name)",
+        true,
+    )
+    .await;
+    assert!(!started.as_str().unwrap().starts_with("error"), "{started}");
+    // A goes back to the page.
+    c.send(
+        "Target.activateTarget",
+        json!({ "targetId": a_target }),
+        None,
+    )
+    .await
+    .unwrap();
+    // Back (as the back button, or an extension's tabs.goBack).
+    let h = c
+        .send("Page.getNavigationHistory", json!({}), Some(&a))
+        .await
+        .unwrap();
+    let back = h["entries"][h["currentIndex"].as_u64().unwrap() as usize - 1]["id"].clone();
+    c.send(
+        "Page.navigateToHistoryEntry",
+        json!({ "entryId": back }),
+        Some(&a),
+    )
+    .await
+    .unwrap();
+    until(
+        &c,
+        &a,
+        "location.href.startsWith('chrome://pegboard') && document.body.dataset.ready || null",
+    )
+    .await;
+    let live = eval(&c, &b, "window.st.getVideoTracks()[0].readyState", false).await;
+    eprintln!("OBSERVED capture after going back to chrome://pegboard: {live}");
+    assert_eq!(live, json!("live"), "the capture ended on going back");
+    let banner = until(
+        &c,
+        &a,
+        "(() => { const b = document.getElementById('captured'); return b.hidden ? null : b.textContent; })()",
+    )
+    .await;
+    assert!(
+        banner.as_str().unwrap().contains("화면 공유 중"),
+        "{banner}"
+    );
+    assert_eq!(
+        eval(&c, &a, "document.querySelectorAll('#app *').length", false).await,
+        json!(0)
+    );
+    let read = eval(&c, &a, &request_js("overview", "{}"), false).await;
+    assert_eq!(read["err"]["code"], "being_captured", "{read}");
+    let frames_before = d.asked("recordings.frame").len();
+    let t = "0123456789ABCDEF0123456789ABCDEF";
+    let img = eval(
+        &c,
+        &a,
+        &format!(
+            "new Promise(ok => {{ const i = new Image(); i.onload = () => ok('loaded'); \
+               i.onerror = () => ok('error'); i.src = 'frame/r_aaaaaaaa/{t}/000001.jpg'; }})"
+        ),
+        false,
+    )
+    .await;
+    assert_eq!(img, json!("error"));
+    assert_eq!(d.asked("recordings.frame").len(), frames_before);
+    // The capture ends: the page reads again.
+    eval(
+        &c,
+        &b,
+        "window.st.getTracks().forEach(t => t.stop()); true",
+        false,
+    )
+    .await;
+    until(
+        &c,
+        &a,
+        "document.getElementById('captured').hidden && document.querySelector('[data-session]') ? 1 : null",
+    )
+    .await;
 }
