@@ -2,9 +2,11 @@
 //! relay and the remote core API transport.
 
 pub mod account;
+pub mod client;
 pub mod error;
 pub mod keystore;
 pub mod net;
+pub mod relay;
 pub mod server_api;
 pub mod state;
 

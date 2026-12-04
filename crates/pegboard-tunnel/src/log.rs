@@ -474,6 +474,22 @@ fn check_text(s: &str, max: usize) -> bool {
 }
 
 impl State {
+    /// A state that knows nobody (no member, no account log yet): everything it is asked
+    /// says no. A relay holds it until its first verified log.
+    pub fn nobody() -> State {
+        State {
+            account: AccountId::of_root(&[0; 32]),
+            head: Head {
+                seq: 0,
+                hash: [0; 32],
+            },
+            root: [0; 32],
+            members: BTreeMap::new(),
+            grants: BTreeMap::new(),
+            len: 0,
+        }
+    }
+
     pub fn member(&self, id: &MemberId) -> Option<&Member> {
         self.members.get(id)
     }
