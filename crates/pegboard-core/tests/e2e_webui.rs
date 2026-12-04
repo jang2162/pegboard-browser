@@ -807,7 +807,8 @@ async fn frames_load_by_well_formed_names_only() {
     ] {
         assert_eq!(eval(&c, &s, &img(&bad), false).await, json!(-1), "{bad}");
     }
-    assert!(next_request(&mut events, 1).await.is_none());
+    let late = next_request(&mut events, 1).await;
+    assert!(late.is_none(), "{late:?}");
 }
 
 #[tokio::test]
@@ -1046,9 +1047,18 @@ async fn open_ui_opens_in_the_person_window() {
     let Some(f) = Fork::start().await else { return };
     let (owner, _events) = f.owner().await;
     let person = person_context(&owner).await;
-    // An agent window opened last (in front, if anything is).
+    // An agent window in front.
     let agent = agent_context(&owner).await;
     let c = f.session().await;
+    let (agent_target, _) = agent_tab(&owner, &c, &agent, "about:blank").await;
+    c.send(
+        "Target.activateTarget",
+        json!({ "targetId": agent_target }),
+        None,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let agent_tabs = pages_of(&c, &agent).await.len();
     owner
         .send("Pegboard.openUi", json!({ "path": "" }), None)
