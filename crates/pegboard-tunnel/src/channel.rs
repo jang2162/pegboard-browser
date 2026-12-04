@@ -85,6 +85,8 @@ pub struct AcceptPayload {
     pub relay: MemberId,
     pub version: String,
     pub levels: Vec<Level>,
+    /// The relay's verified log head: a device ahead of it brings the missing entries.
+    pub head: Head,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -365,6 +367,10 @@ mod tests {
             relay: MemberId::of(Kind::Relay, &relay.public().ed25519),
             version: "0.1.0-dev".into(),
             levels: vec![Level::Use],
+            head: Head {
+                seq: 2,
+                hash: [3; 32],
+            },
         }
     }
 

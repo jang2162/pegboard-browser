@@ -11,6 +11,12 @@ pub enum RemoteError {
     Usage(String),
     #[error("cannot reach the server: {0}")]
     Net(#[from] crate::net::NetError),
+    /// The server says this member was removed, and shows the log that says so (to be
+    /// verified: the server's word alone proves nothing).
+    #[error("the server says this member was removed from its account")]
+    Removed {
+        entries: Vec<pegboard_tunnel::log::SignedEntry>,
+    },
     #[error("the server said {status}: {code}: {message}")]
     Server {
         status: u16,
@@ -38,6 +44,7 @@ impl RemoteError {
     pub fn server_code(&self) -> Option<&str> {
         match self {
             RemoteError::Server { code, .. } => Some(code),
+            RemoteError::Removed { .. } => Some("member_removed"),
             _ => None,
         }
     }

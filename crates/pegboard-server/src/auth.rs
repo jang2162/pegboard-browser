@@ -110,6 +110,14 @@ pub async fn token(
     if !pegboard_tunnel::verify(&ed, AUTH_PURPOSE, &msg, &sig) {
         return Err(fail(Some(account), Some(&member), "signature"));
     }
+    #[cfg(feature = "hostile-test")]
+    if app.hostile.say_removed.lock().unwrap().as_ref() == Some(&member) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::UNAUTHORIZED,
+            "member_removed",
+            "this member was removed from its account",
+        ));
+    }
     if !alive {
         app.audit(
             Some(account),
@@ -118,11 +126,20 @@ pub async fn token(
             "auth.fail",
             serde_json::json!({ "why": "removed" }),
         );
-        return Err(ApiError::new(
+        // The log goes with the answer: a removed member believes only the log.
+        let entries = app
+            .store
+            .lock()
+            .unwrap()
+            .log(account, None)
+            .map_err(ApiError::internal)?;
+        let mut e = ApiError::new(
             axum::http::StatusCode::UNAUTHORIZED,
             "member_removed",
             "this member was removed from its account",
-        ));
+        );
+        e.extra = Some(("log", serde_json::json!({ "entries": entries })));
+        return Err(e);
     }
     let token = pegboard_tunnel::b64(&crate::random::<32>());
     app.store

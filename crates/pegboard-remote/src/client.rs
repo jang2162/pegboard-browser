@@ -10,7 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use pegboard_protocol::{codes, Request, Response, RpcError};
 use pegboard_tunnel::channel::{self, AcceptPayload, Channel, OpenPayload, Session};
 use pegboard_tunnel::frame::ClientFrame;
-use pegboard_tunnel::log::{Head, State};
+use pegboard_tunnel::log::{Head, SignedEntry, State};
 use pegboard_tunnel::{Kind, MemberId};
 use serde_json::Value;
 use std::time::Duration;
@@ -61,6 +61,11 @@ pub fn versions_agree(ours: &str, theirs: &str) -> bool {
     major_minor(ours) == major_minor(theirs)
 }
 
+/// The method, inside the end-to-end channel, that brings a relay log entries.
+pub const LOG_METHOD: &str = "relay.log";
+/// Entries per `relay.log` call (a relay takes up to 1000).
+const LOG_CHUNK: usize = 500;
+
 pub struct Stream {
     ws: Ws,
     session: Session,
@@ -85,6 +90,20 @@ impl Stream {
         api: &ServerApi,
         verified: &State,
         head: Head,
+        relay: &MemberId,
+        version: &str,
+    ) -> Result<Stream, RpcError> {
+        Self::open_with(api, verified, head, None, relay, version).await
+    }
+
+    /// [`Stream::open`]; with `entries` (this device's verified log), a relay behind this
+    /// device's head is brought the entries it lacks, inside the end-to-end channel (the
+    /// server may be keeping them from it).
+    pub async fn open_with(
+        api: &ServerApi,
+        verified: &State,
+        head: Head,
+        entries: Option<&[SignedEntry]>,
         relay: &MemberId,
         version: &str,
     ) -> Result<Stream, RpcError> {
@@ -135,12 +154,42 @@ impl Stream {
                 ),
             ));
         }
-        Ok(Stream {
+        let mut s = Stream {
             ws,
             session,
             accept,
             next_id: 1,
-        })
+        };
+        if let Some(entries) = entries {
+            s.bring_log(head, entries).await?;
+        }
+        Ok(s)
+    }
+
+    /// Brings the relay the entries after its head, up to `head` (none when it is not
+    /// behind).
+    async fn bring_log(&mut self, head: Head, entries: &[SignedEntry]) -> Result<(), RpcError> {
+        let theirs = self.accept.head;
+        if theirs.seq >= head.seq {
+            return Ok(());
+        }
+        let fork = || {
+            rpc(
+                codes::LOG_FORK,
+                "the relay and this device verified different account logs: the server forked it",
+            )
+        };
+        if entries.get(theirs.seq as usize).map(|e| e.hash()) != Some(theirs.hash)
+            || entries.get(head.seq as usize).map(|e| e.hash()) != Some(head.hash)
+        {
+            return Err(fork());
+        }
+        let missing = &entries[theirs.seq as usize + 1..=head.seq as usize];
+        for chunk in missing.chunks(LOG_CHUNK) {
+            self.call(LOG_METHOD, serde_json::json!({ "entries": chunk }))
+                .await?;
+        }
+        Ok(())
     }
 
     /// One core API call over the stream.
@@ -177,6 +226,11 @@ impl Stream {
                         let _ = send(&mut self.ws, ClientFrame::Pong).await;
                     }
                     Some(ClientFrame::Pong) => {}
+                    Some(ClientFrame::Close { reason })
+                        if reason == "log_withheld" || reason == "log_fork" =>
+                    {
+                        return Err(close_reason(&reason))
+                    }
                     Some(ClientFrame::Close { .. }) | None => return Err(disconnected()),
                 }
             }
@@ -418,11 +472,23 @@ impl CoreLink for RemoteCore {
             if let Some((old, _)) = self.stream.take() {
                 self.rt().block_on(old.close());
             }
+            // The log again before each new stream: access taken away since is seen, and a
+            // relay kept behind is brought what it lacks.
+            let rt = self.rt.as_ref().expect("a runtime until dropped");
+            let (verified, _, entries) = rt
+                .block_on(crate::account::sync_log_entries(
+                    &self.home,
+                    &self.api,
+                    &mut self.st,
+                ))
+                .map_err(RpcError::from)?;
+            self.verified = verified;
             let head = self.st.head;
-            let s = self.rt().block_on(Stream::open(
+            let s = rt.block_on(Stream::open_with(
                 &self.api,
                 &self.verified,
                 head,
+                Some(&entries),
                 &self.relay,
                 pegboard_core::version(),
             ))?;
@@ -436,7 +502,6 @@ impl CoreLink for RemoteCore {
         } else if !broken {
             self.rt().block_on(s.close());
         }
-        let _ = &self.home;
         r
     }
 

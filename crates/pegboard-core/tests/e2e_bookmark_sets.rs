@@ -65,11 +65,7 @@ impl Fork {
         let prefs = udd.join("Default/Preferences");
         if !prefs.exists() {
             std::fs::create_dir_all(prefs.parent().unwrap()).unwrap();
-            std::fs::write(
-                &prefs,
-                r#"{"bookmark_bar": {"show_on_all_tabs": true}}"#,
-            )
-            .unwrap();
+            std::fs::write(&prefs, r#"{"bookmark_bar": {"show_on_all_tabs": true}}"#).unwrap();
         }
         // New command and log files for each launch: the browser runs a command file from
         // its first line.
@@ -165,13 +161,14 @@ impl Fork {
     /// Runs `command` and returns its log entry.
     async fn cmd(&self, command: Value) -> Value {
         let c = command.clone();
-        self.try_cmd(command, 30)
-            .await
-            .unwrap_or_else(|| {
-                let err = read(&self.hook.path().join("stderr.txt"));
-                let tail: Vec<&str> = err.lines().rev().take(40).collect();
-                panic!("no answer to {c}; stderr, newest first:\n{}", tail.join("\n"))
-            })
+        self.try_cmd(command, 30).await.unwrap_or_else(|| {
+            let err = read(&self.hook.path().join("stderr.txt"));
+            let tail: Vec<&str> = err.lines().rev().take(40).collect();
+            panic!(
+                "no answer to {c}; stderr, newest first:\n{}",
+                tail.join("\n")
+            )
+        })
     }
 
     /// Runs `command`, which must succeed.
@@ -233,7 +230,10 @@ impl Fork {
     /// The browser context of the person's profile `dir` once it is loaded.
     async fn context_of(&self, c: &CdpConn, dir: &str) -> String {
         for _ in 0..100 {
-            let r = c.send("Pegboard.getProfiles", json!({}), None).await.unwrap();
+            let r = c
+                .send("Pegboard.getProfiles", json!({}), None)
+                .await
+                .unwrap();
             for p in r["profiles"].as_array().unwrap() {
                 if p["profileDirectory"] == dir {
                     return p["browserContextId"].as_str().unwrap().to_string();
@@ -497,7 +497,10 @@ async fn create_makes_container_in_other() {
     let work = f.create("업무").await;
     let s = f.state().await;
     assert_eq!(profile_of(&s, "Default")["container"], CONTAINER);
-    assert_eq!(sets_of(&s, "Default"), vec![(work.clone(), "업무".to_string())]);
+    assert_eq!(
+        sets_of(&s, "Default"),
+        vec![(work.clone(), "업무".to_string())]
+    );
     let t = f.tree().await;
     let other = t["other"]["children"].as_array().unwrap();
     let last = other.last().unwrap();
@@ -650,7 +653,10 @@ async fn container_found_after_rename_and_move() {
         .await;
     let s = f.state().await;
     assert_eq!(profile_of(&s, "Default")["container"], CONTAINER);
-    assert_eq!(sets_of(&s, "Default"), vec![(work.clone(), "업무".to_string())]);
+    assert_eq!(
+        sets_of(&s, "Default"),
+        vec![(work.clone(), "업무".to_string())]
+    );
     assert_eq!(selected(&s, "Default"), work);
 }
 
@@ -684,7 +690,10 @@ async fn nested_folder_is_not_a_set() {
     let work = f.create("업무").await;
     let sub = f.add(&work, "하위", None).await;
     let s = f.state().await;
-    assert_eq!(sets_of(&s, "Default"), vec![(work.clone(), "업무".to_string())]);
+    assert_eq!(
+        sets_of(&s, "Default"),
+        vec![(work.clone(), "업무".to_string())]
+    );
     f.ok(json!({"cmd": "sets.select", "set": sub})).await;
     assert_eq!(selected(&f.state().await, "Default"), work);
 }
@@ -699,19 +708,32 @@ async fn delete_move_keeps_every_bookmark() {
     };
     let work = f.create("업무").await;
     for i in 0..3 {
-        f.add(&work, &format!("b{i}"), Some(&format!("https://example.com/{i}")))
-            .await;
+        f.add(
+            &work,
+            &format!("b{i}"),
+            Some(&format!("https://example.com/{i}")),
+        )
+        .await;
     }
     let inner = f.add(&work, "f", None).await;
     for i in 0..2 {
-        f.add(&inner, &format!("c{i}"), Some(&format!("https://example.com/c{i}")))
-            .await;
+        f.add(
+            &inner,
+            &format!("c{i}"),
+            Some(&format!("https://example.com/c{i}")),
+        )
+        .await;
     }
     let before = find(&f.tree().await, &work).unwrap().0.clone();
     f.ok(json!({"cmd": "sets.delete", "set": work, "mode": "move"}))
         .await;
     let t = f.tree().await;
-    let last = t["other"]["children"].as_array().unwrap().last().unwrap().clone();
+    let last = t["other"]["children"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
     assert_eq!(last, before, "{t}");
     assert_eq!(urls(&last).len(), 5);
     let s = f.state().await;
@@ -744,7 +766,8 @@ async fn recreate_container_after_manual_delete() {
         return;
     };
     f.create("업무").await;
-    f.ok(json!({"cmd": "model.remove", "node": "container"})).await;
+    f.ok(json!({"cmd": "model.remove", "node": "container"}))
+        .await;
     let s = f.state().await;
     assert_eq!(sets_of(&s, "Default"), vec![]);
     assert!(profile_of(&s, "Default")["container"].is_null());
@@ -865,10 +888,7 @@ async fn agent_profile_has_no_service() {
     let e = f.ok(json!({"cmd": "star", "profile": AGENT})).await;
     assert_eq!(e["result"]["url"], url, "{e}");
     let parent = e["result"]["parent"].as_str().unwrap().to_string();
-    let t = f
-        .ok(json!({"cmd": "model.tree", "profile": AGENT}))
-        .await["result"]
-        .clone();
+    let t = f.ok(json!({"cmd": "model.tree", "profile": AGENT})).await["result"].clone();
     assert!(
         parent == t["other"]["uuid"] || parent == t["bar"]["uuid"],
         "{parent}: {t}"
@@ -888,7 +908,8 @@ async fn agent_profile_files_are_untouched() {
     f.open_agent_tab(&c, &ctx, &page("a2")).await;
     let e = f.ok(json!({"cmd": "star", "profile": AGENT})).await;
     assert_eq!(e["result"]["url"], page("a2"), "{e}");
-    let _ = f.cmd(json!({"cmd": "sets.create", "profile": AGENT, "name": "x"}))
+    let _ = f
+        .cmd(json!({"cmd": "sets.create", "profile": AGENT, "name": "x"}))
         .await;
     let udd = f.udd.clone();
     let _env = f.quit().await;
@@ -964,7 +985,10 @@ async fn default_bar_is_upstream() {
     assert_eq!(buttons(&w), s(&["a", "b"]), "{w}");
     assert_eq!(w["selector"], "기본");
     let work = f.create("업무").await;
-    assert_eq!(buttons(default_window(&f.state().await)), Vec::<String>::new());
+    assert_eq!(
+        buttons(default_window(&f.state().await)),
+        Vec::<String>::new()
+    );
     f.ok(json!({"cmd": "sets.select", "set": "default"})).await;
     let w = default_window(&f.state().await).clone();
     assert_eq!(buttons(&w), s(&["a", "b"]), "{w}");
@@ -1034,13 +1058,20 @@ async fn added_bookmark_appears_in_place() {
     };
     let work = f.create("업무").await;
     add_all(&f, &work, &["a", "b"]).await;
-    f.ok(json!({"cmd": "model.add", "parent": work, "index": 0, "title": "z",
-                "url": "https://example.com/z"}))
-        .await;
-    assert_eq!(buttons(default_window(&f.state().await)), s(&["z", "a", "b"]));
-    f.ok(json!({"cmd": "model.add", "parent": work, "index": 2, "title": "m",
-                "url": "https://example.com/m"}))
-        .await;
+    f.ok(
+        json!({"cmd": "model.add", "parent": work, "index": 0, "title": "z",
+                "url": "https://example.com/z"}),
+    )
+    .await;
+    assert_eq!(
+        buttons(default_window(&f.state().await)),
+        s(&["z", "a", "b"])
+    );
+    f.ok(
+        json!({"cmd": "model.add", "parent": work, "index": 2, "title": "m",
+                "url": "https://example.com/m"}),
+    )
+    .await;
     assert_eq!(
         buttons(default_window(&f.state().await)),
         s(&["z", "a", "m", "b"])
@@ -1080,7 +1111,10 @@ async fn moved_within_set_reorders() {
     let n = f.add("other", "n", Some("https://example.com/n")).await;
     f.ok(json!({"cmd": "model.move", "node": n, "parent": work, "index": 0}))
         .await;
-    assert_eq!(buttons(default_window(&f.state().await)), s(&["n", "b", "a"]));
+    assert_eq!(
+        buttons(default_window(&f.state().await)),
+        s(&["n", "b", "a"])
+    );
 }
 
 /// Renaming a bookmark of the shown set updates its button.
@@ -1107,7 +1141,10 @@ async fn sorted_set_reorders_bar() {
     let work = f.create("업무").await;
     add_all(&f, &work, &["c", "a", "b"]).await;
     f.ok(json!({"cmd": "model.sort", "node": work})).await;
-    assert_eq!(buttons(default_window(&f.state().await)), s(&["a", "b", "c"]));
+    assert_eq!(
+        buttons(default_window(&f.state().await)),
+        s(&["a", "b", "c"])
+    );
 }
 
 /// Removing the shown set (as the bookmark manager or an extension does) leaves no button
@@ -1144,7 +1181,8 @@ async fn removing_the_container_falls_back() {
     add_all(&f, "bar", &["x"]).await;
     let work = f.create("업무").await;
     add_all(&f, &work, &["a", "b"]).await;
-    f.ok(json!({"cmd": "model.remove", "node": "container"})).await;
+    f.ok(json!({"cmd": "model.remove", "node": "container"}))
+        .await;
     let w = default_window(&f.state().await).clone();
     assert_eq!(buttons(&w), s(&["x"]), "{w}");
     assert_eq!(w["selector"], "기본");
@@ -1204,8 +1242,8 @@ async fn folder_menu_of_a_set_folder() {
     let folder = f.add(&work, "f", None).await;
     add_all(&f, &folder, &["x", "y"]).await;
     assert_eq!(buttons(default_window(&f.state().await)), s(&["f"]));
-    let items = f.ok(json!({"cmd": "bar.folderMenu", "node": folder})).await["result"]["items"]
-        .clone();
+    let items =
+        f.ok(json!({"cmd": "bar.folderMenu", "node": folder})).await["result"]["items"].clone();
     assert_eq!(items, json!(["x", "y"]));
 }
 
@@ -1245,7 +1283,10 @@ async fn selector_is_leftmost_and_first_in_focus() {
     assert_eq!(w["selectorVisible"], true, "{w}");
     let sx = w["selectorX"].as_i64().unwrap();
     assert!(sx < w["leftmostOtherX"].as_i64().unwrap(), "{w}");
-    assert!(sx + w["selectorWidth"].as_i64().unwrap() <= w["firstButtonX"].as_i64().unwrap(), "{w}");
+    assert!(
+        sx + w["selectorWidth"].as_i64().unwrap() <= w["firstButtonX"].as_i64().unwrap(),
+        "{w}"
+    );
     assert_eq!(w["selectorAccessibleName"], "북마크 세트: 기본");
 }
 
@@ -1260,9 +1301,11 @@ async fn agent_window_bar_is_upstream() {
     let c = f.control().await;
     f.agent_window(&c, AGENT).await;
     f.ok(json!({"cmd": "bar.show", "profile": AGENT})).await;
-    f.ok(json!({"cmd": "model.add", "profile": AGENT, "parent": "bar", "title": "ag",
-                "url": "https://example.com/ag"}))
-        .await;
+    f.ok(
+        json!({"cmd": "model.add", "profile": AGENT, "parent": "bar", "title": "ag",
+                "url": "https://example.com/ag"}),
+    )
+    .await;
     let work = f.create("업무").await;
     add_all(&f, &work, &["a"]).await;
     let st = f.state().await;
@@ -1447,7 +1490,8 @@ async fn dialog_rejects_bad_names() {
             "not pressed"
         );
     }
-    f.ok(json!({"cmd": "dialog.press", "button": "cancel"})).await;
+    f.ok(json!({"cmd": "dialog.press", "button": "cancel"}))
+        .await;
     assert_eq!(sets_of(&f.state().await, "Default").len(), 1);
 }
 
@@ -1505,7 +1549,12 @@ async fn delete_dialog_moves_by_default() {
     assert!(d["message"].as_str().unwrap().contains("2개"), "{d}");
     f.ok(json!({"cmd": "dialog.press", "button": "ok"})).await;
     let t = f.tree().await;
-    let last = t["other"]["children"].as_array().unwrap().last().unwrap().clone();
+    let last = t["other"]["children"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
     assert_eq!(last["uuid"], work.as_str());
     assert_eq!(urls(&last).len(), 2);
     let st = f.state().await;
@@ -1542,7 +1591,8 @@ async fn delete_dialog_cancel_changes_nothing() {
     add_all(&f, &work, &["a"]).await;
     let before = f.tree().await;
     press(&f, "세트 삭제…").await;
-    f.ok(json!({"cmd": "dialog.press", "button": "cancel"})).await;
+    f.ok(json!({"cmd": "dialog.press", "button": "cancel"}))
+        .await;
     assert_eq!(f.tree().await, before);
     assert_eq!(selected(&f.state().await, "Default"), work);
 }
@@ -1603,7 +1653,8 @@ async fn agent_window_has_no_selector() {
     let c = f.control().await;
     f.agent_window(&c, AGENT).await;
     assert_eq!(
-        f.err(json!({"cmd": "selector.menu", "profile": AGENT})).await,
+        f.err(json!({"cmd": "selector.menu", "profile": AGENT}))
+            .await,
         "no selector"
     );
 }
@@ -1626,11 +1677,20 @@ async fn removal_never_leaves_a_button_on_a_removed_node() {
         let folder = f.add(&work, "f", None).await;
         add_all(&f, &folder, &["c"]).await;
         add_all(&f, &work, &["a", "b"]).await;
-        assert_eq!(buttons(default_window(&f.state().await)), s(&["f", "a", "b"]));
+        assert_eq!(
+            buttons(default_window(&f.state().await)),
+            s(&["f", "a", "b"])
+        );
         match step {
             0 => f.ok(json!({"cmd": "model.remove", "node": work})).await,
-            1 => f.ok(json!({"cmd": "model.remove", "node": "container"})).await,
-            2 => f.ok(json!({"cmd": "sets.delete", "set": work, "mode": "delete"})).await,
+            1 => {
+                f.ok(json!({"cmd": "model.remove", "node": "container"}))
+                    .await
+            }
+            2 => {
+                f.ok(json!({"cmd": "sets.delete", "set": work, "mode": "delete"}))
+                    .await
+            }
             _ => f.ok(json!({"cmd": "model.remove", "node": folder})).await,
         };
         let st = f.state().await;
@@ -1693,6 +1753,7 @@ async fn name_field_has_room_for_its_text() {
         assert!(d["fieldHeight"].as_i64().unwrap() >= line, "{item}: {d}");
         assert!(d["fieldWidth"].as_i64().unwrap() >= 100, "{item}: {d}");
         assert_eq!(d["text"], text, "{d}");
-        f.ok(json!({"cmd": "dialog.press", "button": "cancel"})).await;
+        f.ok(json!({"cmd": "dialog.press", "button": "cancel"}))
+            .await;
     }
 }
