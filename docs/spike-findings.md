@@ -1928,3 +1928,10 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 시험으로 고정하지 않은 것: I2(메뉴 닫힘과 하위 메뉴 시작 번호)는 사람 확인 13번. 묶음 UUID가 다른 노드에 쓰인 경우의 `kUnavailable`은 시험 훅이 UUID를 정해 노드를 만들 수 없어 코드로만 본다.
 - 검토 반영 뒤 배포 빌드 증분 8분 31초. 정적 확인 그대로: 프레임워크의 `PEGBOARD_TEST_` 문자열은 접두어 하나뿐, 북마크 시험 훅·명령 이름(`PEGBOARD_TEST_BOOKMARK_`, `sets.create`, `bar.backgroundMenu`, `selector.press`, `dialog.press`) 없음, 설정 이름·묶음 UUID·"Pegboard Safe Storage" 있음, "Chromium Safe Storage" 없음.
 - 사람 확인 준비: `manual-check.md`를 혼자 따라 할 수 있게 다시 쓰고(항목 0~13, 명령, 기대, 사진·결과 자리, 정리), 도우미 `manual.sh`(임시 프로필, 가짜 키체인, 데몬 없음, 시험 훅으로 세트 채우기·상태 읽기, 에이전트 창)를 더했다. 시험 기기에서 `start`·`agent`·`cmd state`·`clean`을 한 번 돌려 봤다(막대 [폴더, 업무북마크01…], 에이전트 창 선택기 없음).
+
+### 3-2 사람 확인 (2026-12-04)
+
+- 시험 기기에서 화면을 다루는 에이전트가 `manual-check.md` 항목 0~13을 했다. 통과 1, 3, 4, 8, 9, 10, 11, 13; 관찰 0, 5, 6(예상대로); 일부 2(넘침 메뉴 안으로 끌기는 도구로 못 함); 확인 못 함 7(키보드 탐색 꺼짐, 접근성 트리는 설계대로); **실패 12** → 고침.
+- 12: 이름 창의 글자 칸이 높이 0(`SetPreferredSize(가로, 0)`). 고친 뒤 새 시험 `name_field_has_room_for_its_text`, 되돌리는 변형은 실패(`fieldHeight` 0). `e2e_bookmark_sets` 53 통과. 증분 빌드 42초~1분 32초.
+- 사이드 패널의 "(13명)"은 업스트림 한국어 번역(`(<COUNT>명)`, 156 태그 그대로)이다.
+- `remote-test.sh`: 앞 실행의 rsync가 끝나지 않고 1시간 49분 남아 있었다(사람이 끔). 이제 ssh는 `ConnectTimeout=20`, `ServerAliveInterval=15`, `ServerAliveCountMax=4`, rsync는 `--timeout=300`. `test_remote_test.sh` 9개(rsync 하나에서 시간 제한을 빼면 실패).

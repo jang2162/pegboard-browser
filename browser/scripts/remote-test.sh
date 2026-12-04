@@ -39,8 +39,12 @@ fail_setup() {
   exit 2
 }
 
-# Every connection, rsync's too: no prompt, and only a host key already known.
-SSH_CMD="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes"
+# Every connection, rsync's too: no prompt, and only a host key already known. A connection
+# that cannot be made, or goes silent (the test machine asleep, the network gone), ends within
+# about a minute instead of hanging the run; rsync also gives up on a transfer with no progress
+# for RSYNC_TIMEOUT seconds.
+SSH_CMD="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+RSYNC_TIMEOUT=300
 
 # Runs the remote script on stdin with the given (checked) arguments.
 remote() {
@@ -132,8 +136,8 @@ mkdir -p "$HOME/$1"
 pgrep -f "$HOME/$2/vendor/agent-browser/agent-browser" > "$HOME/$1/agent-browser.before" || true
 SH
   (cd "$REPO_ROOT" && { git ls-files; echo Cargo.lock; }) |
-    rsync -a -e "$SSH_CMD" --files-from=- "$REPO_ROOT/" "$HOST:$DIR/"
-  rsync -a -e "$SSH_CMD" --delete "$app/" "$HOST:$rdir/Pegboard.app/"
+    rsync -a --timeout="$RSYNC_TIMEOUT" -e "$SSH_CMD" --files-from=- "$REPO_ROOT/" "$HOST:$DIR/"
+  rsync -a --timeout="$RSYNC_TIMEOUT" -e "$SSH_CMD" --delete "$app/" "$HOST:$rdir/Pegboard.app/"
 
   # 3-5. Each suite.
   local results="$out/results.tsv"

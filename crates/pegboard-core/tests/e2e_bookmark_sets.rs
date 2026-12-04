@@ -1668,3 +1668,31 @@ async fn background_menu_spares_the_shown_set() {
                "addPage": true, "addFolder": true})
     );
 }
+
+/// The name dialog's field is laid out tall enough for a line of text and holds the name
+/// (manual check 12 found it drawn as a thin line: a preferred size with height 0).
+#[tokio::test]
+#[ignore]
+async fn name_field_has_room_for_its_text() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    f.create("업무").await;
+    for (item, text) in [("세트 이름 바꾸기…", "업무"), ("새 세트…", "")] {
+        press(&f, item).await;
+        let mut d = Value::Null;
+        for _ in 0..20 {
+            d = dialog(&f).await;
+            if d["fieldHeight"].as_i64().unwrap_or(0) > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let line = d["fieldLineHeight"].as_i64().unwrap();
+        assert!(line > 0, "{d}");
+        assert!(d["fieldHeight"].as_i64().unwrap() >= line, "{item}: {d}");
+        assert!(d["fieldWidth"].as_i64().unwrap() >= 100, "{item}: {d}");
+        assert_eq!(d["text"], text, "{d}");
+        f.ok(json!({"cmd": "dialog.press", "button": "cancel"})).await;
+    }
+}

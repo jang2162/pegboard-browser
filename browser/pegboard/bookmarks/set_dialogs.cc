@@ -24,6 +24,7 @@
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/gfx/font_list.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/textfield/textfield.h"
@@ -40,8 +41,6 @@ using bookmarks::BookmarkNode;
 
 // The dialog shown now (the test hook's view of it).
 SetDialog* g_current = nullptr;
-
-constexpr int kNameFieldWidth = 280;
 
 std::u16string NameErrorText(NameError error) {
   namespace s = bookmark_sets::strings;
@@ -168,8 +167,9 @@ SetDialog::SetDialog(Kind kind, Profile* profile, const BookmarkNode* set)
     name_ = body->AddChildView(std::make_unique<views::Textfield>());
     name_->SetController(this);
     name_->GetViewAccessibility().SetName(std::u16string(s::kNameLabel));
+    // Its width in characters; its height is the text field's own (a
+    // preferred size here would set the height too).
     name_->SetDefaultWidthInChars(24);
-    name_->SetPreferredSize(gfx::Size(kNameFieldWidth, 0));
     if (const BookmarkNode* node = Set()) {
       name_->SetText(node->GetTitle());
       name_->SelectAll(false);
@@ -312,6 +312,11 @@ base::DictValue SetDialog::DescribeForTesting() const {
               : "other");
   if (name_) {
     out.Set("text", base::UTF16ToUTF8(name_->GetText()));
+    // What a person sees of the field: laid out with a height that holds a
+    // line of text.
+    out.Set("fieldWidth", name_->width());
+    out.Set("fieldHeight", name_->height());
+    out.Set("fieldLineHeight", name_->GetFontList().GetHeight());
     out.Set("error", base::UTF16ToUTF8(error_->GetText()));
   }
   if (message_) {

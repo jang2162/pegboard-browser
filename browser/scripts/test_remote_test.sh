@@ -51,6 +51,7 @@ args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -e) echo "$2" >> "$FAKE/rsync-e"; shift 2; continue ;;
+    --timeout=*) echo "$1" >> "$FAKE/rsync-timeout" ;;
     *@*:*) args+=("$FAKE/rhome/${1#*:}") ;;
     *) args+=("$1") ;;
   esac
@@ -162,7 +163,10 @@ test_runs_through_the_gui_terminal() {
   [ -f "$T/rhome/work/pegboard/Cargo.lock" ] || fail "no Cargo.lock"
   [ "$(sort -u "$T/ssh-hosts")" = "tester@test.invalid" ] || fail "host"
   # rsync's connections are as strict as ssh's.
-  [ "$(sort -u "$T/rsync-e")" = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes" ] || fail "$(cat "$T/rsync-e")"
+  [ "$(sort -u "$T/rsync-e")" = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" ] || fail "$(cat "$T/rsync-e")"
+  # Neither copy can hang the run: every rsync has a time limit.
+  [ "$(wc -l < "$T/rsync-timeout" | tr -d ' ')" = 2 ] && [ "$(sort -u "$T/rsync-timeout")" = "--timeout=300" ] ||
+    fail "rsync without --timeout: $(cat "$T/rsync-timeout" 2> /dev/null)"
   # Only the suites asked for.
   : > "$T/cargo.log"
   rt fork-cli
