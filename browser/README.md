@@ -131,6 +131,25 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 - 업스트림 그대로 둔 것: 앱 메뉴·맥 메뉴 막대의 "북마크", 사이드 패널(그 "북마크바에 추가/삭제" 포함), 북마크 관리자, 주소창 제안. 세트는 거기서 폴더로 보인다.
 - 리베이스 때 볼 것: `rebase.sh check` 보고서의 "Bookmark bar sites left"(패치를 얹은 막대 파일에 남은 `BookmarkBarFolder()`·`kBookmarkBarNode`·`BOOKMARK_BAR` 자리 수, 0이어야 한다)와 `rebase/watch`의 북마크 파일들. `BookmarkAllUserNodesRemoved()`의 뜻이 바뀌면 선택기의 갱신을 다시 본다. 159에서는 `ShowFolderMenuForFolder`가 `ShowFolderMenu(mojom::NodeId)`로 합쳐져 패치가 한 자리 충돌한다(spike-findings "3-2 작업 5").
 
+## Pegboard 화면 `chrome://pegboard` (3-3)
+
+브라우저 안의 Pegboard 화면. 설계는 [3-3 설계](../docs/plans/2026-12-04-phase3-3-builtin-ui-design.md). 데이터는 파이프 위 `Pegboard` 도메인의 역방향 요청으로만 오간다: 페이지 → `chrome.send` → `UiBroker` → 주인 세션에 `Pegboard.uiRequest` 이벤트 → 데몬의 `ui` 모듈 → `Pegboard.uiRespond` → 페이지. 바뀜 알림은 `Pegboard.uiNotify`, 화면 열기는 `Pegboard.openUi`(주인 세션만).
+
+| 자리 | 하는 일 |
+|---|---|
+| `pegboard/webui/pegboard_ui_config`, `pegboard_ui` | 호스트 `pegboard`를 `MainParts::PreProfileInit`에서 등록(업스트림 0줄). WebUI는 사람의 일반 프로필에서만 켜진다. 데이터 소스는 넣어 둔 리소스(`embed_resources.py`, grit 없음)와 `frame/<녹화>/<탭>/<번호>.jpg`(꼴이 맞을 때만 데몬에 묻는다), 자기 CSP(Trusted Types, `connect-src 'none'`, `frame-ancestors 'none'`) |
+| `pegboard/webui/pegboard_ui_methods.h` | 페이지가 부를 수 있는 메서드 12개와 바꾸는 것 표시(★). 데몬의 `ui::METHODS`와 같아야 한다(시험 `method_lists_match`) |
+| `pegboard/webui/ui_handler` | 메서드 목록 밖 거부, ★는 그 프레임의 사용자 활성화를 소비해야 나감, `showSession`(에이전트 탭만 앞으로), `copy`(4 KiB까지, 클릭 필요) |
+| `pegboard/webui/ui_broker` | 요청 번호, 크기(64 KiB / 32 MiB / 프레임 8 MiB)·개수(페이지 16, 전체 64)·시간(15초, `recordings.get` 30초) 한도, 주인이 떠나면 기다리던 요청 실패와 페이지의 연결 표시 |
+| `pegboard/webui/open_ui`, `menu_mac.mm` | `openUi`와 앱 메뉴 "Pegboard 열기": 사람 창(없으면 새로)에 열고 같은 경로의 탭을 다시 쓴다. 경로는 ``, `recordings`, `recordings/r_…`, `confirmations`, `settings`만 |
+| `pegboard/webui/resources/` | `index.html`, `app.js`, `app.css`, `replay_view.js`(재생 보기 ES 모듈. 순정 모드의 루프백 재생 페이지도 같은 파일을 쓴다) |
+| `pegboard/webui/test_commands` | 시험 훅(시험 훅 빌드에만): `PEGBOARD_TEST_UI_COMMANDS=<파일>`의 명령(`open`, `eval`, `tabs`, `state`, `menu`)을 실행하고 `PEGBOARD_TEST_UI_LOG`에 쓴다 |
+| `patches/pegboard-ui.patch` | 확장 프로그램이 이 페이지를 열지(`ExtensionTabUtil::PrepareURLForNavigation`) 찍지(`ChromeExtensionsClient::IsCapturableURL`) 못하게, `chrome://feedback`과 같은 자리에 한 줄씩. 업스트림 2파일 6줄 |
+
+- 시험: `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<앱> cargo test -p pegboard-core --test e2e_webui -- --ignored --test-threads=1`(GUI 세션, 41개, 약 2분, 시험이 파이프 주인이 되어 데몬을 흉내 낸다). 묶음 `webui`, `fork-core`에 들어 있다. 확장 프로그램 시험은 `crates/pegboard-core/tests/fixtures/ui-probe-extension`을 쓴다.
+- 리베이스 때 볼 것: `rebase.sh check` 보고서의 "chrome://pegboard host upstream" 줄(업스트림에 같은 이름의 WebUI가 생기면 시작 때 `CHECK`로 죽는다)와 `rebase/watch`의 WebUI·CSP·확장·사용자 활성화 파일.
+- 사이드 패널은 없다(spike-findings "3-3 작업 10").
+
 ## 3b의 브라우저 화면
 
 업스트림 파일은 고치지 않았다(손 패치 3a와 같음). 모두 `//pegboard` 안에서 Chromium의 기존 기능으로 건다.

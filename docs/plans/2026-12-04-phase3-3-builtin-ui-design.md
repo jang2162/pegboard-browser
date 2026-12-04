@@ -391,9 +391,21 @@ chrome/common/extensions/chrome_extensions_client.cc   (IsCapturableURL, 172행 
 - 3-3을 담은 canary를 사용자 승인으로 냈고, 설치본에서 Pegboard 화면을 열어 세션·녹화·확인·설정을 사람이 확인했다.
 - `browser/README.md`(Pegboard 화면 절), architecture.md(8절 재생, 11절 녹화 데이터 접근 통제와 남는 위험, 5절 패치 표와 예산, 결정 3의 도메인 예외), roadmap.md(3-3 할 일과 진행 현황), README 알려진 한계, phase2b-manual-checks.md(P1 결과)를 고쳤다.
 
+## 9a. 만든 그대로 (작업 3~11, 2026-12-04)
+
+작업 1·2·7은 위 해당 절에 적었다. 측정은 spike-findings.md "3-3단계 측정".
+
+- **작업 3·4(한 커밋)**: 설계대로 `//pegboard/webui`에 등록·데이터 소스·메시지 처리·`UiBroker`, `//pegboard/devtools`에 `uiRequest`/`uiRespond`/`uiNotify`/`openUi`(주인 세션만). 다른 점: 리소스는 grit 대신 `embed_resources.py`가 C++ 배열로 넣는다(`//pegboard` 밖 `.grd`를 만들지 않으려고). 캐시 머리글은 `no-store`가 아니라 `no-cache`다: `chrome://` 응답은 HTTP 캐시에 들어가지 않고(`WebUIURLLoaderFactory`), 데이터 소스가 `no-store`를 내려면 업스트림 줄이 든다. 시험이 그렇게 고정한다. 확장 프로그램이 이미 열린 화면을 다시 여는 길(설계 6절 2)은 막지 않고 시험이 "바꾸는 요청이 나가지 않음"을 고정한다(`extension_reopen_paths_change_nothing`). `showSession`은 에이전트 프로필의 탭만 앞으로 가져오고, `copy`는 4 KiB까지 클릭이 있어야 한다.
+- **작업 5**: `pegboard-ui.patch`는 업스트림 2파일 6줄(`PrepareURLForNavigation`, `IsCapturableURL`의 `chrome://feedback` 자리). 스크립트(`scripting`, `tabs.executeScript`)와 `chrome.debugger`는 업스트림이 이미 막는다(시험 `extension_cannot_script_or_debug_the_page`). 손 패치 합계 27파일 203줄.
+- **작업 6**: 네 화면은 history API의 `/`, `/recordings[/<id>]`, `/confirmations`, `/settings`. 다른 점: 설정 화면에 기본 정책을 읽기만으로 보이려고 `overview`와 `settings.get`이 동작 분류마다 기본 판정을 준다. 세션 이름은 데몬의 세션 ID를 먼저, 에이전트가 붙인 이름은 흐린 둘째 줄로 보이고 제어·방향 문자는 바꿔 넣는다(머리글 흉내 막기, `a_session_name_cannot_pose_as_the_header`). 녹화 중인 녹화는 보이는 동안 2초마다 다시 읽는다.
+- **작업 8**: 포크에서는 데몬이 재생 서버를 띄우지 않고(`daemon_listens_only_for_session_proxies`), `recording.open`이 `Pegboard.openUi recordings/<id>`를 부른다. CLI 출력 `opened <id> in Pegboard`(`--json`: `{"opened":"pegboard"}`). 순정 모드는 2b 그대로.
+- **작업 10(관문에서 멈춤)**: 업스트림 줄은 관문 안이다(항목 ID `side_panel_entry_id.h` 1줄, 머리글이 `CHECK`하는 동작 ID `chrome_action_id.h` 1줄, `WebUIContentsWrapperT`의 `static_assert`가 보는 WebUI 이름 목록 `histograms.xml` 1줄). 그러나 사이드 패널의 WebUI는 `TopChromeWebUIController`·`TopChromeWebUIConfig`여야 하고, 같은 호스트의 탭 화면도 그 컨트롤러가 되어 확대가 꺼지고(`ZoomDisableLock`) 표시 방식이 `kUIElement`가 된다. 호스트를 따로 두면 확장 프로그램 막기 패치가 늘어난다. 탭 화면을 바꾸는 일이라 하지 않고 열린 항목으로 넘겼다(아래).
+- **작업 11**: `rebase/watch`에 화면이 기대는 파일, `rebase.sh check`에 "chrome://pegboard host upstream" 줄(업스트림 `webui_url_constants.cc`에 `"pegboard"`가 있으면 알림). 159 미리 보기: `pegboard-ui.patch`는 `159.0.8154.59`에 깨끗이 얹히고 그 판에 `pegboard` 호스트는 없다.
+- **작업 12(canary)**: 사용자 승인을 기다린다. 9절의 canary 조건은 아직이다.
+
 ## 10. 열린 항목 (3-3 뒤)
 
-- 사이드 패널(작업 10을 관문에서 멈춘 경우).
+- 사이드 패널(작업 10을 관문에서 멈췄다: 9a절). 하려면 탭 화면의 확대를 지키는 방법(컨트롤러가 탭에서는 `TopChrome`의 확대 잠금을 건너뛰기, 또는 패널 전용 호스트와 그 확장 막기)을 먼저 정한다.
 - 기본 정책 편집(5단계 설정 동기화와 함께).
 - 원격 녹화 열람과 원격 화면 실시간 보기(5단계)를 이 화면에 붙이기: 화면 통로의 메서드에 릴레이 대상을 더하는 꼴이 될 것으로 본다.
 - 주소창 자동 완성 목록(`chrome://chrome-urls`, 내장 주소 제안)에 `chrome://pegboard` 넣기(업스트림 줄이 든다).
