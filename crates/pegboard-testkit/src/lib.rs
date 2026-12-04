@@ -189,6 +189,17 @@ impl Api {
 
     /// Signs a challenge with `keys` for the member `id`; the HTTP answer.
     pub async fn token_for(&self, keys: &MemberKeys, id: &MemberId, origin: &str) -> (u16, Value) {
+        self.token_for_known(keys, id, origin, None).await
+    }
+
+    /// `token_for`, naming the head the member knows.
+    pub async fn token_for_known(
+        &self,
+        keys: &MemberKeys,
+        id: &MemberId,
+        origin: &str,
+        known: Option<u64>,
+    ) -> (u16, Value) {
         let (s, c) = self
             .post("/v1/auth/challenge", None, json!({ "member": id }))
             .await;
@@ -196,12 +207,12 @@ impl Api {
         let nonce: [u8; 32] = pegboard_tunnel::unb64(c["nonce"].as_str().unwrap()).unwrap();
         let msg = pegboard_server::auth::auth_message(origin, id, &nonce);
         let sig = keys.sign(pegboard_server::auth::AUTH_PURPOSE, &msg);
-        self.post(
-            "/v1/auth/token",
-            None,
-            json!({ "member": id, "nonce": c["nonce"], "sig": pegboard_tunnel::b64(&sig) }),
-        )
-        .await
+        let mut body =
+            json!({ "member": id, "nonce": c["nonce"], "sig": pegboard_tunnel::b64(&sig) });
+        if let Some(k) = known {
+            body["known"] = k.into();
+        }
+        self.post("/v1/auth/token", None, body).await
     }
 
     /// A token for a member (panics if refused).

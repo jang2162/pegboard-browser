@@ -66,6 +66,10 @@ pub struct TokenReq {
     member: String,
     nonce: String,
     sig: String,
+    /// The head the member verified: a removed member is shown the entries after it, up to
+    /// its removal, and nothing else.
+    #[serde(default)]
+    known: Option<u64>,
 }
 
 pub async fn token(
@@ -126,13 +130,20 @@ pub async fn token(
             "auth.fail",
             serde_json::json!({ "why": "removed" }),
         );
-        // The log goes with the answer: a removed member believes only the log.
-        let entries = app
-            .store
-            .lock()
-            .unwrap()
-            .log(account, None)
-            .map_err(ApiError::internal)?;
+        // The proof goes with the answer (a removed member believes only the log): the
+        // entries after the head it knows, up to its removal. Nothing when it names no head.
+        let entries = match req.known {
+            None => Vec::new(),
+            Some(k) => {
+                let all = app
+                    .store
+                    .lock()
+                    .unwrap()
+                    .log(account, Some(k))
+                    .map_err(ApiError::internal)?;
+                removal_proof(all, &member)
+            }
+        };
         let mut e = ApiError::new(
             axum::http::StatusCode::UNAUTHORIZED,
             "member_removed",
@@ -164,6 +175,22 @@ pub async fn token(
     ))
 }
 
+/// The entries up to and including `member`'s removal (none when it is not among them).
+fn removal_proof(
+    all: Vec<pegboard_tunnel::log::SignedEntry>,
+    member: &MemberId,
+) -> Vec<pegboard_tunnel::log::SignedEntry> {
+    let at = all.iter().position(|e| {
+        pegboard_tunnel::log::Entry::parse(&e.entry).is_ok_and(
+            |p| matches!(&p.op, pegboard_tunnel::log::Op::Remove { id, .. } if id == member),
+        )
+    });
+    match at {
+        Some(i) => all.into_iter().take(i + 1).collect(),
+        None => Vec::new(),
+    }
+}
+
 /// The member a request's bearer token stands for.
 #[derive(Clone, Debug)]
 pub struct Authed {
@@ -185,10 +212,16 @@ pub fn authed(app: &App, headers: &HeaderMap) -> Result<Authed, ApiError> {
         .token(&token_hash(token), now)
         .map_err(ApiError::internal)?
         .ok_or_else(ApiError::unauthorized)?;
-    let (acct2, kind, _) = s
-        .alive_member(&member)
-        .map_err(ApiError::internal)?
-        .ok_or_else(ApiError::unauthorized)?;
+    let (acct2, kind) = if app.hides_removals() {
+        s.member_any(&member)
+            .map_err(ApiError::internal)?
+            .map(|(a, k, _, _)| (a, k))
+    } else {
+        s.alive_member(&member)
+            .map_err(ApiError::internal)?
+            .map(|(a, k, _)| (a, k))
+    }
+    .ok_or_else(ApiError::unauthorized)?;
     if acct2 != account {
         return Err(ApiError::unauthorized());
     }

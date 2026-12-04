@@ -228,10 +228,34 @@ async fn removed_member_gets_no_token() {
     let (st, v) = api.token_for(&d2, &d2_id, &s.url).await;
     assert_eq!(st, 401);
     assert_eq!(v["error"]["code"], "member_removed");
-    // With the log that shows it (the member believes only a log it verifies).
-    let entries: Vec<pegboard_tunnel::log::SignedEntry> =
-        serde_json::from_value(v["log"]["entries"].clone()).unwrap();
-    assert!(entries.len() >= 3, "{v}");
+    // Naming no head, it is shown nothing of the log.
+    assert_eq!(v["log"]["entries"], json!([]), "{v}");
+    // Naming one, it is shown the entries after it up to its removal, no more (review m6).
+    let root_id = MemberId::of(Kind::Device, &a.root.public().ed25519);
+    let (st, v) = a
+        .add(
+            &api,
+            None,
+            Op::Rename {
+                id: root_id,
+                name: "after".into(),
+            },
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
+    let seqs = |v: &serde_json::Value| -> Vec<u64> {
+        serde_json::from_value::<Vec<pegboard_tunnel::log::SignedEntry>>(
+            v["log"]["entries"].clone(),
+        )
+        .unwrap()
+        .iter()
+        .map(|e| pegboard_tunnel::log::Entry::parse(&e.entry).unwrap().seq)
+        .collect()
+    };
+    let (_, v) = api.token_for_known(&d2, &d2_id, &s.url, Some(1)).await;
+    assert_eq!(seqs(&v), vec![2], "{v}");
+    let (_, v) = api.token_for_known(&d2, &d2_id, &s.url, Some(0)).await;
+    assert_eq!(seqs(&v), vec![1, 2], "{v}");
     // Its old token is gone too.
     assert_eq!(api.get("/v1/log", Some(&t2)).await.0, 401);
     // Someone without the key learns nothing about removal.

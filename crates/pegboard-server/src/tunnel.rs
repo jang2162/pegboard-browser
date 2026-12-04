@@ -38,16 +38,25 @@ pub const MAX_PENDING: usize = 1 << 20;
 struct StreamGuard {
     app: Arc<App>,
     relay: MemberId,
+    /// The relay connection the stream is on (a reconnected relay reuses stream numbers).
+    gen: u64,
     id: u32,
+    ip: String,
     armed: bool,
 }
 
 impl Drop for StreamGuard {
     fn drop(&mut self) {
         if self.armed {
-            let mut relays = self.app.hub.relays.lock().unwrap();
-            if let Some(c) = relays.get_mut(&self.relay) {
-                Hub::end_stream(c, self.id, Some("client_closed"), None);
+            let ended = {
+                let mut relays = self.app.hub.relays.lock().unwrap();
+                relays
+                    .get_mut(&self.relay)
+                    .filter(|c| c.gen == self.gen)
+                    .and_then(|c| Hub::end_stream(c, self.id, Some("client_closed"), None))
+            };
+            if let Some(e) = ended {
+                audit_close(&self.app, &e, &self.ip, "no_upgrade");
             }
         }
     }
@@ -522,11 +531,11 @@ pub async fn client_socket(
         .state(who.account)
         .map_err(ApiError::internal)?
         .ok_or_else(unknown)?;
-    if !st.alive(&relay) || !st.alive(&who.member) {
+    if !st.alive(&relay) || !(st.alive(&who.member) || app.hides_removals()) {
         return Err(unknown());
     }
     let (to_client_tx, to_client_rx) = mpsc::unbounded_channel::<ClientOut>();
-    let (stream_id, to_relay_bytes, to_client_bytes, up) = {
+    let (stream_id, gen, to_relay_bytes, to_client_bytes, up) = {
         let mut relays = app.hub.relays.lock().unwrap();
         let (per_relay, per_device, per_account) =
             Hub::counts(&relays, who.account, &relay, &who.member);
@@ -566,6 +575,7 @@ pub async fn client_socket(
         };
         let handles = (
             id,
+            conn.gen,
             s.to_relay_bytes.clone(),
             s.to_client_bytes.clone(),
             s.up.clone(),
@@ -594,7 +604,9 @@ pub async fn client_socket(
     let guard = StreamGuard {
         app: app.clone(),
         relay: relay.clone(),
+        gen,
         id: stream_id,
+        ip: client.ip.clone(),
         armed: true,
     };
     // A test stands in for an upgrade that never completes.
@@ -614,6 +626,7 @@ pub async fn client_socket(
             app,
             who,
             relay,
+            gen,
             stream_id,
             client.ip,
             socket,
@@ -630,6 +643,7 @@ async fn client_run(
     app: Arc<App>,
     who: Authed,
     relay: MemberId,
+    gen: u64,
     stream_id: u32,
     ip: String,
     socket: WebSocket,
@@ -674,7 +688,7 @@ async fn client_run(
         tokio::spawn(async move {
             tokio::time::sleep(accept).await;
             let mut relays = app.hub.relays.lock().unwrap();
-            if let Some(c) = relays.get_mut(&relay) {
+            if let Some(c) = relays.get_mut(&relay).filter(|c| c.gen == gen) {
                 if c.streams
                     .get(&stream_id)
                     .is_some_and(|s| s.pending.is_some())
@@ -718,6 +732,7 @@ async fn client_run(
                     ended = forward_client_data(
                         &app,
                         &relay,
+                        gen,
                         stream_id,
                         bytes,
                         &up,
@@ -740,7 +755,11 @@ async fn client_run(
                 if last_pong.elapsed() >= std::time::Duration::from_secs(1) {
                     last_pong = Instant::now();
                     let relays = app.hub.relays.lock().unwrap();
-                    if let Some(s) = relays.get(&relay).and_then(|c| c.streams.get(&stream_id)) {
+                    if let Some(s) = relays
+                        .get(&relay)
+                        .filter(|c| c.gen == gen)
+                        .and_then(|c| c.streams.get(&stream_id))
+                    {
                         let _ = s.to_client.send(ClientOut::Pong);
                     }
                 }
@@ -752,6 +771,7 @@ async fn client_run(
         let mut relays = app.hub.relays.lock().unwrap();
         relays
             .get_mut(&relay)
+            .filter(|c| c.gen == gen)
             .and_then(|c| Hub::end_stream(c, stream_id, Some(reason), None))
     };
     if let Some(e) = ended {
@@ -763,9 +783,11 @@ async fn client_run(
 
 /// Passes one DATA payload of a client to its relay (held until ACCEPT); the reason when
 /// that ends the stream.
+#[allow(clippy::too_many_arguments)]
 fn forward_client_data(
     app: &App,
     relay: &MemberId,
+    gen: u64,
     stream_id: u32,
     bytes: Vec<u8>,
     up: &AtomicU64,
@@ -773,7 +795,7 @@ fn forward_client_data(
     ip: &str,
 ) -> Option<&'static str> {
     let mut relays = app.hub.relays.lock().unwrap();
-    let Some(conn) = relays.get_mut(relay) else {
+    let Some(conn) = relays.get_mut(relay).filter(|c| c.gen == gen) else {
         return Some("relay_disconnected");
     };
     let Some(s) = conn.streams.get_mut(&stream_id) else {

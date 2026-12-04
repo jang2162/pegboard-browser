@@ -574,3 +574,51 @@ async fn pings_are_answered_at_most_once_a_second() {
     }
     assert!((1..=2).contains(&pongs), "{pongs}");
 }
+
+/// A stream of a relay's earlier connection, ending late, does not end the stream with the
+/// same number on its new connection (review m2).
+#[tokio::test]
+async fn an_old_connections_stream_does_not_end_a_new_one() {
+    let s = TestServer::start().await;
+    let api = s.api();
+    let mut a = Account::new(&s, "a").await;
+    let mut r = relay(&api, &mut a, "office").await;
+    let c1 = client(&api, &a.token, &r.id).await.unwrap();
+    let (s1, _) = accept(&mut r).await;
+    // The relay connects again: a new connection, numbering from the start.
+    let tok = api.login(&r.keys, Kind::Relay).await;
+    let mut ws = RawWs::connect(&api, "/v1/tunnel/relay", Some(&tok))
+        .await
+        .unwrap();
+    ws.send_relay(RelayFrame::Status {
+        version: "0.1.0-dev".into(),
+        os: "macos-arm64".into(),
+    })
+    .await;
+    let mut r2 = Relay {
+        keys: MemberKeys::from_seed(&r.keys.seed()),
+        id: r.id.clone(),
+        ws,
+    };
+    let mut c2 = loop {
+        match client(&api, &a.token, &r2.id).await {
+            Ok(c) => break c,
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+        }
+    };
+    let (s2, _) = accept(&mut r2).await;
+    assert_eq!(s1, s2, "the test needs the same stream number");
+    drop(c1);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    c2.send_client(ClientFrame::Data(b"hello".to_vec())).await;
+    loop {
+        match r2.ws.recv_relay().await.unwrap() {
+            RelayFrame::Data { stream, bytes } => {
+                assert_eq!((stream, bytes), (s2, b"hello".to_vec()));
+                break;
+            }
+            RelayFrame::Notice(_) | RelayFrame::Ping => continue,
+            f => panic!("{f:?}"),
+        }
+    }
+}
