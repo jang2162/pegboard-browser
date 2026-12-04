@@ -6,3 +6,6 @@ vendor/sparkle/
 vendor/sparkle.new/
 __pycache__/
 *.pyc
+# Deployment values (server name, paths): local only, never committed.
+deploy/.env.local
+deploy/*.local
