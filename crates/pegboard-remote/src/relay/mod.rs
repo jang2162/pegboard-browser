@@ -5,4 +5,5 @@
 pub mod audit;
 pub mod caps;
 pub mod filter;
+pub mod install;
 pub mod run;

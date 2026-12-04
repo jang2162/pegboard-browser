@@ -189,6 +189,14 @@ enum RelayCmd {
     },
     /// Run the relay in this terminal (`relay install` runs it at login).
     Run,
+    /// Run the relay at login, as a per-user LaunchAgent (the app's pegboard).
+    Install {
+        /// Install a pegboard that is not inside Pegboard.app (development only).
+        #[arg(long)]
+        allow_dev_binary: bool,
+    },
+    /// Stop running the relay at login.
+    Uninstall,
     /// The relay's enrollment and its last connection.
     Status,
     /// Forget this machine's relay key and enrollment (it stays in the account's log until
@@ -691,6 +699,10 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
                 ca_file,
             } => remote::relay_enroll(paths, &server, name, ca_file),
             RelayCmd::Run => std::process::exit(remote::relay_run(paths)),
+            RelayCmd::Install { allow_dev_binary } => {
+                remote::relay_install(paths, allow_dev_binary)
+            }
+            RelayCmd::Uninstall => remote::relay_uninstall(),
             RelayCmd::Status => remote::relay_status(paths, json),
             RelayCmd::Forget => remote::relay_forget(paths),
             RelayCmd::Admin(c) => remote::relay_admin(paths, c),
