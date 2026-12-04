@@ -49,6 +49,11 @@ handle_of() { # <name>
   cat "$f"
 }
 
+# The pids of this check's site server (python3 -m http.server <port> --bind 127.0.0.1).
+site_pids() {
+  pgrep -f "http.server $port --bind 127.0.0.1"
+}
+
 make_site() {
   mkdir -p "$site"
   cat > "$site/anim.html" <<'HTML'
@@ -108,10 +113,13 @@ case "$what" in
       exit 1
     fi
     make_site
-    if [ ! -f "$work/site.pid" ] || ! kill -0 "$(cat "$work/site.pid")" 2> /dev/null; then
-      (cd "$site" && nohup python3 -m http.server "$port" --bind 127.0.0.1 > "$work/site.log" 2>&1 &
-        echo $! > "$work/site.pid")
+    # The site server: one, found by its command line (a server from an earlier start is
+    # used again and its pid kept, so clean stops it).
+    if ! site_pids > /dev/null; then
+      (cd "$site" && nohup python3 -m http.server "$port" --bind 127.0.0.1 > "$work/site.log" 2>&1 &)
+      sleep 1
     fi
+    site_pids > "$work/site.pid" || { echo "the site server did not start (see $work/site.log)" >&2; exit 1; }
     [ -f "$work/home/config.toml" ] || printf '[recording]\nscreen_off_domains = ["localhost"]\n' > "$work/home/config.toml"
     open -n -a "$app" --env PEGBOARD_HOME="$work/home" --args \
       --user-data-dir="$work/udd" --use-mock-keychain --no-first-run --no-default-browser-check \
@@ -183,8 +191,12 @@ case "$what" in
       storage) cmd=(storage local set pb_check "$n") ;;
       *) echo "cookie or storage" >&2; exit 2 ;;
     esac
-    (PEGBOARD_SESSION="$h" nohup "$cli" "${cmd[@]}" > "$work/confirm-$n.log" 2>&1
-      echo "exit $?" >> "$work/confirm-$n.log") &
+    # On <work>/home as every other command (P), and the exit code logged whatever it is.
+    (
+      set +e
+      PEGBOARD_SESSION="$h" PEGBOARD_HOME="$work/home" nohup "$cli" "${cmd[@]}" > "$work/confirm-$n.log" 2>&1
+      echo "exit $?" >> "$work/confirm-$n.log"
+    ) &
     echo "confirm-$n: '${cmd[*]}' in session $name waits for an answer (60 s); result: $work/confirm-$n.log"
     ;;
   results)
@@ -202,17 +214,20 @@ case "$what" in
   status)
     pgrep -fl "user-data-dir=$work/udd" | grep -E "MacOS/Pegboard " || echo "browser: not running"
     pgrep -fl "pegboard daemon" | grep -v grep || echo "daemon: not running"
-    [ -f "$work/site.pid" ] && kill -0 "$(cat "$work/site.pid")" 2> /dev/null && echo "site: running" || echo "site: not running"
+    site_pids > /dev/null && echo "site: running ($(site_pids | tr '\n' ' '))" || echo "site: not running"
     ;;
   clean)
     P browser stop --yes > /dev/null 2>&1 || true
     sleep 3
     pkill -f "user-data-dir=$work/udd" 2> /dev/null || true
-    [ -f "$work/site.pid" ] && kill "$(cat "$work/site.pid")" 2> /dev/null || true
+    # Every server of this site, whichever start began it.
+    for pid in $(site_pids || true); do
+      kill "$pid" 2> /dev/null || true
+    done
     sleep 1
     rm -rf "${work:?}/udd" "${work:?}/home" "$work/site" "$work/sessions" "$work/site.pid" "$work/site.log" "$work"/confirm-*.log
     echo "removed udd, home, site, sessions (shots and results.md kept)"
-    pgrep -fl "user-data-dir=$work/udd" || echo "no process left"
+    { pgrep -fl "user-data-dir=$work/udd"; site_pids; } || echo "no process left"
     ;;
   *) echo "unknown: $what" >&2; exit 2 ;;
 esac
