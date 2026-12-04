@@ -1136,7 +1136,8 @@ impl Recorder {
         }
         let gate = &sess.screens.get(&key.target)?.gate;
         // No separate hold check: a hold begins only with a navigation (which `capture_valid`
-        // counts) or an attach (another CDP session, checked above).
+        // counts), an attach (another CDP session, checked above) or a settings change on a
+        // tab the old settings kept closed (no capture of it was sent: `capture_ticket`).
         if !gate.capture_valid(&self.opts.config.get(), key.navigation) {
             return None;
         }
