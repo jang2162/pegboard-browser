@@ -8,8 +8,18 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<p id="banner" hidden></p>
-<main id="app"></main>
+<header id="top">
+  <span id="brand">Pegboard</span>
+  <span id="status" aria-live="polite"></span>
+</header>
+<p id="banner" role="alert" hidden></p>
+<div id="layout">
+  <nav id="nav" aria-label="Pegboard"></nav>
+  <div id="content">
+    <p id="notice" role="status" hidden></p>
+    <main id="app"></main>
+  </div>
+</div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

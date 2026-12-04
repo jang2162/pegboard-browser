@@ -1375,6 +1375,21 @@ struct UiSettingsParams {
 #[serde(deny_unknown_fields)]
 struct UiNoParams {}
 
+/// Each class's default verdict (`allow`, `ask`, `deny`), for the page's policy table.
+fn class_defaults() -> Value {
+    use crate::policy::{class_default, ClassDefault};
+    let mut out = serde_json::Map::new();
+    for class in pegboard_protocol::ActionClass::ALL {
+        let word = match class_default(class) {
+            ClassDefault::Allow => "allow",
+            ClassDefault::Ask => "ask",
+            ClassDefault::Deny => "deny",
+        };
+        out.insert(class.as_str().to_string(), json!(word));
+    }
+    Value::Object(out)
+}
+
 /// The page's params as `T` (unknown fields refused).
 fn ui_params<T: DeserializeOwned>(p: Value) -> Result<T, UiError> {
     serde_json::from_value(p).map_err(|e| UiError::bad_params(format!("bad params: {e}")))
@@ -1424,6 +1439,7 @@ impl Daemon {
                     "sessions": sessions,
                     "pending": self.confirm.pending(),
                     "storage": { "totalBytes": list.total_bytes, "keptBytes": list.kept_bytes },
+                    "classDefaults": class_defaults(),
                 }))
             }
             "recordings.list" => {
@@ -1518,6 +1534,8 @@ impl Daemon {
                     "inForce": crate::ui::settings::recording_json(&in_force),
                     "fileMatches": *in_force == config,
                     "policyDefaults": pegboard_protocol::SessionPolicy::default(),
+                    "classDefaults": class_defaults(),
+                    "status": self.status(),
                 }))
             }
             "settings.set" => {

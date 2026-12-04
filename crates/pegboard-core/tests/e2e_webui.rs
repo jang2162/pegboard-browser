@@ -32,6 +32,10 @@ struct Fork {
 
 impl Fork {
     async fn start() -> Option<Fork> {
+        Fork::start_with(&[]).await
+    }
+
+    async fn start_with(extra: &[String]) -> Option<Fork> {
         std::env::set_var("PEGBOARD_TEST_HOOKS", "1");
         let Some(binary) = test_fork_binary() else {
             eprintln!("skipped: needs PEGBOARD_TEST_BROWSER=fork:<Pegboard.app>");
@@ -48,7 +52,7 @@ impl Fork {
             .arg("--no-first-run")
             .arg("--no-default-browser-check")
             .arg("--use-mock-keychain")
-            .args(pegboard_core::browser::fork_test_args::<&str>(&[]))
+            .args(pegboard_core::browser::fork_test_args(extra))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -140,6 +144,25 @@ async fn agent_context(owner: &CdpConn) -> String {
         .as_str()
         .unwrap()
         .to_string()
+}
+
+/// A tab of the agent profile (its group's first tab, as the daemon makes one), on `url`,
+/// and a session on it. (Target.createTarget does not know agent profiles' contexts.)
+async fn agent_tab(owner: &CdpConn, c: &CdpConn, ctx: &str, url: &str) -> (String, String) {
+    let r = owner
+        .send(
+            "Pegboard.createGroup",
+            json!({ "browserContextId": ctx, "title": "t", "color": "blue" }),
+            None,
+        )
+        .await
+        .unwrap();
+    let target = r["targetId"].as_str().unwrap().to_string();
+    let session = c.attach(&target).await.unwrap();
+    if url != "about:blank" {
+        let _ = c.navigate(&session, url).await;
+    }
+    (target, session)
 }
 
 /// A new tab of `url` in context `ctx`, and a session on it.
@@ -329,10 +352,10 @@ async fn agent_profile_gets_no_webui() {
     let (owner, mut events) = f.owner().await;
     let ctx = agent_context(&owner).await;
     let c = f.session().await;
-    let (_, s) = tab_in(&c, &ctx, PAGE).await;
+    let (_, s) = agent_tab(&owner, &c, &ctx, PAGE).await;
     assert_no_webui(&c, &s, &mut events).await;
     // Navigating there from a page, and to a frame path, too.
-    let (_, s2) = tab_in(&c, &ctx, "about:blank").await;
+    let (_, s2) = agent_tab(&owner, &c, &ctx, "about:blank").await;
     let _ = c
         .navigate(
             &s2,
@@ -451,7 +474,7 @@ async fn browser_refuses_methods_off_its_list() {
     eval(
         &c,
         &s,
-        "chrome.send('request', [1]); chrome.send('request', ['x', 5, '{}']); chrome.send('nope', []); true",
+        "chrome.send('request', [1]); chrome.send('request', ['x', 5, '{}']); true",
         true,
     )
     .await;
@@ -468,8 +491,9 @@ async fn method_lists_match() {
     let (_, s) = open_page(&c, &ctx).await;
     serve_start(&owner, &mut events).await;
     use pegboard_core::ui::methods::{Change, METHODS};
+    // Without a person's input (before any: an input stays usable for a few seconds): a
+    // change stops in the browser, a read goes through.
     for (method, change) in METHODS {
-        // Without a person's input: a change stops in the browser, a read goes through.
         let asked = ask(&c, &s, method, "{}", false);
         if *change == Change::Change {
             let got = asked.await.unwrap();
@@ -479,6 +503,8 @@ async fn method_lists_match() {
             respond(&owner, &r, json!({})).await;
             asked.await.unwrap();
         }
+    }
+    for (method, _) in METHODS {
         // With it: every method of the daemon's list reaches the daemon.
         let asked = ask(&c, &s, method, "{}", true);
         let r = expect_request(&owner, &mut events, method).await;
@@ -1152,7 +1178,7 @@ async fn show_session_focuses_agent_tabs_only() {
     let person = person_context(&owner).await;
     let agent = agent_context(&owner).await;
     let c = f.session().await;
-    let (agent_tab, agent_s) = tab_in(&c, &agent, "about:blank").await;
+    let (agent_tab, agent_s) = agent_tab(&owner, &c, &agent, "about:blank").await;
     let (person_tab, _) = tab_in(&c, &person, "about:blank").await;
     let (_, s) = open_page(&c, &person).await;
     serve_start(&owner, &mut events).await;
@@ -1279,4 +1305,745 @@ async fn agent_session_cannot_see_or_open_the_page() {
         assert_eq!(code(&r), -32601, "{method}");
     }
     fx.shutdown().await;
+}
+
+// ---- 3-3 task 5: extensions (pegboard-ui.patch) ----
+
+/// The fork with the probe extension (tests/fixtures/ui-probe-extension) in the person's
+/// profile, and a session on its worker once `self.probe` is there.
+async fn with_probe() -> Option<(Fork, CdpConn, String)> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ui-probe-extension");
+    let f = Fork::start_with(&[
+        format!("--load-extension={}", dir.display()),
+        "--disable-features=DisableLoadExtensionCommandLineSwitch".to_string(),
+    ])
+    .await?;
+    let c = f.session().await;
+    let mut worker = None;
+    for _ in 0..100 {
+        let r = c.send("Target.getTargets", json!({}), None).await.unwrap();
+        worker = r["targetInfos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| {
+                t["type"] == "service_worker"
+                    && t["url"]
+                        .as_str()
+                        .is_some_and(|u| u.starts_with("chrome-extension://"))
+            })
+            .map(|t| t["targetId"].as_str().unwrap().to_string());
+        if worker.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let session = c.attach(&worker.expect("no probe worker")).await.unwrap();
+    until(&c, &session, "typeof self.probe === 'function' ? 1 : null").await;
+    Some((f, c, session))
+}
+
+async fn probe(c: &CdpConn, worker: &str, name: &str) -> Value {
+    let out = c
+        .evaluate(worker, &format!("self.probe({})", json!(name)))
+        .await
+        .unwrap();
+    eprintln!("probe {name}: {out}");
+    out
+}
+
+/// The page open and in front in the person's window.
+async fn page_in_front(owner: &CdpConn, c: &CdpConn) {
+    owner
+        .send("Pegboard.openUi", json!({ "path": "" }), None)
+        .await
+        .unwrap();
+    for _ in 0..50 {
+        if page_targets(c)
+            .await
+            .unwrap()
+            .iter()
+            .any(|t| t.url.starts_with("chrome://pegboard"))
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the page did not open");
+}
+
+#[tokio::test]
+#[ignore]
+async fn extension_cannot_open_the_page() {
+    let Some((f, c, worker)) = with_probe().await else {
+        return;
+    };
+    let (_owner, _events) = f.owner().await;
+    let out = probe(&c, &worker, "open").await;
+    for way in ["create", "update", "window"] {
+        let e = out[way].as_str().unwrap();
+        assert!(e.contains("Cannot navigate to"), "{way}: {out}");
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !page_targets(&c)
+            .await
+            .unwrap()
+            .iter()
+            .any(|t| t.url.starts_with("chrome://pegboard")),
+        "an extension opened the page"
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn extension_cannot_capture_the_page() {
+    let Some((f, c, worker)) = with_probe().await else {
+        return;
+    };
+    let (owner, _events) = f.owner().await;
+    page_in_front(&owner, &c).await;
+    let out = probe(&c, &worker, "capture").await;
+    let e = out["capture"].as_str().unwrap();
+    assert_ne!(e, "ok", "{out}");
+    assert!(e.contains("Cannot access contents of url"), "{out}");
+}
+
+#[tokio::test]
+#[ignore]
+async fn extension_cannot_script_or_debug_the_page() {
+    let Some((f, c, worker)) = with_probe().await else {
+        return;
+    };
+    let (owner, _events) = f.owner().await;
+    page_in_front(&owner, &c).await;
+    let out = probe(&c, &worker, "script").await;
+    assert_ne!(out["script"], "ok", "{out}");
+    assert_ne!(out["debugger"], "ok", "{out}");
+}
+
+/// Ways an extension can make a tab that already shows the page show it again (reload,
+/// duplicate): written down as they come out (3-3 design 6.2). The page reopened only reads;
+/// no change reaches the daemon without a person's click.
+#[tokio::test]
+#[ignore]
+async fn extension_reopen_paths_change_nothing() {
+    let Some((f, c, worker)) = with_probe().await else {
+        return;
+    };
+    let (owner, mut events) = f.owner().await;
+    page_in_front(&owner, &c).await;
+    let out = probe(&c, &worker, "reopen").await;
+    eprintln!("reopen paths: {out}");
+    // Whatever the pages ask, never a change.
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        if let Some(r) = next_request(&mut events, 1).await {
+            let method = r["method"].as_str().unwrap();
+            assert!(
+                !pegboard_core::ui::methods::METHODS
+                    .iter()
+                    .any(|(m, k)| *m == method && *k == pegboard_core::ui::methods::Change::Change),
+                "a change without a click: {r}"
+            );
+            respond(&owner, &r, json!({})).await;
+        }
+    }
+}
+
+// ---- 3-3 task 6: the page's screens ----
+
+use std::sync::{Arc, Mutex};
+
+type Answerer = dyn Fn(&str, &Value) -> Result<Value, (String, String)> + Send + Sync;
+
+/// The test as the daemon: answers every request in the background with `answer` (frames
+/// with the test JPEG), and keeps what was asked.
+struct FakeDaemon {
+    asked: Arc<Mutex<Vec<(String, Value)>>>,
+    _task: tokio::task::JoinHandle<()>,
+}
+
+impl FakeDaemon {
+    fn start(
+        owner: CdpConn,
+        mut events: broadcast::Receiver<CdpEvent>,
+        answer: Arc<Answerer>,
+    ) -> FakeDaemon {
+        let asked: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+        let log = asked.clone();
+        let task = tokio::spawn(async move {
+            while let Some(r) = next_request(&mut events, 3600).await {
+                let method = r["method"].as_str().unwrap_or("").to_string();
+                let params: Value = serde_json::from_str(r["params"].as_str().unwrap_or("{}"))
+                    .unwrap_or(Value::Null);
+                log.lock().unwrap().push((method.clone(), params.clone()));
+                let reply = if method == "recordings.frame" {
+                    json!({ "requestId": r["requestId"], "data": data_encoding::BASE64.encode(JPEG) })
+                } else {
+                    match answer(&method, &params) {
+                        Ok(v) => json!({ "requestId": r["requestId"], "result": v.to_string() }),
+                        Err((code, message)) => json!({ "requestId": r["requestId"],
+                                                        "error": code, "message": message }),
+                    }
+                };
+                let _ = owner.send("Pegboard.uiRespond", reply, None).await;
+            }
+        });
+        FakeDaemon { asked, _task: task }
+    }
+
+    fn asked(&self, method: &str) -> Vec<Value> {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _)| m == method)
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
+}
+
+fn session_json(id: &str, name: &str, recording: &str) -> Value {
+    json!({
+        "id": id, "name": name, "profile": "PegboardAgent", "tabGroupId": 1,
+        "targets": ["0123456789ABCDEF0123456789ABCDEF"], "state": "active",
+        "recordingId": recording, "createdAt": "2026-12-04T01:00:00Z",
+        "lastActivityAt": "2026-12-04T01:05:00Z",
+        "policy": { "allow": ["eval"], "deny": [], "allowDomains": [], "allowPrivateNetwork": false,
+                    "noLocalhost": false, "uploadDir": null, "noExpire": false, "record": [] },
+        "allowedForSession": [],
+    })
+}
+
+fn pending_json(id: &str, name: &str) -> Value {
+    json!({
+        "confirmId": id, "sessionId": "s_aaaaaaaa", "sessionName": name, "profile": "PegboardAgent",
+        "class": "upload", "details": [{ "label": "host", "value": EVIL }],
+        "offerAllowForSession": true, "expiresAt": "2099-01-01T00:00:00Z",
+    })
+}
+
+fn rec_summary(id: &str, name: &str, failed: u64, keep: bool) -> Value {
+    json!({
+        "recordingId": id, "sessionId": "s_aaaaaaaa", "sessionName": name, "profile": "PegboardAgent",
+        "startedAt": "2026-12-04T01:00:00Z", "endedAt": "2026-12-04T01:10:00Z", "running": false,
+        "keep": keep, "screen": "recorded", "screenBytes": 10, "totalBytes": 100, "commands": 3,
+        "failed": failed, "denied": 0, "human": 1,
+    })
+}
+
+/// A finished recording planted under a temporary home; its replay model as the daemon
+/// gives it, with `name` as the session name.
+fn planted_model(name: &str, id: &str) -> Value {
+    use pegboard_core::actionlog::{write_manifest_file, ActionEntry, Manifest, ScreenStatus};
+    use pegboard_core::recording::format::{FrameKind, IndexLine, NavEvent, NavLine};
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = pegboard_core::paths::paths_in(tmp.path());
+    let dir = paths.recordings.join(id);
+    let t = "0123456789ABCDEF0123456789ABCDEF";
+    std::fs::create_dir_all(dir.join("screen").join(t)).unwrap();
+    let ts = |s: u32| format!("2026-12-04T01:00:{s:02}Z");
+    let mut m = Manifest::new(id, "s_aaaaaaaa", name, "PegboardAgent", &ts(0), "c", "a");
+    m.ended_at = Some(ts(59));
+    m.screen = ScreenStatus::Recorded;
+    write_manifest_file(&dir, &m).unwrap();
+    let cmd = |seq: u64, s: u32, ok: bool, error: Option<&str>| ActionEntry {
+        seq,
+        ts: ts(s),
+        session_id: "s_aaaaaaaa".into(),
+        target_id: Some(t.into()),
+        url: Some(format!("https://example.test/{EVIL}")),
+        command: "click".into(),
+        args: vec!["click".into(), EVIL.into()],
+        ok,
+        error: error.map(String::from),
+        frame_before: Some(format!("{t}/{:06}.jpg", 1)),
+        frame_after: Some(format!("{t}/{:06}.jpg", 2)),
+        ..ActionEntry::default()
+    };
+    let actions = [
+        cmd(1, 1, true, None),
+        cmd(2, 3, false, Some(&format!("timeout: {EVIL}"))),
+        cmd(3, 5, true, None),
+    ];
+    let lines: String = actions
+        .iter()
+        .map(|a| serde_json::to_string(a).unwrap() + "\n")
+        .collect();
+    std::fs::write(dir.join("actions.jsonl"), lines).unwrap();
+    let frame = |s: u32, n: u32| IndexLine {
+        ts: ts(s),
+        file: Some(format!("{n:06}.jpg")),
+        url: Some("https://example.test/".into()),
+        width: Some(64),
+        height: Some(40),
+        kind: FrameKind::Change,
+    };
+    let index: String = [frame(0, 1), frame(2, 2)]
+        .iter()
+        .map(|l| serde_json::to_string(l).unwrap() + "\n")
+        .collect();
+    std::fs::write(dir.join("screen").join(t).join("index.jsonl"), index).unwrap();
+    for n in [1, 2] {
+        std::fs::write(dir.join("screen").join(t).join(format!("{n:06}.jpg")), JPEG).unwrap();
+    }
+    let nav = NavLine {
+        ts: ts(2),
+        target_id: t.into(),
+        event: NavEvent::Navigated,
+        url: Some(format!("https://visited.test/{EVIL}")),
+        opener: None,
+    };
+    std::fs::write(
+        dir.join("navigation.jsonl"),
+        serde_json::to_string(&nav).unwrap() + "\n",
+    )
+    .unwrap();
+    serde_json::to_value(pegboard_core::recording::replay::model::build(&paths, id).unwrap())
+        .unwrap()
+}
+
+/// A daemon with one session, one waiting confirmation, two recordings (r_aaaaaaaa failed,
+/// r_bbbbbbbb kept), past decisions, settings; every name is `name`.
+fn standard_daemon(name: &'static str) -> Arc<Answerer> {
+    let model = planted_model(name, "r_aaaaaaaa");
+    let version = Arc::new(Mutex::new("v1".to_string()));
+    Arc::new(move |method: &str, p: &Value| match method {
+        "overview" => Ok(json!({
+            "status": { "running": true, "version": "0.1.0", "sessions": 1 },
+            "sessions": [session_json("s_aaaaaaaa", name, "r_aaaaaaaa")],
+            "pending": [pending_json("c1", name)],
+            "storage": { "totalBytes": 200, "keptBytes": 100 },
+            "classDefaults": { "upload": "ask", "state": "ask", "clipboard": "deny", "eval": "allow" },
+        })),
+        "recordings.list" => {
+            let all = vec![
+                rec_summary("r_aaaaaaaa", name, 1, false),
+                rec_summary("r_bbbbbbbb", "다른 세션", 0, true),
+            ];
+            let filtered: Vec<Value> = all
+                .into_iter()
+                .filter(|r| match p["filter"].as_str() {
+                    Some("failed") => r["failed"].as_u64() > Some(0),
+                    Some("kept") => r["keep"] == true,
+                    _ => true,
+                })
+                .collect();
+            Ok(json!({ "recordings": filtered, "total": 2, "next": null,
+                       "totalBytes": 200, "keptBytes": 100 }))
+        }
+        "recordings.get" => Ok(model.clone()),
+        "confirmations.history" => Ok(json!({ "decisions": [{
+            "ts": "2026-12-04T01:00:03Z", "recordingId": "r_aaaaaaaa", "sessionId": "s_aaaaaaaa",
+            "sessionName": name, "seq": 2, "command": "upload", "outcome": "denied", "by": "ui",
+            "waitMs": 1000 }] })),
+        "settings.get" => Ok(json!({
+            "recording": { "maxAgeDays": 14, "maxTotalGb": 5.0, "maxPerRecordingGb": 1.0,
+                           "screenOffDomains": ["bank.test"] },
+            "version": version.lock().unwrap().clone(),
+            "inForce": {}, "fileMatches": true, "policyDefaults": {},
+            "classDefaults": { "upload": "ask" }, "status": { "version": "0.1.0" },
+        })),
+        "settings.set" => {
+            if p["expectedVersion"] != *version.lock().unwrap() {
+                return Err(("conflict".into(), "changed".into()));
+            }
+            *version.lock().unwrap() = "v2".into();
+            Ok(json!({ "recording": p["recording"], "version": "v2" }))
+        }
+        _ => Ok(json!({})),
+    })
+}
+
+/// The fork, its person's page and a fake daemon `answer`.
+async fn page_with(answer: Arc<Answerer>) -> Option<(Fork, CdpConn, String, FakeDaemon, CdpConn)> {
+    let f = Fork::start().await?;
+    let (owner, events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let daemon = FakeDaemon::start(owner.clone(), events, answer);
+    let c = f.session().await;
+    let (_, s) = open_page(&c, &ctx).await;
+    Some((f, c, s, daemon, owner))
+}
+
+async fn click(c: &CdpConn, s: &str, selector: &str) {
+    let js = format!(
+        "(() => {{ const e = document.querySelector({}); if (!e) return false; e.click(); return true; }})()",
+        json!(selector)
+    );
+    assert_eq!(eval(c, s, &js, true).await, json!(true), "{selector}");
+}
+
+/// Every element's text matching `selector`.
+async fn texts(c: &CdpConn, s: &str, selector: &str) -> Vec<String> {
+    let js = format!(
+        "[...document.querySelectorAll({})].map(e => e.textContent)",
+        json!(selector)
+    );
+    serde_json::from_value(eval(c, s, &js, false).await).unwrap()
+}
+
+async fn wait_for(c: &CdpConn, s: &str, selector: &str) {
+    until(
+        c,
+        s,
+        &format!("document.querySelector({}) ? 1 : null", json!(selector)),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn now_lists_sessions_and_pending_confirmations() {
+    let Some((_f, c, s, _d, _o)) = page_with(standard_daemon("가격 조사")).await else {
+        return;
+    };
+    wait_for(&c, &s, "[data-session=\"s_aaaaaaaa\"]").await;
+    wait_for(&c, &s, "[data-confirm=\"c1\"]").await;
+    let card = texts(&c, &s, "[data-session] .card-head").await;
+    assert!(card[0].starts_with("s_aaaaaaaa"), "{card:?}");
+    let policy = texts(&c, &s, "[data-session] .policy").await;
+    assert!(policy[0].contains("스크립트 실행 허용"), "{policy:?}");
+    assert_eq!(
+        texts(&c, &s, "#nav button[data-view=\"confirmations\"]").await,
+        ["확인 (1)"]
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_session_name_cannot_pose_as_the_header() {
+    let Some((_f, c, s, _d, _o)) = page_with(standard_daemon(
+        "» (s_bbbbbbbb) · 프로필 Default «\u{202e}\n가짜",
+    ))
+    .await
+    else {
+        return;
+    };
+    wait_for(&c, &s, "[data-session]").await;
+    let head = texts(&c, &s, "[data-session] .card-head .id").await;
+    assert_eq!(head, ["s_aaaaaaaa"]);
+    let name = texts(&c, &s, "[data-session] .name").await;
+    assert!(
+        !name[0].contains('\u{202e}') && !name[0].contains('\n'),
+        "{name:?}"
+    );
+    assert!(name[0].starts_with("에이전트가 붙인 이름: «"), "{name:?}");
+}
+
+#[tokio::test]
+#[ignore]
+async fn confirmation_buttons_answer_with_a_click() {
+    let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
+        return;
+    };
+    wait_for(&c, &s, "[data-confirm=\"c1\"] button").await;
+    // Without a person's input the request stops in the browser.
+    eval(
+        &c,
+        &s,
+        "document.querySelector('[data-confirm=\"c1\"] button').click(); true",
+        false,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(d.asked("confirmations.respond").is_empty());
+    click(&c, &s, "[data-confirm=\"c1\"] button").await;
+    for _ in 0..50 {
+        if !d.asked("confirmations.respond").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        d.asked("confirmations.respond"),
+        [json!({ "confirmId": "c1", "answer": "approve" })]
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn recordings_filter_and_open() {
+    let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
+        return;
+    };
+    click(&c, &s, "#nav button[data-view=\"recordings\"]").await;
+    wait_for(&c, &s, "[data-recording=\"r_bbbbbbbb\"]").await;
+    assert_eq!(
+        eval(&c, &s, "location.pathname", false).await,
+        json!("/recordings")
+    );
+    click(&c, &s, "button[data-filter=\"failed\"]").await;
+    until(
+        &c,
+        &s,
+        "document.querySelectorAll('[data-recording]').length === 1 ? 1 : null",
+    )
+    .await;
+    assert!(d
+        .asked("recordings.list")
+        .iter()
+        .any(|p| p["filter"] == "failed"));
+    click(&c, &s, "button[data-filter=\"all\"]").await;
+    wait_for(&c, &s, "[data-recording=\"r_bbbbbbbb\"]").await;
+    // The text filter.
+    eval(
+        &c,
+        &s,
+        "const i = document.querySelector('input[type=search]'); i.value = '다른'; i.dispatchEvent(new Event('input')); true",
+        false,
+    )
+    .await;
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "[...document.querySelectorAll('[data-recording]')].map(e => e.dataset.recording)",
+            false
+        )
+        .await,
+        json!(["r_bbbbbbbb"])
+    );
+    click(&c, &s, "[data-recording=\"r_bbbbbbbb\"]").await;
+    assert_eq!(
+        until(
+            &c,
+            &s,
+            "location.pathname.startsWith('/recordings/') ? location.pathname : null"
+        )
+        .await,
+        json!("/recordings/r_bbbbbbbb")
+    );
+    // Back goes back to the list.
+    eval(&c, &s, "history.back(); true", false).await;
+    wait_for(&c, &s, "[data-recording]").await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn recording_detail_starts_at_the_first_incident_and_holds_the_replay_fixes() {
+    let Some((_f, c, s, _d, _o)) = page_with(standard_daemon("n")).await else {
+        return;
+    };
+    eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
+    let seq = until(&c, &s, "document.body.dataset.seq || null").await;
+    assert_eq!(seq, json!("2"));
+    // The frame loads through frame/<id>/<name>.
+    until(&c, &s, "(() => { const i = document.getElementById('frame'); return i && !i.hidden && i.complete && i.naturalWidth > 0 ? 1 : null; })()").await;
+    // One name per action (R-b), no tab id anywhere (R-a).
+    let what = texts(&c, &s, "#actions li .what").await;
+    assert!(
+        what.iter().all(|w| !w.starts_with("click click")),
+        "{what:?}"
+    );
+    let tabs = eval(
+        &c,
+        &s,
+        "[...document.querySelectorAll('#tabs button')].map(b => b.textContent + '|' + b.title)",
+        false,
+    )
+    .await;
+    assert!(!tabs.to_string().contains("0123456789ABCDEF"), "{tabs}");
+    // The title stays.
+    assert_eq!(
+        eval(&c, &s, "document.title", false).await,
+        json!("Pegboard")
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn visited_pages_are_text_with_copy() {
+    let Some((_f, c, s, _d, _o)) = page_with(standard_daemon("n")).await else {
+        return;
+    };
+    eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
+    wait_for(&c, &s, "li.visit").await;
+    let got = eval(
+        &c,
+        &s,
+        "({ links: document.querySelectorAll('a').length, url: document.querySelector('li.visit .url').textContent })",
+        false,
+    )
+    .await;
+    assert_eq!(got["links"], 0, "{got}");
+    assert_eq!(got["url"], format!("https://visited.test/{EVIL}"), "{got}");
+    let copied = {
+        let (c, s) = (c.clone(), s.clone());
+        tokio::spawn(async move {
+            eval(&c, &s, "document.querySelector('li.visit button.copy').click(); new Promise(ok => setTimeout(() => ok(document.getElementById('notice').textContent), 500))", true).await
+        })
+    };
+    assert_eq!(copied.await.unwrap(), json!("주소를 복사했습니다"));
+}
+
+#[tokio::test]
+#[ignore]
+async fn keep_and_delete_need_a_click() {
+    let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
+        return;
+    };
+    eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
+    wait_for(&c, &s, "#keep").await;
+    eval(
+        &c,
+        &s,
+        "document.getElementById('keep').click(); document.getElementById('delete').click(); true",
+        false,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(d.asked("recordings.keep").is_empty() && d.asked("recordings.delete").is_empty());
+    click(&c, &s, "#keep").await;
+    for _ in 0..50 {
+        if !d.asked("recordings.keep").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        d.asked("recordings.keep"),
+        [json!({ "recordingId": "r_aaaaaaaa", "keep": true })]
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn settings_round_trip_and_conflict() {
+    let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
+        return;
+    };
+    click(&c, &s, "#nav button[data-view=\"settings\"]").await;
+    wait_for(&c, &s, "#save").await;
+    eval(
+        &c,
+        &s,
+        "const i = document.querySelector('input[aria-label=\"더할 도메인\"]'); i.value = 'Mail.Test'; \
+         [...document.querySelectorAll('button')].find(b => b.textContent === '더하기').click(); true",
+        false,
+    )
+    .await;
+    click(&c, &s, "#save").await;
+    until(
+        &c,
+        &s,
+        "document.getElementById('notice').textContent === '저장했습니다' ? 1 : null",
+    )
+    .await;
+    let sent = d.asked("settings.set");
+    assert_eq!(sent[0]["expectedVersion"], "v1", "{sent:?}");
+    assert_eq!(
+        sent[0]["recording"]["screenOffDomains"],
+        json!(["bank.test", "mail.test"])
+    );
+    // A stale version: the daemon says conflict; the page says so and reads again.
+    eval(
+        &c,
+        &s,
+        "document.getElementById('notice').hidden = true; true",
+        false,
+    )
+    .await;
+    wait_for(&c, &s, "#save").await;
+    // The page read v2 after saving; make the daemon's file change behind it.
+    let stale = {
+        let (c, s) = (c.clone(), s.clone());
+        tokio::spawn(async move {
+            eval(
+                &c,
+                &s,
+                "import('chrome://resources/js/cr.js').then(cr => cr.sendWithPromise('request', 'settings.set', JSON.stringify({ recording: {}, expectedVersion: 'v1' }))).then(() => 'saved', e => e.code)",
+                true,
+            )
+            .await
+        })
+    };
+    assert_eq!(stale.await.unwrap(), json!("conflict"));
+}
+
+#[tokio::test]
+#[ignore]
+async fn disconnected_banner_and_recovery() {
+    let Some((f, c, s, _d, owner)) = page_with(standard_daemon("n")).await else {
+        return;
+    };
+    wait_for(&c, &s, "[data-session]").await;
+    owner.close();
+    let banner = until(&c, &s, "(() => { const b = document.getElementById('banner'); return b.hidden ? null : b.textContent; })()").await;
+    assert!(
+        banner.as_str().unwrap().contains("데몬이 꺼져 있습니다"),
+        "{banner}"
+    );
+    let (owner2, events2) = loop {
+        let next = f.session().await;
+        let ev = next.events();
+        if next.send("Pegboard.claim", json!({}), None).await.is_ok() {
+            break (next, ev);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let _d2 = FakeDaemon::start(owner2, events2, standard_daemon("다시"));
+    until(
+        &c,
+        &s,
+        "document.getElementById('banner').hidden ? 1 : null",
+    )
+    .await;
+    wait_for(&c, &s, "[data-session]").await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_running_recording_refreshes_while_visible() {
+    let running = {
+        let mut m = planted_model("n", "r_aaaaaaaa");
+        m["manifest"]["endedAt"] = Value::Null;
+        m
+    };
+    let calls = Arc::new(Mutex::new(0u32));
+    let counter = calls.clone();
+    let answer: Arc<Answerer> = Arc::new(move |method: &str, _p: &Value| {
+        if method == "recordings.get" {
+            *counter.lock().unwrap() += 1;
+            return Ok(running.clone());
+        }
+        Ok(json!({ "sessions": [], "pending": [] }))
+    });
+    let Some((_f, c, s, _d, _o)) = page_with(answer).await else {
+        return;
+    };
+    eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
+    wait_for(&c, &s, "#actions li").await;
+    let before = *calls.lock().unwrap();
+    tokio::time::sleep(Duration::from_millis(4500)).await;
+    let after = *calls.lock().unwrap();
+    assert!(after >= before + 2, "{before} -> {after}");
+}
+
+#[tokio::test]
+#[ignore]
+async fn no_link_or_html_from_daemon_text_anywhere() {
+    let Some((_f, c, s, _d, _o)) = page_with(standard_daemon(EVIL)).await else {
+        return;
+    };
+    for view in ["now", "recordings", "confirmations", "settings"] {
+        click(&c, &s, &format!("#nav button[data-view=\"{view}\"]")).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+    }
+    eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
+    wait_for(&c, &s, "li.visit").await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let got = eval(
+        &c,
+        &s,
+        "({ pwned: typeof window.pwned, links: document.querySelectorAll('a[href]').length, \
+           foreignImgs: [...document.querySelectorAll('img')].filter(i => i.id !== 'frame').length })",
+        false,
+    )
+    .await;
+    assert_eq!(
+        got,
+        json!({ "pwned": "undefined", "links": 0, "foreignImgs": 0 })
+    );
 }

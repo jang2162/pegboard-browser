@@ -559,6 +559,21 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
 
   return {
     element: ui.wrap,
+    // Selects the action nearest in time to `ts` (a visited page's time).
+    selectNear(ts) {
+      const t = Date.parse(ts);
+      if (Number.isNaN(t) || state.actions.length === 0) return;
+      let best = 0;
+      let bestGap = Infinity;
+      state.actions.forEach((a, i) => {
+        const gap = Math.abs(Date.parse(a.ts) - t);
+        if (gap < bestGap) {
+          best = i;
+          bestGap = gap;
+        }
+      });
+      select(best, 'before');
+    },
     destroy() {
       document.removeEventListener('keydown', onKey);
       ui.wrap.remove();
