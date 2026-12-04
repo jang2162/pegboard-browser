@@ -281,11 +281,20 @@ async fn run(
     tokio::pin!(closed_wait);
     loop {
         tokio::select! {
-            _ = &mut closed_wait => break,
+            biased;
             out = rx.recv() => match out {
                 Some(b) => if sink.send(Message::Binary(b.into())).await.is_err() { break },
                 None => break,
             },
+            _ = &mut closed_wait => {
+                // What the other side sent before it left is still delivered.
+                while let Ok(b) = rx.try_recv() {
+                    if sink.send(Message::Binary(b.into())).await.is_err() {
+                        break;
+                    }
+                }
+                break;
+            }
             inp = tokio::time::timeout(dead, stream.next()) => match inp {
                 Ok(Some(Ok(Message::Binary(b)))) => {
                     if b.len() > MAX_PAIR_MESSAGE || !count_one(&app, channel) {

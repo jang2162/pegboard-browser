@@ -1332,3 +1332,19 @@ fn tab_group_title(home: &Home, targets: &[String], group: i64) -> Option<String
         .and_then(|g| g["title"].as_str())
         .map(str::to_owned)
 }
+
+/// Phase 4: approving asks a person, so it refuses without a terminal (stdin is null here).
+#[test]
+fn approve_refuses_without_a_tty() {
+    let home = Home::new();
+    let (code, _, err) = home.run(&["approve", "4821-K7QM2X"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("at a terminal"), "{err}");
+    // Account commands without an account say how to join one.
+    let (code, _, err) = home.run(&["whoami"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("not_logged_in") && err.contains("pegboard login"),
+        "{err}"
+    );
+}

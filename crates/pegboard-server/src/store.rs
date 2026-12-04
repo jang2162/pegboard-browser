@@ -10,7 +10,7 @@ use std::path::Path;
 
 pub type Result<T> = std::result::Result<T, rusqlite::Error>;
 /// Any SQLite value (for tests that read whole tables).
-pub use rusqlite::types::Value;
+pub use rusqlite::types::{ToSql, Value};
 
 /// The schema version this build writes.
 pub const SCHEMA: i64 = 1;
