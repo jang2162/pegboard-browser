@@ -37,11 +37,13 @@ source_set("bookmarks") {
   ]
 }
 
-# What pegboard-bookmark-sets.patch calls from the bookmark bar
-# (//chrome/browser/ui/views/bookmarks:impl): the folder the bar shows, and the
-# set selector at its left (bar_hooks.h).
+# What pegboard-bookmark-sets.patch calls from the bookmark bar and its menus
+# (//chrome/browser/ui/views/bookmarks:impl) and the bookmark context menu
+# (//chrome/browser/ui/bookmarks:impl): the folder the bar shows, and the set
+# selector at its left (bar_hooks.h).
 source_set("bar_hooks") {
   visibility = [
+    "//chrome/browser/ui/bookmarks:impl",
     "//chrome/browser/ui/views/bookmarks:impl",
     "//pegboard/*",
   ]
@@ -65,6 +67,7 @@ source_set("bar_hooks") {
     "//components/bookmarks/browser",
     "//components/constrained_window",
     "//components/vector_icons",
+    "//pegboard/ui:buildflags",
     "//ui/base",
     "//ui/gfx",
     "//ui/menus",

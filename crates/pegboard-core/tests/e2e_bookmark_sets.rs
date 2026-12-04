@@ -1607,3 +1607,64 @@ async fn agent_window_has_no_selector() {
         "no selector"
     );
 }
+
+// --- Review of 3-2 (safety review) ---
+
+/// Removing a shown set, its container, or a folder in it, in every way the bookmark
+/// manager can, never leaves a bar button on a removed node: when a removal starts no
+/// button stands for the doomed node or anything under it, and afterwards every button's
+/// node is in the tree (the browser-side watch, a model observer added after the service).
+#[tokio::test]
+#[ignore]
+async fn removal_never_leaves_a_button_on_a_removed_node() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    add_all(&f, "bar", &["x"]).await;
+    for step in 0..4 {
+        let work = f.create(&format!("업무{step}")).await;
+        let folder = f.add(&work, "f", None).await;
+        add_all(&f, &folder, &["c"]).await;
+        add_all(&f, &work, &["a", "b"]).await;
+        assert_eq!(buttons(default_window(&f.state().await)), s(&["f", "a", "b"]));
+        match step {
+            0 => f.ok(json!({"cmd": "model.remove", "node": work})).await,
+            1 => f.ok(json!({"cmd": "model.remove", "node": "container"})).await,
+            2 => f.ok(json!({"cmd": "sets.delete", "set": work, "mode": "delete"})).await,
+            _ => f.ok(json!({"cmd": "model.remove", "node": folder})).await,
+        };
+        let st = f.state().await;
+        assert_eq!(st["removalViolations"], 0, "step {step}: {st}");
+    }
+    // After the posted checks ran too.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(f.state().await["removalViolations"], 0);
+}
+
+/// The bar background's context menu (its target is the shown folder) offers no remove,
+/// cut, copy or rename of the shown set: the set is deleted or renamed through the
+/// selector's dialogs. New pages and folders still go into it. With the default shown the
+/// menu is upstream's.
+#[tokio::test]
+#[ignore]
+async fn background_menu_spares_the_shown_set() {
+    let Some(f) = Fork::start().await else {
+        return;
+    };
+    let t = f.tree().await;
+    let e = f.ok(json!({"cmd": "bar.backgroundMenu"})).await;
+    assert_eq!(e["result"]["target"], t["bar"]["uuid"]);
+    assert_eq!(
+        e["result"]["enabled"],
+        json!({"remove": false, "cut": false, "copy": false, "rename": false,
+               "addPage": true, "addFolder": true})
+    );
+    let work = f.create("업무").await;
+    let e = f.ok(json!({"cmd": "bar.backgroundMenu"})).await;
+    assert_eq!(e["result"]["target"], work.as_str());
+    assert_eq!(
+        e["result"]["enabled"],
+        json!({"remove": false, "cut": false, "copy": false, "rename": false,
+               "addPage": true, "addFolder": true})
+    );
+}

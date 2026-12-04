@@ -3,12 +3,50 @@ From: Pegboard <noreply@pegboard.invalid>
 Date: Thu, 3 Dec 2026 17:46:57 +0900
 Subject: [PATCH] pegboard-bookmark-sets.patch
 
-The bookmark bar shows the folder of the bookmark set shown in its profile (phase 3-2): each place bookmark_bar_view.cc means "the bookmark bar folder" asks pegboard::BarFolder() (or BarNodeId()) instead, which is BookmarkParentFolder::BookmarkBarFolder() whenever no set is shown (no set made yet, the default chosen, or a profile without bookmark sets: agent, guest, system), so every site then has the upstream expression's value. One line at the start of the buttons' layout (pegboard::LayoutBookmarkSetSelector) puts the set selector at the bar's left in a person's profile; it returns x unchanged elsewhere. Touches chrome/browser/ui/views/bookmarks/{bookmark_bar_view.cc,BUILD.gn}.
+The bookmark bar shows the folder of the bookmark set shown in its profile (phase 3-2): each place bookmark_bar_view.cc and bookmark_menu_delegate.cc mean "the bookmark bar folder" ask pegboard::BarFolder() (or BarNodeId()) instead, which is BookmarkParentFolder::BookmarkBarFolder() whenever no set is shown (no set made yet, the default chosen, or a profile without bookmark sets: agent, guest, system), so every site then has the upstream expression's value. One line at the start of the buttons' layout (pegboard::LayoutBookmarkSetSelector) puts the set selector at the bar's left in a person's profile; it returns x unchanged elsewhere. The bar tells an open menu its first hidden index only when that menu is the shown folder's (upstream: the menu of any folder; only the bar folder's has a start index). The bookmark context menu counts the shown set as permanent (pegboard::AnyPermanent): opened on the bar's background it offers no rename, cut, copy, move or remove of the set. Touches chrome/browser/ui/views/bookmarks/{bookmark_bar_view.cc,bookmark_menu_delegate.cc,BUILD.gn} and chrome/browser/ui/bookmarks/{bookmark_context_menu_controller.cc,BUILD.gn}.
 ---
+ chrome/browser/ui/bookmarks/BUILD.gn          |  1 +
+ .../bookmark_context_menu_controller.cc       |  5 +--
  chrome/browser/ui/views/bookmarks/BUILD.gn    |  1 +
- .../ui/views/bookmarks/bookmark_bar_view.cc   | 41 +++++++++----------
- 2 files changed, 21 insertions(+), 21 deletions(-)
+ .../ui/views/bookmarks/bookmark_bar_view.cc   | 44 +++++++++----------
+ .../views/bookmarks/bookmark_menu_delegate.cc |  7 ++-
+ 5 files changed, 29 insertions(+), 29 deletions(-)
 
+diff --git a/chrome/browser/ui/bookmarks/BUILD.gn b/chrome/browser/ui/bookmarks/BUILD.gn
+index ebfd692183cd..b0432711455f 100644
+--- a/chrome/browser/ui/bookmarks/BUILD.gn
++++ b/chrome/browser/ui/bookmarks/BUILD.gn
+@@ -112,6 +112,7 @@ source_set("impl") {
+     "//components/user_education/common",
+     "//components/user_prefs",
+     "//components/version_info",
++    "//pegboard/bookmarks:bar_hooks",
+   ]
+ 
+   if (is_mac) {
+diff --git a/chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc b/chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc
+index f7f287c12693..d21dd5355290 100644
+--- a/chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc
+@@ -54,6 +54,7 @@
+ #include "components/tab_groups/tab_group_visual_data.h"
+ #include "components/undo/bookmark_undo_service.h"
+ #include "content/public/browser/page_navigator.h"
++#include "pegboard/bookmarks/bar_hooks.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/window_open_disposition.h"
+ 
+@@ -695,9 +696,7 @@ bool BookmarkContextMenuController::IsCommandIdChecked(int command_id) const {
+ bool BookmarkContextMenuController::IsCommandIdEnabled(int command_id) const {
+   PrefService* prefs = profile_->GetPrefs();
+ 
+-  bool is_any_node_permanent = std::ranges::any_of(
+-      selection_,
+-      [](const BookmarkNode* node) { return node->is_permanent_node(); });
++  bool is_any_node_permanent = pegboard::AnyPermanent(profile_, selection_);
+   bool can_edit =
+       prefs->GetBoolean(bookmarks::prefs::kEditBookmarksEnabled) &&
+       std::ranges::all_of(selection_, [&](const BookmarkNode* node) {
 diff --git a/chrome/browser/ui/views/bookmarks/BUILD.gn b/chrome/browser/ui/views/bookmarks/BUILD.gn
 index 143d99391afe..ef86c91d0cd3 100644
 --- a/chrome/browser/ui/views/bookmarks/BUILD.gn
@@ -22,7 +60,7 @@ index 143d99391afe..ef86c91d0cd3 100644
      "//skia",
    ]
 diff --git a/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc b/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
-index b5442449aec5..50061adaf471 100644
+index b5442449aec5..f0db607dfa17 100644
 --- a/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
 +++ b/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
 @@ -83,6 +83,7 @@
@@ -121,18 +159,21 @@ index b5442449aec5..50061adaf471 100644
                                       event);
            },
            base::Unretained(this)),
-@@ -1677,8 +1679,8 @@ void BookmarkBarView::UpdateFirstHiddenNodeIndex() {
+@@ -1676,9 +1678,10 @@ void BookmarkBarView::RemoveAllBookmarkButtons() {
+ void BookmarkBarView::UpdateFirstHiddenNodeIndex() {
    size_t prev_idx = first_hidden_node_idx_;
    first_hidden_node_idx_ = GetFirstHiddenNodeIndex();
-   if (bookmark_menu_ && prev_idx != first_hidden_node_idx_) {
+-  if (bookmark_menu_ && prev_idx != first_hidden_node_idx_) {
 -    bookmark_menu_->BookmarkStartIndexChanged(
 -        BookmarkParentFolder::BookmarkBarFolder(), first_hidden_node_idx_);
++  if (bookmark_menu_ && prev_idx != first_hidden_node_idx_ &&
++      bookmark_menu_->folder() == pegboard::BarFolder(browser_)) {
 +    bookmark_menu_->BookmarkStartIndexChanged(pegboard::BarFolder(browser_),
 +                                              first_hidden_node_idx_);
    }
  }
  
-@@ -1779,7 +1781,7 @@ bool BookmarkBarView::BookmarkNodeAddedImpl(const BookmarkParentFolder& parent,
+@@ -1779,7 +1782,7 @@ bool BookmarkBarView::BookmarkNodeAddedImpl(const BookmarkParentFolder& parent,
    CHECK(!extensive_bookmarks_changes_ongoing_);
  
    const bool needs_layout_and_paint = UpdateOtherAndManagedButtonsVisibility();
@@ -141,7 +182,7 @@ index b5442449aec5..50061adaf471 100644
      return needs_layout_and_paint;
    }
  
-@@ -1801,8 +1803,7 @@ bool BookmarkBarView::BookmarkNodeRemovedImpl(
+@@ -1801,8 +1804,7 @@ bool BookmarkBarView::BookmarkNodeRemovedImpl(
      size_t old_index,
      const bookmarks::BookmarkNode* node) {
    const bool needs_layout = UpdateOtherAndManagedButtonsVisibility();
@@ -151,7 +192,7 @@ index b5442449aec5..50061adaf471 100644
      return needs_layout;
    }
  
-@@ -1827,7 +1828,7 @@ void BookmarkBarView::BookmarkNodeChangedImpl(const BookmarkNode* node) {
+@@ -1827,7 +1829,7 @@ void BookmarkBarView::BookmarkNodeChangedImpl(const BookmarkNode* node) {
      return;
    }
  
@@ -160,7 +201,7 @@ index b5442449aec5..50061adaf471 100644
      // We only care about nodes on the bookmark bar.
      return;
    }
-@@ -1861,7 +1862,7 @@ void BookmarkBarView::ShowDropFolderForNode(
+@@ -1861,7 +1863,7 @@ void BookmarkBarView::ShowDropFolderForNode(
    }
  
    size_t start_index = 0;
@@ -169,7 +210,7 @@ index b5442449aec5..50061adaf471 100644
      start_index = first_hidden_node_idx_;
    }
  
-@@ -2001,7 +2002,7 @@ void BookmarkBarView::CalculateDropLocation(
+@@ -2001,7 +2003,7 @@ void BookmarkBarView::CalculateDropLocation(
          bookmark_service_->GetChildrenCount(parent_folder));
    } else {
      location->operation = GetBookmarkDropOperation(
@@ -178,7 +219,7 @@ index b5442449aec5..50061adaf471 100644
          location->index.value());
    }
  }
-@@ -2020,9 +2021,7 @@ void BookmarkBarView::InvalidateDrop() {
+@@ -2020,9 +2022,7 @@ void BookmarkBarView::InvalidateDrop() {
  void BookmarkBarView::ShowFolderMenuForFolder(
      const BookmarkParentFolder& folder) {
    const size_t start_index =
@@ -189,7 +230,7 @@ index b5442449aec5..50061adaf471 100644
    bookmark_menu_ = new BookmarkMenuController(browser_, GetWidget(), folder,
                                                start_index, false);
    bookmark_menu_->set_observer(this);
-@@ -2233,7 +2232,7 @@ BookmarkParentFolder BookmarkBarView::GetParentFolderAndIndexForDrop(
+@@ -2233,7 +2233,7 @@ BookmarkParentFolder BookmarkBarView::GetParentFolderAndIndexForDrop(
  
    index = drop_info_->location.index.value();
  
@@ -198,3 +239,35 @@ index b5442449aec5..50061adaf471 100644
  }
  
  void BookmarkBarView::PerformDrop(
+diff --git a/chrome/browser/ui/views/bookmarks/bookmark_menu_delegate.cc b/chrome/browser/ui/views/bookmarks/bookmark_menu_delegate.cc
+index fb83418f78af..41f556eeaf4f 100644
+--- a/chrome/browser/ui/views/bookmarks/bookmark_menu_delegate.cc
++++ b/chrome/browser/ui/views/bookmarks/bookmark_menu_delegate.cc
+@@ -46,6 +46,7 @@
+ #include "components/profile_metrics/browser_profile_type.h"
+ #include "components/url_formatter/url_formatter.h"
+ #include "content/public/browser/page_navigator.h"
++#include "pegboard/bookmarks/bar_hooks.h"
+ #include "ui/actions/actions.h"
+ #include "ui/base/accelerators/menu_label_accelerator_util.h"
+ #include "ui/base/dragdrop/drag_drop_types.h"
+@@ -1069,7 +1070,7 @@ bool BookmarkMenuDelegate::ShouldCloseOnRemove(
+       GetBookmarkMergedSurfaceService()->GetChildrenCount(
+           BookmarkParentFolder::OtherFolder()) == 1u;
+   const bool is_child_of_bookmark_bar =
+-      node->parent()->type() == BookmarkNode::BOOKMARK_BAR;
++      pegboard::BarFolder(browser_).HasDirectChildNode(node);
+ 
+   // Fast-path for non-bookmark-bar nodes.
+   if (!is_child_of_bookmark_bar) {
+@@ -1082,9 +1083,7 @@ bool BookmarkMenuDelegate::ShouldCloseOnRemove(
+     if (active_menu != menu_id_to_node_map_.end()) {
+       if (const BookmarkParentFolder* active_folder =
+               active_menu->second.GetIfBookmarkFolder();
+-          active_folder &&
+-          active_folder->as_permanent_folder() ==
+-              BookmarkParentFolder::PermanentFolderType::kBookmarkBarNode) {
++          active_folder && *active_folder == pegboard::BarFolder(browser_)) {
+         auto menu_start_idx = node_start_child_idx_map_.find(*active_folder);
+         is_shown_from_bookmark_bar_overflow =
+             menu_start_idx != node_start_child_idx_map_.end() &&

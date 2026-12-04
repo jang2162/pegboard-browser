@@ -124,9 +124,10 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 | `pegboard/bookmarks/bookmark_sets` | 프로필마다 서비스(`BookmarkSets`, 에이전트·게스트·시스템 프로필에는 없음, 시크릿은 원래 프로필의 것), 설정 등록, 별표의 저장 위치 제안자, 보일 폴더가 바뀔 때의 알림(보이는 세트가 지워지기 **전**) |
 | `pegboard/bookmarks/bar_hooks`, `set_selector`, `set_dialogs` | 패치가 부르는 `BarFolder`·`BarNodeId`·`LayoutBookmarkSetSelector`, 막대 왼쪽의 선택기(서비스 관찰자: 막대를 `BookmarkAllUserNodesRemoved()`로 다시 그림)와 메뉴, 이름·삭제 창 |
 | `pegboard/bookmarks/test_commands` | 시험 훅(시험 훅 빌드에만): `PEGBOARD_TEST_BOOKMARK_COMMANDS=<파일>`의 새 줄(JSON 명령)을 200ms마다 실행하고 `PEGBOARD_TEST_BOOKMARK_LOG`에 결과와 상태를 쓴다 |
-| `patches/pegboard-bookmark-sets.patch` | `bookmark_bar_view.cc` 17자리 + `Layout` 한 줄 + `#include`, `views/bookmarks/BUILD.gn` 의존 한 줄. 세트가 보이지 않으면 모든 자리가 업스트림 식과 같은 값 |
+| `patches/pegboard-bookmark-sets.patch` | `bookmark_bar_view.cc` 17자리 + `Layout` 한 줄 + 넘침 시작 번호를 보이는 폴더의 메뉴에만, `bookmark_menu_delegate.cc` 두 자리(막대에서 연 메뉴의 닫기 판정), `bookmark_context_menu_controller.cc` 한 자리(보이는 세트를 고정 폴더처럼: 막대 배경 메뉴에 세트의 이름 바꾸기·잘라내기·복사·삭제 없음), `BUILD.gn` 둘. 세트가 보이지 않으면 모든 자리가 업스트림 식과 같은 값 |
 
 - 시험: `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<앱> cargo test -p pegboard-core --test e2e_bookmark_sets -- --ignored --test-threads=1`(GUI 세션, 50개, 약 2분). `fork-core` 묶음에 들어 있다.
+- 보이는 세트를 북마크 관리자에서 묶음 밖으로 옮기면 기본이 보이지만 설정의 UUID는 남는다: 다시 묶음 안으로 옮기면 그 세트가 다시 보인다. 지울 때와 기본을 고를 때만 설정을 비운다(`ClearPref`).
 - 업스트림 그대로 둔 것: 앱 메뉴·맥 메뉴 막대의 "북마크", 사이드 패널(그 "북마크바에 추가/삭제" 포함), 북마크 관리자, 주소창 제안. 세트는 거기서 폴더로 보인다.
 - 리베이스 때 볼 것: `rebase.sh check` 보고서의 "Bookmark bar sites left"(패치를 얹은 막대 파일에 남은 `BookmarkBarFolder()`·`kBookmarkBarNode`·`BOOKMARK_BAR` 자리 수, 0이어야 한다)와 `rebase/watch`의 북마크 파일들. `BookmarkAllUserNodesRemoved()`의 뜻이 바뀌면 선택기의 갱신을 다시 본다. 159에서는 `ShowFolderMenuForFolder`가 `ShowFolderMenu(mojom::NodeId)`로 합쳐져 패치가 한 자리 충돌한다(spike-findings "3-2 작업 5").
 

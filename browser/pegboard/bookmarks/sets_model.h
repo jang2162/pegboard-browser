@@ -33,6 +33,9 @@ enum class NameError {
   kBadCharacter,
   kReserved,
   kTaken,
+  // Not a name problem: the container cannot be made (its UUID is taken by
+  // a node that is not a usable folder).
+  kUnavailable,
 };
 
 // The container folder (the local node with kContainerUuid, a folder that is

@@ -19,6 +19,7 @@
 #include "pegboard/bookmarks/bookmark_sets.h"
 #include "pegboard/bookmarks/sets_model.h"
 #include "pegboard/bookmarks/strings.h"
+#include "pegboard/ui/buildflags.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
@@ -55,6 +56,8 @@ std::u16string NameErrorText(NameError error) {
       return s::kNameReserved;
     case NameError::kTaken:
       return s::kNameTaken;
+    case NameError::kUnavailable:
+      return s::kUnavailable;
   }
   return std::u16string();
 }
@@ -96,7 +99,10 @@ void SetDialog::ShowDelete(BrowserWindowInterface* browser,
 void SetDialog::Show(BrowserWindowInterface* browser,
                      std::unique_ptr<SetDialog> dialog) {
   if (g_current != dialog.get()) {
-    // One at a time: the one shown stays.
+    // One at a time: the one shown stays and comes to the front.
+    if (g_current && g_current->widget_) {
+      g_current->widget_->Activate();
+    }
     return;
   }
   SetDialog* d = dialog.release();  // Deleted when its widget goes.
@@ -187,8 +193,7 @@ SetDialog::~SetDialog() {
 }
 
 bool SetDialog::OnAcceptPressed() {
-  OnAccept();
-  return true;
+  return OnAccept();
 }
 
 const BookmarkNode* SetDialog::Set() const {
@@ -219,27 +224,35 @@ void SetDialog::UpdateName() {
                               checked.has_value());
 }
 
-void SetDialog::OnAccept() {
+bool SetDialog::OnAccept() {
   BookmarkSets* sets = BookmarkSets::Get(profile_);
   if (!sets) {
-    return;
+    return true;
   }
   switch (kind_) {
-    case Kind::kNew:
-      // Makes the set and shows it (K9).
-      std::ignore = sets->Create(name_->GetText());
-      return;
+    case Kind::kNew: {
+      // Makes the set and shows it (K9). When it cannot be made the dialog
+      // stays, with the reason.
+      auto made = sets->Create(name_->GetText());
+      if (!made.has_value()) {
+        error_->SetText(NameErrorText(made.error()));
+        delegate_->SetButtonEnabled(ui::mojom::DialogButton::kOk, false);
+        return false;
+      }
+      return true;
+    }
     case Kind::kRename:
       if (const BookmarkNode* set = Set()) {
         std::ignore = sets->Rename(set, name_->GetText());
       }
-      return;
+      return true;
     case Kind::kDelete:
       if (const BookmarkNode* set = Set()) {
         sets->Delete(set, bookmark_sets::DeleteMode::kMoveToOther);
       }
-      return;
+      return true;
   }
+  return true;
 }
 
 void SetDialog::OnDeleteContents() {
@@ -249,6 +262,8 @@ void SetDialog::OnDeleteContents() {
   }
   widget_->Close();
 }
+
+#if BUILDFLAG(PEGBOARD_TEST_HOOKS)
 
 // static
 SetDialog* SetDialog::CurrentForTesting() {
@@ -304,5 +319,7 @@ base::DictValue SetDialog::DescribeForTesting() const {
   }
   return out;
 }
+
+#endif  // BUILDFLAG(PEGBOARD_TEST_HOOKS)
 
 }  // namespace pegboard

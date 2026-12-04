@@ -12,6 +12,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/values.h"
+#include "pegboard/ui/buildflags.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
@@ -61,10 +62,12 @@ class SetDialog : public views::TextfieldController,
   // does, and pressing a button ("ok", "cancel", "deleteContents") through
   // the function its click runs. Pressing a disabled or missing button does
   // nothing and returns false.
+#if BUILDFLAG(PEGBOARD_TEST_HOOKS)
   static SetDialog* CurrentForTesting();
   void TypeForTesting(std::u16string_view text);
   bool PressForTesting(std::string_view button);
   base::DictValue DescribeForTesting() const;
+#endif  // BUILDFLAG(PEGBOARD_TEST_HOOKS)
 
   // views::TextfieldController:
   void ContentsChanged(views::Textfield* sender,
@@ -82,7 +85,7 @@ class SetDialog : public views::TextfieldController,
   // The set this dialog is about, if it is still a set.
   const bookmarks::BookmarkNode* Set() const;
   void UpdateName();
-  void OnAccept();
+  bool OnAccept();
   void OnDeleteContents();
 
   std::unique_ptr<views::DialogDelegate> delegate_;

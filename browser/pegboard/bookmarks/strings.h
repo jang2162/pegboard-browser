@@ -35,6 +35,8 @@ inline constexpr char16_t kNameBadCharacter[] =
 inline constexpr char16_t kNameReserved[] =
     u"‘기본’은 세트 이름으로 쓸 수 없습니다.";
 inline constexpr char16_t kNameTaken[] = u"같은 이름의 세트가 있습니다.";
+inline constexpr char16_t kUnavailable[] =
+    u"북마크 세트 폴더를 만들 수 없습니다. 북마크 관리자에서 확인하세요.";
 
 // The delete dialog: "‘<name>’ 세트를 삭제합니다." and the count line.
 inline constexpr char16_t kDeleteTitle[] = u"세트 삭제";

@@ -38,6 +38,20 @@ BookmarkParentFolder BarFolder(BrowserWindowInterface* browser) {
   return BarFolder(browser ? browser->GetProfile() : nullptr);
 }
 
+bool IsShownSet(Profile* profile, const bookmarks::BookmarkNode* node) {
+  BookmarkSets* sets = BookmarkSets::Get(profile);
+  return sets && node && sets->Selected() == node;
+}
+
+bool AnyPermanent(Profile* profile,
+                  const std::vector<raw_ptr<const bookmarks::BookmarkNode,
+                                            VectorExperimental>>& selection) {
+  return std::ranges::any_of(
+      selection, [profile](const bookmarks::BookmarkNode* node) {
+        return node->is_permanent_node() || IsShownSet(profile, node);
+      });
+}
+
 bookmarks::BookmarkNodeId BarNodeId(BrowserWindowInterface* browser) {
   BookmarkSets* sets =
       BookmarkSets::Get(browser ? browser->GetProfile() : nullptr);

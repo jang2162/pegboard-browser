@@ -74,7 +74,7 @@ const BookmarkNode* BookmarkSets::Container() const {
 
 void BookmarkSets::Select(const BookmarkNode* set) {
   if (!set) {
-    prefs_->SetString(kSelectedSetPref, std::string());
+    prefs_->ClearPref(kSelectedSetPref);
     return;
   }
   const std::string uuid = set->uuid().AsLowercaseString();
@@ -90,8 +90,9 @@ BookmarkSets::Create(std::u16string_view name) {
                    bookmark_sets::CheckName(*model_, name, nullptr));
   const BookmarkNode* set = bookmark_sets::CreateSet(*model_, checked);
   if (!set) {
-    // The container's UUID is taken by something else: nothing is made.
-    return base::unexpected(bookmark_sets::NameError::kTaken);
+    // The container's UUID is taken by something else (not a folder, or in
+    // the account storage): nothing is made, and the person is told so.
+    return base::unexpected(bookmark_sets::NameError::kUnavailable);
   }
   Select(set);
   return set;
@@ -187,7 +188,7 @@ void BookmarkSets::OnWillRemoveBookmarks(const BookmarkNode* parent,
   // selection goes back to the default first, so that the bars, told now
   // while every node is still alive, drop their buttons and show the default
   // (the preference change tells them).
-  prefs_->SetString(kSelectedSetPref, std::string());
+  prefs_->ClearPref(kSelectedSetPref);
   Refresh(/*force=*/false);
 }
 
@@ -219,7 +220,9 @@ const BookmarkNode* BookmarkSets::GetSuggestion(const GURL& url) {
 // Even right after the person moved a bookmark out of the suggested folder,
 // the next one goes to the shown set again.
 base::TimeDelta BookmarkSets::GetBackoffTime() {
-  return base::TimeDelta();
+  // (Upstream keeps a rejected folder out while its back-off time is still
+  // ahead: 1 ms is over by the next save.)
+  return base::Milliseconds(1);
 }
 
 std::string BookmarkSets::GetFeatureNameForMetrics() {

@@ -28,6 +28,13 @@ void BarCommand(const base::DictValue& command,
                 base::DictValue& result,
                 base::FunctionRef<void(std::string)> fail);
 
+// The removal invariant's watch (design 5.3): added to every loaded
+// profile's bookmark model (after its BookmarkSets), and how many times it
+// was broken so far.
+void WatchRemovals();
+int RemovalViolations();
+void StopWatchingRemovals();
+
 // The dialog of the selector shown now (set_dialogs.h), or null.
 base::Value DescribeDialog();
 

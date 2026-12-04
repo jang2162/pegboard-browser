@@ -88,6 +88,8 @@ const char* NameErrorText(NameError error) {
       return "reserved";
     case NameError::kTaken:
       return "taken";
+    case NameError::kUnavailable:
+      return "unavailable";
   }
   return "?";
 }
@@ -463,6 +465,7 @@ base::DictValue State() {
   }
   state.Set("windows", std::move(windows));
   state.Set("dialog", DescribeDialog());
+  state.Set("removalViolations", RemovalViolations());
   return state;
 }
 
@@ -478,6 +481,7 @@ void LayOutBars() {
 }
 
 base::DictValue RunCommand(const base::DictValue& command) {
+  WatchRemovals();
   Run run(command);
   const std::string* cmd = run.Str("cmd");
   if (!cmd) {
@@ -579,6 +583,7 @@ void StartTestCommands() {
 
 void StopTestCommands() {
   Instance().reset();
+  StopWatchingRemovals();
 }
 
 }  // namespace pegboard::bookmark_sets

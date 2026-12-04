@@ -5,12 +5,19 @@
 #ifndef PEGBOARD_BOOKMARKS_BAR_HOOKS_H_
 #define PEGBOARD_BOOKMARKS_BAR_HOOKS_H_
 
+#include <vector>
+
+#include "base/memory/raw_ptr.h"
 #include "chrome/browser/bookmarks/bookmark_node_types.h"
 #include "chrome/browser/bookmarks/bookmark_parent_folder.h"
 
 class BookmarkBarView;
 class BrowserWindowInterface;
 class Profile;
+
+namespace bookmarks {
+class BookmarkNode;
+}  // namespace bookmarks
 
 // What pegboard-bookmark-sets.patch calls from the bookmark bar
 // (bookmark_bar_view.cc) and the bookmark context menu
@@ -24,6 +31,19 @@ namespace pegboard {
 // BookmarkParentFolder::BookmarkBarFolder().
 BookmarkParentFolder BarFolder(Profile* profile);
 BookmarkParentFolder BarFolder(BrowserWindowInterface* browser);
+
+// Whether `node` is the set `profile`'s bookmark bars show now. The bookmark
+// context menu treats it like the permanent folder it stands in for: opened
+// on the bar's background or overflow, the menu offers no rename, cut, copy,
+// move or remove of the set (those go through the selector's dialogs). Never
+// true without a shown set.
+bool IsShownSet(Profile* profile, const bookmarks::BookmarkNode* node);
+
+// Whether any node of `selection` is permanent or the shown set (the
+// context menu's "is any node permanent").
+bool AnyPermanent(Profile* profile,
+                  const std::vector<raw_ptr<const bookmarks::BookmarkNode,
+                                            VectorExperimental>>& selection);
 
 // BarFolder as a node ID: the shown set's ID, else
 // PermanentFolderType::kBookmarkBarNode.

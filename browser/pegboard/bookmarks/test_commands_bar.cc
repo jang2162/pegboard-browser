@@ -4,26 +4,39 @@
 
 #include "pegboard/bookmarks/test_commands_bar.h"
 
+#include <initializer_list>
+#include <map>
+#include <memory>
+#include <set>
 #include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/uuid.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/bookmarks/bookmark_merged_surface_service.h"
 #include "chrome/browser/bookmarks/bookmark_merged_surface_service_factory.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/bookmarks/bookmark_parent_folder.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/bookmarks/bookmark_context_menu_controller.h"
 #include "chrome/browser/ui/bookmarks/bookmark_stats.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/views/bookmarks/bookmark_bar_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "components/bookmarks/browser/base_bookmark_model_observer.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_node.h"
+#include "components/bookmarks/browser/bookmark_utils.h"
 #include "pegboard/bookmarks/bar_hooks.h"
 #include "pegboard/bookmarks/set_dialogs.h"
 #include "pegboard/bookmarks/set_selector.h"
@@ -37,9 +50,112 @@
 #include "ui/views/view.h"
 #include "ui/views/view_utils.h"
 
+// A friend of BookmarkBarView (bookmark_bar_view.h), defined here in test
+// hook builds only, to read which nodes the bar's buttons stand for. (Test
+// binaries have a helper class of this name; this browser-side one has no
+// member of the same name.)
+class BookmarkBarViewTestHelper {
+ public:
+  static std::vector<const bookmarks::BookmarkNode*> PegboardButtonNodes(
+      BookmarkBarView* bar) {
+    std::vector<const bookmarks::BookmarkNode*> nodes;
+    for (const auto& button_and_node : bar->bookmark_buttons_) {
+      nodes.push_back(button_and_node.second);
+    }
+    return nodes;
+  }
+};
+
 namespace pegboard::bookmark_sets {
 
 namespace {
+
+using bookmarks::BookmarkModel;
+using bookmarks::BookmarkNode;
+
+int g_removal_violations = 0;
+
+// The bars of `profile`'s windows (incognito ones included).
+std::vector<BookmarkBarView*> BarsOf(Profile* profile) {
+  std::vector<BookmarkBarView*> bars;
+  for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
+    if (browser->GetProfile()->GetOriginalProfile() != profile) {
+      continue;
+    }
+    BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser);
+    if (view && view->bookmark_bar()) {
+      bars.push_back(view->bookmark_bar());
+    }
+  }
+  return bars;
+}
+
+// The removal invariant (design 5.3): a model observer added after the
+// profile's BookmarkSets. When a node is about to be removed no bar button
+// stands for anything under it (a shown set going away: the bars were told
+// first), and after
+// the removal every button's node is still in the tree. The removed nodes
+// stay alive meanwhile in the undo service (which keeps them for an undo).
+class RemovalWatch : public bookmarks::BaseBookmarkModelObserver {
+ public:
+  RemovalWatch(Profile* profile, BookmarkModel* model)
+      : profile_(profile), model_(model) {
+    model_->AddObserver(this);
+  }
+  ~RemovalWatch() override { model_->RemoveObserver(this); }
+
+  void BookmarkModelChanged() override {}
+
+  void OnWillRemoveBookmarks(const BookmarkNode* parent,
+                             size_t old_index,
+                             const BookmarkNode* node,
+                             const base::Location& location) override {
+    for (BookmarkBarView* bar : BarsOf(profile_)) {
+      for (const BookmarkNode* shown :
+           ::BookmarkBarViewTestHelper::PegboardButtonNodes(bar)) {
+        // A button for the removed node itself is the bar's own business
+        // (it drops it on the removal notice, upstream's way); a button
+        // under it means the shown folder is going away with buttons left.
+        if (shown != node && shown->HasAncestor(node)) {
+          ++g_removal_violations;
+        }
+      }
+    }
+  }
+
+  void BookmarkNodeRemoved(const BookmarkNode* parent,
+                           size_t old_index,
+                           const BookmarkNode* node,
+                           const std::set<GURL>& no_longer_bookmarked,
+                           const base::Location& location) override {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&RemovalWatch::AfterRemoval,
+                                  weak_factory_.GetWeakPtr()));
+  }
+
+ private:
+  void AfterRemoval() {
+    for (BookmarkBarView* bar : BarsOf(profile_)) {
+      for (const BookmarkNode* shown :
+           ::BookmarkBarViewTestHelper::PegboardButtonNodes(bar)) {
+        if (!shown->HasAncestor(model_->root_node())) {
+          ++g_removal_violations;
+        }
+      }
+    }
+  }
+
+  const raw_ptr<Profile> profile_;
+  const raw_ptr<BookmarkModel> model_;
+  base::WeakPtrFactory<RemovalWatch> weak_factory_{this};
+};
+
+std::map<BookmarkModel*, std::unique_ptr<RemovalWatch>>& Watches() {
+  static base::NoDestructor<
+      std::map<BookmarkModel*, std::unique_ptr<RemovalWatch>>>
+      watches;
+  return *watches;
+}
 
 using bookmarks::BookmarkModel;
 using bookmarks::BookmarkNode;
@@ -261,13 +377,49 @@ void BarCommand(const base::DictValue& command,
       fail("not a folder");
       return;
     }
+    // As a click on its button does: only a folder with a button on the bar.
+    if (!bar->GetMenuButtonForFolder(
+            BookmarkParentFolder::FromFolderNode(node))) {
+      fail("no button");
+      return;
+    }
     bar->ShowFolderMenu(node->id());
     result.Set("items", MenuItemsAndClose(bar));
     return;
   }
   if (cmd == "bar.overflowMenu") {
+    if (!bar->overflow_button()->GetVisible()) {
+      fail("no overflow button");
+      return;
+    }
     bar->ShowFolderMenu(BarNodeId(browser));
     result.Set("items", MenuItemsAndClose(bar));
+    return;
+  }
+  if (cmd == "bar.backgroundMenu") {
+    // The context menu the bar's background (or the overflow button) opens:
+    // its target is BarNodeId (bookmark_bar_view.cc, 1459), as a node.
+    const bookmarks::BookmarkNodeId target = BarNodeId(browser);
+    const BookmarkNode* folder =
+        std::holds_alternative<int64_t>(target)
+            ? bookmarks::GetBookmarkNodeByID(model, std::get<int64_t>(target))
+            : model->bookmark_bar_node();
+    BookmarkContextMenuController controller(
+        gfx::NativeWindow(), nullptr, browser, profile,
+        BookmarkLaunchLocation::kNone, {folder}, /*can_paste=*/false);
+    base::DictValue enabled;
+    for (const auto& [name, id] :
+         std::initializer_list<std::pair<const char*, int>>{
+             {"remove", IDC_BOOKMARK_BAR_REMOVE},
+             {"cut", IDC_CUT},
+             {"copy", IDC_COPY},
+             {"rename", IDC_BOOKMARK_BAR_RENAME_FOLDER},
+             {"addPage", IDC_BOOKMARK_BAR_ADD_NEW_BOOKMARK},
+             {"addFolder", IDC_BOOKMARK_BAR_NEW_FOLDER}}) {
+      enabled.Set(name, controller.IsCommandIdEnabled(id));
+    }
+    result.Set("target", folder->uuid().AsLowercaseString());
+    result.Set("enabled", std::move(enabled));
     return;
   }
   if (cmd == "bar.addToBar" || cmd == "bar.removeFromBar") {
@@ -291,6 +443,24 @@ void BarCommand(const base::DictValue& command,
     return;
   }
   SelectorCommand(command, cmd, SelectorOf(bar), result, fail);
+}
+
+void WatchRemovals() {
+  for (Profile* profile :
+       g_browser_process->profile_manager()->GetLoadedProfiles()) {
+    BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile);
+    if (model && !Watches().contains(model)) {
+      Watches()[model] = std::make_unique<RemovalWatch>(profile, model);
+    }
+  }
+}
+
+int RemovalViolations() {
+  return g_removal_violations;
+}
+
+void StopWatchingRemovals() {
+  Watches().clear();
 }
 
 base::Value DescribeDialog() {
