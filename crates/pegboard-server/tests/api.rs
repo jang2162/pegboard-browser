@@ -502,6 +502,7 @@ fn forwarded_for_only_with_trust_proxy() {
             Config {
                 public_url: "https://pegboard.example.invalid".into(),
                 trust_proxy: trust,
+                timings: Default::default(),
             },
             Store::memory().unwrap(),
             Box::new(|_| {}),
