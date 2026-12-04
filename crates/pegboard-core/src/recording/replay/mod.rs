@@ -392,8 +392,9 @@ async fn answer(inner: &Inner, method: &str, path: &str, hosts: &[String]) -> An
 }
 
 /// `screen/<target>/<file>` of the recording: every directory on the way a real one, the
-/// file a regular file (never through a link) of at most `limit` bytes.
-fn read_frame(
+/// file a regular file (never through a link) of at most `limit` bytes (`FileTooLarge`
+/// above it). Also the Pegboard page's frames (`ui::read_frame`).
+pub(crate) fn read_frame(
     paths: &Paths,
     recording_id: &str,
     target: &str,
@@ -414,7 +415,10 @@ fn read_frame(
     let mut bytes = Vec::new();
     f.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Err(refused());
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::FileTooLarge,
+            "the frame is too large",
+        ));
     }
     Ok(bytes)
 }

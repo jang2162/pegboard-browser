@@ -22,6 +22,7 @@ pub mod service;
 pub mod session;
 pub mod settings;
 pub mod testenv;
+pub mod ui;
 pub mod upload;
 
 /// The release version `release.sh` builds with (`PEGBOARD_RELEASE_VERSION`, e.g.

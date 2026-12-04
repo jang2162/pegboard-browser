@@ -617,6 +617,13 @@ impl ConfirmBroker {
         })
     }
 
+    /// Every notice from now on, for something that only shows them (the Pegboard page's
+    /// change notices). Unlike `subscribe` it is no responder: it never keeps a question
+    /// open that nobody can answer.
+    pub fn observe(&self) -> broadcast::Receiver<ConfirmNotice> {
+        self.table.lock().unwrap().notices.subscribe()
+    }
+
     /// Sets or clears the browser responder. The waiting confirmations lose the browser
     /// they had (its link is gone); those nobody else can answer end as `NoResponder`.
     /// The old browser's windows are closed (in the background; a link that is gone just

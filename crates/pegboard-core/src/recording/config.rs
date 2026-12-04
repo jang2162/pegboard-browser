@@ -73,7 +73,8 @@ impl RecordingConfig {
         file.recording.checked()
     }
 
-    fn checked(mut self) -> Result<RecordingConfig, String> {
+    /// The checks every way in makes (the file at start, the Pegboard page's settings).
+    pub fn checked(mut self) -> Result<RecordingConfig, String> {
         if !MAX_AGE_DAYS.contains(&self.max_age_days) {
             return Err(format!(
                 "max_age_days must be from {} to {} (is {})",

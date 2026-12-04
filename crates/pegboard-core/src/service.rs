@@ -34,6 +34,8 @@ use crate::recording::replay::ReplayServer;
 use crate::recording::store::RecordingStore;
 use crate::runner::{Runner, AGENT_BROWSER_VERSION};
 use crate::session::SessionManager;
+use crate::ui::history::History;
+use crate::ui::{Topic, UiAnswer, UiBackend, UiError, UiNotifier};
 
 /// Time one session may take to close while the daemon shuts down.
 const SESSION_CLOSE_LIMIT: Duration = Duration::from_secs(15);
@@ -124,6 +126,12 @@ pub struct Daemon {
     _proxy: Arc<ProxyServer>,
     /// Commands that ask a person wait here (`confirm.*`).
     confirm: Arc<ConfirmBroker>,
+    /// Tells the built-in Pegboard page what changed (fork only).
+    ui_notifier: Option<UiNotifier>,
+    /// The page's past decisions, cached per recording.
+    history: History,
+    /// One settings write at a time.
+    settings_lock: Arc<Mutex<()>>,
     chrome_version: String,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
     /// Set once shutdown begins; new sessions and commands are refused from then on.
@@ -496,24 +504,48 @@ impl Daemon {
         let (stop, _) = watch::channel(false);
         let idle = idle_period(crate::testenv::var("PEGBOARD_TEST_IDLE_SECS").as_deref());
         let confirm = ConfirmBroker::new(confirm_timeout());
-        let daemon = Arc::new_cyclic(|me| Daemon {
-            paths,
-            browser,
-            sessions,
-            runner,
-            recorder,
-            store,
-            replay,
-            _proxy: proxy,
-            confirm,
-            chrome_version,
-            slots: Mutex::new(HashMap::new()),
-            stopping: AtomicBool::new(false),
-            idle,
-            shutdown_done: AsyncMutex::new(false),
-            stop,
-            me: me.clone(),
+        let daemon = Arc::new_cyclic(|me: &Weak<Daemon>| {
+            // The built-in page's requests are answered by this daemon (fork only); until
+            // it is assembled they get `internal`.
+            let backend: Weak<dyn UiBackend> = me.clone();
+            let ui_notifier = browser.serve_ui(backend).map(|(_, notifier)| notifier);
+            Daemon {
+                paths,
+                browser,
+                sessions,
+                runner,
+                recorder,
+                store,
+                replay,
+                _proxy: proxy,
+                confirm,
+                ui_notifier,
+                history: History::default(),
+                settings_lock: Arc::default(),
+                chrome_version,
+                slots: Mutex::new(HashMap::new()),
+                stopping: AtomicBool::new(false),
+                idle,
+                shutdown_done: AsyncMutex::new(false),
+                stop,
+                me: me.clone(),
+            }
         });
+        // A confirmation asked or ended: the page reads them again.
+        if daemon.ui_notifier.is_some() {
+            let mut notices = daemon.confirm.observe();
+            let weak = Arc::downgrade(&daemon);
+            tokio::spawn(async move {
+                loop {
+                    match notices.recv().await {
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    }
+                    let Some(d) = weak.upgrade() else { return };
+                    d.changed(&[Topic::Confirmations]);
+                }
+            });
+        }
         // What a person may allow for the rest of a session depends on its policy.
         let weak = Arc::downgrade(&daemon);
         daemon
@@ -836,7 +868,9 @@ impl Daemon {
             // `pegboard mcp --operator`).
             "recording.keep" => {
                 let p: KeepParams = params(p)?;
-                to_value(self.store.set_keep(&p.recording_id, p.keep)?)
+                let summary = self.store.set_keep(&p.recording_id, p.keep)?;
+                self.changed(&[Topic::Recordings]);
+                to_value(summary)
             }
             "recording.delete" => {
                 let p: DeleteParams = params(p)?;
@@ -844,6 +878,7 @@ impl Daemon {
                 tokio::task::spawn_blocking(move || store.delete(&p.recording_id))
                     .await
                     .map_err(|e| internal(e.to_string()))??;
+                self.changed(&[Topic::Recordings]);
                 Ok(json!({}))
             }
             "recording.prune" => {
@@ -854,6 +889,9 @@ impl Daemon {
                     .await
                     .map_err(|e| internal(e.to_string()))?
                     .map_err(|e| internal(e.to_string()))?;
+                if !actions.is_empty() {
+                    self.changed(&[Topic::Recordings]);
+                }
                 Ok(json!({ "actions": actions }))
             }
             other => Err(rpc_error(
@@ -959,6 +997,7 @@ impl Daemon {
             self.discard(&id, Some(log), true).await;
             return Err(rpc_error(codes::NOT_RUNNING, "pegboard is shutting down"));
         }
+        self.changed(&[Topic::Sessions, Topic::Recordings]);
         Ok(SessionInfo {
             token: Some(token),
             ..info
@@ -1128,6 +1167,7 @@ impl Daemon {
         } else {
             self.confirm.reopen_session(&id);
         }
+        self.changed(&[Topic::Sessions, Topic::Recordings]);
         self.prune_soon();
         result
     }
@@ -1138,7 +1178,14 @@ impl Daemon {
             return;
         }
         let store = self.store.clone();
-        tokio::task::spawn_blocking(move || prune_now(&store));
+        let notifier = self.ui_notifier.clone();
+        tokio::task::spawn_blocking(move || {
+            if prune_now(&store) {
+                if let Some(n) = notifier {
+                    n.notify(Topic::Recordings);
+                }
+            }
+        });
     }
 
     async fn exec(&self, p: CommandExecParams) -> Result<CommandExecResult, RpcError> {
@@ -1167,6 +1214,8 @@ impl Daemon {
             // starts a fresh daemon.
             self.runner.kill_daemon(&id);
         }
+        // Its last command and its recording changed.
+        self.changed(&[Topic::Sessions, Topic::Recordings]);
         result
     }
 
@@ -1212,14 +1261,20 @@ fn stop_taking_requests(stopping: &AtomicBool, replay: &ReplayServer) {
 }
 
 /// The retention rules, now; what was done goes to daemon.log.
-fn prune_now(store: &RecordingStore) {
+/// Runs the retention rules; whether they changed anything.
+fn prune_now(store: &RecordingStore) -> bool {
     match store.prune(time::OffsetDateTime::now_utc(), false) {
         Ok(done) => {
+            let any = !done.is_empty();
             for action in done {
                 eprintln!("pegboard: retention: {action:?}");
             }
+            any
         }
-        Err(e) => eprintln!("pegboard: retention: {e}"),
+        Err(e) => {
+            eprintln!("pegboard: retention: {e}");
+            false
+        }
     }
 }
 
@@ -1265,6 +1320,208 @@ fn status_of(
         stopping,
         hosted: browser.is_hosted(),
         version: crate::version().to_string(),
+    }
+}
+
+/// `sessions.*` of the page: one session id.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UiSessionParams {
+    session_id: SessionId,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UiFrameParams {
+    recording_id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UiSettingsParams {
+    recording: crate::ui::settings::RecordingSettings,
+    expected_version: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UiNoParams {}
+
+/// The page's params as `T` (unknown fields refused).
+fn ui_params<T: DeserializeOwned>(p: Value) -> Result<T, UiError> {
+    serde_json::from_value(p).map_err(|e| UiError::bad_params(format!("bad params: {e}")))
+}
+
+fn ui_json<T: Serialize>(v: T) -> Result<UiAnswer, UiError> {
+    serde_json::to_value(v)
+        .map(UiAnswer::Json)
+        .map_err(|e| UiError::internal(e.to_string()))
+}
+
+/// A blocking job of the page's (the store, files), off the async threads.
+async fn ui_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, UiError> + Send + 'static,
+) -> Result<T, UiError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| UiError::internal(e.to_string()))?
+}
+
+impl Daemon {
+    /// Tells the built-in page's open tabs to read these again (fork only).
+    fn changed(&self, topics: &[Topic]) {
+        if let Some(n) = &self.ui_notifier {
+            for t in topics {
+                n.notify(*t);
+            }
+        }
+    }
+
+    async fn ui_call(&self, method: &str, p: Value) -> Result<UiAnswer, UiError> {
+        match method {
+            "overview" => {
+                let _: UiNoParams = ui_params(p)?;
+                let store = self.store.clone();
+                let list =
+                    ui_blocking(move || store.list().map_err(|e| UiError::internal(e.to_string())))
+                        .await?;
+                let sessions: Vec<SessionInfo> = self
+                    .sessions
+                    .list()
+                    .into_iter()
+                    .map(|s| with_grants(&self.confirm, s))
+                    .collect();
+                ui_json(json!({
+                    "status": self.status(),
+                    "sessions": sessions,
+                    "pending": self.confirm.pending(),
+                    "storage": { "totalBytes": list.total_bytes, "keptBytes": list.kept_bytes },
+                }))
+            }
+            "recordings.list" => {
+                let p: crate::ui::ListParams = ui_params(p)?;
+                let store = self.store.clone();
+                let list =
+                    ui_blocking(move || store.list().map_err(|e| UiError::internal(e.to_string())))
+                        .await?;
+                crate::ui::recordings_page(list, &p).map(UiAnswer::Json)
+            }
+            "recordings.get" => {
+                let p: RecordingParams = ui_params(p)?;
+                let paths = self.paths.clone();
+                ui_blocking(move || {
+                    let model = crate::recording::replay::model::build(&paths, &p.recording_id)
+                        .map_err(|e| match e.kind() {
+                            std::io::ErrorKind::NotFound
+                            | std::io::ErrorKind::InvalidInput
+                            | std::io::ErrorKind::InvalidData => {
+                                UiError::not_found("no such recording")
+                            }
+                            _ => UiError::internal(e.to_string()),
+                        })?;
+                    ui_json(model)
+                })
+                .await
+            }
+            "recordings.frame" => {
+                let p: UiFrameParams = ui_params(p)?;
+                let paths = self.paths.clone();
+                ui_blocking(move || {
+                    crate::ui::read_frame(&paths, &p.recording_id, &p.name).map(UiAnswer::Bytes)
+                })
+                .await
+            }
+            "recordings.keep" => {
+                let p: KeepParams = ui_params(p)?;
+                let summary = self
+                    .store
+                    .set_keep(&p.recording_id, p.keep)
+                    .map_err(UiError::from_rpc)?;
+                self.changed(&[Topic::Recordings]);
+                ui_json(summary)
+            }
+            "recordings.delete" => {
+                let p: DeleteParams = ui_params(p)?;
+                let store = self.store.clone();
+                ui_blocking(move || store.delete(&p.recording_id).map_err(UiError::from_rpc))
+                    .await?;
+                self.changed(&[Topic::Recordings]);
+                ui_json(json!({}))
+            }
+            "confirmations.history" => {
+                let _: UiNoParams = ui_params(p)?;
+                let me = self.me().map_err(UiError::from_rpc)?;
+                let decisions = ui_blocking(move || {
+                    me.history
+                        .list(&me.paths)
+                        .map_err(|e| UiError::internal(e.to_string()))
+                })
+                .await?;
+                ui_json(json!({ "decisions": decisions }))
+            }
+            "confirmations.respond" => crate::ui::respond(&self.confirm, p),
+            "sessions.tabs" => {
+                let p: UiSessionParams = ui_params(p)?;
+                let id = checked_session(&p.session_id).map_err(UiError::from_rpc)?;
+                let info = self.sessions.info(&id).map_err(UiError::from_rpc)?;
+                ui_json(json!({ "targetIds": info.targets, "profile": info.profile }))
+            }
+            "sessions.close" => {
+                let p: UiSessionParams = ui_params(p)?;
+                let id = checked_session(&p.session_id).map_err(UiError::from_rpc)?;
+                let slot = self.open_slot(&id).map_err(UiError::from_rpc)?;
+                let info = self
+                    .close_open_slot(id, slot, false)
+                    .await
+                    .map_err(UiError::from_rpc)?;
+                ui_json(info)
+            }
+            "settings.get" => {
+                let _: UiNoParams = ui_params(p)?;
+                let paths = self.paths.clone();
+                let (config, version) =
+                    ui_blocking(move || crate::ui::settings::get(&paths)).await?;
+                ui_json(json!({
+                    "recording": crate::ui::settings::recording_json(&config),
+                    "version": version,
+                    "policyDefaults": pegboard_protocol::SessionPolicy::default(),
+                }))
+            }
+            "settings.set" => {
+                let p: UiSettingsParams = ui_params(p)?;
+                let (config, version) = self.save_settings(p.recording, p.expected_version).await?;
+                ui_json(json!({
+                    "recording": crate::ui::settings::recording_json(&config),
+                    "version": version,
+                }))
+            }
+            _ => Err(UiError::bad_params("unknown method")),
+        }
+    }
+
+    /// Writes the recording settings (`settings.set`, one at a time).
+    async fn save_settings(
+        &self,
+        new: crate::ui::settings::RecordingSettings,
+        expected_version: String,
+    ) -> Result<(RecordingConfig, String), UiError> {
+        let paths = self.paths.clone();
+        let lock = self.settings_lock.clone();
+        let saved = ui_blocking(move || {
+            let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+            crate::ui::settings::set(&paths, &new, &expected_version)
+        })
+        .await?;
+        self.changed(&[Topic::Settings]);
+        Ok(saved)
+    }
+}
+
+#[async_trait::async_trait]
+impl UiBackend for Daemon {
+    async fn call(&self, method: &str, params: Value) -> Result<UiAnswer, UiError> {
+        self.ui_call(method, params).await
     }
 }
 
@@ -1387,6 +1644,27 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(e.code, codes::INVALID_PARAMS);
+    }
+
+    /// The page's methods are answered only over the `Pegboard` domain (`ui_call`), never by
+    /// the socket's dispatch, which falls back to `unknown_method` for them (the real
+    /// daemon is asked in e2e_recording `socket_does_not_offer_ui_methods`).
+    #[test]
+    fn socket_does_not_offer_ui_methods() {
+        let src = include_str!("service.rs");
+        let start = src.find("    async fn dispatch(").unwrap();
+        let end = start + src[start..].find("\n    fn status(").unwrap();
+        let dispatch = &src[start..end];
+        for (m, _) in crate::ui::methods::METHODS {
+            assert!(
+                !dispatch.contains(&format!("\"{m}\"")),
+                "{m} in the socket's dispatch"
+            );
+        }
+        for word in ["ui_call", "UiBackend", "crate::ui", "methods::", "lookup("] {
+            assert!(!dispatch.contains(word), "{word} in the socket's dispatch");
+        }
+        assert!(dispatch.contains("codes::UNKNOWN_METHOD"));
     }
 
     #[test]

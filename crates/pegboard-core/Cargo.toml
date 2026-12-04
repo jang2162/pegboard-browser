@@ -22,6 +22,8 @@ rand.workspace = true
 subtle = "2.6"
 data-encoding = "2"
 toml = "0.8"
+# Writes config.toml keeping its other tables and comments (the Pegboard page's settings).
+toml_edit = "0.22"
 
 [dev-dependencies]
 tempfile.workspace = true

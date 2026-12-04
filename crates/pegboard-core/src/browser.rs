@@ -464,6 +464,22 @@ impl Browser {
         }
     }
 
+    /// Answers the built-in Pegboard page's requests while the link lives (the fork's
+    /// domain: `ui::serve_ui`), and the notifier that tells its pages what changed. Stock
+    /// Chrome has no such page: `None`.
+    pub fn serve_ui(
+        &self,
+        backend: std::sync::Weak<dyn crate::ui::UiBackend>,
+    ) -> Option<(JoinHandle<()>, crate::ui::UiNotifier)> {
+        match self.mode {
+            Mode::Stock { .. } => None,
+            Mode::Fork => Some((
+                crate::ui::serve_ui(self.conn.clone(), self.link.clone(), backend),
+                crate::ui::UiNotifier::start(self.conn.clone()),
+            )),
+        }
+    }
+
     /// The tab bridge of the agent profile whose context is `context`: the bridge extension
     /// on stock Chrome, the `Pegboard` domain on the fork.
     pub async fn tab_bridge(&self, context: &str) -> Result<Arc<dyn TabBridge>> {

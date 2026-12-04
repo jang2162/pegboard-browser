@@ -2610,3 +2610,23 @@ fn tokens_end_with_the_daemon() {
     let (port, path) = replay_parts(&url.unwrap());
     assert_eq!(replay_get(port, &path).unwrap().0, 200);
 }
+
+/// The built-in Pegboard page's methods are not methods of the core API socket: a client of
+/// the socket gets `unknown_method` for every one of them (3-3 design U5).
+#[test]
+#[ignore]
+fn socket_does_not_offer_ui_methods() {
+    let home = shared_home();
+    let paths = pegboard_core::paths::paths_in(home.path());
+    for (method, _) in pegboard_core::ui::methods::METHODS {
+        let r: Result<Value, _> = pegboard_core::api::Client::connect(&paths)
+            .unwrap()
+            .call(method, json!({}));
+        let e = r.expect_err(method);
+        assert_eq!(
+            e.code,
+            pegboard_protocol::codes::UNKNOWN_METHOD,
+            "{method}: {e:?}"
+        );
+    }
+}

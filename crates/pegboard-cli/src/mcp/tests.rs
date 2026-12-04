@@ -1566,6 +1566,15 @@ fn the_daemons_refusals_and_failures_keep_their_codes() {
         text.ends_with("\nconfirmed by a person (confirmation client)"),
         "{text}"
     );
+    h.stub.state.lock().unwrap().exec_reply = Some(Ok(
+        json!({ "success": true, "data": null, "confirmed": { "by": "ui" } }),
+    ));
+    let (err, text) = h.call("pegboard_eval", json!({ "expression": "3" }));
+    assert!(!err, "{text}");
+    assert!(
+        text.ends_with("\nconfirmed by a person on the Pegboard page"),
+        "{text}"
+    );
     // A person's answer (or its absence) is told apart in the tool result.
     h.stub.state.lock().unwrap().exec_reply = Some(Err(RpcError {
         code: codes::POLICY_DENIED.into(),
