@@ -525,6 +525,8 @@ pub fn relay_status(paths: &Paths, json: bool) -> Result<(), RpcError> {
 }
 
 pub fn relay_forget(paths: &Paths) -> Result<(), RpcError> {
+    // Not run at login any more.
+    let _ = relay_uninstall();
     let st = state::require(&paths.home, Kind::Relay).map_err(|_| RpcError {
         code: codes::INVALID_PARAMS.into(),
         message: "this machine is not enrolled as a relay".into(),
@@ -660,5 +662,47 @@ pub fn browser_list(paths: &Paths, json: bool, details: bool) -> Result<(), RpcE
             },
         );
     }
+    Ok(())
+}
+
+pub fn relay_install(paths: &Paths, allow_dev_binary: bool) -> Result<(), RpcError> {
+    use pegboard_remote::relay::install;
+    let fail = |m: String| RpcError {
+        code: codes::INVALID_PARAMS.into(),
+        message: m,
+        data: None,
+    };
+    let exe = pegboard_core::launcher::self_exe().map_err(|e| fail(e.to_string()))?;
+    let agents = install::agents_dir().ok_or_else(|| fail("HOME is not set".into()))?;
+    let from_env = std::env::var_os("PEGBOARD_HOME").is_some();
+    let (path, plist) =
+        install::prepare(&paths.home, from_env, &exe, &agents, allow_dev_binary).map_err(fail)?;
+    install::install(&path, &plist).map_err(|m| RpcError {
+        code: codes::INTERNAL.into(),
+        message: m,
+        data: None,
+    })?;
+    println!("installed {} ({})", install::LABEL, path.display());
+    eprintln!(
+        "macOS may say a background item was added; keep it on in System Settings > Login Items."
+    );
+    Ok(())
+}
+
+pub fn relay_uninstall() -> Result<(), RpcError> {
+    use pegboard_remote::relay::install;
+    let agents = install::agents_dir().ok_or_else(|| RpcError {
+        code: codes::INVALID_PARAMS.into(),
+        message: "HOME is not set".into(),
+        data: None,
+    })?;
+    install::uninstall(&agents.join(format!("{}.plist", install::LABEL))).map_err(|m| {
+        RpcError {
+            code: codes::INTERNAL.into(),
+            message: m,
+            data: None,
+        }
+    })?;
+    println!("uninstalled {}", install::LABEL);
     Ok(())
 }
