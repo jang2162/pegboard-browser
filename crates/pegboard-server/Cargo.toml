@@ -35,7 +35,7 @@ subtle = "2.6"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 tower = { version = "0.5", features = ["util"] }
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
 
 [dev-dependencies]
@@ -45,3 +45,5 @@ pegboard-testkit = { path = "../pegboard-testkit" }
 tokio-tungstenite.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 time.workspace = true
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+libc = "0.2"
