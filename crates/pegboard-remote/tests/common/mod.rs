@@ -241,6 +241,24 @@ impl Rig {
         Stream::open(&api, &v, st.head, &self.relay_id, pegboard_core::version()).await
     }
 
+    /// A device member's stream that brings the relay the log entries it lacks.
+    pub async fn stream_bringing(&self, m: &Member) -> Result<Stream, RpcError> {
+        let mut st = m.state(Kind::Device).unwrap();
+        let api = account::api_for(&m.home(), &m.store, &st).unwrap();
+        let (v, _, entries) = account::sync_log_entries(&m.home(), &api, &mut st)
+            .await
+            .unwrap();
+        Stream::open_with(
+            &api,
+            &v,
+            st.head,
+            Some(&entries),
+            &self.relay_id,
+            pegboard_core::version(),
+        )
+        .await
+    }
+
     /// A second device in the account, with `use` on the relay if `grant`.
     pub async fn device(&self, name: &str, grant: bool) -> Member {
         let d = Member::new();

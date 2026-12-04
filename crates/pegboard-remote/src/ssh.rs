@@ -16,8 +16,11 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 pub const DEFAULT_REMOTE_BIN: &str = "/Applications/Pegboard.app/Contents/Helpers/pegboard";
 /// Another remote `pegboard` (an absolute path of plain characters).
 pub const REMOTE_BIN_ENV: &str = "PEGBOARD_SSH_REMOTE_BIN";
-/// A line's largest size (the core API's).
+/// A request line's largest size (the core API's).
 pub const MAX_LINE: usize = 4 << 20;
+/// An answer line's largest size: `files.get` returns up to 5 MiB in base64 (about 6.7 MiB),
+/// so answers get the end-to-end channel's 16 MiB.
+pub const MAX_ANSWER: usize = 16 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshTarget {
@@ -186,22 +189,27 @@ fn rpc(code: &str, m: impl Into<String>) -> RpcError {
 impl SshCore {
     pub fn connect(target: &SshTarget) -> Result<SshCore, RpcError> {
         let bin = remote_bin().map_err(|m| rpc(codes::INVALID_PARAMS, m))?;
-        let mut child = Command::new("ssh")
+        let child = Command::new("ssh")
             .args(target.command_line(&bin))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|e| rpc(codes::RELAY_OFFLINE, format!("cannot run ssh: {e}")))?;
+        Ok(SshCore::over(target, child))
+    }
+
+    /// Over a child that speaks the core API on its stdin and stdout.
+    fn over(target: &SshTarget, mut child: Child) -> SshCore {
         let stdin = child.stdin.take().expect("piped");
         let stdout = BufReader::new(child.stdout.take().expect("piped"));
-        Ok(SshCore {
+        SshCore {
             target: target.clone(),
             child,
             stdin,
             stdout,
             next_id: 1,
-        })
+        }
     }
 }
 
@@ -236,7 +244,7 @@ impl CoreLink for SshCore {
             .and_then(|_| self.stdin.flush())
             .map_err(|_| gone())?;
         let mut answer = Vec::new();
-        let mut limited = std::io::Read::take(&mut self.stdout, MAX_LINE as u64 + 1);
+        let mut limited = std::io::Read::take(&mut self.stdout, MAX_ANSWER as u64 + 1);
         let n = limited.read_until(b'\n', &mut answer).map_err(|_| gone())?;
         if n == 0 || answer.last() != Some(&b'\n') {
             return Err(gone());
@@ -331,5 +339,21 @@ mod tests {
         ] {
             assert!(SshTarget::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A `files.get` answer (5 MiB in base64, over the 4 MiB request limit) comes through.
+    #[test]
+    fn answers_over_the_request_limit_come_through() {
+        let script = r#"read l; printf '{"jsonrpc":"2.0","id":1,"result":"'; head -c 7000000 /dev/zero | tr '\0' a; printf '"}\n'"#;
+        let child = Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let t = SshTarget::parse("ssh://host.example.invalid").unwrap();
+        let mut core = SshCore::over(&t, child);
+        let v = core.call("files.get", serde_json::json!({})).unwrap();
+        assert_eq!(v.as_str().unwrap().len(), 7_000_000);
     }
 }

@@ -24,6 +24,8 @@ pub struct Hostile {
     pub pair_tamper: Mutex<bool>,
     /// A removed member keeps its sockets and streams (the server hides the removal).
     pub no_kick: Mutex<bool>,
+    /// `POST /v1/auth/token` tells this member it was removed (with no log to show it).
+    pub say_removed: Mutex<Option<MemberId>>,
     /// Extra presence rows: (relay, version).
     pub presence_lie: Mutex<Vec<(MemberId, String)>>,
 }

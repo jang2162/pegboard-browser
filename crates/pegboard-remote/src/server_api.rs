@@ -72,6 +72,10 @@ pub fn tls_for(
 /// The JSON of an error answer.
 fn server_error(status: u16, body: &[u8]) -> RemoteError {
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    if status == 401 && v["error"]["code"] == "member_removed" {
+        let entries = serde_json::from_value(v["log"]["entries"].clone()).unwrap_or_default();
+        return RemoteError::Removed { entries };
+    }
     RemoteError::Server {
         status,
         code: v["error"]["code"].as_str().unwrap_or("http").to_owned(),

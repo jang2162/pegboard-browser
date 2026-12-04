@@ -102,6 +102,7 @@ async fn client_stream_reaches_the_relay_and_back() {
         relay: r.id.clone(),
         version: "0.1.0-dev".into(),
         levels: vec![Level::Use],
+        head: open.head,
     });
     r.ws.send_relay(RelayFrame::Data { stream, bytes: m2 })
         .await;

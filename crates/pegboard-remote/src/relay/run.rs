@@ -48,6 +48,8 @@ pub struct Opts {
     pub drain: Duration,
     /// The file watched for a new version (default: this executable).
     pub exe: Option<PathBuf>,
+    /// How often the log is fetched again without a notice.
+    pub resync: Duration,
 }
 
 impl Default for Opts {
@@ -59,6 +61,7 @@ impl Default for Opts {
             check_binary: Some(Duration::from_secs(60)),
             drain: Duration::from_secs(30),
             exe: None,
+            resync: Duration::from_secs(60),
         }
     }
 }
@@ -74,11 +77,20 @@ struct StreamHandle {
     tx: mpsc::UnboundedSender<Vec<u8>>,
 }
 
+/// The method a device uses, inside the end-to-end channel, to bring the log entries this
+/// relay lacks (design 11, tail hiding). The relay verifies and applies them itself.
+pub use crate::client::LOG_METHOD;
+
 struct Shared {
     home: PathBuf,
     api: ServerApi,
     caps: Caps,
-    audit: Audit,
+    audit: Arc<Audit>,
+    /// A live device showed a head this relay could not verify: until the verified log
+    /// reaches it (or that device loses `use`), only streams that bring the log are served.
+    stale: Mutex<Option<(pegboard_tunnel::log::Head, MemberId)>>,
+    /// The verified log says this relay was removed.
+    removed: Notify,
     link: Arc<dyn DaemonLink>,
     log: Mutex<LogView>,
     streams: Mutex<HashMap<u32, StreamHandle>>,
@@ -131,6 +143,7 @@ impl Shared {
             state: verified,
             entries,
         };
+        self.check_stale();
         Ok(())
     }
 
@@ -148,6 +161,90 @@ impl Shared {
             return Vec::new();
         }
         l.state.levels(&self.me(), device)
+    }
+
+    /// Fail closed: every other stream ends, and only streams that bring the log are served
+    /// until the verified log reaches `head`.
+    fn go_stale(&self, head: pegboard_tunnel::log::Head, claimant: &MemberId, keep: u32) {
+        *self.stale.lock().unwrap() = Some((head, claimant.clone()));
+        let others: Vec<u32> = self
+            .streams
+            .lock()
+            .unwrap()
+            .keys()
+            .copied()
+            .filter(|s| *s != keep)
+            .collect();
+        for s in others {
+            self.streams.lock().unwrap().remove(&s);
+            self.send(RelayFrame::Close {
+                stream: s,
+                reason: "log_withheld".into(),
+            });
+        }
+        self.audit.event(
+            "relay.stale",
+            serde_json::json!({ "theirs": head.seq, "device": claimant }),
+        );
+    }
+
+    /// Clears the stale mark once the verified log reaches its head, or its claimant lost
+    /// `use`.
+    fn check_stale(&self) {
+        let mut st = self.stale.lock().unwrap();
+        if let Some((head, who)) = st.clone() {
+            let ours = self.log.lock().unwrap().state.head;
+            if ours.seq >= head.seq || !self.levels_of(&who).contains(&Level::Use) {
+                *st = None;
+                drop(st);
+                self.audit
+                    .event("relay.fresh", serde_json::json!({ "seq": ours.seq }));
+            }
+        }
+    }
+
+    /// Verifies and applies log entries a device brought (`relay.log`); the new head.
+    fn take_entries(
+        &self,
+        params: &serde_json::Value,
+    ) -> Result<pegboard_tunnel::log::Head, String> {
+        let entries: Vec<SignedEntry> = serde_json::from_value(params["entries"].clone())
+            .map_err(|_| "malformed entries".to_owned())?;
+        if entries.len() > 1000 {
+            return Err("too many entries".into());
+        }
+        let mut l = self.log.lock().unwrap();
+        let mut state = l.state.clone();
+        let mut all = l.entries.clone();
+        for e in &entries {
+            let seq = log::Entry::parse(&e.entry).map_err(|e| e.to_string())?.seq;
+            if seq <= state.head.seq {
+                // Already known: it must be the same entry.
+                if all.get(seq as usize).map(|k| k.hash()) != Some(e.hash()) {
+                    return Err("an entry forks from this relay's log".into());
+                }
+                continue;
+            }
+            state.apply(e).map_err(|e| e.to_string())?;
+            all.push(e.clone());
+        }
+        let head = state.head;
+        if head != l.state.head {
+            let mut remote = l.remote.clone();
+            remote.head = head;
+            state::save(&self.home, &remote).map_err(|e| e.to_string())?;
+            *l = LogView {
+                remote,
+                state,
+                entries: all,
+            };
+            drop(l);
+            self.audit
+                .event("log.brought", serde_json::json!({ "seq": head.seq }));
+            self.close_revoked();
+            self.check_stale();
+        }
+        Ok(head)
     }
 
     /// Closes the streams of devices that lost `use` (or were removed).
@@ -193,8 +290,23 @@ fn write_state(home: &Path, connected: Option<&str>, error: Option<&str>) {
     let _ = state::write_private(&home.join("relay-state.json"), v.to_string().as_bytes());
 }
 
-fn is_removed(e: &RemoteError) -> bool {
-    e.server_code() == Some("member_removed")
+impl Shared {
+    /// Whether this relay is removed, on proof: the server's "removed" answer carries the
+    /// log, and that log, verified from the pinned root and continuing the head this relay
+    /// knows, must say so. The server's word alone never deletes the key.
+    fn confirmed_removed(&self, e: &RemoteError) -> bool {
+        let RemoteError::Removed { entries } = e else {
+            return false;
+        };
+        let remote = self.log.lock().unwrap().remote.clone();
+        if log::compare(&remote.head, entries).is_err() {
+            return false;
+        }
+        match log::replay(&remote.root, entries) {
+            Ok(v) => v.account == remote.account && !v.alive(&self.me()),
+            Err(_) => false,
+        }
+    }
 }
 
 /// The executable (or `exe`) as it is now: its modification time and size.
@@ -245,7 +357,9 @@ pub async fn run(
         home: home.clone(),
         api,
         caps,
-        audit: Audit::new(&home),
+        audit: Arc::new(Audit::new(&home)),
+        stale: Mutex::new(None),
+        removed: Notify::new(),
         link,
         log: Mutex::new(LogView {
             state: empty_state(&remote),
@@ -288,6 +402,7 @@ pub async fn run(
         let ended = tokio::select! {
             e = serve_once(&shared) => e,
             _ = restart.notified() => Ended::Restart,
+            _ = shared.removed.notified() => Ended::Removed,
         };
         *shared.out.lock().unwrap() = None;
         shared.streams.lock().unwrap().clear();
@@ -334,7 +449,7 @@ fn empty_state(remote: &RemoteState) -> State {
 
 async fn serve_once(shared: &Arc<Shared>) -> Ended {
     if let Err(e) = shared.sync().await {
-        return if is_removed(&e) {
+        return if shared.confirmed_removed(&e) {
             Ended::Removed
         } else {
             Ended::Lost(e.to_string())
@@ -345,7 +460,7 @@ async fn serve_once(shared: &Arc<Shared>) -> Ended {
     }
     let ws = match shared.api.tunnel_relay().await {
         Ok(ws) => ws,
-        Err(e) if is_removed(&e) => return Ended::Removed,
+        Err(e) if shared.confirmed_removed(&e) => return Ended::Removed,
         Err(e) => return Ended::Lost(e.to_string()),
     };
     let (mut sink, mut stream) = ws.split();
@@ -365,8 +480,26 @@ async fn serve_once(shared: &Arc<Shared>) -> Ended {
         }
         let _ = sink.close().await;
     });
+    // The log is fetched again now and then, whatever the server says (design review M3).
+    let mut resync = tokio::time::interval(shared.opts.resync);
+    resync.tick().await;
     let ended = loop {
-        let msg = match tokio::time::timeout(shared.opts.dead, stream.next()).await {
+        let next = tokio::select! {
+            m = tokio::time::timeout(shared.opts.dead, stream.next()) => Some(m),
+            _ = resync.tick() => None,
+        };
+        let Some(next) = next else {
+            match shared.sync().await {
+                Ok(()) if !shared.alive_me() => break Ended::Removed,
+                Ok(()) => shared.close_revoked(),
+                Err(e) if shared.confirmed_removed(&e) => break Ended::Removed,
+                Err(e) => shared
+                    .audit
+                    .event("log.error", serde_json::json!({ "error": e.to_string() })),
+            }
+            continue;
+        };
+        let msg = match next {
             Ok(Some(Ok(m))) => m,
             Ok(_) => break Ended::Lost("the server closed the connection".into()),
             Err(_) => break Ended::Lost("the server went silent".into()),
@@ -405,7 +538,7 @@ async fn serve_once(shared: &Arc<Shared>) -> Ended {
                         }
                         shared.close_revoked();
                     }
-                    Err(e) if is_removed(&e) => break Ended::Removed,
+                    Err(e) if shared.confirmed_removed(&e) => break Ended::Removed,
                     Err(e) => {
                         shared
                             .audit
@@ -418,7 +551,7 @@ async fn serve_once(shared: &Arc<Shared>) -> Ended {
                 // The server's word: believed only once the log says so.
                 match shared.sync().await {
                     Ok(()) if !shared.alive_me() => break Ended::Removed,
-                    Err(e) if is_removed(&e) => break Ended::Removed,
+                    Err(e) if shared.confirmed_removed(&e) => break Ended::Removed,
                     _ => {}
                 }
             }
@@ -524,8 +657,11 @@ async fn stream_task(
             format!("the proven device {device} is not the one named"),
         );
     }
-    // Heads: the client's must be in the log this relay has (else fetch); same hash.
+    // Heads. A device ahead of this relay: fetch; if the server does not give it, the device
+    // must bring the entries itself in this stream (catching up), and until the relay's
+    // verified log reaches that head it serves nothing else (fail closed).
     let ours = shared.log.lock().unwrap().state.head;
+    let mut catch_up = false;
     if open.head.seq > ours.seq {
         if shared.sync().await.is_ok() {
             shared.close_revoked();
@@ -536,27 +672,33 @@ async fn stream_task(
                 "log.withheld",
                 serde_json::json!({ "device": device, "theirs": open.head.seq, "ours": now.seq }),
             );
+            // Only a device that may use this relay can make it wait (else any member could).
+            if !shared.levels_of(&device).contains(&Level::Use) {
+                return refuse("not_allowed", "no use on this relay".into());
+            }
+            shared.go_stale(open.head, &device, id);
+            catch_up = true;
+        }
+    } else if shared.stale.lock().unwrap().is_some() {
+        return refuse("log_withheld", "waiting for a newer verified log".into());
+    }
+    if !catch_up {
+        let same = {
+            let l = shared.log.lock().unwrap();
+            l.entries
+                .get(open.head.seq as usize)
+                .is_some_and(|e| e.hash() == open.head.hash)
+        };
+        if !same {
+            shared.audit.event(
+                "log.fork",
+                serde_json::json!({ "device": device, "seq": open.head.seq }),
+            );
             return refuse(
-                "log_withheld",
-                "the server withholds the device's head".into(),
+                "log_fork",
+                "the device's log forks from this relay's".into(),
             );
         }
-    }
-    let same = {
-        let l = shared.log.lock().unwrap();
-        l.entries
-            .get(open.head.seq as usize)
-            .is_some_and(|e| e.hash() == open.head.hash)
-    };
-    if !same {
-        shared.audit.event(
-            "log.fork",
-            serde_json::json!({ "device": device, "seq": open.head.seq }),
-        );
-        return refuse(
-            "log_fork",
-            "the device's log forks from this relay's".into(),
-        );
     }
     let levels = shared.levels_of(&device);
     if !levels.contains(&Level::Use) {
@@ -568,15 +710,13 @@ async fn stream_task(
         relay: shared.me(),
         version: shared.version.clone(),
         levels: levels.clone(),
+        head: shared.log.lock().unwrap().state.head,
     });
     shared.send(RelayFrame::Data {
         stream: id,
         bytes: m2,
     });
-    shared.audit.event(
-        "stream.open",
-        serde_json::json!({ "device": device, "deviceName": name }),
-    );
+    let mut opened = false;
     loop {
         let msg = loop {
             match tokio::time::timeout(shared.opts.stream_idle, rx.recv()).await {
@@ -589,24 +729,80 @@ async fn stream_task(
                 },
             }
         };
-        // Levels may have changed since the stream opened.
-        let levels = shared.levels_of(&device);
-        if !levels.contains(&Level::Use) {
-            return "revoked".into();
+        // Only now is the device known to hold the session's keys (a replayed first message
+        // gets this far without them).
+        if !opened {
+            opened = true;
+            shared.audit.event(
+                "stream.open",
+                serde_json::json!({ "device": device, "deviceName": name }),
+            );
         }
         let Ok(req) = serde_json::from_slice::<Request>(&msg) else {
             return "bad_request".into();
         };
-        let peer = Peer::relay(&device, &name, levels);
-        let (link, caps) = (shared.link.clone(), shared.caps.clone());
-        let audit_home = shared.home.clone();
-        let resp = tokio::task::spawn_blocking(move || {
-            let audit = Audit::new(&audit_home);
-            filter::handle(&*link, &peer, &caps, &audit, &req)
-        })
-        .await;
-        let Ok(resp) = resp else {
-            return "internal".into();
+        let resp = if req.method == LOG_METHOD {
+            match shared.take_entries(&req.params) {
+                Ok(head) => {
+                    if catch_up && head.seq >= open.head.seq {
+                        let same = shared
+                            .log
+                            .lock()
+                            .unwrap()
+                            .entries
+                            .get(open.head.seq as usize)
+                            .is_some_and(|e| e.hash() == open.head.hash);
+                        if !same {
+                            shared.audit.event(
+                                "log.fork",
+                                serde_json::json!({ "device": device, "seq": open.head.seq }),
+                            );
+                            return "log_fork".into();
+                        }
+                        catch_up = false;
+                    }
+                    if !shared.alive_me() {
+                        shared.removed.notify_one();
+                    }
+                    pegboard_protocol::Response {
+                        jsonrpc: "2.0".into(),
+                        id: req.id,
+                        result: Some(serde_json::json!({ "head": head })),
+                        error: None,
+                    }
+                }
+                Err(why) => {
+                    shared.audit.event(
+                        "log.reject",
+                        serde_json::json!({ "device": device, "why": why }),
+                    );
+                    return "log_withheld".into();
+                }
+            }
+        } else {
+            if catch_up {
+                // Asked to serve before bringing the log it claimed: nothing is served.
+                return "log_withheld".into();
+            }
+            // Levels may have changed since the stream opened.
+            let levels = shared.levels_of(&device);
+            if !levels.contains(&Level::Use) {
+                return "revoked".into();
+            }
+            let peer = Peer::relay(&device, &name, levels);
+            let (link, caps, audit) = (
+                shared.link.clone(),
+                shared.caps.clone(),
+                shared.audit.clone(),
+            );
+            match tokio::task::spawn_blocking(move || {
+                filter::handle(&*link, &peer, &caps, &audit, &req)
+            })
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => return "internal".into(),
+            }
         };
         let line = serde_json::to_vec(&resp).expect("a response serialises");
         let Ok(records) = session.seal(&line) else {

@@ -234,6 +234,17 @@ pub async fn sync_log(
     api: &ServerApi,
     st: &mut RemoteState,
 ) -> Result<(State, Vec<String>), RemoteError> {
+    let (v, notices, _) = sync_log_entries(home, api, st).await?;
+    Ok((v, notices))
+}
+
+/// [`sync_log`], with the verified entries too (to bring to a relay the server keeps
+/// behind).
+pub async fn sync_log_entries(
+    home: &Path,
+    api: &ServerApi,
+    st: &mut RemoteState,
+) -> Result<(State, Vec<String>, Vec<SignedEntry>), RemoteError> {
     let (entries, _) = api.log().await?;
     log::compare(&st.head, &entries)?;
     let verified = log::replay(&st.root, &entries)?;
@@ -247,7 +258,7 @@ pub async fn sync_log(
         st.head = verified.head;
         state::save(home, st)?;
     }
-    Ok((verified, notices))
+    Ok((verified, notices, entries))
 }
 
 /// Builds, signs and posts the entry `op` makes from the current log, fetching again and
@@ -258,16 +269,27 @@ pub async fn append(
     st: &mut RemoteState,
     op: impl Fn(&State) -> Result<Op, RemoteError>,
 ) -> Result<State, RemoteError> {
+    Ok(append_entries(home, api, st, op).await?.0)
+}
+
+/// [`append`], with the verified entries (the new one last).
+pub async fn append_entries(
+    home: &Path,
+    api: &ServerApi,
+    st: &mut RemoteState,
+    op: impl Fn(&State) -> Result<Op, RemoteError>,
+) -> Result<(State, Vec<SignedEntry>), RemoteError> {
     for _ in 0..4 {
-        let (mut verified, _) = sync_log(home, api, st).await?;
+        let (mut verified, _, mut entries) = sync_log_entries(home, api, st).await?;
         let e = log::build(Some(&verified), api.keys(), op(&verified)?, now());
         // Checked here first: a refusal says why, without a round trip.
         verified.clone().apply(&e)?;
         if api.append(&e).await?.is_some() {
             verified.apply(&e)?;
+            entries.push(e);
             st.head = verified.head;
             state::save(home, st)?;
-            return Ok(verified);
+            return Ok((verified, entries));
         }
     }
     Err(RemoteError::Other(
@@ -611,21 +633,28 @@ pub async fn remove(
     let (verified, _) = sync_log(home, &api, &mut st).await?;
     let id = resolve(&verified, what, kind)?;
     let target = id.clone();
-    let after = append(home, &api, &mut st, |_| {
+    let (after, entries) = append_entries(home, &api, &mut st, |_| {
         Ok(Op::Remove {
             id: target.clone(),
             reason: reason.to_owned(),
         })
     })
     .await?;
-    tell_relays(&api, &st, &after).await;
+    tell_relays(&api, &st, &after, &entries).await;
     Ok(id)
 }
 
 /// After taking access away, this device opens a stream to each connected relay it may
 /// use: the handshake carries its head, so a relay the server did not tell (design 11,
-/// "tail hiding") fetches the log and closes what it must. Failures change nothing.
-pub async fn tell_relays(api: &ServerApi, st: &RemoteState, verified: &State) {
+/// "tail hiding") fetches the log, and when the server keeps it from the relay, this device
+/// brings the entries itself inside the end-to-end channel; the relay then closes what it
+/// must. Failures change nothing.
+pub async fn tell_relays(
+    api: &ServerApi,
+    st: &RemoteState,
+    verified: &State,
+    entries: &[SignedEntry],
+) {
     let online: Vec<MemberId> = match api.presence().await {
         Ok(p) => p
             .into_iter()
@@ -641,10 +670,11 @@ pub async fn tell_relays(api: &ServerApi, st: &RemoteState, verified: &State) {
         if !verified.levels(&m.id, &st.me).contains(&Level::Use) {
             continue;
         }
-        let open = crate::client::Stream::open(
+        let open = crate::client::Stream::open_with(
             api,
             verified,
             verified.head,
+            Some(entries),
             &m.id,
             pegboard_core::version(),
         );
@@ -669,7 +699,7 @@ pub async fn grant(
     let r = resolve(&verified, relay, Kind::Relay)?;
     let d = resolve(&verified, device, Kind::Device)?;
     let (r2, d2) = (r.clone(), d.clone());
-    let after = append(home, &api, &mut st, |_| {
+    let (after, entries) = append_entries(home, &api, &mut st, |_| {
         Ok(if give {
             Op::Grant {
                 relay: r2.clone(),
@@ -686,7 +716,7 @@ pub async fn grant(
     })
     .await?;
     if !give {
-        tell_relays(&api, &st, &after).await;
+        tell_relays(&api, &st, &after, &entries).await;
     }
     Ok((r, d))
 }

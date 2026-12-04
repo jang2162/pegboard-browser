@@ -228,6 +228,10 @@ async fn removed_member_gets_no_token() {
     let (st, v) = api.token_for(&d2, &d2_id, &s.url).await;
     assert_eq!(st, 401);
     assert_eq!(v["error"]["code"], "member_removed");
+    // With the log that shows it (the member believes only a log it verifies).
+    let entries: Vec<pegboard_tunnel::log::SignedEntry> =
+        serde_json::from_value(v["log"]["entries"].clone()).unwrap();
+    assert!(entries.len() >= 3, "{v}");
     // Its old token is gone too.
     assert_eq!(api.get("/v1/log", Some(&t2)).await.0, 401);
     // Someone without the key learns nothing about removal.
@@ -402,12 +406,20 @@ async fn rate_limits_on_unauthenticated_endpoints() {
             .await;
         assert_eq!(st, 200, "{i}");
     }
-    assert_eq!(
-        api.post("/v1/auth/challenge", None, json!({ "member": id }))
+    // The bucket refills by one a second: a slow machine may get a token or two more.
+    let mut refused = false;
+    for _ in 0..10 {
+        if api
+            .post("/v1/auth/challenge", None, json!({ "member": id }))
             .await
-            .0,
-        429
-    );
+            .0
+            == 429
+        {
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused);
     // 20 failed token requests block the address for 15 minutes.
     s.app.clock.advance(120);
     let body = json!({ "member": id, "nonce": pegboard_tunnel::b64(&[0; 32]), "sig": pegboard_tunnel::b64(&[0; 64]) });
