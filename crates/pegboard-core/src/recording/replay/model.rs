@@ -768,7 +768,7 @@ fn views(
 /// error (`NotFound` when it is not there).
 pub fn build(paths: &Paths, recording_id: &str) -> std::io::Result<ReplayModel> {
     let dir = real_recording_dir(paths, recording_id)?;
-    let manifest: Manifest =
+    let mut manifest: Manifest =
         serde_json::from_reader(open_regular(&dir.join("manifest.json"))?).map_err(Error::other)?;
     if manifest.recording_id != recording_id {
         return Err(Error::new(
@@ -776,6 +776,16 @@ pub fn build(paths: &Paths, recording_id: &str) -> std::io::Result<ReplayModel> 
             "the manifest names another recording",
         ));
     }
+    // The name an agent chose and the profile, as the confirmation dialog shows them: no
+    // control, format or invisible character reaches a page.
+    manifest.session_name = crate::confirm::details::display_text(
+        &manifest.session_name,
+        crate::confirm::details::NAME_CHARS,
+    );
+    manifest.profile = crate::confirm::details::display_text(
+        &manifest.profile,
+        crate::confirm::details::NAME_CHARS,
+    );
     let mut actions: Vec<ActionEntry> = jsonl_lines(open_regular(&dir.join("actions.jsonl"))?)?;
     for a in &mut actions {
         a.frame_before = checked_frame(a.frame_before.take());
@@ -982,6 +992,20 @@ mod tests {
         let m = build(&paths, "r_bbbbbbbb").unwrap();
         assert!(m.incidents.is_empty());
         assert_eq!(m.start_seq, None);
+    }
+
+    /// The session name an agent chose reaches the replay pages escaped (3-3 review).
+    #[test]
+    fn the_session_name_is_escaped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let dir = plant(&paths, RA_ID, &[command(1, 1, "open", true, None)], &[]);
+        let mut m: Manifest =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        m.session_name = "세션\u{202e}gpj.exe\n".into();
+        crate::actionlog::write_manifest_file(&dir, &m).unwrap();
+        let model = build(&paths, RA_ID).unwrap();
+        assert_eq!(model.manifest.session_name, "세션\\u{202e}gpj.exe\\u{a}");
     }
 
     #[test]

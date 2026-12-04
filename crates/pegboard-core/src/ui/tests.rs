@@ -471,3 +471,23 @@ fn recordings_are_listed_newest_first_by_page_and_filter() {
     assert!(serde_json::from_value::<ListParams>(json!({ "filter": "everything" })).is_err());
     assert!(serde_json::from_value::<ListParams>(json!({ "sort": "old" })).is_err());
 }
+
+/// The list gives names as the confirmation dialog shows them: no direction or control
+/// character reaches the page (3-3 review).
+#[test]
+fn recording_names_are_escaped_for_the_page() {
+    let mut r = summary("r_0", 0, false);
+    r.session_name = "a\u{202e}b\u{200b}c\nd".into();
+    r.profile = "P\u{2066}".into();
+    let list = pegboard_protocol::RecordingList {
+        recordings: vec![r],
+        total_bytes: 0,
+        kept_bytes: 0,
+    };
+    let v = recordings_page(list, &serde_json::from_value(json!({})).unwrap()).unwrap();
+    assert_eq!(
+        v["recordings"][0]["sessionName"],
+        "a\\u{202e}b\\u{200b}c\\u{a}d"
+    );
+    assert_eq!(v["recordings"][0]["profile"], "P\\u{2066}");
+}

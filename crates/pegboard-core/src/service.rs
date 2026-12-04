@@ -1456,6 +1456,11 @@ impl Daemon {
                     .list()
                     .into_iter()
                     .map(|s| with_grants(&self.confirm, s))
+                    .map(|mut s| {
+                        s.name = crate::ui::shown_name(&s.name);
+                        s.profile = crate::ui::shown_name(&s.profile);
+                        s
+                    })
                     .collect();
                 ui_json(json!({
                     "status": self.status(),
@@ -1518,12 +1523,15 @@ impl Daemon {
             "confirmations.history" => {
                 let _: UiNoParams = ui_params(p)?;
                 let me = self.me().map_err(UiError::from_rpc)?;
-                let decisions = ui_blocking(move || {
+                let mut decisions = ui_blocking(move || {
                     me.history
                         .list(&me.paths)
                         .map_err(|e| UiError::internal(e.to_string()))
                 })
                 .await?;
+                for d in &mut decisions {
+                    d.session_name = crate::ui::shown_name(&d.session_name);
+                }
                 ui_json(json!({ "decisions": decisions }))
             }
             "confirmations.respond" => crate::ui::respond(&self.confirm, p),

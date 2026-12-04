@@ -343,6 +343,13 @@ pub fn respond(broker: &ConfirmBroker, params: Value) -> Result<UiAnswer, UiErro
     Ok(UiAnswer::Json(json!({})))
 }
 
+/// A name an agent chose (a session name), or a profile, as the page gets it: control,
+/// format and invisible characters escaped, at most `NAME_CHARS` characters (as the
+/// confirmation dialog shows it).
+pub fn shown_name(s: &str) -> String {
+    crate::confirm::details::display_text(s, crate::confirm::details::NAME_CHARS)
+}
+
 /// Which recordings `recordings.list` shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -402,6 +409,11 @@ pub fn recordings_page(
     let total = chosen.len();
     let page: Vec<_> = chosen
         .drain(start.min(total)..(start + p.limit).min(total))
+        .map(|mut r| {
+            r.session_name = shown_name(&r.session_name);
+            r.profile = shown_name(&r.profile);
+            r
+        })
         .collect();
     let next = (start + p.limit < total).then(|| (start + p.limit).to_string());
     Ok(json!({
