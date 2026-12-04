@@ -483,6 +483,8 @@ impl CoreLink for RemoteCore {
                 ))
                 .map_err(RpcError::from)?;
             self.verified = verified;
+            // `self.relay` stays the ID resolved at connect: a relay given the same name
+            // later is not this one (Stream::open refuses a relay no longer in the log).
             let head = self.st.head;
             let s = rt.block_on(Stream::open_with(
                 &self.api,

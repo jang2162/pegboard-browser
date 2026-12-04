@@ -25,10 +25,22 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// A pairing code: the server's channel number and the newcomer's 30-bit secret. `Debug`
 /// does not show the secret.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq, zeroize::ZeroizeOnDrop)]
 pub struct PairCode {
+    #[zeroize(skip)]
     pub channel: u16,
     secret: [u8; 4],
+}
+
+// Not `Clone` outside the tests: one copy of the secret, zeroed when dropped.
+#[cfg(test)]
+impl Clone for PairCode {
+    fn clone(&self) -> PairCode {
+        PairCode {
+            channel: self.channel,
+            secret: self.secret,
+        }
+    }
 }
 
 impl fmt::Debug for PairCode {
@@ -73,6 +85,16 @@ impl PairCode {
             channel,
             secret: v.to_be_bytes(),
         })
+    }
+
+    /// A one-way digest of the whole code (to remember a code was tried, without keeping it).
+    pub fn digest(&self) -> [u8; 32] {
+        let mut b = b"pegboard-pair-code-v1\0".to_vec();
+        b.extend_from_slice(&self.channel.to_be_bytes());
+        b.extend_from_slice(&self.secret);
+        let d = crate::sha256(&b);
+        zeroize::Zeroize::zeroize(&mut b);
+        d
     }
 
     /// `"4821-K7QM2X"`. This is the secret: show it to the person, never log it.

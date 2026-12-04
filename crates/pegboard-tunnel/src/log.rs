@@ -549,6 +549,9 @@ impl State {
             ));
         }
         check_name(&m.name).map_err(LogError::Malformed)?;
+        if !crate::keys::keys_usable(&m.keys()) {
+            return Err(malformed("a key of small order"));
+        }
         if !check_text(&m.os, MAX_OS) {
             return Err(malformed("bad os"));
         }
@@ -1646,6 +1649,12 @@ mod tests {
         let mut m = member(Kind::Relay, "r2", &MemberKeys::generate());
         m.x25519 = f.d2.public().x25519;
         assert!(f.add(&d1k, Op::RelayAdd { member: m }).is_err());
+        // A relay whose X25519 key is of low order (zero): refused.
+        let mut m = member(Kind::Relay, "r3", &MemberKeys::generate());
+        m.x25519 = [0; 32];
+        assert!(f.add(&d1k, Op::RelayAdd { member: m }).is_err());
+        let ok = member(Kind::Relay, "r4", &MemberKeys::generate());
+        assert!(f.add(&d1k, Op::RelayAdd { member: ok }).is_ok());
         // An ID that does not match its key.
         let mut m = member(Kind::Device, "d3", &MemberKeys::generate());
         m.id = MemberId::of(Kind::Device, &[3; 32]);
