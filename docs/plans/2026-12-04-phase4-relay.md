@@ -18,7 +18,7 @@
 - **모든 서명에 용도 문자열**: `pegboard-auth-v1`, `pegboard-log-v1`, 짝짓기 신원 `pegboard-pair-v1|<서버 주소>|<채널>|<역할>`. 서명 대상은 받은 바이트 그대로이고 다시 직렬화하지 않는다.
 - **비밀이 나가지 않는다**: 개인 키, 토큰, 세션 토큰, 부트스트랩·짝짓기 코드는 로그(`daemon.log`, `relay.log`, 서버 표준 출력), 감사, 오류 메시지, URL 쿼리, 패닉 메시지에 없다. 작업마다 "비밀 꼴 문자열이 출력에 없다" 시험을 하나씩 둔다.
 - **시험 훅**: 개발·시험 빌드만(`testenv`의 3c 규칙: 배포 빌드에서는 환경과 상관없이 없음). 이 계획의 새 훅: `PEGBOARD_TEST_KEYSTORE_DIR`(파일 키 저장소), `PEGBOARD_TEST_SERVER_CA`(시험 CA 믿기). 서버의 공격자 갈고리는 `#[cfg(test)]`나 시험 전용 기능 플래그로만 컴파일된다.
-- **저장소에 쓰지 않는 것**: 서버의 실제 주소와 도메인, 인증서, 부트스트랩 코드, 키, 홈 디렉터리 경로, 사용자·기기 이름, 시험 기기의 SSH 대상과 디렉터리. 문서와 시험에는 `pegboard.example.com`, "개발 기기", "시험 기기". 기기 값은 `target/dev.env`와 환경 변수로만.
+- **저장소에 쓰지 않는 것**: 서버의 실제 주소와 도메인, 인증서, 부트스트랩 코드, 키, 홈 디렉터리 경로, 사용자·기기 이름, 시험 기기의 SSH 대상과 디렉터리. 문서와 시험에는 `pegboard.example.invalid`, "개발 기기", "시험 기기". 기기 값은 `target/dev.env`와 환경 변수로만.
 - **에이전트는 사람의 승인을 대신하지 않는다.** 실제 계정의 부트스트랩, 실제 서버 띄우기, 실제 기기의 `pegboard approve`(지문과 이름을 보고 y), 키체인 창, 로그인 항목 허용은 사용자가 한다. 그 단계에서 에이전트는 멈추고 정확한 명령을 주고 답을 기다린다. 시험은 언제나 임시 홈, 임시 SQLite, 시험 CA, 파일 키 저장소.
 - **개발 기기에서 브라우저를 켜지 않는다.** 실제 브라우저 시험은 시험 기기의 GUI 세션에서 `browser/scripts/remote-test.sh`로(3d 작업 7의 준비 그대로: 화면 잠금 풀림, 원격 데스크톱 끊음, 남은 Pegboard 끔, `--test-threads=1`). 릴레이 실행 파일과 키체인을 재는 실행만 배포 앱으로 한다(작업 12, 16).
 - **구현 에이전트**는 코드, 브라우저 없는 시험(`cargo test --workspace`), `cargo fmt --check`, `cargo clippy --workspace --tests -- -D warnings`까지 하고, 보고서에 새 보안 시험마다 변형 확인(바꾼 줄, 실패한 시험 이름)을 적는다. 변형은 돌려 본 뒤 되돌린다. 시험 기기 명령은 보고서에 그대로 적고 컨트롤러가 돌린다.
@@ -468,7 +468,7 @@ pub fn daemon_is_usable(paths: &Paths) -> bool;
 - Produces: 설계 6.9의 `login`, `logout`, `whoami`, `approve`, `device list|log|remove`, `relay grant|ungrant|remove|rename`. `remote.json`(0600):
 
 ```json
-{"v":1,"server":"https://pegboard.example.com","caFile":null,"account":"a_…","me":"d_…",
+{"v":1,"server":"https://pegboard.example.invalid","caFile":null,"account":"a_…","me":"d_…",
  "root":"<base64url>","head":{"seq":12,"hash":"…"},"ssh":{}}
 ```
 

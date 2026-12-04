@@ -260,7 +260,7 @@ docs/self-hosting.md
 
 **부트스트랩** (계정의 첫 기기)
 1. 서버 관리자: `pegboard-server account add <이름>` → 계정을 만들고 부트스트랩 코드(128비트, base32 26자, 24시간, 한 번)를 한 번 보인다. 서버에는 해시만.
-2. 첫 기기: `pegboard login --server https://pegboard.example.com --bootstrap <코드> [--name laptop]` → 키를 만들고 `root` 항목에 서명해 `POST /v1/bootstrap`. 서버는 코드가 맞고 그 계정에 기록이 없을 때만 받는다. 기기는 자기 키를 뿌리로 고정한다.
+2. 첫 기기: `pegboard login --server https://pegboard.example.invalid --bootstrap <코드> [--name laptop]` → 키를 만들고 `root` 항목에 서명해 `POST /v1/bootstrap`. 서버는 코드가 맞고 그 계정에 기록이 없을 때만 받는다. 기기는 자기 키를 뿌리로 고정한다.
 
 **짝짓기** (그 뒤의 모든 구성원)
 
