@@ -10,7 +10,10 @@
 set -euo pipefail
 
 repo=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
-work=$(mktemp -d "${TMPDIR:-/tmp}/pegboard-compose.XXXXXX")
+# Under the checkout's target/ (git-ignored): Docker Desktop and colima share the home
+# directory with their VM, not $TMPDIR, and compose bind-mounts the Caddyfile.
+mkdir -p "$repo/target"
+work=$(mktemp -d "$repo/target/compose-e2e.XXXXXX")
 project="pegboard-e2e-$$"
 clone="$work/pegboard"
 
