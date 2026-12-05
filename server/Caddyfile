@@ -1,0 +1,20 @@
+# Caddy in front of pegboard-server (compose.yaml, profile caddy). Caddy gets the certificate
+# for {$PEGBOARD_DOMAIN} by itself (ports 80 and 443 must reach it; PEGBOARD_TLS is the ACME
+# email, or "internal" for a local test), passes WebSockets as they are, and adds the
+# client's address to X-Forwarded-For (the server, started with --trust-proxy, takes the
+# last one).
+{$PEGBOARD_DOMAIN} {
+	tls {$PEGBOARD_TLS}
+	encode zstd gzip
+	reverse_proxy server:8443 {
+		# Tunnel streams are long-lived and mostly idle between pings (every 20 s).
+		flush_interval -1
+		stream_timeout 24h
+		stream_close_delay 5m
+	}
+	header -Server
+	log {
+		output stdout
+		format console
+	}
+}
