@@ -7,9 +7,7 @@ extension
 spikes
 docs
 scripts
-deploy/.env.local
 .env
 .env.*
 compose.yaml
-deploy/*.local
 **/*.log

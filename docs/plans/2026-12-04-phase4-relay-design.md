@@ -177,7 +177,8 @@ flowchart LR
 | K21 | **4단계는 Chromium을 바꾸지 않는다** | 패치 예산과 리베이스 비용을 늘리지 않는다. 원격 표시는 탭그룹 이름(K11)으로 충분하다 | *원격 세션 표시 패치*: 5단계 원격 화면과 함께 본다 |
 | K22 | **명령줄의 승인은 하나: `pegboard approve <코드>`**. 짝짓기 상대가 기기인지 릴레이인지는 짝짓기 안에서 밝혀진다. 터미널(TTY)에서만 묻고 `--yes`는 없다 | 사람이 기억할 명령이 하나. 자동 승인 플래그가 없으면 셸을 쓰는 에이전트가 스스로 승인하기 조금 더 번거롭다(막지는 못한다: 11절) | *`device approve`와 `relay approve` 둘*: 아키텍처 9절 초안. 차이가 없다 |
 | K23 | **새 크레이트 셋**: `pegboard-tunnel`(신원, 키, 계정 기록, 짝짓기, Noise 채널, 프레임. 입출력 없음), `pegboard-remote`(클라이언트 전송, 릴레이 실행, 키 저장소, LaunchAgent), `pegboard-server`(바이너리) | 서버와 클라이언트·릴레이가 같은 검증 코드를 쓴다. 입출력이 없는 쪽은 빠른 단위 시험과 변형 확인이 쉽다. `pegboard-cli`의 `main.rs`(2,078줄)를 더 키우지 않는다 | *`pegboard-cli` 안 모듈*: 서버가 CLI 크레이트에 의존하게 된다 |
-| K24 | **사용자 답(2026-12-04, 9절)**: 종단 간 채널은 4단계에(K1 그대로). 서버는 사용자의 Ubuntu 머신에서 컨테이너로. 도메인은 사용자 도메인의 하위 이름이고 저장소에는 적지 않는다(배포 값은 git이 무시하는 `deploy/.env.local`, 문서·시험은 `example.invalid`). 공개 서버 운영 없음, 이미지 게시 없음 | 사용자 결정 | VPS, 개발 기기만, 사설 CA |
+| K24 | **사용자 답(2026-12-04, 9절)**: 종단 간 채널은 4단계에(K1 그대로). 서버는 사용자의 Ubuntu 머신에서 컨테이너로. 도메인은 사용자 도메인의 하위 이름이고 저장소에는 적지 않는다(배포 값은 git이 무시하는 `.env`, 문서·시험은 `example.invalid`). 공개 서버 운영 없음, 이미지 게시 없음 | 사용자 결정 | VPS, 개발 기기만, 사설 CA |
+| K25 | **사용자 답(2026-12-06)**: 지금은 Ubuntu 머신에 배포하지 않는다. 지원하는 길은 하나: 서버 머신에서 저장소를 `git clone`, `.env.example`을 `.env`로 복사해 값을 넣고 `docker compose up -d --build`. compose가 그 머신에서 이미지를 빌드한다(amd64·arm64, 미리 만든 이미지 없음). Caddy는 compose 프로필(`caddy`), 없으면 서버가 루프백 포트로 그 머신의 기존 프록시를 받는다. 이 길은 개발 기기에서 새 클론으로 끝까지 시험한다(`scripts/compose-e2e.sh`) | 사용자 결정. 서버 머신에 필요한 것이 git과 Docker뿐이고, 배포 값이 한 파일에 모인다 | 개발 기기에서 이미지를 빌드해 옮기기(qemu amd64 빌드가 깨진다), 이미지 게시(K24) |
 
 ### 접근 방식
 
@@ -210,7 +211,9 @@ crates/pegboard-server   (bin pegboard-server)
   store.rs  http.rs  auth.rs  pair.rs  tunnel.rs  limits.rs  audit.rs  admin.rs  tls.rs
 crates/pegboard-core     세션 출처, files.get, 브라우저 실행(launcher.rs, CLI에서 옮김)
 crates/pegboard-cli      명령(login, logout, whoami, approve, device, relay, browser list, --browser), MCP 라우팅
-server/                  Dockerfile, compose.example.yaml, Caddyfile.example
+compose.yaml, .env.example  지원하는 배포(K25)
+server/                  Dockerfile, Caddyfile
+scripts/compose-e2e.sh   새 클론에서 compose로 띄우고 CLI로 끝까지 시험
 docs/self-hosting.md
 ```
 
@@ -463,7 +466,7 @@ home-mac    relay  offline   2026-12-04 09:12  156.0.8078.129-pb.8  use
 ### 6.12 컨테이너와 자체 호스팅
 
 - `server/Dockerfile`: 두 단계. `rust:<고정 판>-bookworm`에서 `cargo build --locked --release -p pegboard-server`, 실행 단계는 `gcr.io/distroless/cc-debian12:nonroot`, `/data` 볼륨, 포트 8443, `HEALTHCHECK` 없음(distroless에 셸이 없다. compose의 healthcheck는 `pegboard-server health`로). linux/amd64와 arm64.
-- `server/compose.example.yaml`: Caddy(자동 인증서) + `pegboard-server --plain-http --trust-proxy`, 둘 사이는 compose 내부망만. `server/Caddyfile.example`: `reverse_proxy`, 웹소켓 그대로, 유휴 시간 넉넉히.
+- `compose.yaml`(저장소 맨 위, K25): 서버 이미지를 그 머신에서 빌드하고 `pegboard-server --plain-http --trust-proxy`로 띄운다(`--trust-proxy`는 compose에만, 이미지 기본 명령에는 없다). 프로필 `caddy`면 Caddy(자동 인증서, 다이제스트 고정)가 앞에 서고 둘 사이는 compose 내부망만. 서버의 평문 포트는 루프백에만 낸다(기존 프록시용). 두 서비스 모두 `read_only`, `cap_drop: ALL`, `no-new-privileges`. 배포 값은 git이 무시하는 `.env`에서만 읽는다(`.env.example`은 `example.invalid`). `server/Caddyfile`: `reverse_proxy`, 웹소켓 그대로, 유휴 시간 넉넉히, `tls`는 ACME 이메일 또는 `internal`(로컬 시험).
 - `docs/self-hosting.md`: 필요한 것(바깥에서 닿는 주소, 도메인 또는 사설 CA), 두 가지 띄우기(Caddy와 함께 / 인증서 파일로 직접), 첫 계정과 부트스트랩, 백업(`backup`)과 되살리기, 판 올리기, 방화벽(443만), 서버가 볼 수 있는 것과 없는 것(4절 요약), 로그와 감사 보존, 서버가 장악됐다고 의심될 때(계정 초기화 → 릴레이 재등록), 집 머신에서 띄울 때 터널 서비스(예: Cloudflare Tunnel)를 앞단으로 쓰는 법과 그때 웹소켓 유휴 한도 [미확인].
 - 이미지 게시는 하지 않는다(9절 질문 5). 문서는 저장소에서 직접 빌드하는 법을 적는다.
 
