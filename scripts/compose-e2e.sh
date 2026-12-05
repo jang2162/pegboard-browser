@@ -7,6 +7,8 @@
 #   proxy  no Caddy: the server's loopback port, health only (a host proxy would sit there)
 # Everything is taken down (`down -v --rmi local`) and the clone removed, also on failure.
 # Ports: 18443 (Caddy https), 18081 (Caddy http), 18080 (the server's loopback port).
+# PEGBOARD_E2E_TMPFS_DATA=1 puts the server's /data on a tmpfs (compose.override.yaml in the
+# clone) for a Docker VM whose disk has no room left for a non-root user.
 set -euo pipefail
 
 repo=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
@@ -43,6 +45,16 @@ PEGBOARD_HTTPS_PORT=18443
 PEGBOARD_HTTP_PORT=18081
 PEGBOARD_PROXY_LISTEN=127.0.0.1:18080
 EOT
+  if [ "${PEGBOARD_E2E_TMPFS_DATA:-}" = 1 ]; then
+    cat > "$clone/compose.override.yaml" <<'EOT'
+services:
+  server:
+    volumes: !override []
+    tmpfs:
+      - /tmp
+      - /data:uid=65532,gid=65532,mode=0700
+EOT
+  fi
 }
 
 wait_for() { # $1 = what, then the command
