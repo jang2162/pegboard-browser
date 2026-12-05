@@ -19,6 +19,6 @@ EXPOSE 8443
 USER nonroot
 ENTRYPOINT ["/usr/local/bin/pegboard-server"]
 # Plain HTTP for a TLS proxy in front; PEGBOARD_PUBLIC_URL says the public address. Whoever
-# runs a proxy adds --trust-proxy (compose.example.yaml does): believing X-Forwarded-For
+# runs a proxy adds --trust-proxy (compose.yaml does): believing X-Forwarded-For
 # without one would let any client choose its address.
 CMD ["serve", "--listen", "0.0.0.0:8443", "--plain-http"]
