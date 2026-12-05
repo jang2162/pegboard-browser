@@ -2508,8 +2508,8 @@ async fn keyboard_and_screen_reader_find_their_way() {
     eval(
         &c,
         &s,
-        "const li = document.querySelector('[data-recording=\"r_aaaaaaaa\"]'); li.focus(); \
-         li.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); true",
+        "(() => { const li = document.querySelector('[data-recording=\"r_aaaaaaaa\"]'); li.focus(); \
+         li.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()",
         false,
     )
     .await;
@@ -2548,8 +2548,8 @@ async fn keyboard_and_screen_reader_find_their_way() {
     eval(
         &c,
         &s,
-        "const li = document.querySelector('#actions li'); li.focus(); \
-         li.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); true",
+        "(() => { const li = document.querySelector('#actions li'); li.focus(); \
+         li.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()",
         false,
     )
     .await;

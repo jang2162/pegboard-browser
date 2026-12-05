@@ -383,13 +383,11 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
     markCurrent();
   }
 
-  // How a tab is named: the host of what it shows (the frame of the side shown, so the
-  // screen after it went to another page is named by that page), else its address at that
-  // moment, else the model's label (never its id).
+  // How a tab is named: the host of its address at the moment shown (on the screen after a
+  // navigation, where it went: the model's afterUrl), else the model's label (never its id).
   function tabName(target, view) {
     const tv = view && view.tabs ? view.tabs[target] : null;
-    const screen = tv && (state.side === 'after' ? tv.after || tv.before : tv.before);
-    const url = (screen && screen.url) || (tv && state.side === 'after' && tv.afterUrl) || (tv && tv.url);
+    const url = tv && ((state.side === 'after' && tv.afterUrl) || tv.url);
     const host = url ? hostOf(url) : '';
     const info = state.tabInfo.get(target);
     const label = (info && info.label) || '탭';
