@@ -2587,5 +2587,37 @@ async fn keyboard_and_screen_reader_find_their_way() {
     assert_eq!(live["polite"], "polite");
     assert_ne!(live["text"], said, "{live}");
     assert!(live["text"].as_str().unwrap().starts_with("직전"), "{live}");
-    // An empty history says so.
+}
+
+/// No past decisions: the table says so in a row of its own, not a bare header (3-3 manual
+/// check, minor).
+#[tokio::test]
+#[ignore]
+async fn an_empty_history_says_so() {
+    let base = standard_daemon("n");
+    let answer: Arc<Answerer> = Arc::new(move |method: &str, p: &Value| {
+        if method == "confirmations.history" {
+            return Ok(json!({ "decisions": [] }));
+        }
+        base(method, p)
+    });
+    let Some((_f, c, s, _d, _o)) = page_with(answer).await else {
+        return;
+    };
+    click(&c, &s, "#nav button[data-view=\"confirmations\"]").await;
+    wait_for(&c, &s, "table.history tr.empty").await;
+    assert_eq!(
+        texts(&c, &s, "table.history tr.empty td").await,
+        ["아직 지난 결정이 없습니다"]
+    );
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "document.querySelector('table.history tr.empty td').colSpan",
+            false
+        )
+        .await,
+        json!(6)
+    );
 }
