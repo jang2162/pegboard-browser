@@ -11,7 +11,9 @@
 mod page;
 mod streams;
 
-pub use streams::{AgentStream, ConfirmLink, RemoteConfirm, MAX_AGENT_STREAMS};
+pub use streams::{
+    AgentStream, ConfirmLink, LinkPending, RemoteConfirm, MAX_AGENT_STREAMS, MAX_LINK_PENDING,
+};
 
 use crate::account::{api_for, sync_log};
 use crate::keystore::KeyStore;
@@ -191,6 +193,12 @@ impl AccountAgent {
         answer: ConfirmAnswer,
     ) -> Result<(), RpcError> {
         self.inner.respond(relay, confirm_id, answer).await
+    }
+
+    /// What each confirm stream has pending now (the page reads it again after it missed
+    /// events).
+    pub fn confirm_pending(&self) -> Vec<LinkPending> {
+        self.inner.pending()
     }
 
     /// The confirm streams: which relays, whether each is connected, its failures in a row.

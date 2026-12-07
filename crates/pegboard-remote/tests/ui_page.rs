@@ -57,10 +57,12 @@ fn page_of(m: &common::Member) -> (Arc<RemotePage>, Arc<Dialog>) {
     )
     .expect("in an account");
     let dialog = Arc::new(Dialog::default());
-    let page = Arc::new(RemotePage::with_ask_timeout(
+    // The fake dialog answers at once: no wait before an answer counts.
+    let page = Arc::new(RemotePage::with_timings(
         Some(dialog.clone() as Arc<dyn PersonAsker>),
         |_| {},
         Duration::from_secs(2),
+        Duration::ZERO,
     ));
     *dialog.page.lock().unwrap() = Some(Arc::downgrade(&page));
     page.set_backend(Arc::new(agent));
@@ -126,7 +128,7 @@ async fn the_page_grants_on_the_real_log_only_after_the_dialog() {
     assert_eq!(asked["kind"], "account");
     assert_eq!(
         asked["summary"],
-        "phone에게 office-mac의 화면 보기 권한을 준다"
+        "「phone」에게 「office-mac」의 화면 보기 권한을 준다"
     );
     // phone holds no manage: its page refuses, and nothing is asked.
     let (phone_page, phone_dialog) = page_of(&b);

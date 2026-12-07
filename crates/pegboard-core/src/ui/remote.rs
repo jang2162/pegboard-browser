@@ -17,9 +17,13 @@
 //! - `account.grant` needs this device to hold `manage` on that relay (and `account.ungrant`
 //!   that or to be the device), read again from the verified log before asking; the log's
 //!   verifier checks it a third time.
-//! - A remote confirmation (S13, 6.7) is shown in the browser's confirmation dialog headed
-//!   with the relay's name, and as a card on the page; the first answer (dialog or page)
-//!   wins and goes back through the relay's confirm stream.
+//! - A remote confirmation (S13, 6.7) is shown as a card on the page and in the browser's
+//!   confirmation dialog headed with the relay's name, one dialog a relay at a time (the
+//!   next when it closes, at most `MAX_DIALOGS_PER_MINUTE` a relay); the first answer (dialog
+//!   or page) wins and goes back through the relay's confirm stream. A relay has at most
+//!   `MAX_REMOTE_PER_RELAY` waiting and all relays `MAX_REMOTE_CARDS` (more are denied at
+//!   once), each for at most `MAX_REMOTE_WAIT`; a dialog's answer within `ANSWER_GUARD` of
+//!   asking for it counts for nothing (an account question's is a "no").
 //! - A remote recording's frames stay in memory (at most `MAX_FRAME_CACHE_BYTES`, least
 //!   recently used first out), never on this device's disk (S11, failure condition 4).
 //! - Every text from a remote machine reaches the page as a JSON string, its control,
@@ -28,7 +32,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, RwLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use pegboard_protocol::{
@@ -55,6 +59,21 @@ pub const ASK_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MAX_AUDIT: u64 = 500;
 /// The browser value of this machine (`recordings.frame` without `browser` is the same).
 pub const LOCAL: &str = "local";
+/// Remote confirmations waiting from one relay; more are denied at once.
+pub const MAX_REMOTE_PER_RELAY: usize = 8;
+/// Remote confirmations waiting from all relays (the page's `remotePending`); more are
+/// denied at once.
+pub const MAX_REMOTE_CARDS: usize = 32;
+/// The longest a remote confirmation is shown, whatever its `expiresAt` says (the remote's
+/// own time limit is 60 s).
+pub const MAX_REMOTE_WAIT: Duration = Duration::from_secs(5 * 60);
+/// Native dialogs one relay's confirmations may open in a minute; past it, cards only.
+pub const MAX_DIALOGS_PER_MINUTE: usize = 6;
+/// A dialog's answer this soon after it was asked for is no person's (the browser holds its
+/// buttons for 1 s too, design S22): ignored (an account question's is a "no").
+pub const ANSWER_GUARD: Duration = Duration::from_secs(1);
+/// The most lines a confirmation dialog shows (the browser's limit).
+pub const MAX_DETAILS: usize = 40;
 
 /// The levels, in the log's order, and what the dialog calls each.
 pub const LEVELS: [(&str, &str); 7] = [
@@ -200,6 +219,23 @@ pub enum RemoteConfirmEvent {
         relay: String,
         confirm_id: String,
     },
+    /// What waits now, all of it (after events were lost): a relay not named has none.
+    Resync {
+        relays: Vec<RelayPending>,
+    },
+    /// A relay's name in the verified log changed.
+    Renamed {
+        relay: String,
+        relay_name: String,
+    },
+}
+
+/// What one relay's confirm stream has waiting.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RelayPending {
+    pub relay: String,
+    pub relay_name: String,
+    pub pending: Vec<ConfirmRequired>,
 }
 
 /// The account's work, done by the device's account role (`pegboard-remote`). Errors use
@@ -391,6 +427,20 @@ impl FrameCache {
     fn clear(&mut self) {
         *self = FrameCache::default();
     }
+
+    /// Forgets `relay`'s frames.
+    fn forget(&mut self, relay: &str) {
+        self.order.retain(|k| k.0 != relay);
+        self.map.retain(|k, _| k.0 != relay);
+        self.bytes = self.map.values().map(|b| b.len()).sum();
+    }
+
+    fn relays(&self) -> Vec<String> {
+        let mut r: Vec<String> = self.map.keys().map(|k| k.0.clone()).collect();
+        r.sort();
+        r.dedup();
+        r
+    }
 }
 
 /// A remote confirmation shown here.
@@ -399,8 +449,39 @@ struct Shown {
     relay: String,
     relay_name: String,
     remote_id: String,
-    /// Escaped; its id is the relay's.
+    /// Escaped; its id is the relay's, its `expires_at` this daemon's deadline.
     confirm: ConfirmRequired,
+    /// Arrival order.
+    seq: u64,
+    /// When its native dialog was asked for (`None`: never; then it may be shown).
+    dialog_at: Option<Instant>,
+    /// Its answer is on its way to the relay: not on the page meanwhile, and no other
+    /// answer is taken.
+    answering: bool,
+}
+
+/// The remote confirmations shown here.
+#[derive(Default)]
+struct Remote {
+    /// This daemon's id -> the remote confirmation it stands for.
+    cards: HashMap<String, Shown>,
+    /// Relay -> the id whose native dialog is up (one a relay).
+    dialog: HashMap<String, String>,
+    /// Relay -> when its last dialogs were asked for (the last minute's).
+    recent: HashMap<String, VecDeque<Instant>>,
+    seq: u64,
+}
+
+impl Remote {
+    /// Takes card `id` off; whether its dialog was the one up.
+    fn take(&mut self, id: &str) -> Option<(Shown, bool)> {
+        let s = self.cards.remove(id)?;
+        let up = self.dialog.get(&s.relay).is_some_and(|d| d == id);
+        if up {
+            self.dialog.remove(&s.relay);
+        }
+        Some((s, up))
+    }
 }
 
 struct Inner {
@@ -408,11 +489,12 @@ struct Inner {
     asker: Option<Arc<dyn PersonAsker>>,
     notify: Box<dyn Fn(Topic) + Send + Sync>,
     ask_timeout: Duration,
+    answer_guard: Duration,
     frames: Mutex<FrameCache>,
-    /// This daemon's id -> the remote confirmation it stands for.
-    remote: Mutex<HashMap<String, Shown>>,
-    /// Account questions waiting for the person.
-    questions: Mutex<HashMap<String, oneshot::Sender<ConfirmAnswer>>>,
+    remote: Mutex<Remote>,
+    /// Account questions waiting for the person: when each was asked for, and where its
+    /// answer goes.
+    questions: Mutex<HashMap<String, (Instant, oneshot::Sender<ConfirmAnswer>)>>,
     /// One account change at a time.
     one_change: tokio::sync::Mutex<()>,
     forward: Mutex<Option<JoinHandle<()>>>,
@@ -633,6 +715,43 @@ fn detail(label: &str, value: &str) -> ConfirmDetail {
     }
 }
 
+/// A line whose value is made of texts shown already (`shown_name`): not escaped again.
+fn shown_detail(label: &str, shown: String) -> ConfirmDetail {
+    ConfirmDetail {
+        label: display_text(label, 40),
+        value: shown.chars().take(DETAIL_VALUE_CHARS).collect(),
+    }
+}
+
+/// A name of the log in a sentence: shown, and marked off from the words around it.
+fn quoted(name: &str) -> String {
+    format!("「{}」", shown_name(name))
+}
+
+/// A line warning that another alive member has the name of one in the sentence (`ids`,
+/// each with the name it is called by there), so the person checks the IDs.
+fn same_names(view: &AccountView, named: &[(&str, &str)]) -> Option<ConfirmDetail> {
+    let mut twins: Vec<String> = named
+        .iter()
+        .filter(|(id, name)| {
+            view.members
+                .iter()
+                .any(|m| m.alive && m.id != *id && m.name == *name)
+        })
+        .map(|(_, name)| quoted(name))
+        .collect();
+    twins.dedup();
+    (!twins.is_empty()).then(|| {
+        shown_detail(
+            "주의",
+            format!(
+                "같은 이름의 구성원이 또 있다: {}. ID로 확인한다",
+                twins.join(", ")
+            ),
+        )
+    })
+}
+
 /// A remote confirmation as this device shows it: every text escaped as the 3b dialog's
 /// own, the profile named by its directory (3a-8); `None` for one the dialog would not take
 /// (it is then not shown: the remote's own time limit denies it).
@@ -640,7 +759,7 @@ fn shown_confirm(c: ConfirmRequired) -> Option<ConfirmRequired> {
     if !is_confirm_id(&c.confirm_id)
         || SessionId::parse(&c.session_id.0).is_none()
         || !matches!(c.class, ActionClass::Upload | ActionClass::State)
-        || c.details.len() > 40
+        || c.details.len() > MAX_DETAILS
     {
         return None;
     }
@@ -656,12 +775,90 @@ fn shown_confirm(c: ConfirmRequired) -> Option<ConfirmRequired> {
             .map(|d| detail(&d.label, &d.value))
             .collect(),
         offer_allow_for_session: c.offer_allow_for_session,
-        expires_at: display_text(&c.expires_at, 40),
+        expires_at: c.expires_at,
     })
 }
 
-/// The leaves of `a` and `b` that differ, as `path: new value` lines.
-fn changed_lines(prefix: &str, a: &Value, b: &Value, out: &mut Vec<ConfirmDetail>) {
+fn rfc3339(t: time::OffsetDateTime) -> String {
+    t.format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
+
+/// How long a remote confirmation may wait here: until its `expiresAt` (RFC 3339), at
+/// most `MAX_REMOTE_WAIT`; `None` when it is over already or says no time.
+fn remaining(expires_at: &str) -> Option<Duration> {
+    let at =
+        time::OffsetDateTime::parse(expires_at, &time::format_description::well_known::Rfc3339)
+            .ok()?;
+    let left = at - time::OffsetDateTime::now_utc();
+    if left <= time::Duration::ZERO {
+        return None;
+    }
+    Some(Duration::try_from(left).ok()?.min(MAX_REMOTE_WAIT))
+}
+
+/// How the synced settings narrow a field (design 6.4.2).
+#[derive(Clone, Copy, PartialEq)]
+enum Narrowing {
+    /// A list joined with the local one: taking a name out loosens.
+    Union,
+    /// A list met with the local one (`profiles`, none: no limit): adding one loosens.
+    Intersect,
+    /// A flag: turning it off loosens.
+    Flag,
+    /// A limit (none: no limit): raising it loosens.
+    Min,
+}
+
+fn narrowing(path: &str) -> Narrowing {
+    match path.rsplit('.').next().unwrap_or(path) {
+        "profiles" => Narrowing::Intersect,
+        "maxAgeDays" | "maxSessions" => Narrowing::Min,
+        "deny" | "neverSkipConfirm" | "screenOffDomains" | "forbidRecordExtras" => Narrowing::Union,
+        _ => Narrowing::Flag,
+    }
+}
+
+/// One line of a synced settings change.
+struct SyncLine {
+    label: String,
+    value: String,
+    /// It loosens (widens) the settings.
+    loosens: bool,
+}
+
+fn item(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
+
+fn items(v: &[Value]) -> String {
+    if v.is_empty() {
+        "(없음)".to_string()
+    } else {
+        v.iter().map(item).collect::<Vec<_>>().join(", ")
+    }
+}
+
+fn scalar(v: &Value) -> String {
+    match v {
+        Value::Null => "제한 없음".to_string(),
+        Value::Bool(true) => "켬".to_string(),
+        Value::Bool(false) => "끔".to_string(),
+        Value::Array(a) => items(a),
+        v => item(v),
+    }
+}
+
+/// The leaves of `a` and `b` that differ, as lines: a list's names added and taken out on
+/// lines of their own (`+추가`, `−제거`), anything else `old → new`.
+fn changed_lines(prefix: &str, a: &Value, b: &Value, out: &mut Vec<SyncLine>) {
+    let mut push = |value: String, loosens: bool| {
+        out.push(SyncLine {
+            label: prefix.to_string(),
+            value,
+            loosens,
+        })
+    };
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
             let mut keys: Vec<&String> = x.keys().chain(y.keys()).collect();
@@ -682,11 +879,46 @@ fn changed_lines(prefix: &str, a: &Value, b: &Value, out: &mut Vec<ConfirmDetail
             }
         }
         _ if a == b => {}
-        (_, Value::Object(_)) => {
-            changed_lines(prefix, &Value::Object(Default::default()), b, out);
+        (Value::Array(x), Value::Array(y)) => {
+            let added: Vec<Value> = y.iter().filter(|v| !x.contains(v)).cloned().collect();
+            let removed: Vec<Value> = x.iter().filter(|v| !y.contains(v)).cloned().collect();
+            let intersect = narrowing(prefix) == Narrowing::Intersect;
+            if !added.is_empty() {
+                push(format!("+추가: {}", items(&added)), intersect);
+            }
+            if !removed.is_empty() {
+                push(format!("−제거: {}", items(&removed)), !intersect);
+            }
+            if added.is_empty() && removed.is_empty() {
+                // The same names in another order (or twice).
+                push(format!("{} → {}", items(x), items(y)), false);
+            }
         }
-        _ => out.push(detail(prefix, &b.to_string())),
+        _ => {
+            let loosens = match narrowing(prefix) {
+                Narrowing::Flag => *a == Value::Bool(true),
+                Narrowing::Min => {
+                    b.is_null() || a.as_u64().zip(b.as_u64()).is_some_and(|(a, b)| b > a)
+                }
+                Narrowing::Intersect => b.is_null(),
+                Narrowing::Union => true,
+            };
+            push(format!("{} → {}", scalar(a), scalar(b)), loosens);
+        }
     }
+}
+
+/// The synced settings as the dialog compares them: every relay named on either side, one
+/// not named being the default (no limit).
+fn sync_json(s: &SyncedSettings, relays: &[&String]) -> Value {
+    let caps: serde_json::Map<String, Value> = relays
+        .iter()
+        .map(|r| {
+            let c = s.relays.get(*r).cloned().unwrap_or_default();
+            ((*r).clone(), serde_json::to_value(c).unwrap_or(Value::Null))
+        })
+        .collect();
+    json!({ "policy": s.policy, "recording": s.recording, "relays": caps })
 }
 
 impl RemotePage {
@@ -706,14 +938,26 @@ impl RemotePage {
         notify: impl Fn(Topic) + Send + Sync + 'static,
         ask_timeout: Duration,
     ) -> RemotePage {
+        RemotePage::with_timings(asker, notify, ask_timeout, ANSWER_GUARD)
+    }
+
+    /// `new` with other timings (tests): the time limit for the person's answer, and how
+    /// soon after a dialog is asked for an answer counts (`ANSWER_GUARD`).
+    pub fn with_timings(
+        asker: Option<Arc<dyn PersonAsker>>,
+        notify: impl Fn(Topic) + Send + Sync + 'static,
+        ask_timeout: Duration,
+        answer_guard: Duration,
+    ) -> RemotePage {
         RemotePage {
             inner: Arc::new(Inner {
                 backend: RwLock::new(None),
                 asker,
                 notify: Box::new(notify),
                 ask_timeout,
+                answer_guard,
                 frames: Mutex::new(FrameCache::default()),
-                remote: Mutex::new(HashMap::new()),
+                remote: Mutex::new(Remote::default()),
                 questions: Mutex::new(HashMap::new()),
                 one_change: tokio::sync::Mutex::new(()),
                 forward: Mutex::new(None),
@@ -751,12 +995,64 @@ impl RemotePage {
         self.inner.frames.lock().unwrap().bytes
     }
 
+    /// A relay's failure as the page's code; what it says of this device's standing is
+    /// believed for the frames kept: `no_account` forgets them all, `not_allowed` that
+    /// relay's.
+    fn failed(&self, relay: &str, e: RpcError) -> UiError {
+        let e = from_remote(e);
+        let mut frames = self.inner.frames.lock().unwrap();
+        match e.code {
+            "no_account" => frames.clear(),
+            "not_allowed" => frames.forget(relay),
+            _ => {}
+        }
+        e
+    }
+
+    /// The verified log read just now: the frames of a relay this device may not read the
+    /// recordings of any more (no `recording.read` or `manage`, or the relay is gone) are
+    /// forgotten.
+    fn observe(&self, view: &AccountView) {
+        let mut frames = self.inner.frames.lock().unwrap();
+        for relay in frames.relays() {
+            let alive = view
+                .member(&relay)
+                .is_some_and(|m| m.kind == MemberKind::Relay);
+            let reads = view
+                .levels(&relay, &view.me)
+                .iter()
+                .any(|l| l == "recording.read" || l == "manage");
+            if !alive || !reads {
+                frames.forget(&relay);
+            }
+        }
+    }
+
+    /// The verified log, read again now (and `observe`d).
+    async fn account(&self, backend: &dyn RemoteBackend) -> Result<AccountView, UiError> {
+        match backend.account().await {
+            Ok(view) => {
+                self.observe(&view);
+                Ok(view)
+            }
+            Err(e) => {
+                let e = from_remote(e);
+                if e.code == "no_account" {
+                    self.inner.frames.lock().unwrap().clear();
+                }
+                Err(e)
+            }
+        }
+    }
+
     /// The remote confirmations waiting, as the page's cards show them: each one the
     /// 3b form with this daemon's `confirmId` and `remote {relay, relayName}`.
     pub fn pending_cards(&self) -> Vec<Value> {
         let shown = self.inner.remote.lock().unwrap();
-        let mut cards: Vec<(String, Value)> = shown
+        let mut cards: Vec<(u64, Value)> = shown
+            .cards
             .iter()
+            .filter(|(_, s)| !s.answering)
             .map(|(id, s)| {
                 let mut c = s.confirm.clone();
                 c.confirm_id = id.clone();
@@ -767,10 +1063,10 @@ impl RemotePage {
                         json!({ "relay": s.relay, "relayName": s.relay_name }),
                     );
                 }
-                (c.expires_at.clone(), v)
+                (s.seq, v)
             })
             .collect();
-        cards.sort_by(|a, b| a.0.cmp(&b.0));
+        cards.sort_by_key(|c| c.0);
         cards.into_iter().map(|(_, v)| v).collect()
     }
 
@@ -808,7 +1104,7 @@ impl RemotePage {
                 json!({ "recordingId": recording_id, "name": name }),
             )
             .await
-            .map_err(from_remote)?;
+            .map_err(|e| self.failed(&relay, e))?;
         let file: FileData = serde_json::from_value(v)
             .map_err(|_| UiError::new("remote_failed", "the relay's frame is malformed"))?;
         if file.data.len() > MAX_FRAME_BYTES / 3 * 4 + 4 {
@@ -819,6 +1115,13 @@ impl RemotePage {
             .map_err(|_| UiError::new("remote_failed", "the relay's frame is malformed"))?;
         if bytes.len() > MAX_FRAME_BYTES {
             return Err(UiError::new("too_large", "the frame is too large"));
+        }
+        // A recording's frames are JPEG (the page serves them as image/jpeg).
+        if !bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            return Err(UiError::new(
+                "remote_failed",
+                "the relay's frame is no JPEG",
+            ));
         }
         let bytes = Arc::new(bytes);
         self.inner.frames.lock().unwrap().put(key, bytes.clone());
@@ -853,10 +1156,14 @@ impl RemotePage {
                         json!({}),
                     )
                     .await
-                    .map_err(from_remote)?;
-                let recordings: RecordingList = serde_json::from_value(v).map_err(|_| {
+                    .map_err(|e| self.failed(&relay, e))?;
+                let mut recordings: RecordingList = serde_json::from_value(v).map_err(|_| {
                     UiError::new("remote_failed", "the relay's recordings are malformed")
                 })?;
+                // An entry the page could not name in a path is not shown.
+                recordings
+                    .recordings
+                    .retain(|r| crate::actionlog::valid_recording_id(&r.recording_id));
                 super::recordings_page(recordings, &list).map(UiAnswer::Json)
             }
             "remote.recordings.get" => {
@@ -865,7 +1172,7 @@ impl RemotePage {
                 if !crate::actionlog::valid_recording_id(&p.recording_id) {
                     return Err(UiError::not_found("no such recording"));
                 }
-                backend
+                let v = backend
                     .call(
                         &relay,
                         RemoteChannel::Recording,
@@ -873,8 +1180,8 @@ impl RemotePage {
                         json!({ "recordingId": p.recording_id }),
                     )
                     .await
-                    .map(UiAnswer::Json)
-                    .map_err(from_remote)
+                    .map_err(|e| self.failed(&relay, e))?;
+                super::remote_model::remote_model(v, &p.recording_id).map(UiAnswer::Json)
             }
             "remote.confirm.respond" => {
                 let p: RespondParams = params(p)?;
@@ -882,7 +1189,7 @@ impl RemotePage {
             }
             "account.members" => {
                 let _: NoParams = params(p)?;
-                let view = backend.account().await.map_err(from_remote)?;
+                let view = self.account(&*backend).await?;
                 json_answer(members_json(&view))
             }
             "account.grant" | "account.ungrant" => {
@@ -904,11 +1211,11 @@ impl RemotePage {
                 if !(1..=MAX_AUDIT).contains(&limit) {
                     return Err(UiError::bad_params(format!("limit is 1 to {MAX_AUDIT}")));
                 }
-                let view = backend.account().await.map_err(from_remote)?;
+                let view = self.account(&*backend).await?;
                 if !view.manages(&relay) {
                     return Err(not_allowed("the relay's audit needs manage on it"));
                 }
-                backend
+                let v = backend
                     .call(
                         &relay,
                         RemoteChannel::Admin,
@@ -916,8 +1223,8 @@ impl RemotePage {
                         json!({ "limit": limit }),
                     )
                     .await
-                    .map(UiAnswer::Json)
-                    .map_err(from_remote)
+                    .map_err(|e| self.failed(&relay, e))?;
+                super::remote_model::remote_audit(v, limit as usize).map(UiAnswer::Json)
             }
             "settings.sync.get" => {
                 let _: NoParams = params(p)?;
@@ -936,7 +1243,7 @@ impl RemotePage {
     }
 
     async fn browsers(&self, backend: &dyn RemoteBackend) -> Result<UiAnswer, UiError> {
-        let view = backend.account().await.map_err(from_remote)?;
+        let view = self.account(backend).await?;
         let links = backend.confirm_links();
         let me = view
             .member(&view.me)
@@ -978,11 +1285,11 @@ impl RemotePage {
         backend: &dyn RemoteBackend,
         relay: &str,
     ) -> Result<UiAnswer, UiError> {
-        let view = backend.account().await.map_err(from_remote)?;
+        let view = self.account(backend).await?;
         let v = backend
             .call(relay, RemoteChannel::Core, "session.list", json!({}))
             .await
-            .map_err(from_remote)?;
+            .map_err(|e| self.failed(relay, e))?;
         let list: Vec<SessionInfo> = serde_json::from_value(v)
             .map_err(|_| UiError::new("remote_failed", "the relay's sessions are malformed"))?;
         // The relay sends this device's sessions only; one that says otherwise is not shown.
@@ -1008,25 +1315,31 @@ impl RemotePage {
         confirm_id: &str,
         answer: ConfirmAnswer,
     ) -> Result<UiAnswer, UiError> {
-        let taken = {
-            let mut shown = self.inner.remote.lock().unwrap();
-            match shown.get(confirm_id) {
-                None => return Err(UiError::not_found("no such confirmation")),
-                Some(s)
-                    if answer == ConfirmAnswer::AllowForSession
-                        && !s.confirm.offer_allow_for_session =>
-                {
-                    return Err(UiError::bad_params("allowForSession is not offered"));
-                }
-                Some(_) => shown.remove(confirm_id).expect("there"),
+        let (relay, remote_id, was_up) = {
+            let mut st = self.inner.remote.lock().unwrap();
+            let st = &mut *st;
+            let Some(s) = st.cards.get_mut(confirm_id).filter(|s| !s.answering) else {
+                return Err(UiError::not_found("no such confirmation"));
+            };
+            if answer == ConfirmAnswer::AllowForSession && !s.confirm.offer_allow_for_session {
+                return Err(UiError::bad_params("allowForSession is not offered"));
             }
+            s.answering = true;
+            let (relay, remote_id) = (s.relay.clone(), s.remote_id.clone());
+            let up = st.dialog.get(&relay).is_some_and(|d| d == confirm_id);
+            if up {
+                st.dialog.remove(&relay);
+            }
+            (relay, remote_id, up)
         };
-        if let Some(a) = &self.inner.asker {
-            a.cancel(confirm_id).await;
+        if was_up {
+            if let Some(a) = &self.inner.asker {
+                a.cancel(confirm_id).await;
+            }
         }
         self.notify(Topic::Confirmations);
-        backend
-            .respond_confirm(&taken.relay, &taken.remote_id, answer)
+        next_dialog(&self.inner, &relay);
+        deliver(&self.inner, backend, confirm_id, &relay, &remote_id, answer)
             .await
             .map_err(from_remote)?;
         json_answer(json!({}))
@@ -1039,7 +1352,11 @@ impl RemotePage {
         })?;
         let id = random_id();
         let (tx, rx) = oneshot::channel();
-        self.inner.questions.lock().unwrap().insert(id.clone(), tx);
+        self.inner
+            .questions
+            .lock()
+            .unwrap()
+            .insert(id.clone(), (Instant::now(), tx));
         let q = Question::Account {
             confirm_id: id.clone(),
             summary,
@@ -1080,7 +1397,7 @@ impl RemotePage {
         }
         let levels = checked_levels(&p.levels)?;
         let _one = self.one_change()?;
-        let view = backend.account().await.map_err(from_remote)?;
+        let view = self.account(backend).await?;
         let (Some(r), Some(d)) = (view.member(&relay), view.member(&p.device)) else {
             return Err(UiError::not_found("no such relay or device in the account"));
         };
@@ -1096,18 +1413,19 @@ impl RemotePage {
         if !allowed {
             return Err(not_allowed("changing levels needs manage on that relay"));
         }
-        let (rn, dn) = (shown_name(&r.name), shown_name(&d.name));
+        let (rn, dn) = (quoted(&r.name), quoted(&d.name));
         let words = level_words(&levels);
         let summary = if give {
             format!("{dn}에게 {rn}의 {words} 권한을 준다")
         } else {
             format!("{dn}에게서 {rn}의 {words} 권한을 뺀다")
         };
-        let details = vec![
-            detail("릴레이", &format!("{rn} ({relay})")),
-            detail("기기", &format!("{dn} ({})", p.device)),
+        let mut details = vec![
+            shown_detail("릴레이", format!("{rn} ({relay})")),
+            shown_detail("기기", format!("{dn} ({})", p.device)),
             detail("권한", &levels.join(", ")),
         ];
+        details.extend(same_names(&view, &[(&r.id, &r.name), (&d.id, &d.name)]));
         self.ask(summary, details).await?;
         let change = if give {
             AccountChange::Grant {
@@ -1141,17 +1459,17 @@ impl RemotePage {
             return Err(UiError::bad_params("a name is 1 to 64 plain characters"));
         }
         let _one = self.one_change()?;
-        let view = backend.account().await.map_err(from_remote)?;
+        let view = self.account(backend).await?;
         let m = view
             .member(&p.member)
             .ok_or_else(|| UiError::not_found("no such member in the account"))?;
-        let old = shown_name(&m.name);
-        let new = shown_name(&name);
+        let (old, new) = (quoted(&m.name), quoted(&name));
         let summary = format!("{} {old}의 이름을 {new}(으)로 바꾼다", kind_word(m.kind));
-        let details = vec![
-            detail(kind_word(m.kind), &format!("{old} ({})", m.id)),
-            detail("새 이름", &new),
+        let mut details = vec![
+            shown_detail(kind_word(m.kind), format!("{old} ({})", m.id)),
+            shown_detail("새 이름", new),
         ];
+        details.extend(same_names(&view, &[(&m.id, &m.name), (&m.id, &name)]));
         let member = m.id.clone();
         self.ask(summary, details).await?;
         let done = backend
@@ -1169,7 +1487,7 @@ impl RemotePage {
         p: MemberParams,
     ) -> Result<UiAnswer, UiError> {
         let _one = self.one_change()?;
-        let view = backend.account().await.map_err(from_remote)?;
+        let view = self.account(backend).await?;
         let m = view
             .member(&p.member)
             .ok_or_else(|| UiError::not_found("no such member in the account"))?;
@@ -1178,12 +1496,16 @@ impl RemotePage {
                 "this device leaves its account with `pegboard logout`",
             ));
         }
-        let name = shown_name(&m.name);
+        let name = quoted(&m.name);
         let summary = format!(
             "{} {name}을(를) 계정에서 폐기한다. 되돌릴 수 없다",
             kind_word(m.kind)
         );
-        let details = vec![detail(kind_word(m.kind), &format!("{name} ({})", m.id))];
+        let mut details = vec![shown_detail(
+            kind_word(m.kind),
+            format!("{name} ({})", m.id),
+        )];
+        details.extend(same_names(&view, &[(&m.id, &m.name)]));
         let member = m.id.clone();
         self.ask(summary, details).await?;
         let done = backend
@@ -1225,15 +1547,70 @@ impl RemotePage {
             ));
         }
         let before = now.unwrap_or_else(|| SyncedSettings::new(0));
-        let strip = |s: &SyncedSettings| json!({ "policy": s.policy, "recording": s.recording, "relays": s.relays });
-        let mut details = Vec::new();
-        changed_lines("", &strip(&before), &strip(&new), &mut details);
-        if details.is_empty() {
+        // A relay's limits that change must be for a relay of the account now.
+        let view = self.account(backend).await?;
+        let changed_relay = new
+            .relays
+            .iter()
+            .find(|(k, c)| before.relays.get(*k) != Some(*c))
+            .map(|(k, _)| k);
+        if let Some(k) =
+            changed_relay.filter(|k| !view.member(k).is_some_and(|m| m.kind == MemberKind::Relay))
+        {
+            return Err(UiError::bad_params(format!(
+                "{k} is no relay of the account"
+            )));
+        }
+        let mut relays: Vec<&String> = before.relays.keys().chain(new.relays.keys()).collect();
+        relays.sort();
+        relays.dedup();
+        let mut lines = Vec::new();
+        changed_lines(
+            "",
+            &sync_json(&before, &relays),
+            &sync_json(&new, &relays),
+            &mut lines,
+        );
+        if lines.is_empty() {
             return Err(UiError::bad_params("nothing changes"));
         }
-        details.truncate(40);
+        // The dialog shows every line whole, or the change is not asked.
+        if lines.len() > MAX_DETAILS {
+            return Err(UiError::bad_params(format!(
+                "too many changes to show at once ({} lines, {MAX_DETAILS} at most): save fewer at a time",
+                lines.len()
+            )));
+        }
+        // Loosening first, marked.
+        lines.sort_by_key(|l| !l.loosens);
+        let loosening = lines.iter().filter(|l| l.loosens).count();
+        let mut details = Vec::new();
+        for l in lines {
+            let value = if l.loosens {
+                format!("푼다 · {}", l.value)
+            } else {
+                l.value
+            };
+            let d = ConfirmDetail {
+                label: display_text(&l.label, usize::MAX),
+                value: display_text(&value, usize::MAX),
+            };
+            if d.label.chars().count() > 40 || d.value.chars().count() > DETAIL_VALUE_CHARS {
+                return Err(UiError::bad_params(format!(
+                    "the change of {} is too long to show: save it in smaller steps",
+                    display_text(&l.label, 40)
+                )));
+            }
+            details.push(d);
+        }
         let next = now_version.unwrap_or(0) + 1;
-        let summary = format!("계정의 모든 기기에 동기화 설정 {next}판을 적용한다");
+        let summary = if loosening > 0 {
+            format!(
+                "계정의 모든 기기에 동기화 설정 {next}판을 적용한다. 그중 {loosening}줄은 설정을 푼다"
+            )
+        } else {
+            format!("계정의 모든 기기에 동기화 설정 {next}판을 적용한다")
+        };
         self.ask(summary, details).await?;
         let done = backend.sync_set(new, p.based_on).await.map_err(from_remote);
         self.notify(Topic::Settings);
@@ -1277,29 +1654,243 @@ fn members_json(view: &AccountView) -> Value {
 }
 
 fn on_answer(inner: &Arc<Inner>, confirm_id: &str, answer: ConfirmAnswer) -> bool {
-    if let Some(tx) = inner.questions.lock().unwrap().remove(confirm_id) {
+    if let Some((at, tx)) = inner.questions.lock().unwrap().remove(confirm_id) {
+        // Too soon to be a person's: a "no" (design S22; the browser holds its buttons too).
+        let answer = if at.elapsed() < inner.answer_guard {
+            ConfirmAnswer::Deny
+        } else {
+            answer
+        };
         let _ = tx.send(answer);
         return true;
     }
-    let Some(taken) = inner.remote.lock().unwrap().remove(confirm_id) else {
-        return false;
+    let (relay, taken) = {
+        let mut st = inner.remote.lock().unwrap();
+        let st = &mut *st;
+        let Some(s) = st.cards.get_mut(confirm_id) else {
+            return false;
+        };
+        let relay = s.relay.clone();
+        // Only the dialog that is up answers (it closed with this answer).
+        if st.dialog.get(&relay).is_none_or(|d| d != confirm_id) {
+            return true;
+        }
+        st.dialog.remove(&relay);
+        let early = s.dialog_at.is_none_or(|t| t.elapsed() < inner.answer_guard);
+        let not_offered =
+            answer == ConfirmAnswer::AllowForSession && !s.confirm.offer_allow_for_session;
+        // Not a person's answer (or not one it takes): the card stays for one, without a
+        // dialog.
+        let taken = !(early || not_offered || s.answering);
+        if taken {
+            s.answering = true;
+        }
+        (relay, taken.then(|| s.remote_id.clone()))
     };
     (inner.notify)(Topic::Confirmations);
+    next_dialog(inner, &relay);
+    let Some(remote_id) = taken else {
+        return true;
+    };
     let backend = inner.backend.read().unwrap().clone();
-    if let Some(b) = backend {
-        tokio::spawn(async move {
-            if let Err(e) = b
-                .respond_confirm(&taken.relay, &taken.remote_id, answer)
-                .await
-            {
-                eprintln!(
-                    "pegboard: a remote confirmation's answer did not go: {}",
-                    e.code
-                );
-            }
-        });
-    }
+    let inner = inner.clone();
+    let id = confirm_id.to_string();
+    tokio::spawn(async move {
+        let Some(b) = backend else { return };
+        if let Err(e) = deliver(&inner, &*b, &id, &relay, &remote_id, answer).await {
+            eprintln!(
+                "pegboard: a remote confirmation's answer did not go: {}",
+                e.code
+            );
+        }
+    });
     true
+}
+
+/// Sends an answer the person gave (card `id` marked `answering`): taken off once the relay
+/// has it; back on the page when it did not go (the error is the caller's to tell).
+async fn deliver(
+    inner: &Arc<Inner>,
+    backend: &dyn RemoteBackend,
+    id: &str,
+    relay: &str,
+    remote_id: &str,
+    answer: ConfirmAnswer,
+) -> Result<(), RpcError> {
+    let r = backend.respond_confirm(relay, remote_id, answer).await;
+    {
+        let mut st = inner.remote.lock().unwrap();
+        match &r {
+            Ok(()) => {
+                st.take(id);
+            }
+            Err(_) => {
+                if let Some(s) = st.cards.get_mut(id) {
+                    s.answering = false;
+                }
+            }
+        }
+    }
+    (inner.notify)(Topic::Confirmations);
+    if r.is_err() {
+        next_dialog(inner, relay);
+    }
+    r
+}
+
+/// Shows the oldest card of `relay` never shown in a dialog, when no dialog of the relay's
+/// is up and the relay has not had `MAX_DIALOGS_PER_MINUTE` in the last minute.
+fn next_dialog(inner: &Arc<Inner>, relay: &str) {
+    let Some(asker) = inner.asker.clone() else {
+        return;
+    };
+    let q = {
+        let mut st = inner.remote.lock().unwrap();
+        let st = &mut *st;
+        if st.dialog.contains_key(relay) {
+            return;
+        }
+        let now = Instant::now();
+        let recent = st.recent.entry(relay.to_string()).or_default();
+        while recent
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
+        {
+            recent.pop_front();
+        }
+        if recent.len() >= MAX_DIALOGS_PER_MINUTE {
+            return;
+        }
+        let Some((id, s)) = st
+            .cards
+            .iter_mut()
+            .filter(|(_, s)| s.relay == relay && !s.answering && s.dialog_at.is_none())
+            .min_by_key(|(_, s)| s.seq)
+        else {
+            return;
+        };
+        s.dialog_at = Some(now);
+        recent.push_back(now);
+        st.dialog.insert(relay.to_string(), id.clone());
+        Question::Remote {
+            confirm_id: id.clone(),
+            relay: s.relay.clone(),
+            relay_name: s.relay_name.clone(),
+            confirm: s.confirm.clone(),
+        }
+    };
+    let inner = Arc::downgrade(inner);
+    let relay = relay.to_string();
+    tokio::spawn(async move {
+        if asker.show(&q).await.is_err() {
+            // No dialog (no window of a person's): the card stays, without one.
+            if let Some(inner) = inner.upgrade() {
+                let mut st = inner.remote.lock().unwrap();
+                if st.dialog.get(&relay).is_some_and(|d| d == q.confirm_id()) {
+                    st.dialog.remove(&relay);
+                }
+            }
+        }
+    });
+}
+
+/// Takes these cards off (gone, over, ended elsewhere): their dialogs closed, the next ones
+/// shown.
+fn drop_cards(inner: &Arc<Inner>, ids: &[String]) {
+    let mut closed = Vec::new();
+    let mut relays = Vec::new();
+    {
+        let mut st = inner.remote.lock().unwrap();
+        for id in ids {
+            if let Some((s, up)) = st.take(id) {
+                if up {
+                    closed.push(id.clone());
+                }
+                relays.push(s.relay);
+            }
+        }
+    }
+    if relays.is_empty() {
+        return;
+    }
+    (inner.notify)(Topic::Confirmations);
+    if let Some(asker) = inner.asker.clone() {
+        if !closed.is_empty() {
+            tokio::spawn(async move {
+                for id in closed {
+                    asker.cancel(&id).await;
+                }
+            });
+        }
+    }
+    relays.sort();
+    relays.dedup();
+    for r in relays {
+        next_dialog(inner, &r);
+    }
+}
+
+/// A remote confirmation come: a card (and its dialog when the relay has none up), unless
+/// the dialog would not take it or its time is over (then the remote's own limit denies it),
+/// or the relay or all relays have as many waiting as they may (then it is denied now).
+fn add_pending(inner: &Arc<Inner>, relay: String, relay_name: &str, confirm: ConfirmRequired) {
+    let Some(mut confirm) = shown_confirm(confirm) else {
+        return;
+    };
+    let Some(wait) = remaining(&confirm.expires_at) else {
+        return;
+    };
+    confirm.expires_at = rfc3339(time::OffsetDateTime::now_utc() + wait);
+    let remote_id = confirm.confirm_id.clone();
+    let id = random_id();
+    {
+        let mut st = inner.remote.lock().unwrap();
+        if st
+            .cards
+            .values()
+            .any(|s| s.relay == relay && s.remote_id == remote_id)
+        {
+            return;
+        }
+        let of_relay = st.cards.values().filter(|s| s.relay == relay).count();
+        if of_relay >= MAX_REMOTE_PER_RELAY || st.cards.len() >= MAX_REMOTE_CARDS {
+            drop(st);
+            // Too many waiting: no person is asked; the remote gets a "no" now.
+            if let Some(b) = inner.backend.read().unwrap().clone() {
+                tokio::spawn(async move {
+                    let _ = b
+                        .respond_confirm(&relay, &remote_id, ConfirmAnswer::Deny)
+                        .await;
+                });
+            }
+            return;
+        }
+        st.seq += 1;
+        let seq = st.seq;
+        st.cards.insert(
+            id.clone(),
+            Shown {
+                relay: relay.clone(),
+                relay_name: shown_name(relay_name),
+                remote_id,
+                confirm,
+                seq,
+                dialog_at: None,
+                answering: false,
+            },
+        );
+    }
+    (inner.notify)(Topic::Confirmations);
+    // Over here at its time (the remote's own limit answers the remote).
+    let weak = Arc::downgrade(inner);
+    let over = id.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(wait).await;
+        if let Some(inner) = weak.upgrade() {
+            drop_cards(&inner, &[over]);
+        }
+    });
+    next_dialog(inner, &relay);
 }
 
 /// Shows the remote confirmations as they come and closes them as they go.
@@ -1311,67 +1902,61 @@ async fn forward(inner: Weak<Inner>, mut events: mpsc::UnboundedReceiver<RemoteC
                 relay,
                 relay_name,
                 confirm,
-            } => {
-                let Some(confirm) = shown_confirm(confirm) else {
-                    continue;
-                };
-                let id = random_id();
-                let shown = Shown {
-                    relay,
-                    relay_name: shown_name(&relay_name),
-                    remote_id: confirm.confirm_id.clone(),
-                    confirm,
-                };
-                {
-                    let mut all = inner.remote.lock().unwrap();
-                    if all
-                        .values()
-                        .any(|s| s.relay == shown.relay && s.remote_id == shown.remote_id)
-                    {
-                        continue;
+            } => add_pending(&inner, relay, &relay_name, confirm),
+            RemoteConfirmEvent::Gone { relay, confirm_id } => {
+                let ids: Vec<String> = inner
+                    .remote
+                    .lock()
+                    .unwrap()
+                    .cards
+                    .iter()
+                    .filter(|(_, s)| s.relay == relay && s.remote_id == confirm_id)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                drop_cards(&inner, &ids);
+            }
+            RemoteConfirmEvent::Resync { relays } => {
+                let ids: Vec<String> = inner
+                    .remote
+                    .lock()
+                    .unwrap()
+                    .cards
+                    .iter()
+                    .filter(|(_, s)| {
+                        !relays.iter().any(|r| {
+                            r.relay == s.relay
+                                && r.pending.iter().any(|c| c.confirm_id == s.remote_id)
+                        })
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                drop_cards(&inner, &ids);
+                for r in relays {
+                    rename(&inner, &r.relay, &r.relay_name);
+                    for c in r.pending {
+                        add_pending(&inner, r.relay.clone(), &r.relay_name, c);
                     }
-                    all.insert(id.clone(), shown.clone());
-                }
-                (inner.notify)(Topic::Confirmations);
-                if let Some(asker) = inner.asker.clone() {
-                    let q = Question::Remote {
-                        confirm_id: id,
-                        relay: shown.relay,
-                        relay_name: shown.relay_name,
-                        confirm: shown.confirm,
-                    };
-                    // The card stays when the dialog cannot open (no window of a person's).
-                    tokio::spawn(async move {
-                        let _ = asker.show(&q).await;
-                    });
                 }
             }
-            RemoteConfirmEvent::Gone { relay, confirm_id } => {
-                let gone: Vec<String> = {
-                    let mut all = inner.remote.lock().unwrap();
-                    let ids: Vec<String> = all
-                        .iter()
-                        .filter(|(_, s)| s.relay == relay && s.remote_id == confirm_id)
-                        .map(|(id, _)| id.clone())
-                        .collect();
-                    for id in &ids {
-                        all.remove(id);
-                    }
-                    ids
-                };
-                if gone.is_empty() {
-                    continue;
-                }
-                (inner.notify)(Topic::Confirmations);
-                if let Some(asker) = inner.asker.clone() {
-                    tokio::spawn(async move {
-                        for id in gone {
-                            asker.cancel(&id).await;
-                        }
-                    });
-                }
+            RemoteConfirmEvent::Renamed { relay, relay_name } => {
+                rename(&inner, &relay, &relay_name);
             }
         }
+    }
+}
+
+/// The cards of `relay` named as the log names it now.
+fn rename(inner: &Arc<Inner>, relay: &str, relay_name: &str) {
+    let name = shown_name(relay_name);
+    let mut changed = false;
+    for s in inner.remote.lock().unwrap().cards.values_mut() {
+        if s.relay == relay && s.relay_name != name {
+            s.relay_name = name.clone();
+            changed = true;
+        }
+    }
+    if changed {
+        (inner.notify)(Topic::Confirmations);
     }
 }
 

@@ -17,7 +17,7 @@ use pegboard_tunnel::channel::Channel;
 use pegboard_tunnel::log::State;
 use pegboard_tunnel::{Kind, MemberId};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,6 +33,9 @@ pub const MAX_SCREEN: usize = 2;
 pub const MAX_CREDENTIAL: usize = 1;
 /// Confirmation events kept for a slow reader.
 const EVENTS: usize = 256;
+/// Confirmations one relay's stream holds as pending; more are not told (the page denies
+/// past its own, smaller, limit; a relay that never says they went cannot grow this).
+pub const MAX_LINK_PENDING: usize = 32;
 
 /// A confirmation of one of this device's remote sessions, from a relay's confirm stream.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,7 +54,19 @@ pub enum RemoteConfirm {
         confirm_id: String,
         outcome: Option<ConfirmOutcome>,
     },
+    /// The relay's name in the verified log changed.
+    Renamed { relay: MemberId, relay_name: String },
 }
+
+/// What one relay's confirm stream has pending now (`AccountAgent::confirm_pending`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkPending {
+    pub relay: MemberId,
+    pub relay_name: String,
+    pub pending: Vec<ConfirmRequired>,
+}
+
+type Pending = Mutex<HashMap<String, ConfirmRequired>>;
 
 /// One relay's confirm stream, as the page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,7 +171,9 @@ struct Link {
     connected: Arc<AtomicBool>,
     failures: Arc<AtomicU32>,
     /// Confirmations it told of as pending.
-    pending: Arc<Mutex<HashSet<String>>>,
+    pending: Arc<Pending>,
+    /// The relay's name in the verified log.
+    name: Arc<Mutex<String>>,
 }
 
 pub(super) struct Inner {
@@ -222,8 +239,22 @@ impl Inner {
         v
     }
 
-    fn gone_all(&self, relay: &MemberId, pending: &Mutex<HashSet<String>>) {
-        for id in pending.lock().unwrap().drain() {
+    /// What every confirm stream has pending now.
+    pub(super) fn pending(&self) -> Vec<LinkPending> {
+        self.links
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(r, l)| LinkPending {
+                relay: r.clone(),
+                relay_name: l.name.lock().unwrap().clone(),
+                pending: l.pending.lock().unwrap().values().cloned().collect(),
+            })
+            .collect()
+    }
+
+    fn gone_all(&self, relay: &MemberId, pending: &Pending) {
+        for (id, _) in pending.lock().unwrap().drain() {
             let _ = self.events.send(RemoteConfirm::Gone {
                 relay: relay.clone(),
                 confirm_id: id,
@@ -245,16 +276,16 @@ impl Inner {
         let Ok(Some(st)) = state::load(&self.home, Kind::Device) else {
             return;
         };
-        let want: HashSet<MemberId> = verified
+        let want: HashMap<MemberId, String> = verified
             .members()
             .filter(|m| m.alive && m.kind == Kind::Relay)
             .filter(|m| Channel::Confirm.allowed(&verified.levels(&m.id, &st.me)))
-            .map(|m| m.id.clone())
+            .map(|m| (m.id.clone(), m.name.clone()))
             .collect();
         let mut links = self.links.lock().unwrap();
         let stale: Vec<MemberId> = links
             .iter()
-            .filter(|(r, l)| !want.contains(*r) || l.task.is_finished())
+            .filter(|(r, l)| !want.contains_key(*r) || l.task.is_finished())
             .map(|(r, _)| r.clone())
             .collect();
         for r in stale {
@@ -263,14 +294,23 @@ impl Inner {
                 self.gone_all(&r, &l.pending);
             }
         }
-        for relay in want {
-            if links.contains_key(&relay) {
+        for (relay, name) in want {
+            if let Some(l) = links.get(&relay) {
+                let mut known = l.name.lock().unwrap();
+                if *known != name {
+                    known.clone_from(&name);
+                    let _ = self.events.send(RemoteConfirm::Renamed {
+                        relay: relay.clone(),
+                        relay_name: name,
+                    });
+                }
                 continue;
             }
             let (tx, rx) = mpsc::unbounded_channel();
             let connected = Arc::new(AtomicBool::new(false));
             let failures = Arc::new(AtomicU32::new(0));
-            let pending = Arc::new(Mutex::new(HashSet::new()));
+            let pending = Arc::new(Mutex::new(HashMap::new()));
+            let name = Arc::new(Mutex::new(name));
             let task = tokio::spawn(confirm_link(
                 self.clone(),
                 relay.clone(),
@@ -278,6 +318,7 @@ impl Inner {
                 connected.clone(),
                 failures.clone(),
                 pending.clone(),
+                name.clone(),
             ));
             links.insert(
                 relay,
@@ -287,6 +328,7 @@ impl Inner {
                     connected,
                     failures,
                     pending,
+                    name,
                 },
             );
         }
@@ -353,7 +395,8 @@ async fn confirm_link(
     mut cmds: mpsc::UnboundedReceiver<Cmd>,
     connected: Arc<AtomicBool>,
     failures: Arc<AtomicU32>,
-    pending: Arc<Mutex<HashSet<String>>>,
+    pending: Arc<Pending>,
+    known_name: Arc<Mutex<String>>,
 ) {
     loop {
         let opened = match Slot::take(&inner.counts, Channel::Confirm) {
@@ -366,10 +409,12 @@ async fn confirm_link(
         match opened {
             Ok((stream, verified, _slot)) => {
                 failures.store(0, Ordering::SeqCst);
+                // As the log has it: the page escapes it, once.
                 let name = verified
                     .member(&relay)
-                    .map(|m| crate::account::shown(&m.name, 40))
+                    .map(|m| m.name.clone())
                     .unwrap_or_default();
+                known_name.lock().unwrap().clone_from(&name);
                 let quit = serve_link(
                     &inner, &relay, &name, stream, &mut cmds, &pending, &connected,
                 )
@@ -410,6 +455,17 @@ async fn confirm_link(
     }
 }
 
+/// Notes `c` as pending: true when it is to be told (not told before, and fewer than
+/// `MAX_LINK_PENDING` are).
+fn note_pending(pending: &Pending, c: &ConfirmRequired) -> bool {
+    let mut p = pending.lock().unwrap();
+    if p.contains_key(&c.confirm_id) || p.len() >= MAX_LINK_PENDING {
+        return false;
+    }
+    p.insert(c.confirm_id.clone(), c.clone());
+    true
+}
+
 /// Serves an open confirm stream until it breaks. True when the agent is gone.
 async fn serve_link(
     inner: &Inner,
@@ -417,11 +473,13 @@ async fn serve_link(
     name: &str,
     mut stream: Stream,
     cmds: &mut mpsc::UnboundedReceiver<Cmd>,
-    pending: &Mutex<HashSet<String>>,
+    pending: &Pending,
     connected: &AtomicBool,
 ) -> bool {
     let tell_pending = |c: ConfirmRequired| {
-        pending.lock().unwrap().insert(c.confirm_id.clone());
+        if !note_pending(pending, &c) {
+            return;
+        }
         let _ = inner.events.send(RemoteConfirm::Pending {
             relay: relay.clone(),
             relay_name: name.to_owned(),
@@ -440,14 +498,12 @@ async fn serve_link(
                 match v.get("method").and_then(Value::as_str) {
                     Some("confirm.pending") => {
                         if let Ok(c) = serde_json::from_value::<ConfirmRequired>(v["params"].clone()) {
-                            if !pending.lock().unwrap().contains(&c.confirm_id) {
-                                tell_pending(c);
-                            }
+                            tell_pending(c);
                         }
                     }
                     Some("confirm.gone") => {
                         let id = v["params"]["confirmId"].as_str().unwrap_or("").to_owned();
-                        if pending.lock().unwrap().remove(&id) {
+                        if pending.lock().unwrap().remove(&id).is_some() {
                             let outcome = serde_json::from_value(v["params"]["outcome"].clone()).ok();
                             let _ = inner.events.send(RemoteConfirm::Gone {
                                 relay: relay.clone(),
@@ -469,9 +525,7 @@ async fn serve_link(
                             let list: Vec<ConfirmRequired> =
                                 serde_json::from_value(v["result"]["pending"].clone()).unwrap_or_default();
                             for c in list {
-                                if !pending.lock().unwrap().contains(&c.confirm_id) {
-                                    tell_pending(c);
-                                }
+                                tell_pending(c);
                             }
                             // Connected once the relay listens to its daemon for us.
                             connected.store(true, Ordering::SeqCst);
@@ -520,6 +574,29 @@ mod tests {
             let w = link_backoff(min, max, 40);
             assert!(w >= max && w <= max * 3 / 2, "{w:?}");
         }
+    }
+
+    #[test]
+    fn a_link_holds_a_confirmation_once_and_so_many() {
+        let pending: Pending = Mutex::new(HashMap::new());
+        let c = |n: usize| ConfirmRequired {
+            confirm_id: format!("{n:032x}"),
+            session_id: pegboard_protocol::SessionId("s_abcdefgh".into()),
+            session_name: "x".into(),
+            profile: "default".into(),
+            class: pegboard_protocol::ActionClass::Upload,
+            details: Vec::new(),
+            offer_allow_for_session: false,
+            expires_at: "2026-12-07T00:00:00Z".into(),
+        };
+        assert!(note_pending(&pending, &c(0)));
+        assert!(!note_pending(&pending, &c(0)), "told once");
+        for n in 1..MAX_LINK_PENDING {
+            assert!(note_pending(&pending, &c(n)));
+        }
+        assert!(!note_pending(&pending, &c(MAX_LINK_PENDING)), "no more");
+        pending.lock().unwrap().remove(&c(3).confirm_id);
+        assert!(note_pending(&pending, &c(MAX_LINK_PENDING)));
     }
 
     #[test]

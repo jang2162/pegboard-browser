@@ -250,3 +250,53 @@ C++·JS라 이 에이전트는 빌드하지 못했다. 조정자가 주 트리�
 | `resources/app.js` `render`의 `if (!state.connected \|\| state.captured)` | `!state.connected`만 | `remote_views_hide_while_the_tab_is_captured`(`#app` 비지 않음; 읽기는 브라우저가 계속 막음) |
 
 시험 없이 남은 것: 응답 머리 `X-Content-Type-Options: nosniff`는 content의 `URLDataSource`가 붙이지 않고(`url_data_manager_backend.cc`가 CSP·X-Frame-Options·`Cache-Control: no-cache`·Content-Type·CORP만) 업스트림 패치 없이는 더할 곳이 없다(5a 증가 0줄). 프레임은 `image/jpeg`로만, 페이지 CSP `default-src 'none'`·`img-src 'self'`와 CORP `same-origin` 그대로.
+
+## 작업 8 데몬 보안 검토 고침
+
+`ui/remote.rs`, 새 `ui/remote_model.rs`, `pegboard-remote` `agent/{streams,page}.rs`. 시험은 `crates/pegboard-core/tests/ui_remote.rs`(가짜 계정 역할·가짜 확인 창), `ui::remote_model` 단위, `agent::streams`·`agent::page` 단위. 고친 줄마다 하나씩 꺼서 돌리고 모두 되돌렸다(proptest-regressions 없음).
+
+| 바꾼 것 | 결과 |
+|---|---|
+| I1 릴레이당 대기 상한(8) 제거 | `remote_confirmations_have_limits` 잡음 |
+| I1 전체 대기 상한(32) 제거 | 같은 시험 잡음 |
+| I1 넘친 확인에 원격 `deny`를 보내지 않음 | 같은 시험 잡음 |
+| I1 릴레이당 네이티브 창 하나 검사 제거 | 같은 시험 잡음 |
+| I1 릴레이당 분당 창 6개 상한 제거 | 같은 시험 잡음 |
+| I1 데몬 마감 타이머 제거 | `remote_confirmations_expire_here_too` 잡음 |
+| I1 마감 상한 5분 제거 | 같은 시험 잡음 |
+| I1 지난 마감 검사(`left <= 0`) 제거 | **살아남음, 동치**: 음수 기간은 `Duration::try_from`이 실패해 같은 `None`(차이는 정확히 0초뿐) |
+| I1 계정 역할 링크의 대기 상한(32) 제거 | `a_link_holds_a_confirmation_once_and_so_many` 잡음 |
+| M9 원격 창의 1초 안 답도 받음 | `answers_within_the_guard_count_for_nothing` 잡음 |
+| M9 계정 질문의 1초 안 답을 그대로 | 같은 시험 잡음 |
+| M3 창의 `allowForSession`(제안 안 함)도 받음 | `the_dialog_cannot_allow_for_the_session_unoffered` 잡음 |
+| M7 전달 실패 때 카드 복원 안 함 | `an_answer_that_did_not_go_leaves_the_card` 잡음 |
+| M6 Resync가 없는 카드를 지우지 않음 | `a_resync_and_a_rename_set_the_cards_right` 잡음 |
+| M6 `Renamed` 무시 | 같은 시험 잡음 |
+| M6 계정 역할이 `Lagged`를 넘김(다시 맞추지 않음) | `lost_events_become_a_resync` 잡음(첫 변형은 컴파일 오류라 고쳐 다시 돌림) |
+| M1 릴레이의 `not_allowed`에 프레임 캐시를 비우지 않음 | `kept_frames_go_with_the_level_and_are_jpeg` 잡음 |
+| M1 기록에서 수준이 빠져도 캐시를 비우지 않음 | 같은 시험 잡음 |
+| M2 JPEG 매직 검사 제거 | 같은 시험 잡음 |
+| I2 재생 모델을 그대로 넘김 | `relay_answers_are_typed` 잡음 |
+| I2 감사를 그대로 넘김 | 같은 시험 잡음 |
+| I2 재사용 타입(`Manifest`·`ActionEntry`·줄)의 모르는 칸 검사 제거 | `a_remote_model_is_taken_as_types_and_cleaned` 잡음 |
+| I2 동작·사건 프레임 이름 꼴 검사 제거 | 같은 시험 잡음 |
+| I2 보기 화면의 프레임 이름 검사 제거 | 같은 시험 잡음 |
+| I2 세션 이름 이스케이프 제거 | 같은 시험 잡음 |
+| I2 이미 이스케이프된 이름을 또 이스케이프 | 같은 시험 잡음 |
+| I2 배열 개수 상한 제거 | 같은 시험 잡음 |
+| I2 보기 범위 검사 제거 | 같은 시험 잡음 |
+| I2 탭 ID 꼴 검사 제거 | 처음엔 **살아남음**(`tabInfo` 불일치가 먼저 잡음) → 모든 곳의 탭 ID를 같이 바꾼 모델을 더해 잡음 |
+| I2 다른 녹화 ID의 모델 받음 | 같은 시험 잡음 |
+| I2 감사 줄 글 이스케이프 제거 | `the_audit_keeps_its_own_fields_as_text` 잡음 |
+| I2 감사 줄 수 검사 제거 | 같은 시험 잡음 |
+| I3 40줄 초과 거절 제거 | `the_synced_settings_dialog_hides_nothing` 잡음 |
+| I3 값 1000자 초과 거절 제거 | 같은 시험 잡음 |
+| I3 푸는 바뀜 표시(`푼다 · `) 제거 | 같은 시험 잡음 |
+| I3 `profiles` 방향을 합집합처럼 뒤집음 | 처음엔 **살아남음** → `profiles` 더하기·빼기·없애기 단계를 더해 잡음 |
+| M4 grant 창의 기기 이름을 두 번 이스케이프 | `account_dialog_names_are_shown_once_and_twins_warned` 잡음 |
+| M5 이름을 「」로 감싸지 않음 | 같은 시험과 `account_changes_need_activation_and_the_native_confirm` 잡음 |
+| M5 같은 이름 경고 제거 | `account_dialog_names_are_shown_once_and_twins_warned` 잡음 |
+| M8 `relays` 키가 계정 릴레이인지 검사 제거 | `the_synced_settings_dialog_hides_nothing` 잡음 |
+| M8 원격 녹화 목록의 ID 꼴 검사 제거 | `relay_answers_are_typed` 잡음 |
+
+시험 없이 남은 것: 계정 역할이 릴레이 이름을 이스케이프하지 않고 넘기는 것(이중 이스케이프 방지; `ui_page`의 이름은 특수 문자가 없어 어느 쪽이든 같다). 창을 띄우지 못한 카드를 다시 띄우지 않는 것. 브라우저 쪽 실제 창(`e2e_remote_ui`)은 이 고침을 아직 모른다.

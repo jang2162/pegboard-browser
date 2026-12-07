@@ -4,14 +4,14 @@
 //! anything is signed, `manage` read again, frames in memory only) are the core's; here the
 //! log's verifier checks each change once more.
 
-use super::{AccountAgent, AgentStream, RemoteConfirm};
+use super::{AccountAgent, AgentStream, LinkPending, RemoteConfirm};
 use crate::account::{self, api_for, sync_log};
 use crate::{settings, state, RemoteError};
 use async_trait::async_trait;
 use pegboard_core::sync::SyncedSettings;
 use pegboard_core::ui::remote::{
     AccountChange, AccountView, ConfirmLinkView, GrantView, MemberKind, MemberView, PresenceView,
-    RemoteBackend, RemoteChannel, RemoteConfirmEvent,
+    RelayPending, RemoteBackend, RemoteChannel, RemoteConfirmEvent,
 };
 use pegboard_protocol::{codes, ConfirmAnswer, RpcError};
 use pegboard_tunnel::channel::Channel;
@@ -78,6 +78,62 @@ impl AccountAgent {
         }
         r
     }
+}
+
+/// The agent's confirmation events as the page takes them. When some were lost (a slow
+/// reader), the page is told what waits now, all of it (`pending`).
+fn page_events(
+    mut from: broadcast::Receiver<RemoteConfirm>,
+    pending: impl Fn() -> Vec<LinkPending> + Send + 'static,
+) -> mpsc::UnboundedReceiver<RemoteConfirmEvent> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let e = match from.recv().await {
+                Ok(e) => e,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let relays = pending()
+                        .into_iter()
+                        .map(|l| RelayPending {
+                            relay: l.relay.as_str().to_owned(),
+                            relay_name: l.relay_name,
+                            pending: l.pending,
+                        })
+                        .collect();
+                    if tx.send(RemoteConfirmEvent::Resync { relays }).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            let e = match e {
+                RemoteConfirm::Pending {
+                    relay,
+                    relay_name,
+                    confirm,
+                } => RemoteConfirmEvent::Pending {
+                    relay: relay.as_str().to_owned(),
+                    relay_name,
+                    confirm,
+                },
+                RemoteConfirm::Gone {
+                    relay, confirm_id, ..
+                } => RemoteConfirmEvent::Gone {
+                    relay: relay.as_str().to_owned(),
+                    confirm_id,
+                },
+                RemoteConfirm::Renamed { relay, relay_name } => RemoteConfirmEvent::Renamed {
+                    relay: relay.as_str().to_owned(),
+                    relay_name,
+                },
+            };
+            if tx.send(e).is_err() {
+                return;
+            }
+        }
+    });
+    rx
 }
 
 #[async_trait]
@@ -238,38 +294,8 @@ impl RemoteBackend for AccountAgent {
     }
 
     fn confirm_events(&self) -> mpsc::UnboundedReceiver<RemoteConfirmEvent> {
-        let mut from = AccountAgent::confirm_events(self);
-        let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            loop {
-                let e = match from.recv().await {
-                    Ok(e) => e,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => return,
-                };
-                let e = match e {
-                    RemoteConfirm::Pending {
-                        relay,
-                        relay_name,
-                        confirm,
-                    } => RemoteConfirmEvent::Pending {
-                        relay: relay.as_str().to_owned(),
-                        relay_name,
-                        confirm,
-                    },
-                    RemoteConfirm::Gone {
-                        relay, confirm_id, ..
-                    } => RemoteConfirmEvent::Gone {
-                        relay: relay.as_str().to_owned(),
-                        confirm_id,
-                    },
-                };
-                if tx.send(e).is_err() {
-                    return;
-                }
-            }
-        });
-        rx
+        let inner = self.inner.clone();
+        page_events(AccountAgent::confirm_events(self), move || inner.pending())
     }
 
     async fn respond_confirm(
@@ -279,5 +305,65 @@ impl RemoteBackend for AccountAgent {
         answer: ConfirmAnswer,
     ) -> Result<(), RpcError> {
         AccountAgent::respond_confirm(self, &relay_id(relay)?, confirm_id, answer).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Events lost to a slow reader: the page is told what waits now instead.
+    #[tokio::test]
+    async fn lost_events_become_a_resync() {
+        let (tx, from) = broadcast::channel(2);
+        let relay = MemberId::parse("r_cccccccccccccccc").unwrap();
+        for n in 0..5 {
+            tx.send(RemoteConfirm::Gone {
+                relay: relay.clone(),
+                confirm_id: format!("{n}"),
+                outcome: None,
+            })
+            .unwrap();
+        }
+        let r = relay.clone();
+        let mut rx = page_events(from, move || {
+            vec![LinkPending {
+                relay: r.clone(),
+                relay_name: "office-mac".into(),
+                pending: Vec::new(),
+            }]
+        });
+        let first = rx.recv().await.unwrap();
+        assert_eq!(
+            first,
+            RemoteConfirmEvent::Resync {
+                relays: vec![RelayPending {
+                    relay: relay.as_str().into(),
+                    relay_name: "office-mac".into(),
+                    pending: Vec::new(),
+                }]
+            }
+        );
+        // Then the ones still kept, as they were.
+        assert!(matches!(
+            rx.recv().await.unwrap(),
+            RemoteConfirmEvent::Gone { confirm_id, .. } if confirm_id == "3"
+        ));
+        tx.send(RemoteConfirm::Renamed {
+            relay: relay.clone(),
+            relay_name: "x".into(),
+        })
+        .unwrap();
+        assert!(matches!(
+            rx.recv().await.unwrap(),
+            RemoteConfirmEvent::Gone { confirm_id, .. } if confirm_id == "4"
+        ));
+        assert_eq!(
+            rx.recv().await.unwrap(),
+            RemoteConfirmEvent::Renamed {
+                relay: relay.as_str().into(),
+                relay_name: "x".into()
+            }
+        );
     }
 }

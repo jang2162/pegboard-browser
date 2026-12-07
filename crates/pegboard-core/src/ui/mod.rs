@@ -14,6 +14,7 @@ pub mod history;
 pub mod methods;
 pub mod policy;
 pub mod remote;
+pub mod remote_model;
 pub mod settings;
 
 use std::collections::BTreeSet;

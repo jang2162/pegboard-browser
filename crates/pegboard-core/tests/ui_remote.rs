@@ -11,7 +11,8 @@ use pegboard_core::sync::SyncedSettings;
 use pegboard_core::ui::methods::{Change, METHODS};
 use pegboard_core::ui::remote::{
     AccountChange, AccountView, ConfirmLinkView, GrantView, MemberKind, MemberView, PersonAsker,
-    Question, RemoteBackend, RemoteChannel, RemoteConfirmEvent, RemotePage, MAX_FRAME_CACHE_BYTES,
+    Question, RelayPending, RemoteBackend, RemoteChannel, RemoteConfirmEvent, RemotePage,
+    MAX_FRAME_CACHE_BYTES,
 };
 use pegboard_core::ui::{Topic, UiAnswer, UiError};
 use pegboard_protocol::{
@@ -153,6 +154,8 @@ struct Seen {
     changes: Vec<AccountChange>,
     calls: Vec<(String, RemoteChannel, String, Value)>,
     responds: Vec<(String, String, ConfirmAnswer)>,
+    /// `respond_confirm` fails (the confirm stream is down).
+    respond_fails: bool,
     synced: Option<SyncedSettings>,
     sync_sets: Vec<SyncedSettings>,
 }
@@ -242,10 +245,15 @@ impl RemoteBackend for FakeBackend {
         confirm_id: &str,
         answer: ConfirmAnswer,
     ) -> Result<(), RpcError> {
-        self.seen
-            .lock()
-            .unwrap()
-            .responds
+        let mut seen = self.seen.lock().unwrap();
+        if seen.respond_fails {
+            return Err(RpcError {
+                code: "relay_disconnected".into(),
+                message: "the stream is down".into(),
+                data: None,
+            });
+        }
+        seen.responds
             .push((relay.into(), confirm_id.into(), answer));
         Ok(())
     }
@@ -298,13 +306,23 @@ fn rig_with(
     asker: Option<FakeAsker>,
     answer: impl Fn(&str, &Value) -> Result<Value, RpcError> + Send + Sync + 'static,
 ) -> Rig {
+    rig_guarded(asker, answer, Duration::ZERO)
+}
+
+/// `rig_with`, a dialog's answer counting only `guard` after it was asked for.
+fn rig_guarded(
+    asker: Option<FakeAsker>,
+    answer: impl Fn(&str, &Value) -> Result<Value, RpcError> + Send + Sync + 'static,
+    guard: Duration,
+) -> Rig {
     let asker = Arc::new(asker.unwrap_or_default());
     let topics = Arc::new(Mutex::new(Vec::new()));
     let t = topics.clone();
-    let page = Arc::new(RemotePage::with_ask_timeout(
+    let page = Arc::new(RemotePage::with_timings(
         Some(asker.clone() as Arc<dyn PersonAsker>),
         move |topic| t.lock().unwrap().push(topic),
         Duration::from_millis(300),
+        guard,
     ));
     *asker.page.lock().unwrap() = Some(Arc::downgrade(&page));
     let (backend, events) = FakeBackend::new(answer);
@@ -432,7 +450,7 @@ async fn account_changes_need_activation_and_the_native_confirm() {
     assert_eq!(params["kind"], "account");
     assert_eq!(
         params["summary"],
-        "laptop-2에게 office-mac의 화면 조작 권한을 준다"
+        "「laptop-2」에게 「office-mac」의 화면 조작 권한을 준다"
     );
     assert_eq!(params["offerAllowForSession"], false);
     assert!(params.get("browserContextId").is_none());
@@ -453,7 +471,7 @@ async fn account_changes_need_activation_and_the_native_confirm() {
     let q = r.asker.shown.lock().unwrap()[1].request_params();
     assert_eq!(q["kind"], "account");
     assert_eq!(q["details"][0]["label"], "policy.forbidClipboard");
-    assert_eq!(q["details"][0]["value"], "true");
+    assert_eq!(q["details"][0]["value"], "끔 → 켬");
     // Read at version 0 (none), now 1: a conflict, before anyone is asked.
     let e = r.page.call("settings.sync.set", set).await.unwrap_err();
     assert_eq!(e.code, "conflict");
@@ -537,6 +555,20 @@ async fn without_an_account_every_remote_method_says_no_account() {
 
 // ---- remote recordings ----
 
+/// A replay model as a remote daemon serializes it (`ReplayModel`), with no actions.
+fn model(id: &str) -> Value {
+    json!({
+        "manifest": {
+            "format": 2, "recordingId": id, "sessionId": "s_abcdefgh", "sessionName": "x",
+            "profile": "PegboardAgent", "startedAt": "2026-12-07T00:00:00Z", "endedAt": null,
+            "chromeVersion": "c", "agentBrowserVersion": "a", "keep": false,
+            "screen": "none", "record": [],
+        },
+        "actions": [], "network": [], "console": [], "incidents": [], "startSeq": null,
+        "tabs": [], "tabInfo": [], "visits": [], "views": [],
+    })
+}
+
 /// Every file under `dir` with its length.
 fn files(dir: &Path) -> BTreeSet<(String, u64)> {
     let mut out = BTreeSet::new();
@@ -554,12 +586,19 @@ fn files(dir: &Path) -> BTreeSet<(String, u64)> {
     out
 }
 
+/// `size` bytes that start as a JPEG does.
+fn jpeg(size: usize) -> Vec<u8> {
+    let mut b = vec![0xab; size];
+    b[..3].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
+    b
+}
+
 fn frame_answer(size: usize) -> impl Fn(&str, &Value) -> Result<Value, RpcError> {
     move |method, p| match method {
         "recording.frame" => Ok(json!({
             "name": p["name"],
             "bytes": size,
-            "data": data_encoding::BASE64.encode(&vec![0xab; size]),
+            "data": data_encoding::BASE64.encode(&jpeg(size)),
         })),
         _ => Ok(json!({})),
     }
@@ -620,7 +659,7 @@ async fn remote_recordings_go_on_the_recording_channel() {
         "recording.list" => Ok(json!({
             "recordings": [], "totalBytes": 0, "keptBytes": 0,
         })),
-        "recording.model" => Ok(json!({ "title": "<b>x</b>" })),
+        "recording.model" => Ok(model(REC)),
         _ => Ok(json!({})),
     });
     let v = json_of(
@@ -642,7 +681,7 @@ async fn remote_recordings_go_on_the_recording_channel() {
             .await,
     )
     .await;
-    assert_eq!(v["title"], "<b>x</b>", "a JSON string as it came");
+    assert_eq!(v, model(REC), "a well-formed model comes as it is");
     let calls = r.backend.seen.lock().unwrap().calls.clone();
     assert_eq!(
         calls
@@ -679,8 +718,15 @@ fn remote_confirm(id: &str, name: &str) -> ConfirmRequired {
             value: "a\u{202e}gpj.exe".into(),
         }],
         offer_allow_for_session: false,
-        expires_at: "2026-12-07T00:01:00Z".into(),
+        expires_at: in_secs(60),
     }
+}
+
+/// RFC 3339, `secs` from now.
+fn in_secs(secs: i64) -> String {
+    (time::OffsetDateTime::now_utc() + time::Duration::seconds(secs))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
 }
 
 async fn until(what: &str, mut f: impl FnMut() -> bool) {
@@ -900,4 +946,549 @@ async fn remote_text_is_passed_as_json_strings() {
         .unwrap_err();
     assert_eq!(e.code, "offline");
     assert_eq!(e.message, "down\\u{202e}<script>");
+}
+
+// ---- review of task 8: limits and typed answers ----
+
+/// A relay id of its own for each `n`.
+fn relay_n(n: u32) -> String {
+    let mut s = String::from("r_");
+    let mut x = n;
+    for _ in 0..16 {
+        s.push((b'a' + (x % 26) as u8) as char);
+        x /= 26;
+    }
+    s
+}
+
+fn pending(relay: &str, n: u32) -> RemoteConfirmEvent {
+    RemoteConfirmEvent::Pending {
+        relay: relay.into(),
+        relay_name: "home-mac".into(),
+        confirm: remote_confirm(&format!("{n:032x}"), "x"),
+    }
+}
+
+fn dialogs(r: &Rig) -> Vec<String> {
+    r.asker
+        .shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|q| q.confirm_id().to_string())
+        .collect()
+}
+
+/// A relay that sends confirmation after confirmation fills neither the page nor the
+/// browser's dialogs: 8 a relay and 32 in all wait, more are denied at once, one dialog a
+/// relay is up at a time (the next when it closes), six a minute at most.
+#[tokio::test]
+async fn remote_confirmations_have_limits() {
+    let r = rig(None);
+    for n in 1..=10 {
+        r.events.send(pending(HOME, n)).unwrap();
+    }
+    until("the denials", || {
+        r.backend.seen.lock().unwrap().responds.len() == 2
+    })
+    .await;
+    assert_eq!(r.page.pending_cards().len(), 8);
+    for (relay, id, a) in r.backend.seen.lock().unwrap().responds.clone() {
+        assert_eq!(relay, HOME);
+        assert!(id == format!("{:032x}", 9) || id == format!("{:032x}", 10));
+        assert_eq!(a, ConfirmAnswer::Deny);
+    }
+    until("one dialog", || dialogs(&r).len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(dialogs(&r).len(), 1, "one dialog a relay at a time");
+    // Answering it shows the next one; six a minute, then cards only.
+    for k in 1..=6 {
+        let up = dialogs(&r)[k - 1].clone();
+        assert!(r.page.on_person_answer(&up, ConfirmAnswer::Deny));
+        if k < 6 {
+            until("the next dialog", || dialogs(&r).len() == k + 1).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(dialogs(&r).len(), 6, "six a minute");
+    until("answered", || r.page.pending_cards().len() == 2).await;
+    // Other relays: 32 cards in all.
+    for k in 0..5u32 {
+        let relay = relay_n(k);
+        for n in 0..8 {
+            r.events.send(pending(&relay, 100 + k * 10 + n)).unwrap();
+        }
+    }
+    until("full", || r.page.pending_cards().len() == 32).await;
+    until("the denials", || {
+        r.backend.seen.lock().unwrap().responds.len() == 2 + 6 + 10
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(r.page.pending_cards().len(), 32);
+}
+
+/// A remote confirmation waits here until its `expiresAt`, five minutes at most; one over
+/// or with no time is not shown.
+#[tokio::test]
+async fn remote_confirmations_expire_here_too() {
+    let r = rig(None);
+    let mut soon = remote_confirm(&format!("{:032x}", 1), "x");
+    soon.expires_at = in_secs(1);
+    let mut late = remote_confirm(&format!("{:032x}", 2), "x");
+    late.expires_at = in_secs(3600);
+    let mut over = remote_confirm(&format!("{:032x}", 3), "x");
+    over.expires_at = in_secs(-1);
+    let mut none = remote_confirm(&format!("{:032x}", 4), "x");
+    none.expires_at = "soon".into();
+    for (n, c) in [soon, late, over, none].into_iter().enumerate() {
+        let relay = if n == 0 { HOME } else { OFFICE };
+        r.events
+            .send(RemoteConfirmEvent::Pending {
+                relay: relay.into(),
+                relay_name: "x".into(),
+                confirm: c,
+            })
+            .unwrap();
+    }
+    until("two cards", || r.page.pending_cards().len() == 2).await;
+    let five = time::OffsetDateTime::now_utc() + time::Duration::seconds(301);
+    for c in r.page.pending_cards() {
+        let at = time::OffsetDateTime::parse(
+            c["expiresAt"].as_str().unwrap(),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap();
+        assert!(at <= five, "{at}");
+    }
+    let soon_id = r
+        .page
+        .pending_cards()
+        .into_iter()
+        .find(|c| c["remote"]["relay"] == HOME)
+        .unwrap()["confirmId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    until("over", || r.page.pending_cards().len() == 1).await;
+    until("its dialog closed", || {
+        r.asker.cancelled.lock().unwrap().contains(&soon_id)
+    })
+    .await;
+    assert!(r.backend.seen.lock().unwrap().responds.is_empty());
+}
+
+/// A dialog's answer that comes too soon is no person's: a remote one counts for nothing
+/// (the card stays), an account question's is a "no".
+#[tokio::test]
+async fn answers_within_the_guard_count_for_nothing() {
+    let r = rig_guarded(None, |_, _| Ok(json!({})), Duration::from_millis(400));
+    r.events.send(pending(HOME, 1)).unwrap();
+    until("the dialog", || dialogs(&r).len() == 1).await;
+    let id = dialogs(&r)[0].clone();
+    assert!(r.page.on_person_answer(&id, ConfirmAnswer::Approve));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(r.backend.seen.lock().unwrap().responds.is_empty());
+    assert_eq!(r.page.pending_cards().len(), 1, "the card stays");
+    // The page still answers it.
+    json_of(
+        r.page
+            .call(
+                "remote.confirm.respond",
+                json!({ "confirmId": id, "answer": "approve" }),
+            )
+            .await,
+    )
+    .await;
+    assert_eq!(r.backend.seen.lock().unwrap().responds.len(), 1);
+    // An account question answered at once: a "no".
+    *r.asker.answer.lock().unwrap() = Some(ConfirmAnswer::Approve);
+    let e = r
+        .page
+        .call("account.grant", grant_params(OFFICE))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "denied");
+    assert!(r.backend.changes().is_empty());
+}
+
+/// The dialog's `allowForSession` where it is not offered is taken as no answer.
+#[tokio::test]
+async fn the_dialog_cannot_allow_for_the_session_unoffered() {
+    let r = rig(None);
+    r.events.send(pending(HOME, 1)).unwrap();
+    until("the dialog", || dialogs(&r).len() == 1).await;
+    let id = dialogs(&r)[0].clone();
+    assert!(r.page.on_person_answer(&id, ConfirmAnswer::AllowForSession));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(r.backend.seen.lock().unwrap().responds.is_empty());
+    assert_eq!(r.page.pending_cards().len(), 1);
+}
+
+/// A page answer that does not reach the relay leaves the card on the page, and says so.
+#[tokio::test]
+async fn an_answer_that_did_not_go_leaves_the_card() {
+    let r = rig(None);
+    r.events.send(pending(HOME, 1)).unwrap();
+    until("the card", || r.page.pending_cards().len() == 1).await;
+    let id = r.page.pending_cards()[0]["confirmId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    r.backend.seen.lock().unwrap().respond_fails = true;
+    let e = r
+        .page
+        .call(
+            "remote.confirm.respond",
+            json!({ "confirmId": id, "answer": "deny" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "offline");
+    assert_eq!(r.page.pending_cards().len(), 1, "back on the page");
+    r.backend.seen.lock().unwrap().respond_fails = false;
+    json_of(
+        r.page
+            .call(
+                "remote.confirm.respond",
+                json!({ "confirmId": id, "answer": "deny" }),
+            )
+            .await,
+    )
+    .await;
+    assert!(r.page.pending_cards().is_empty());
+}
+
+/// After lost events the page is told all that waits: what is not there goes, what is new
+/// comes, the relay's name is the log's now.
+#[tokio::test]
+async fn a_resync_and_a_rename_set_the_cards_right() {
+    let r = rig(None);
+    r.events.send(pending(HOME, 1)).unwrap();
+    r.events.send(pending(HOME, 2)).unwrap();
+    until("two cards", || r.page.pending_cards().len() == 2).await;
+    r.events
+        .send(RemoteConfirmEvent::Resync {
+            relays: vec![RelayPending {
+                relay: HOME.into(),
+                relay_name: "home\u{202e}2".into(),
+                pending: vec![
+                    remote_confirm(&format!("{:032x}", 2), "x"),
+                    remote_confirm(&format!("{:032x}", 3), "x"),
+                ],
+            }],
+        })
+        .unwrap();
+    until("resynced", || {
+        let c = r.page.pending_cards();
+        c.len() == 2
+            && c.iter()
+                .all(|c| c["remote"]["relayName"] == "home\\u{202e}2")
+    })
+    .await;
+    r.events
+        .send(RemoteConfirmEvent::Renamed {
+            relay: HOME.into(),
+            relay_name: "home-3".into(),
+        })
+        .unwrap();
+    until("renamed", || {
+        r.page
+            .pending_cards()
+            .iter()
+            .all(|c| c["remote"]["relayName"] == "home-3")
+    })
+    .await;
+    r.events
+        .send(RemoteConfirmEvent::Resync { relays: vec![] })
+        .unwrap();
+    until("none", || r.page.pending_cards().is_empty()).await;
+}
+
+/// Kept frames go when the relay or the log says this device may not read them any more;
+/// a frame must be a JPEG.
+#[tokio::test]
+async fn kept_frames_go_with_the_level_and_are_jpeg() {
+    let refuse = Arc::new(Mutex::new(false));
+    let rf = refuse.clone();
+    let r = rig_with(None, move |method, p| {
+        if *rf.lock().unwrap() {
+            return Err(RpcError {
+                code: "relay_refused".into(),
+                message: "no".into(),
+                data: None,
+            });
+        }
+        frame_answer(1000)(method, p)
+    });
+    let name = format!("{TARGET}/000001.jpg");
+    r.page.frame(OFFICE, REC, &name).await.unwrap();
+    r.page.frame(HOME, REC, &name).await.unwrap();
+    assert_eq!(r.page.cached_frame_bytes(), 2000);
+    // The relay refuses: its frames go.
+    *refuse.lock().unwrap() = true;
+    let e = r
+        .page
+        .call("remote.recordings.list", json!({ "browser": OFFICE }))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_allowed");
+    assert_eq!(r.page.cached_frame_bytes(), 1000);
+    // The log takes recording.read away: its frames go when it is read.
+    r.backend.view.lock().unwrap().grants[1].levels = vec!["use".into()];
+    json_of(r.page.call("remote.browsers", json!({})).await).await;
+    assert_eq!(r.page.cached_frame_bytes(), 0);
+    let asked = r.backend.seen.lock().unwrap().calls.len();
+    *refuse.lock().unwrap() = false;
+    r.page.frame(HOME, REC, &name).await.unwrap();
+    assert_eq!(
+        r.backend.seen.lock().unwrap().calls.len(),
+        asked + 1,
+        "asked again"
+    );
+    // Not a JPEG: refused, not kept.
+    let png = rig_with(None, |_, p| {
+        Ok(json!({ "name": p["name"], "bytes": 4,
+                   "data": data_encoding::BASE64.encode(b"\x89PNG") }))
+    });
+    let e = png.page.frame(OFFICE, REC, &name).await.unwrap_err();
+    assert_eq!(e.code, "remote_failed");
+    assert_eq!(png.page.cached_frame_bytes(), 0);
+}
+
+/// The relay's model and audit are taken as types: a field the daemon does not write is
+/// refused, the audit keeps its own fields as text, a list entry the page could not name is
+/// left out.
+#[tokio::test]
+async fn relay_answers_are_typed() {
+    let r = rig_with(None, |method, _| match method {
+        "recording.model" => {
+            let mut m = model(REC);
+            m["html"] = json!("<b>x</b>");
+            Ok(m)
+        }
+        "relay.audit.tail" => Ok(json!({ "events": [
+            { "ts": "t", "event": "call", "deviceName": "a\u{202e}b", "html": "<b>" },
+        ]})),
+        "recording.list" => {
+            let one = |id: &str| {
+                json!({
+                    "recordingId": id, "sessionId": "s_abcdefgh", "sessionName": "x",
+                    "profile": "p", "startedAt": "t", "endedAt": null, "running": false,
+                    "keep": false, "screen": "none", "screenBytes": 0, "totalBytes": 0,
+                    "commands": 0, "failed": 0, "denied": 0, "human": 0,
+                })
+            };
+            Ok(json!({ "recordings": [one(REC), one("../../x")],
+                       "totalBytes": 0, "keptBytes": 0 }))
+        }
+        _ => Ok(json!({})),
+    });
+    let e = r
+        .page
+        .call(
+            "remote.recordings.get",
+            json!({ "browser": OFFICE, "recordingId": REC }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "remote_failed");
+    let v = json_of(
+        r.page
+            .call("account.audit", json!({ "browser": OFFICE }))
+            .await,
+    )
+    .await;
+    assert_eq!(
+        v,
+        json!({ "events": [{ "ts": "t", "event": "call", "deviceName": "a\\u{202e}b" }] })
+    );
+    let v = json_of(
+        r.page
+            .call("remote.recordings.list", json!({ "browser": OFFICE }))
+            .await,
+    )
+    .await;
+    assert_eq!(v["total"], 1);
+    assert_eq!(v["recordings"][0]["recordingId"], REC);
+}
+
+/// The account dialog's names: escaped once, marked off, and a warning when another member
+/// has the same name.
+#[tokio::test]
+async fn account_dialog_names_are_shown_once_and_twins_warned() {
+    let r = rig(Some(ConfirmAnswer::Approve));
+    r.backend.view.lock().unwrap().members[1].name = "laptop\\2".into();
+    json_of(r.page.call("account.grant", grant_params(OFFICE)).await).await;
+    let q = r.asker.shown.lock().unwrap()[0].request_params();
+    assert_eq!(
+        q["summary"],
+        "「laptop\\\\2」에게 「office-mac」의 화면 조작 권한을 준다"
+    );
+    assert_eq!(
+        q["details"][1]["value"],
+        format!("「laptop\\\\2」 ({LAPTOP})")
+    );
+    assert_eq!(q["details"].as_array().unwrap().len(), 3, "no warning");
+    // Another member named office-mac.
+    r.backend.view.lock().unwrap().members[3].name = "office-mac".into();
+    json_of(r.page.call("account.grant", grant_params(OFFICE)).await).await;
+    let q = r.asker.shown.lock().unwrap()[1].request_params();
+    assert_eq!(q["details"][3]["label"], "주의");
+    assert!(q["details"][3]["value"]
+        .as_str()
+        .unwrap()
+        .contains("「office-mac」"));
+    // A new name another member has.
+    json_of(
+        r.page
+            .call(
+                "account.rename",
+                json!({ "member": LAPTOP, "name": "this-mac" }),
+            )
+            .await,
+    )
+    .await;
+    let q = r.asker.shown.lock().unwrap()[2].request_params();
+    assert_eq!(q["details"][2]["label"], "주의");
+    json_of(
+        r.page
+            .call("account.remove", json!({ "member": OFFICE }))
+            .await,
+    )
+    .await;
+    let q = r.asker.shown.lock().unwrap()[3].request_params();
+    assert_eq!(q["details"][1]["label"], "주의");
+}
+
+/// The synced settings' dialog shows every change whole: names added and taken out on
+/// lines of their own, what loosens first and marked, and refuses what it cannot show.
+#[tokio::test]
+async fn the_synced_settings_dialog_hides_nothing() {
+    let r = rig(Some(ConfirmAnswer::Approve));
+    let set =
+        |settings: Value, based_on: Value| json!({ "settings": settings, "basedOn": based_on });
+    json_of(
+        r.page
+            .call(
+                "settings.sync.set",
+                set(
+                    json!({ "policy": { "deny": ["eval", "upload"], "forbidClipboard": true },
+                            "relays": { OFFICE: { "maxSessions": 2 } } }),
+                    Value::Null,
+                ),
+            )
+            .await,
+    )
+    .await;
+    json_of(
+        r.page
+            .call(
+                "settings.sync.set",
+                set(
+                    json!({ "policy": { "deny": ["upload", "state"] },
+                            "relays": { OFFICE: { "maxSessions": 4 } } }),
+                    json!(1),
+                ),
+            )
+            .await,
+    )
+    .await;
+    let q = r.asker.shown.lock().unwrap()[1].request_params();
+    let lines: Vec<(String, String)> = q["details"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            (
+                d["label"].as_str().unwrap().to_string(),
+                d["value"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            ("policy.deny".into(), "푼다 · −제거: eval".into()),
+            ("policy.forbidClipboard".into(), "푼다 · 켬 → 끔".into()),
+            (
+                format!("relays.{OFFICE}.maxSessions"),
+                "푼다 · 2 → 4".into()
+            ),
+            ("policy.deny".into(), "+추가: state".into()),
+        ]
+    );
+    assert_eq!(
+        q["summary"],
+        "계정의 모든 기기에 동기화 설정 2판을 적용한다. 그중 3줄은 설정을 푼다"
+    );
+    // More than the dialog shows, or a value too long: refused before anyone is asked.
+    let relays: serde_json::Map<String, Value> = (0..41)
+        .map(|n| (relay_n(n), json!({ "maxSessions": 1 })))
+        .collect();
+    for (k, _) in relays.clone() {
+        r.backend
+            .view
+            .lock()
+            .unwrap()
+            .members
+            .push(member(&k, MemberKind::Relay, "x"));
+    }
+    let e = r
+        .page
+        .call(
+            "settings.sync.set",
+            set(json!({ "relays": relays }), json!(2)),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "bad_params", "{}", e.message);
+    let long: Vec<String> = (0..60)
+        .map(|n| format!("site-{n:02}.example.com"))
+        .collect();
+    let e = r
+        .page
+        .call(
+            "settings.sync.set",
+            set(
+                json!({ "recording": { "screenOffDomains": long } }),
+                json!(2),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "bad_params", "{}", e.message);
+    assert_eq!(r.asker.shown.lock().unwrap().len(), 2);
+    // A relay's limits for a relay that is not one of the account's.
+    let e = r
+        .page
+        .call(
+            "settings.sync.set",
+            set(
+                json!({ "relays": { "r_zzzzzzzzzzzzzzzz": { "maxSessions": 1 } } }),
+                json!(2),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "bad_params");
+    assert_eq!(r.asker.shown.lock().unwrap().len(), 2);
+    // A relay's profiles meet the local ones: naming some narrows, adding one loosens.
+    let profiles = |p: Value| json!({ "relays": { OFFICE: { "maxSessions": 4, "profiles": p } } });
+    for (n, (p, line)) in [
+        (json!(["default"]), "제한 없음 → default"),
+        (json!(["default", "work"]), "푼다 · +추가: work"),
+        (json!(["work"]), "−제거: default"),
+        (Value::Null, "푼다 · work → 제한 없음"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base = json!(2 + n);
+        let mut s = profiles(p);
+        s["policy"] = json!({ "deny": ["upload", "state"] });
+        json_of(r.page.call("settings.sync.set", set(s, base)).await).await;
+        let q = r.asker.shown.lock().unwrap()[2 + n].request_params();
+        assert_eq!(q["details"][0]["value"], line, "{n}");
+    }
 }
