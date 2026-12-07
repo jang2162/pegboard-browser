@@ -242,7 +242,7 @@ function presenceList(page, view, relays) {
 // line of text: when, what, who, and the rest as name=value.
 const AUDIT_FIRST = ['event', 'via', 'deviceName', 'device', 'channel', 'method', 'outcome'];
 const AUDIT_REST = ['sessionId', 'recordingId', 'confirmId', 'argv0', 'profile', 'why', 'reason',
-                    'error', 'seq', 'theirs'];
+                    'error', 'seq', 'theirs', 'count', 'since'];
 
 function auditLine(page, ev) {
   const {plain, clock} = page;

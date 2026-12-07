@@ -306,10 +306,20 @@ fn overview(name: &str) -> Value {
     })
 }
 
-/// Answers the page's start: its overview.
+/// Answers the page's start: its overview, then (phase 5a) the now view's read of the remote
+/// browsers, as a machine in no account.
 async fn serve_start(owner: &CdpConn, events: &mut broadcast::Receiver<CdpEvent>) {
     let r = expect_request(owner, events, "overview").await;
     respond(owner, &r, overview("조사")).await;
+    let r = expect_request(owner, events, "remote.browsers").await;
+    owner
+        .send(
+            "Pegboard.uiRespond",
+            json!({ "requestId": r["requestId"], "error": "no_account", "message": "no account" }),
+            None,
+        )
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

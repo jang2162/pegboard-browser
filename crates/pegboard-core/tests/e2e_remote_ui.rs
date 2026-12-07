@@ -1352,11 +1352,13 @@ async fn account_changes_wait_past_fifteen_seconds() {
     let Some((_f, c, s, d, _o)) = page_at("", answer).await else {
         return;
     };
-    let ask = |method: &'static str, params: Value| {
+    let ask = |n: u64, method: &'static str, params: Value| {
         let c = &c;
         let s = &s;
         async move {
-            // Each with a person's input of its own (a change takes one).
+            // Each with a person's input of its own (a change takes one), one after another
+            // (two inputs at once may land as one activation), all waiting together.
+            tokio::time::sleep(Duration::from_millis(500 * n)).await;
             let gesture = method != "remote.recordings.get";
             let r = eval(c, s, &request_js(method, &params.to_string()), gesture).await;
             (method, r)
@@ -1364,16 +1366,22 @@ async fn account_changes_wait_past_fifteen_seconds() {
     };
     let levels = json!({ "relay": OFFICE, "device": LAPTOP, "levels": ["use"] });
     let got = tokio::join!(
-        ask("account.grant", levels.clone()),
-        ask("account.ungrant", levels),
-        ask("account.rename", json!({ "member": LAPTOP, "name": "x" })),
-        ask("account.remove", json!({ "member": LAPTOP })),
+        ask(0, "account.grant", levels.clone()),
+        ask(1, "account.ungrant", levels),
         ask(
+            2,
+            "account.rename",
+            json!({ "member": LAPTOP, "name": "x" })
+        ),
+        ask(3, "account.remove", json!({ "member": LAPTOP })),
+        ask(
+            4,
             "settings.sync.set",
             json!({ "settings": { "policy": { "deny": [] } }, "basedOn": 3 })
         ),
         // remote.recordings.get has 30 s, as recordings.get.
         ask(
+            5,
             "remote.recordings.get",
             json!({ "browser": OFFICE, "recordingId": "r_aaaaaaaa" })
         ),
@@ -1881,22 +1889,36 @@ async fn every_change_button_is_dim_after_a_render() {
         &format!("{home}[data-ready=\"true\"] button[data-change=\"rename-open\"]"),
     )
     .await;
-    click(
-        &c,
-        &s,
-        &format!("{home} button[data-change=\"rename-open\"]"),
-    )
-    .await;
-    assert_eq!(
-        eval(
+    // (The rename just saved draws the view again: a click on the old or a still dim button
+    // does nothing, so click until the field is there.)
+    let mut value = Value::Null;
+    for _ in 0..10 {
+        wait_for(
             &c,
             &s,
-            &format!("document.querySelector('{home} input').value"),
-            false
+            &format!("{home}[data-ready=\"true\"] button[data-change=\"rename-open\"]"),
         )
-        .await,
-        json!("home-mac")
-    );
+        .await;
+        click(
+            &c,
+            &s,
+            &format!("{home} button[data-change=\"rename-open\"]"),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        value = eval(
+            &c,
+            &s,
+            &format!("document.querySelector('{home} input')?.value ?? null"),
+            false,
+        )
+        .await;
+        if !value.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    assert_eq!(value, json!("home-mac"));
 
     // The two saves of the settings view.
     visit(&c, &s, "/settings").await;
