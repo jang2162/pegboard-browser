@@ -112,3 +112,19 @@
 | 서버 PUT의 잠금 안 재대조만 끔 | **살아남음(같은 동작)**: 앞의 대조가 거절한다. 경합(I5)은 결정적으로 재현하는 시험이 없다. 둘을 함께 끄면 `blob_put_requires_the_logged_hash` 잡음 |
 
 시험 없이 남은 것(시험 기기 e2e가 필요): `forbidClipboard`가 켜지면 클립보드를 허용한 열린 세션을 닫고 새 타깃에 쉴드를 넣는 것(I3, `end_sessions_the_rules_forbid`와 `clipboard_of`), `requireAllowDomain`이 켜지면 `--allow-domain` 없는 열린 세션을 닫는 것.
+
+## 작업 7
+
+| 변형 | 잡은 시험 |
+|---|---|
+| `valid_frame_name`을 `!name.contains("..")`만으로 | `recording_frame_refuses_bad_names_links_and_outside_paths`(와 단위 시험 `frame_names_are_a_target_and_a_numbered_jpeg`, `routes`) 잡음 |
+| `read_named_frame`의 이름 검사만 제거 | **살아남음(같은 동작)**: `read_frame`과 `frame_recorded`가 같은 `valid_frame_name`으로 다시 거절한다. 세 곳을 함께 `contains("..")`로 바꾸면 `recording_frame_refuses_…` 잡음 |
+| `recording.frame`의 8 MiB 상한 제거 | `recording_frame_refuses_bad_names_links_and_outside_paths` 잡음 |
+| `recording.model`의 16 MiB 상한 제거 | `recording_model_matches_the_ui_channel_model` 잡음 |
+| `recording.frame`이 `frame_recorded`(화면 색인 대조)를 건너뜀 | `screen_off_frames_are_never_served_by_recording_frame` 잡음 |
+| `frame_recorded`가 지금 설정의 화면 끄기 도메인(`screen_off`)을 무시 | 같은 시험 잡음 |
+| `frame_recorded`가 그 탭의 `off` 표시 호스트를 무시 | 같은 시험 잡음 |
+| `frame_recorded`가 표시 줄(`off`·`capped`)의 파일도 받음 | 같은 시험 잡음 |
+| `frame_recorded`가 색인에 없는 파일도 받음 | 같은 시험 잡음 |
+| `is_device_id`가 `d_` 뒤를 보지 않음 | `confirm_respond_accepts_remote_by_and_logs_it`(와 `confirmation_types_are_camel_case`) 잡음 |
+| `confirm.respond`가 `remote:` 말고 다른 `by`(`browser`, `ui`, `session`, `api`)도 받음 | `confirm_respond_accepts_remote_by_and_logs_it` 잡음 |

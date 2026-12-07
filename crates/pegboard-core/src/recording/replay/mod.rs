@@ -10,6 +10,7 @@
 //! pegboard's own ports, which agent sessions never reach (`address::OWN_PORT`).
 
 pub mod model;
+pub mod remote;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -391,6 +392,31 @@ async fn answer(inner: &Inner, method: &str, path: &str, hosts: &[String]) -> An
             }
         }
     }
+}
+
+/// The replay model of a recording as the built-in page's `recordings.get` and the socket's
+/// `recording.model` (phase 5 S12) send it: one function for both.
+pub fn model_json(paths: &Paths, recording_id: &str) -> std::io::Result<serde_json::Value> {
+    let model = model::build(paths, recording_id)?;
+    serde_json::to_value(model).map_err(std::io::Error::other)
+}
+
+/// The frame `<targetId>/<file>` of a recording (`valid_frame_name`: one separator, a target
+/// id, a numbered `.jpg`; nothing else is ever a path), read as `read_frame` reads it. The
+/// built-in page's `recordings.frame` and the socket's `recording.frame` both check names
+/// here. Refused names and missing frames: `NotFound`.
+pub(crate) fn read_named_frame(
+    paths: &Paths,
+    recording_id: &str,
+    name: &str,
+    limit: u64,
+) -> std::io::Result<Vec<u8>> {
+    let refused = || std::io::Error::new(std::io::ErrorKind::NotFound, "no such frame");
+    if !valid_frame_name(name) {
+        return Err(refused());
+    }
+    let (target, file) = name.split_once('/').ok_or_else(refused)?;
+    read_frame(paths, recording_id, target, file, limit)
 }
 
 /// `screen/<target>/<file>` of the recording: every directory on the way a real one, the

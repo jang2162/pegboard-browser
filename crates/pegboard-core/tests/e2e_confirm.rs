@@ -385,7 +385,7 @@ async fn state_waits_for_an_api_answer_and_runs() {
     assert!(entry.ok, "{entry:?}");
     let c = entry.confirm.unwrap();
     assert_eq!(
-        (c.outcome, c.by),
+        (c.outcome, c.by.clone()),
         (
             pegboard_protocol::ConfirmOutcome::Approved,
             Some(pegboard_protocol::ConfirmBy::Api)

@@ -427,9 +427,10 @@ pub enum ConfirmOutcome {
     Stale,
 }
 
-/// Who answered a confirmation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Who answered a confirmation. On the wire a string: `browser`, `api`, `session`, `ui`, or
+/// `remote:<device id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub enum ConfirmBy {
     /// The confirmation window of the Pegboard browser.
     Browser,
@@ -439,6 +440,66 @@ pub enum ConfirmBy {
     Session,
     /// The built-in Pegboard page (`chrome://pegboard`) in a person's window.
     Ui,
+    /// A person on another device of the account, through this machine's relay (phase 5
+    /// S13): that device's member ID (`d_` and 16 lowercase base32 characters), never
+    /// anything else (`ConfirmBy::remote`). Written `remote:d_…`.
+    Remote(String),
+}
+
+/// The prefix of `ConfirmBy::Remote` on the wire.
+pub const REMOTE_BY_PREFIX: &str = "remote:";
+
+/// A device's member ID as phase 4 makes it (`pegboard_tunnel::MemberId` of a device): `d_`
+/// and 16 characters of lowercase base32 (`a`-`z`, `2`-`7`). A relay's ID (`r_`) is not one.
+pub fn is_device_id(s: &str) -> bool {
+    s.strip_prefix("d_").is_some_and(|rest| {
+        rest.len() == 16
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+    })
+}
+
+impl ConfirmBy {
+    /// A remote answer of device `device`, when that is a device's member ID.
+    pub fn remote(device: &str) -> Option<ConfirmBy> {
+        is_device_id(device).then(|| ConfirmBy::Remote(device.to_owned()))
+    }
+
+    /// Whether a person on another device gave the answer.
+    pub fn is_remote(&self) -> bool {
+        matches!(self, ConfirmBy::Remote(_))
+    }
+}
+
+impl TryFrom<String> for ConfirmBy {
+    type Error = String;
+    fn try_from(s: String) -> Result<ConfirmBy, String> {
+        match s.as_str() {
+            "browser" => Ok(ConfirmBy::Browser),
+            "api" => Ok(ConfirmBy::Api),
+            "session" => Ok(ConfirmBy::Session),
+            "ui" => Ok(ConfirmBy::Ui),
+            other => other
+                .strip_prefix(REMOTE_BY_PREFIX)
+                .and_then(ConfirmBy::remote)
+                .ok_or_else(|| {
+                    "expected browser, api, session, ui or remote:<device id>".to_owned()
+                }),
+        }
+    }
+}
+
+impl From<ConfirmBy> for String {
+    fn from(by: ConfirmBy) -> String {
+        match by {
+            ConfirmBy::Browser => "browser".into(),
+            ConfirmBy::Api => "api".into(),
+            ConfirmBy::Session => "session".into(),
+            ConfirmBy::Ui => "ui".into(),
+            ConfirmBy::Remote(device) => format!("{REMOTE_BY_PREFIX}{device}"),
+        }
+    }
 }
 
 /// One line a confirmation shows.
@@ -483,6 +544,19 @@ pub struct ConfirmResolved {
 pub struct ConfirmRespondParams {
     pub confirm_id: String,
     pub answer: ConfirmAnswer,
+}
+
+/// `confirm.respond` on the core API socket. `by` is absent when the socket's client
+/// answers itself (`ConfirmBy::Api`), or `remote:<device id>` when it passes on the answer of
+/// a person on another device (the relay, phase 5 S13). No other `by` is taken: the browser
+/// and the built-in page answer through their own channels (`ConfirmRespondParams`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApiConfirmRespondParams {
+    pub confirm_id: String,
+    pub answer: ConfirmAnswer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ConfirmBy>,
 }
 
 #[cfg(test)]
@@ -549,6 +623,34 @@ mod tests {
             serde_json::json!({"confirmId": "x", "outcome": "noResponder", "by": "api"})
         );
         assert_eq!(serde_json::to_value(ConfirmBy::Ui).unwrap(), "ui");
+        let remote = ConfirmBy::remote("d_abcdefghijk23456").unwrap();
+        assert_eq!(
+            serde_json::to_value(&remote).unwrap(),
+            "remote:d_abcdefghijk23456"
+        );
+        assert_eq!(
+            serde_json::from_value::<ConfirmBy>("remote:d_abcdefghijk23456".into()).unwrap(),
+            remote
+        );
+        for bad in [
+            "remote:",
+            "remote:d_",
+            "remote:r_abcdefghijk23456",
+            "remote:d_ABCDEFGHIJK23456",
+            "remote:d_abcdefghijk2345",
+            "remote:d_abcdefghijk234567",
+            "remote:d_abcdefghijk23451",
+            "remote:d_abcdefghijk2345/",
+            "Remote:d_abcdefghijk23456",
+            "remote: d_abcdefghijk23456",
+            "remote",
+            "Api",
+        ] {
+            assert!(
+                serde_json::from_value::<ConfirmBy>(bad.into()).is_err(),
+                "{bad}"
+            );
+        }
         let v = serde_json::to_value(ConfirmRequired {
             confirm_id: "x".into(),
             session_id: SessionId("s_abcdefgh".into()),

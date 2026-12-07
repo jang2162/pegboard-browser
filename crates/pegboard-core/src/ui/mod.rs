@@ -322,15 +322,10 @@ impl UiNotifier {
 /// link). A name the writer does not make, or a missing frame: `not_found`; one over
 /// `MAX_FRAME_BYTES`: `too_large`.
 pub fn read_frame(paths: &Paths, recording_id: &str, name: &str) -> Result<Vec<u8>, UiError> {
-    let not_found = || UiError::not_found("no such frame");
-    if !crate::recording::screen::valid_frame_name(name) {
-        return Err(not_found());
-    }
-    let (target, file) = name.split_once('/').ok_or_else(not_found)?;
-    crate::recording::replay::read_frame(paths, recording_id, target, file, MAX_FRAME_BYTES as u64)
+    crate::recording::replay::read_named_frame(paths, recording_id, name, MAX_FRAME_BYTES as u64)
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::FileTooLarge => UiError::new("too_large", "the frame is too large"),
-            _ => not_found(),
+            _ => UiError::not_found("no such frame"),
         })
 }
 

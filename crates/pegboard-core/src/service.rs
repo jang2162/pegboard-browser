@@ -30,6 +30,7 @@ use crate::profiles::{rpc_error, Profiles};
 use crate::proxy::server::{LinkUpstream, ProxyServer};
 use crate::recording::config::{LiveConfig, RecordingConfig};
 use crate::recording::recorder::{Recorder, RecorderOptions};
+use crate::recording::replay::remote::recording_method;
 use crate::recording::replay::ReplayServer;
 use crate::recording::store::RecordingStore;
 use crate::runner::{Runner, AGENT_BROWSER_VERSION};
@@ -983,6 +984,21 @@ impl Daemon {
                 let (manifest, actions) = self.store.get(&p.recording_id)?;
                 Ok(json!({ "manifest": manifest, "actions": actions }))
             }
+            // Phase 5 (S10, S12): a recording's replay model and frames for this machine's
+            // relay (its `recording` channel decides which device may read which recording).
+            // The same model and frame checks as the built-in page's; never a frame of a
+            // screen-off page.
+            "recording.model" | "recording.frame" => {
+                let paths = self.paths.clone();
+                let config = self.recording.get();
+                let (method, p) = (method.to_string(), p.clone());
+                tokio::task::spawn_blocking(move || {
+                    recording_method(&paths, &config, &method, &p)
+                        .unwrap_or_else(|| Err(internal("not a recording method")))
+                })
+                .await
+                .map_err(|e| internal(e.to_string()))?
+            }
             // Owner method (the CLI only): a link to the replay page of a recording, for the
             // person's own browser.
             "recording.open" => {
@@ -1589,7 +1605,8 @@ impl Daemon {
                 let p: RecordingParams = ui_params(p)?;
                 let paths = self.paths.clone();
                 ui_blocking(move || {
-                    let model = crate::recording::replay::model::build(&paths, &p.recording_id)
+                    crate::recording::replay::model_json(&paths, &p.recording_id)
+                        .map(UiAnswer::Json)
                         .map_err(|e| match e.kind() {
                             std::io::ErrorKind::NotFound
                             | std::io::ErrorKind::InvalidInput
@@ -1597,8 +1614,7 @@ impl Daemon {
                                 UiError::not_found("no such recording")
                             }
                             _ => UiError::internal(e.to_string()),
-                        })?;
-                    ui_json(model)
+                        })
                 })
                 .await
             }

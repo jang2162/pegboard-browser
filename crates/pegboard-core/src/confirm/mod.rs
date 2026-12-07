@@ -16,8 +16,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use pegboard_protocol::{
-    codes, ActionClass, ConfirmAnswer, ConfirmBy, ConfirmDetail, ConfirmOutcome, ConfirmRequired,
-    ConfirmResolved, ConfirmRespondParams, RpcError, SessionId, SessionPolicy,
+    codes, ActionClass, ApiConfirmRespondParams, ConfirmAnswer, ConfirmBy, ConfirmDetail,
+    ConfirmOutcome, ConfirmRequired, ConfirmResolved, ConfirmRespondParams, RpcError, SessionId,
+    SessionPolicy,
 };
 use rand::RngCore;
 use tokio::sync::{broadcast, oneshot};
@@ -118,7 +119,7 @@ pub enum ConfirmNotice {
 pub type PolicyLookup = Arc<dyn Fn(&SessionId) -> Option<SessionPolicy> + Send + Sync>;
 
 /// How a confirmation ended, as sent to its asker.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Ending {
     outcome: ConfirmOutcome,
     by: Option<ConfirmBy>,
@@ -156,10 +157,10 @@ impl Table {
         let entry = self.pending.remove(id)?;
         let ending = Ending {
             outcome,
-            by,
+            by: by.clone(),
             in_browser: entry.in_browser,
         };
-        let _ = entry.tx.send(ending);
+        let _ = entry.tx.send(ending.clone());
         let _ = self.notices.send(ConfirmNotice::Resolved(ConfirmResolved {
             confirm_id: id.to_string(),
             outcome,
@@ -659,16 +660,43 @@ pub fn confirm_method(
     match method {
         "confirm.list" => Some(Ok(serde_json::json!({ "pending": broker.pending() }))),
         "confirm.respond" => Some(
-            serde_json::from_value::<ConfirmRespondParams>(params.clone())
+            serde_json::from_value::<ApiConfirmRespondParams>(params.clone())
                 .map_err(|e| RpcError {
                     code: codes::INVALID_PARAMS.to_string(),
                     message: format!("bad params: {e}"),
                     data: None,
                 })
-                .and_then(|p| broker.respond(&p, ConfirmBy::Api))
+                .and_then(|p| {
+                    let by = api_answer_by(p.by)?;
+                    let answer = ConfirmRespondParams {
+                        confirm_id: p.confirm_id,
+                        answer: p.answer,
+                    };
+                    broker.respond(&answer, by)
+                })
                 .map(|()| serde_json::json!({})),
         ),
         _ => None,
+    }
+}
+
+/// Who answered through the socket: its client itself (`Api`), or a person on another
+/// device whose answer the relay passes on (`remote:<device id>`, phase 5 S13; a `by` that
+/// is not a device's ID never parses). A client never answers as the browser, the page or a
+/// session grant.
+fn api_answer_by(by: Option<ConfirmBy>) -> Result<ConfirmBy, RpcError> {
+    match by {
+        None => Ok(ConfirmBy::Api),
+        Some(by @ ConfirmBy::Remote(_)) => Ok(by),
+        Some(_) => Err(bad_by()),
+    }
+}
+
+fn bad_by() -> RpcError {
+    RpcError {
+        code: codes::INVALID_PARAMS.to_string(),
+        message: "bad params: by is \"remote:<device id>\" or absent".to_string(),
+        data: None,
     }
 }
 

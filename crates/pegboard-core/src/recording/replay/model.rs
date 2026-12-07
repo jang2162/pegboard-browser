@@ -406,6 +406,66 @@ fn optional_lines<T: DeserializeOwned>(path: &Path) -> std::io::Result<Vec<T>> {
     }
 }
 
+/// Whether frame `<target>/<file>` of the recording in `dir` is one the writer wrote while
+/// the screen was recorded (phase 5 S10: what leaves the machine for another device). Its
+/// tab's index (a real `screen/<target>/` directory, a regular `index.jsonl`) must name the
+/// file in a frame line (not an `off` or `capped` marker), and that line's address must be
+/// neither screen-off by `screen_off` (the machine's rules now) nor on a host, or a subdomain
+/// of a host, that one of the tab's `off` markers names. A file no index line names, as one
+/// left from a screen-off page would be, is never one.
+pub(crate) fn frame_recorded(
+    dir: &Path,
+    target: &str,
+    file: &str,
+    screen_off: impl Fn(&str) -> bool,
+) -> std::io::Result<bool> {
+    if !valid_frame_name(&format!("{target}/{file}")) {
+        return Ok(false);
+    }
+    let screen = dir.join("screen");
+    let tab = screen.join(target);
+    if !is_real_dir(&screen) || !is_real_dir(&tab) {
+        return Ok(false);
+    }
+    let index: Vec<IndexLine> = optional_lines(&tab.join("index.jsonl"))?;
+    let off_hosts: Vec<String> = index
+        .iter()
+        .filter(|l| l.kind == FrameKind::Off)
+        .filter_map(|l| bare_host(l.url.as_deref()?))
+        .collect();
+    let off_host = |url: &str| {
+        bare_host(url).is_some_and(|h| {
+            off_hosts
+                .iter()
+                .any(|o| h == *o || h.strip_suffix(o.as_str()).is_some_and(|p| p.ends_with('.')))
+        })
+    };
+    let mut lines = index
+        .iter()
+        .filter(|l| l.file.as_deref() == Some(file))
+        .peekable();
+    if lines.peek().is_none() {
+        return Ok(false);
+    }
+    Ok(lines.all(|l| {
+        matches!(
+            l.kind,
+            FrameKind::Change | FrameKind::Before | FrameKind::After
+        ) && l
+            .url
+            .as_deref()
+            .is_none_or(|u| !screen_off(u) && !off_host(u))
+    }))
+}
+
+/// The host of an address, lower case, without its port.
+fn bare_host(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    u.host_str()
+        .filter(|h| !h.is_empty())
+        .map(|h| h.to_ascii_lowercase())
+}
+
 /// A frame name kept only when it is one the writer makes.
 fn checked_frame(name: Option<String>) -> Option<String> {
     name.filter(|n| valid_frame_name(n))

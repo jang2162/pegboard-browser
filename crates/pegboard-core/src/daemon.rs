@@ -982,10 +982,11 @@ async fn clear_command(
     }
 }
 
-pub(crate) fn confirm_log(d: &ConfirmDecision) -> ConfirmLog {
+/// How the action log keeps a confirmation's end (`ActionEntry::confirm`).
+pub fn confirm_log(d: &ConfirmDecision) -> ConfirmLog {
     ConfirmLog {
         outcome: d.outcome,
-        by: d.by,
+        by: d.by.clone(),
         wait_ms: u64::try_from(d.waited.as_millis()).unwrap_or(u64::MAX),
     }
 }
