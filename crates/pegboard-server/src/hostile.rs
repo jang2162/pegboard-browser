@@ -32,6 +32,8 @@ pub struct Hostile {
     pub presence_lie: Mutex<Vec<(MemberId, String)>>,
     /// `GET /v1/features` answers this instead: `Err(status)` or a body.
     pub features_lie: Mutex<Option<Result<serde_json::Value, u16>>>,
+    /// `GET /v1/blobs/settings` answers these bytes instead (to everyone).
+    pub blob_override: Mutex<Option<Vec<u8>>>,
 }
 
 impl Hostile {

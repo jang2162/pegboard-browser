@@ -136,6 +136,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/log", get(log_get).post(log_post))
         .route("/v1/presence", get(presence))
         .route("/v1/features", get(features_get).post(features_post))
+        .route(
+            "/v1/blobs/settings",
+            get(crate::blobs::settings_get)
+                .put(crate::blobs::settings_put)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::blobs::MAX_BLOB_BODY,
+                )),
+        )
         .route("/v1/pair", post(crate::pair::open))
         .route("/v1/pair/{channel}", get(crate::pair::socket))
         .route("/v1/tunnel/relay", get(crate::tunnel::relay_socket))

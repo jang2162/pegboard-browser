@@ -13,7 +13,19 @@ pub type Result<T> = std::result::Result<T, rusqlite::Error>;
 pub use rusqlite::types::{ToSql, Value};
 
 /// The schema version this build writes.
-pub const SCHEMA: i64 = 2;
+pub const SCHEMA: i64 = 3;
+
+/// Schema 3 (phase 5): the sealed blob the last `settings.set` names, one per account
+/// (design S5). The server cannot read it; the log says which one is current.
+const SCHEMA_V3: &str = "
+CREATE TABLE IF NOT EXISTS blobs(
+  account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  hash BLOB NOT NULL,
+  blob BLOB NOT NULL,
+  PRIMARY KEY(account, kind)
+);
+";
 
 /// Schema 2 (phase 5): the log rules each member reports it runs (design S3).
 const SCHEMA_V2: &str = "
@@ -143,11 +155,13 @@ impl Store {
         if v == 0 {
             conn.execute_batch(SCHEMA_V1)?;
             conn.execute_batch(SCHEMA_V2)?;
+            conn.execute_batch(SCHEMA_V3)?;
             conn.pragma_update(None, "user_version", SCHEMA)?;
-        } else if v == 1 {
-            // In one transaction with the version, so a stop halfway leaves schema 1.
+        } else if v < SCHEMA {
+            // In one transaction with the version, so a stop halfway leaves the old schema.
+            let v2 = if v < 2 { SCHEMA_V2 } else { "" };
             conn.execute_batch(&format!(
-                "BEGIN; {SCHEMA_V2} PRAGMA user_version = {SCHEMA}; COMMIT;"
+                "BEGIN; {v2} {SCHEMA_V3} PRAGMA user_version = {SCHEMA}; COMMIT;"
             ))?;
         } else if v > SCHEMA {
             return Err(rusqlite::Error::InvalidParameterName(format!(
@@ -250,7 +264,7 @@ impl Store {
     /// Forgets an account's log, members, tokens and presence (keeps the account).
     pub fn account_reset(&mut self, account: i64) -> Result<()> {
         let tx = self.conn.transaction()?;
-        for t in ["log", "members", "tokens", "presence", "features"] {
+        for t in ["log", "members", "tokens", "presence", "features", "blobs"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account = ?1"), [account])?;
         }
         tx.execute(
@@ -518,6 +532,33 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    // ---- blobs ----
+
+    /// Keeps `blob` as the account's `kind` blob (replacing the one before).
+    pub fn blob_put(&self, account: i64, kind: &str, hash: &[u8; 32], blob: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO blobs(account, kind, hash, blob) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(account, kind) DO UPDATE SET hash = excluded.hash, blob = excluded.blob",
+            params![account, kind, &hash[..], blob],
+        )?;
+        Ok(())
+    }
+
+    /// The account's `kind` blob and its SHA-256.
+    pub fn blob_get(&self, account: i64, kind: &str) -> Result<Option<([u8; 32], Vec<u8>)>> {
+        self.conn
+            .query_row(
+                "SELECT hash, blob FROM blobs WHERE account = ?1 AND kind = ?2",
+                params![account, kind],
+                |r| {
+                    let h: Vec<u8> = r.get(0)?;
+                    Ok((h, r.get::<_, Vec<u8>>(1)?))
+                },
+            )
+            .optional()
+            .map(|o| o.and_then(|(h, b)| Some((<[u8; 32]>::try_from(h.as_slice()).ok()?, b))))
     }
 
     // ---- audit ----

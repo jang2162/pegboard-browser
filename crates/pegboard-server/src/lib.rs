@@ -4,6 +4,7 @@
 
 pub mod admin;
 pub mod auth;
+pub mod blobs;
 #[cfg(feature = "hostile-test")]
 pub mod hostile;
 pub mod http;

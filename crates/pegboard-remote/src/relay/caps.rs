@@ -110,6 +110,40 @@ pub fn load_from(path: &Path) -> Result<Caps, String> {
     Ok(c)
 }
 
+/// `relay.toml`'s caps narrowed by what the account's synced settings say about this relay
+/// (design 6.4.2): profiles both allow, classes either denies, the fewer sessions.
+pub fn with_synced(caps: &Caps, synced: Option<&pegboard_core::sync::SyncCaps>) -> Caps {
+    let mut c = caps.clone();
+    let Some(s) = synced else { return c };
+    if let Some(p) = &s.profiles {
+        c.profiles.retain(|x| p.contains(x));
+    }
+    for d in &s.deny {
+        if !c.deny.contains(d) {
+            c.deny.push(*d);
+        }
+    }
+    c.allow_skip_confirm.retain(|a| !c.deny.contains(a));
+    if let Some(n) = s.max_sessions {
+        c.max_sessions = c.max_sessions.min(n as usize);
+    }
+    c
+}
+
+/// The caps in force on the relay `me` of the machine whose home is `home`: an unreadable
+/// synced file allows no session (the daemon refuses them too).
+pub fn effective(caps: &Caps, home: &Path, me: &str) -> Caps {
+    use pegboard_core::sync::{Synced, SYNCED_RELAY_FILE};
+    match Synced::load_from(&home.join(SYNCED_RELAY_FILE)) {
+        Synced::None => caps.clone(),
+        Synced::Known(s) => with_synced(caps, s.relays.get(me)),
+        Synced::Unreadable => Caps {
+            max_sessions: 0,
+            ..caps.clone()
+        },
+    }
+}
+
 /// The refusal for a request beyond a cap: `policy_denied`, naming the cap.
 pub fn denied(cap: &str, message: &str) -> RpcError {
     RpcError {

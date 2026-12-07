@@ -136,8 +136,8 @@ pub struct Daemon {
     settings_lock: tokio::sync::Mutex<()>,
     /// The recording settings in force (the recorder and the store read them).
     recording: LiveConfig,
-    /// When `config.toml` and `synced.json` were last read (modified time, length).
-    sync_seen: Mutex<Option<(FileStamp, FileStamp)>>,
+    /// When `config.toml` and the two synced files were last read (modified time, length).
+    sync_seen: Mutex<Option<(FileStamp, FileStamp, FileStamp)>>,
     chrome_version: String,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
     /// Set once shutdown begins; new sessions and commands are refused from then on.
@@ -1696,6 +1696,7 @@ impl Daemon {
         let stamps = (
             FileStamp::of(&self.paths.config),
             FileStamp::of(&crate::sync::synced_path(&self.paths)),
+            FileStamp::of(&crate::sync::synced_relay_path(&self.paths)),
         );
         {
             let mut seen = self.sync_seen.lock().unwrap();

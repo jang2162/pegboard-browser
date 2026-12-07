@@ -728,6 +728,177 @@ fn a_schema_1_store_is_brought_to_schema_2() {
         .conn()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 2);
+    assert_eq!(v, pegboard_server::store::SCHEMA);
     assert!(st.features(1).unwrap().is_empty());
+    assert!(st.blob_get(1, "settings").unwrap().is_none());
+}
+
+#[test]
+fn a_schema_2_store_is_brought_to_schema_3() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let c = rusqlite::Connection::open(dir.path().join("pegboard.sqlite3")).unwrap();
+        c.execute_batch(
+            "CREATE TABLE accounts(id INTEGER PRIMARY KEY);
+             CREATE TABLE features(account INTEGER, member TEXT, log_features INTEGER,
+               reported_at INTEGER, PRIMARY KEY(account, member));",
+        )
+        .unwrap();
+        c.pragma_update(None, "user_version", 2).unwrap();
+    }
+    let st = pegboard_server::store::Store::open(dir.path()).unwrap();
+    let v: i64 = st
+        .conn()
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 3);
+    assert!(st.blob_get(1, "settings").unwrap().is_none());
+}
+
+/// Seals `plain` as the next settings version of `a` (a key epoch first when there is
+/// none) and logs it; the blob.
+async fn log_settings(
+    a: &mut Account,
+    api: &pegboard_testkit::Api,
+    key: &mut Option<pegboard_tunnel::acctkey::AccountKey>,
+    plain: &[u8],
+) -> Vec<u8> {
+    use pegboard_tunnel::acctkey;
+    if key.is_none() {
+        let k = acctkey::AccountKey::generate(a.st.epoch() + 1);
+        let wraps = acctkey::wrap_all(&k, &a.st).unwrap();
+        let (st, v) = a
+            .add(
+                api,
+                None,
+                Op::KeyEpoch {
+                    epoch: k.epoch(),
+                    wraps,
+                },
+            )
+            .await;
+        assert_eq!(st, 200, "{v}");
+        *key = Some(k);
+    }
+    let k = key.as_ref().unwrap();
+    let version = a.st.settings().map(|s| s.version).unwrap_or(0) + 1;
+    let account = a.st.account.clone();
+    let blob = acctkey::seal_settings(k, &account, version, plain).unwrap();
+    let (st, v) = a
+        .add(
+            api,
+            None,
+            Op::SettingsSet {
+                settings: acctkey::settings_ref(k.epoch(), version, &blob),
+            },
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
+    blob
+}
+
+#[tokio::test]
+async fn blob_put_requires_the_logged_hash() {
+    let s = TestServer::start().await;
+    let api = s.api();
+    let mut a = Account::new(&s, "a").await;
+    let mut b = Account::new(&s, "b").await;
+    let put = |blob: &[u8]| serde_json::json!({ "blob": pegboard_tunnel::b64(blob) });
+    // Nothing logged: nothing taken, nothing to get.
+    let (st, _) = api
+        .call("PUT", "/v1/blobs/settings", Some(&a.token), Some(put(b"x")))
+        .await;
+    assert_eq!(st, 409);
+    let (st, _) = api.get("/v1/blobs/settings", Some(&a.token)).await;
+    assert_eq!(st, 404);
+
+    let mut key = None;
+    let first = log_settings(&mut a, &api, &mut key, br#"{"v":1}"#).await;
+    // Another blob than the logged one (same size, one byte changed) is refused.
+    let mut other = first.clone();
+    other[30] ^= 1;
+    let (st, _) = api
+        .call(
+            "PUT",
+            "/v1/blobs/settings",
+            Some(&a.token),
+            Some(put(&other)),
+        )
+        .await;
+    assert_eq!(st, 409);
+    let (st, v) = api
+        .call(
+            "PUT",
+            "/v1/blobs/settings",
+            Some(&a.token),
+            Some(put(&first)),
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = api.get("/v1/blobs/settings", Some(&a.token)).await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        pegboard_tunnel::unb64_vec(v["blob"].as_str().unwrap()).unwrap(),
+        first
+    );
+    // A newer settings.set: the old blob is no longer taken (no rollback through PUT).
+    let second = log_settings(&mut a, &api, &mut key, br#"{"v":2}"#).await;
+    let (st, _) = api
+        .call(
+            "PUT",
+            "/v1/blobs/settings",
+            Some(&a.token),
+            Some(put(&first)),
+        )
+        .await;
+    assert_eq!(st, 409);
+    let (st, _) = api
+        .call(
+            "PUT",
+            "/v1/blobs/settings",
+            Some(&a.token),
+            Some(put(&second)),
+        )
+        .await;
+    assert_eq!(st, 200);
+    // Another account sees none of it and cannot put a's blob as its own.
+    let (st, _) = api.get("/v1/blobs/settings", Some(&b.token)).await;
+    assert_eq!(st, 404);
+    let (st, _) = api
+        .call(
+            "PUT",
+            "/v1/blobs/settings",
+            Some(&b.token),
+            Some(put(&second)),
+        )
+        .await;
+    assert_eq!(st, 409);
+    let mut bkey = None;
+    let _ = log_settings(&mut b, &api, &mut bkey, br#"{"v":1}"#).await;
+    let (st, _) = api
+        .call(
+            "PUT",
+            "/v1/blobs/settings",
+            Some(&b.token),
+            Some(put(&second)),
+        )
+        .await;
+    assert_eq!(st, 409);
+    // A blob of the largest size goes through the body limit.
+    let big = vec![b' '; pegboard_tunnel::acctkey::MAX_PLAIN];
+    let mut big_json = br#"{"v":1}"#.to_vec();
+    big_json.extend_from_slice(&big[..big.len() - big_json.len()]);
+    let blob = log_settings(&mut a, &api, &mut key, &big_json).await;
+    let (st, v) = api
+        .call(
+            "PUT",
+            "/v1/blobs/settings",
+            Some(&a.token),
+            Some(put(&blob)),
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
+    // No token, no blob.
+    let (st, _) = api.get("/v1/blobs/settings", None).await;
+    assert_eq!(st, 401);
 }

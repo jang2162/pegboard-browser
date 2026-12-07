@@ -187,4 +187,34 @@ async fn cli_against_a_compose_server() {
     assert!(fake.methods().contains(&"command.exec".to_string()));
     let (rc, _, err) = dev.run(&["session", "close", &handle]);
     assert_eq!(rc, 0, "{err}");
+
+    // Settings sync (phase 5 task 4): the device seals and logs them, the server keeps the
+    // blob, the relay opens them and writes its synced file.
+    use pegboard_remote::{account, keystore::FileStore, settings, state};
+    let store = FileStore::new(dev.keys.clone());
+    let mut st = state::require(&dev.home, pegboard_tunnel::Kind::Device).unwrap();
+    let api = account::api_for(&dev.home, &store, &st).unwrap();
+    let mut s = pegboard_core::sync::SyncedSettings::new(0);
+    s.policy.forbid_clipboard = true;
+    s.recording.screen_off_domains = vec!["settings-e2e.example".into()];
+    let s = settings::publish(&dev.home, &api, &mut st, s, None)
+        .await
+        .unwrap();
+    assert_eq!(s.version, 1);
+    let synced = settings::synced_file(&relay.home, pegboard_tunnel::Kind::Relay);
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let got = std::fs::read(&synced)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<pegboard_core::sync::SyncedFile>(&b).ok());
+        if let Some(pegboard_core::sync::SyncedFile::Known { settings }) = got {
+            assert_eq!(settings, s);
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "the relay did not take the settings in"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
 }

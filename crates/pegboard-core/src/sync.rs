@@ -7,8 +7,10 @@
 //! the same as the relay caps': `deny` classes are added and `no_localhost` is forced.
 //! Sizes on disk, paths, allowed domains and profile names are never synced.
 //!
-//! `<home>/synced.json` is what the remote side last verified and opened (written 0600 by
-//! `pegboard-remote`); this module only reads it. A file that does not read is taken as
+//! `<home>/synced.json` is what the remote side last verified and opened as a device, and
+//! `<home>/synced-relay.json` the same as a relay (written 0600 by `pegboard-remote`; a
+//! machine may be a device of one account and a relay of another, and each only tightens);
+//! this module only reads them. A file that does not read is taken as
 //! "synced settings exist but cannot be read": new sessions are refused until it does
 //! (design 3a-19).
 
@@ -22,13 +24,19 @@ use crate::paths::Paths;
 use crate::policy::{class_default, is_host, normalized_domains, ClassDefault};
 use crate::recording::config::RecordingConfig;
 
-/// The file the remote side writes.
+/// The file the remote side writes as a device.
 pub const SYNCED_FILE: &str = "synced.json";
+/// The file the remote side writes as a relay.
+pub const SYNCED_RELAY_FILE: &str = "synced-relay.json";
 /// Most entries in one list (domains, classes, profiles, relays).
 pub const MAX_LIST: usize = 500;
 
 pub fn synced_path(paths: &Paths) -> PathBuf {
     paths.home.join(SYNCED_FILE)
+}
+
+pub fn synced_relay_path(paths: &Paths) -> PathBuf {
+    paths.home.join(SYNCED_RELAY_FILE)
 }
 
 /// The policy part, as both the synced settings and the local `[policy]` table say it.
@@ -167,9 +175,19 @@ pub enum SyncedFile {
 }
 
 impl Synced {
-    /// Reads `<home>/synced.json`: none is `None`; one that does not read is `Unreadable`.
+    /// Reads both files and keeps the narrower of each field (`merge`). A file that does not
+    /// read is `Unreadable`, which wins.
     pub fn load(paths: &Paths) -> Synced {
-        Synced::load_from(&synced_path(paths))
+        Synced::load_from(&synced_path(paths)).merge(Synced::load_from(&synced_relay_path(paths)))
+    }
+
+    /// The two together, each field the narrower (design 6.4.2's directions).
+    pub fn merge(self, other: Synced) -> Synced {
+        match (self, other) {
+            (Synced::Unreadable, _) | (_, Synced::Unreadable) => Synced::Unreadable,
+            (Synced::None, x) | (x, Synced::None) => x,
+            (Synced::Known(a), Synced::Known(b)) => Synced::Known(merge_settings(a, b)),
+        }
     }
 
     pub fn load_from(path: &Path) -> Synced {
@@ -193,6 +211,54 @@ impl Synced {
             Synced::Known(s) => Some(s),
             _ => None,
         }
+    }
+}
+
+fn merge_settings(a: SyncedSettings, b: SyncedSettings) -> SyncedSettings {
+    let mut relays = a.relays.clone();
+    for (id, cb) in b.relays {
+        let merged = match relays.remove(&id) {
+            None => cb,
+            Some(ca) => SyncCaps {
+                profiles: match (ca.profiles, cb.profiles) {
+                    (None, x) | (x, None) => x,
+                    (Some(x), Some(y)) => Some(x.into_iter().filter(|p| y.contains(p)).collect()),
+                },
+                deny: union(&ca.deny, &cb.deny),
+                max_sessions: match (ca.max_sessions, cb.max_sessions) {
+                    (None, x) | (x, None) => x,
+                    (Some(x), Some(y)) => Some(x.min(y)),
+                },
+            },
+        };
+        relays.insert(id, merged);
+    }
+    let mut domains = a.recording.screen_off_domains.clone();
+    domains.extend(b.recording.screen_off_domains);
+    SyncedSettings {
+        v: 1,
+        version: a.version.max(b.version),
+        policy: SyncPolicy {
+            deny: union(&a.policy.deny, &b.policy.deny),
+            never_skip_confirm: union(&a.policy.never_skip_confirm, &b.policy.never_skip_confirm),
+            force_no_localhost: a.policy.force_no_localhost || b.policy.force_no_localhost,
+            forbid_private_network: a.policy.forbid_private_network
+                || b.policy.forbid_private_network,
+            forbid_clipboard: a.policy.forbid_clipboard || b.policy.forbid_clipboard,
+            require_allow_domain: a.policy.require_allow_domain || b.policy.require_allow_domain,
+        },
+        recording: SyncRecording {
+            max_age_days: match (a.recording.max_age_days, b.recording.max_age_days) {
+                (None, x) | (x, None) => x,
+                (Some(x), Some(y)) => Some(x.min(y)),
+            },
+            screen_off_domains: normalized_domains(&domains),
+            forbid_record_extras: union(
+                &a.recording.forbid_record_extras,
+                &b.recording.forbid_record_extras,
+            ),
+        },
+        relays,
     }
 }
 

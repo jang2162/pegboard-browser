@@ -144,6 +144,7 @@ impl Shared {
             state::save(&self.home, &remote)?;
         }
         let seq = verified.head.seq;
+        let for_settings = verified.clone();
         *self.log.lock().unwrap() = Arc::new(LogView {
             remote,
             state: verified,
@@ -153,6 +154,20 @@ impl Shared {
         *self.api.known.lock().unwrap() = Some(seq);
         let me = self.me();
         let _ = self.update_claims(|c, canon| Ok(c.reconcile(canon, &me)));
+        // The account's synced settings for this machine (design 6.4.4). A failure keeps
+        // what was read before; the next sync tries again.
+        // (Without a network round trip when the file already has the logged version.)
+        match crate::settings::apply(&self.home, &self.api, &for_settings, &me).await {
+            Ok(crate::settings::Pulled::Kept { why, .. }) => {
+                self.audit
+                    .event("settings.kept", serde_json::json!({ "why": why }));
+            }
+            Err(e) => {
+                self.audit
+                    .event("settings.kept", serde_json::json!({ "why": e.to_string() }));
+            }
+            Ok(_) => {}
+        }
         Ok(())
     }
 
@@ -888,7 +903,7 @@ async fn stream_task(
             let peer = Peer::relay(&device, &name, levels);
             let (link, caps, audit) = (
                 shared.link.clone(),
-                shared.caps.clone(),
+                super::caps::effective(&shared.caps, &shared.home, shared.me().as_str()),
                 shared.audit.clone(),
             );
             match tokio::task::spawn_blocking(move || {

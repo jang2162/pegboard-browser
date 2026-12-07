@@ -305,3 +305,54 @@ fn open_sessions_lose_record_extras_the_rules_forbid() {
     };
     assert_eq!(tighten_open(&p, &r).record, vec![RecordExtra::Console]);
 }
+
+#[test]
+fn the_device_and_relay_files_both_only_tighten() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::paths::paths_in(dir.path());
+    let write = |name: &str, s: &SyncedSettings| {
+        let f = SyncedFile::Known {
+            settings: s.clone(),
+        };
+        std::fs::write(dir.path().join(name), serde_json::to_vec(&f).unwrap()).unwrap();
+    };
+    let mut a = SyncedSettings::new(3);
+    a.policy.deny = vec![ActionClass::Eval];
+    a.recording.max_age_days = Some(30);
+    a.relays.insert(
+        "r1".into(),
+        SyncCaps {
+            profiles: Some(vec!["default".into(), "work".into()]),
+            deny: vec![],
+            max_sessions: Some(4),
+        },
+    );
+    let mut b = SyncedSettings::new(9);
+    b.policy.forbid_clipboard = true;
+    b.recording.max_age_days = Some(7);
+    b.relays.insert(
+        "r1".into(),
+        SyncCaps {
+            profiles: Some(vec!["work".into()]),
+            deny: vec![ActionClass::Upload],
+            max_sessions: Some(8),
+        },
+    );
+    write(SYNCED_FILE, &a);
+    write(SYNCED_RELAY_FILE, &b);
+    let Synced::Known(m) = Synced::load(&paths) else {
+        panic!("not known")
+    };
+    assert_eq!(m.policy.deny, vec![ActionClass::Eval]);
+    assert!(m.policy.forbid_clipboard);
+    assert_eq!(m.recording.max_age_days, Some(7));
+    let r = &m.relays["r1"];
+    assert_eq!(r.profiles, Some(vec!["work".to_string()]));
+    assert_eq!(r.deny, vec![ActionClass::Upload]);
+    assert_eq!(r.max_sessions, Some(4));
+    // Either file unreadable: no new session.
+    std::fs::write(dir.path().join(SYNCED_RELAY_FILE), b"{").unwrap();
+    assert_eq!(Synced::load(&paths), Synced::Unreadable);
+    std::fs::remove_file(dir.path().join(SYNCED_RELAY_FILE)).unwrap();
+    assert_eq!(Synced::load(&paths), Synced::Known(a));
+}

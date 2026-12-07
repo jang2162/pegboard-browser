@@ -688,6 +688,8 @@ pub async fn approve(
         && grant_phase5_defaults(home, &api, &mut st, &id, Duration::from_secs(20))
             .await
             .is_ok();
+    // The newcomer gets the account key, so it can read the synced settings (design 6.4.3).
+    crate::settings::wrap_after_add(home, &api, &mut st, Duration::from_secs(20)).await;
     Ok(Approved::Added {
         kind: hello.kind,
         id,
@@ -740,6 +742,9 @@ pub async fn remove(
     })
     .await?;
     tell_relays(&api, &st, &after, &entries).await;
+    // A new key epoch and the settings sealed again (design 6.4.3). A failure here is made
+    // good by the next settings change: no settings are logged on a stale epoch.
+    let _ = crate::settings::rotate_after_remove(home, &api, &mut st).await;
     Ok(id)
 }
 
