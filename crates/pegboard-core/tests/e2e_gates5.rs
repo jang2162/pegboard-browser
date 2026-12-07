@@ -974,6 +974,8 @@ async fn g5_variant(
         json!({ "variant": label, "phase": "as registered", "steps": first }),
     );
     if !remove {
+        // The next variant's policy differs; the profile is pinned by an open session.
+        h.sh.close_session(&info.id).await;
         return;
     }
     let mut removals = Vec::new();
@@ -1013,6 +1015,7 @@ async fn g5_variant(
         "commands",
         json!({ "variant": label, "phase": "after removal", "steps": second }),
     );
+    h.sh.close_session(&info.id).await;
 }
 
 #[test]
@@ -1087,6 +1090,16 @@ fn g7_screencast_stream() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(ready, "G7: the test page did not load (measurement failed)");
+        // A background tab is hidden and draws nothing: bring it to the front first (the
+        // remote screen view would do the same for the tab a person watches).
+        let front = conn.send("Page.bringToFront", json!({}), Some(&s)).await;
+        for _ in 0..30 {
+            if conn.evaluate(&s, "document.visibilityState").await.ok() == Some(json!("visible")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        eprintln!("G7: bringToFront: {:?}", front.as_ref().map(|_| "ok"));
         let viewport = conn
             .evaluate(
                 &s,
