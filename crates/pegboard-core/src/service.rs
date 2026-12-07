@@ -131,6 +131,9 @@ pub struct Daemon {
     confirm: Arc<ConfirmBroker>,
     /// Tells the built-in Pegboard page what changed (fork only).
     ui_notifier: Option<UiNotifier>,
+    /// The page's phase 5a methods (remote browsers, the account), answered with the
+    /// account role given at start (`set_remote_backend`); none of them is the socket's.
+    remote_page: crate::ui::remote::RemotePage,
     /// The page's past decisions, cached per recording.
     history: History,
     /// One settings write at a time.
@@ -547,11 +550,24 @@ impl Daemon {
         let (stop, _) = watch::channel(false);
         let idle = idle_period(crate::testenv::var("PEGBOARD_TEST_IDLE_SECS").as_deref());
         let confirm = ConfirmBroker::new(confirm_timeout());
+        // The fork's dialog asks a person about account changes and remote confirmations;
+        // stock Chrome has none (every account change is refused there).
+        let asker: Option<Arc<dyn crate::ui::remote::PersonAsker>> = browser
+            .is_fork()
+            .then(|| Arc::new(crate::ui::remote::DomainAsker::new(browser.conn.clone())) as Arc<_>);
+        // Subscribed before any dialog is shown: no answer is lost.
+        let answers = browser.is_fork().then(|| browser.conn.events());
         let daemon = Arc::new_cyclic(|me: &Weak<Daemon>| {
             // The built-in page's requests are answered by this daemon (fork only); until
             // it is assembled they get `internal`.
             let backend: Weak<dyn UiBackend> = me.clone();
             let ui_notifier = browser.serve_ui(backend).map(|(_, notifier)| notifier);
+            let notify_me = me.clone();
+            let remote_page = crate::ui::remote::RemotePage::new(asker, move |t| {
+                if let Some(d) = notify_me.upgrade() {
+                    d.changed(&[t]);
+                }
+            });
             Daemon {
                 paths,
                 browser,
@@ -563,6 +579,7 @@ impl Daemon {
                 _proxy: proxy,
                 confirm,
                 ui_notifier,
+                remote_page,
                 history: History::default(),
                 settings_lock: tokio::sync::Mutex::new(()),
                 recording,
@@ -601,6 +618,32 @@ impl Daemon {
         // The fork's domain shows questions in the agent windows while the link lives;
         // stock Chrome has no dialog (only API subscribers answer).
         let _ = daemon.browser.serve_confirmations(&daemon.confirm);
+        // The dialog's answers to the page's own questions (account changes, remote
+        // confirmations); the broker's are answered above.
+        if let Some(mut events) = answers {
+            let weak = Arc::downgrade(&daemon);
+            let link = daemon.browser.link.clone();
+            tokio::spawn(async move {
+                loop {
+                    let e = tokio::select! {
+                        () = link.closed() => return,
+                        e = events.recv() => e,
+                    };
+                    match e {
+                        Ok(e) => {
+                            let Some(a) = crate::bridge::domain::confirmation_answer(&e) else {
+                                continue;
+                            };
+                            let Some(d) = weak.upgrade() else { return };
+                            d.remote_page.on_person_answer(&a.confirm_id, a.answer);
+                        }
+                        // A lost answer leaves its question unanswered: nothing is signed.
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+            });
+        }
         // A profile whose download policy could not be set again in time loses its sessions.
         let weak = Arc::downgrade(&daemon);
         daemon
@@ -1512,6 +1555,17 @@ struct UiSessionParams {
 struct UiFrameParams {
     recording_id: String,
     name: String,
+    /// A relay's member ID for a remote recording's frame (phase 5 S11); absent or
+    /// `local`: this machine's.
+    #[serde(default)]
+    browser: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UiPolicyParams {
+    policy: crate::ui::policy::PolicyEdit,
+    expected_version: String,
 }
 
 #[derive(Deserialize)]
@@ -1595,6 +1649,8 @@ impl Daemon {
                     "status": self.status(),
                     "sessions": sessions,
                     "pending": pending,
+                    // Remote confirmations (phase 5 S13), each with `remote {relay, relayName}`.
+                    "remotePending": self.remote_page.pending_cards(),
                     "storage": { "totalBytes": list.total_bytes, "keptBytes": list.kept_bytes },
                     "classDefaults": class_defaults(),
                 }))
@@ -1626,6 +1682,18 @@ impl Daemon {
             }
             "recordings.frame" => {
                 let p: UiFrameParams = ui_params(p)?;
+                if let Some(browser) = p
+                    .browser
+                    .as_deref()
+                    .filter(|b| *b != crate::ui::remote::LOCAL)
+                {
+                    // In memory only (S11): never this device's disk.
+                    return self
+                        .remote_page
+                        .frame(browser, &p.recording_id, &p.name)
+                        .await
+                        .map(UiAnswer::Bytes);
+                }
                 let paths = self.paths.clone();
                 ui_blocking(move || {
                     crate::ui::read_frame(&paths, &p.recording_id, &p.name).map(UiAnswer::Bytes)
@@ -1708,8 +1776,41 @@ impl Daemon {
                     "version": version,
                 }))
             }
+            "policy.local.get" => {
+                let _: UiNoParams = ui_params(p)?;
+                let paths = self.paths.clone();
+                let (policy, version) = ui_blocking(move || crate::ui::policy::get(&paths)).await?;
+                ui_json(json!({
+                    "policy": crate::ui::policy::policy_json(&policy),
+                    "version": version,
+                    "classDefaults": class_defaults(),
+                }))
+            }
+            "policy.local.set" => {
+                let p: UiPolicyParams = ui_params(p)?;
+                let (policy, version) = crate::ui::policy::save(
+                    &self.settings_lock,
+                    &self.paths,
+                    p.policy,
+                    p.expected_version,
+                    || self.refresh_sync(None, true),
+                )
+                .await?;
+                self.changed(&[Topic::Settings]);
+                ui_json(json!({
+                    "policy": crate::ui::policy::policy_json(&policy),
+                    "version": version,
+                }))
+            }
+            m if crate::ui::remote::handles(m) => self.remote_page.call(m, p).await,
             _ => Err(UiError::bad_params("unknown method")),
         }
+    }
+
+    /// The account role of this device (phase 5 S2), when it is in an account: the page's
+    /// remote and account methods answer from now on, and remote confirmations are shown.
+    pub fn set_remote_backend(&self, backend: Arc<dyn crate::ui::remote::RemoteBackend>) {
+        self.remote_page.set_backend(backend);
     }
 
     /// Writes the recording settings (`settings.set`, one at a time).

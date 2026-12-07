@@ -5,9 +5,10 @@
 //!
 //! It also keeps one `confirm` stream to each relay where this device holds `confirm`
 //! (design S13, 6.2; `streams.rs`), and opens the other channels' streams when asked
-//! (`open`). Nothing here is reached from the core API socket or MCP (S8): the built-in page's
+//! (`open`). It is the Pegboard page's backend (`page.rs`, `pegboard_core::ui::remote`). Nothing here is reached from the core API socket or MCP (S8): the built-in page's
 //! channel (phase 5 task 8) is its only caller.
 
+mod page;
 mod streams;
 
 pub use streams::{AgentStream, ConfirmLink, RemoteConfirm, MAX_AGENT_STREAMS};
@@ -55,6 +56,8 @@ impl Default for AgentOpts {
 pub struct AccountAgent {
     task: tokio::task::JoinHandle<()>,
     inner: Arc<streams::Inner>,
+    /// The page's `recording` streams, kept between calls (`page.rs`).
+    recording: page::RecordingStreams,
 }
 
 impl Drop for AccountAgent {
@@ -159,7 +162,11 @@ impl AccountAgent {
                 }
             })
         };
-        Some(AccountAgent { task, inner })
+        Some(AccountAgent {
+            task,
+            inner,
+            recording: page::RecordingStreams::default(),
+        })
     }
 
     /// Opens a stream to `relay` on `ch` (not `confirm`: the agent keeps that one itself),

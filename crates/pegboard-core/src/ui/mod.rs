@@ -12,6 +12,8 @@
 
 pub mod history;
 pub mod methods;
+pub mod policy;
+pub mod remote;
 pub mod settings;
 
 use std::collections::BTreeSet;
@@ -247,15 +249,27 @@ pub enum Topic {
     Confirmations,
     Recordings,
     Settings,
+    /// The account's members, their levels and the relays' state (phase 5 `/devices`).
+    Devices,
 }
 
 impl Topic {
+    /// Every topic (the browser keeps the same list, `kUiTopics`).
+    pub const ALL: [Topic; 5] = [
+        Topic::Sessions,
+        Topic::Confirmations,
+        Topic::Recordings,
+        Topic::Settings,
+        Topic::Devices,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Topic::Sessions => "sessions",
             Topic::Confirmations => "confirmations",
             Topic::Recordings => "recordings",
             Topic::Settings => "settings",
+            Topic::Devices => "devices",
         }
     }
 }

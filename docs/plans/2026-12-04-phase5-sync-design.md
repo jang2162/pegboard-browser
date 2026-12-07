@@ -141,6 +141,16 @@
 31. **`screen`·`credential`은 틀만.** 수준·출처 검사를 지난 메시지는 아직 `unknown_method`다(`screen.open`·`screen.input`·`assist.begin`은 `sessionId`가 그 기기 세션이 아니면 없는 세션과 같은 `session_not_found`, `screen.input`은 `screen.input` 수준도).
 32. **계정 역할의 스트림 한도.** 기기당 서버 한도 16 중 계정 역할이 12까지(나머지는 CLI·MCP 몫), `screen` 둘, `credential` 하나. 확인 스트림은 릴레이가 `confirm.list`에 답한 뒤에 "연결됨"이다. 다시 붙기는 1초부터 두 배씩 60초까지, 절반까지 흔들기(4단계 릴레이와 같은 규칙).
 
+**작업 8(Rust)에서 바뀐 것 (2026-12-07)** — 화면 통로 꼴 전체는 `phase5-notes/ui-protocol-5a.md`
+33. **코어는 원격 크레이트에 기대지 않는다.** 화면의 원격·계정 메서드는 `pegboard-core`의 `ui::remote::RemotePage`가 판정하고, 계정 일은 트레잇 `RemoteBackend`로 맡긴다. 데몬 시작 때 CLI가 `AccountAgent`를 넣는다(`Daemon::set_remote_backend`). 시작 때 `remote.json`이 없으면 다시 띄울 때까지 모든 5a 메서드가 `no_account`.
+34. **계정 바꾸기는 요청 안에서 사람의 답을 기다린다.** 확인 창(종류 `account`, 문장은 검증한 기록의 이름)에 60초, 한 번에 하나(`busy`), 승인만 서명(창이 없으면 `no_dialog`). 그래서 브라우저의 요청 시간 한도를 이 다섯 메서드(`account.grant/ungrant/rename/remove`, `settings.sync.set`)에 90초로 늘린다. `settings.sync.set`의 창은 바뀐 칸을 `경로: 새 값` 줄로 보인다(40줄까지). 읽은 판이 이미 옛것이면 창 없이 `conflict`.
+35. **`account.ungrant`는 `manage` 또는 그 기기 자신**(기록 검증기와 같음). `account.remove`는 이 기기 자신을 받지 않는다(`pegboard logout`).
+36. **원격 확인의 ID는 보는 데몬이 새로 만든다.** 네이티브 창과 화면 카드(`overview.remotePending`)와 `remote.confirm.respond`는 그 ID를 쓰고, 릴레이의 ID는 브라우저에 가지 않는다. 확인 창이 받지 않는 꼴(분류가 `upload`·`state`가 아님, ID 꼴이 틀림, 줄 40 초과)은 보이지 않고 원격의 시간 한도로 거절된다. 원격 세션 목록은 데몬이 `origin.device`로 한 번 더 거른다.
+37. **확인 요청은 `Pegboard.requestConfirmation`에 `kind`(`command`·`account`)와 `remote {relay, relayName}`, `summary`를 더한 꼴.** 원격·계정 창은 사람 일반 프로필의 최근 창(`openUi`와 같은 규칙)에 뜨고 에이전트 프로필 칸은 없다.
+38. **원격 프레임 경로는 로컬 경로 앞에 릴레이 ID 한 칸**(`frame/<릴레이 ID>/<녹화>/<타깃>/<파일>`)이고 메서드는 그대로 `recordings.frame`에 `browser` 인자. 로컬 경로는 바뀌지 않는다(`local` 칸을 두지 않음). 계정 역할은 프레임이 많아 릴레이마다 `recording` 스트림 하나를 열어 두고 다시 쓴다.
+39. **알림 토픽 `devices`를 더했다**(화면이 계정을 바꿨을 때). 다른 기기의 기록 바꿈은 알리지 않는다.
+40. **`policy.local.*`는 `settings.set`과 같은 잠금·쓰기 규칙**(다른 표·주석 보존, 판 검사, 링크 거부), 저장 즉시 `refresh_sync`. 로컬이라 네이티브 확인 창은 없다.
+
 ## 4. 위협 모델
 
 4단계 4절(T1~T10, A1~A7)을 그대로 이어받는다. 여기에는 5단계가 더하는 것만 적는다.

@@ -181,3 +181,25 @@
 | 새 스트림 전에 가져온 기록을 릴레이에 주지 않음(`open_after_sync`의 `entries`를 `None`) | `agent_brings_a_withheld_log_like_the_cli` 잡음 |
 
 시험 없이 남은 것: `confirm_on_relay_screen = false`의 적용(데몬이 `relay.toml`을 읽어야 함, 작업 8 이후). 데몬의 구독 한도(8)를 넘을 때 확인 스트림이 `busy`로 닫히는 것.
+
+## 작업 8 (Rust)
+
+데몬 쪽(`ui/remote.rs`, `ui/policy.rs`, `ui/methods.rs`, `service.rs`, `pegboard-remote` `agent/page.rs`). 시험은 `crates/pegboard-core/tests/ui_remote.rs`(가짜 계정 역할과 가짜 확인 창), `service.rs` 단위, `crates/pegboard-remote/tests/ui_page.rs`(루프백 서버, 실제 릴레이, 가짜 데몬). 모두 되돌렸다.
+
+| 바꾼 것 | 결과 |
+|---|---|
+| 데몬 목록에서 `account.grant`의 change 제거(`Writes` → `Read`) | `method_lists_match_including_phase5` 잡음 |
+| `account.grant`가 확인 창 없이 기록(`self.ask(…)` 제거) | `account_changes_need_activation_and_the_native_confirm` 잡음 |
+| `ask`가 언제나 승인으로 끝남(모든 계정 바꾸기·동기화 설정) | 같은 시험 잡음 |
+| 확인 창의 `allowForSession`도 승인으로 침 | 같은 시험 잡음 |
+| grant의 `manage` 재검사 제거(`view.manages(&relay)` → `true`) | `grant_button_hidden_and_refused_without_manage` 잡음 |
+| 원격 프레임을 임시 파일에도 씀(`std::env::temp_dir()`) | `remote_recording_frames_never_touch_disk` 잡음 |
+| 프레임 메모리 상한(64 MiB) 제거 | 같은 시험 잡음 |
+| 소켓 디스패치에 `"remote.browsers"` 추가 | `socket_offers_no_viewer_methods` 잡음 |
+| 원격 확인 창에 릴레이의 `confirmId`를 그대로 씀 | `remote_confirm_shows_on_the_native_dialog_and_answers` 잡음 |
+| 확인 창이 받지 않는 분류(`eval`)의 원격 확인도 보임 | 같은 시험 잡음 |
+| 화면의 답이 네이티브 창을 닫지 않음(`cancel` 제거) | 같은 시험 잡음 |
+| 원격 세션 목록의 `origin.device` 거르기 제거 | `remote_text_is_passed_as_json_strings` 잡음 |
+| 원격 세션 이름을 이스케이프하지 않음 | 같은 시험 잡음 |
+
+시험 없이 남은 것: 브라우저의 활성화 소비(★)와 확인 창의 그리기·잠금은 C++ 쪽(다른 에이전트, `e2e_remote_ui`). `remote_recording_frames_never_touch_disk`는 `TMPDIR`과 홈을 새 디렉터리로 두고 그 아래만 비교한다(다른 경로에 직접 쓰는 변형은 잡지 못함; 데몬 코드는 원격 프레임에 경로를 받지 않는다). 계정 역할의 `recording` 스트림 다시 쓰기(`page.rs`)는 성능용이라 변형하지 않았다.

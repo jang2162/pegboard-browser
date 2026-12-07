@@ -1553,12 +1553,15 @@ fn daemon_main(paths: &Paths, cdp_pipe: bool) -> Result<(), RpcError> {
             None => DaemonStart::Launch(launch_config()?),
         };
         let daemon = Daemon::start(paths.clone(), how).await?;
-        // The account role (phase 5 S2): settings read, newcomers given the account key.
-        let _account = pegboard_remote::agent::AccountAgent::start(
+        // The account role (phase 5 S2): settings read, newcomers given the account key, and
+        // the Pegboard page's remote and account methods (the daemon holds it from here).
+        if let Some(account) = pegboard_remote::agent::AccountAgent::start(
             paths.home.clone(),
             pegboard_remote::keystore::default_store(),
             agent_period(),
-        );
+        ) {
+            daemon.set_remote_backend(std::sync::Arc::new(account));
+        }
         if cdp_pipe {
             close_pipe_write_on_usr1()?;
         }
