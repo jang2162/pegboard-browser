@@ -226,8 +226,31 @@ struct Inner {
     /// Records the screen of the sessions' tabs; told whenever a target joins or leaves a
     /// session's scope.
     recorder: Arc<Recorder>,
+    /// The machine's rules in force (local `[policy]` tightened by the synced settings):
+    /// every open session is judged by its own policy narrowed by them (phase 5 S7).
+    rules: SharedRules,
     /// pegboard's own ports besides the browser's and the proxy's (the replay server's).
     extra_own_ports: Arc<[u16]>,
+}
+
+/// The machine's rules in force, read by every judge.
+#[derive(Clone, Default)]
+pub struct SharedRules(Arc<std::sync::RwLock<Arc<crate::sync::Rules>>>);
+
+impl SharedRules {
+    pub fn get(&self) -> Arc<crate::sync::Rules> {
+        self.0.read().unwrap().clone()
+    }
+
+    /// Puts `new` in force; whether it differs from before.
+    pub fn set(&self, new: crate::sync::Rules) -> bool {
+        let mut g = self.0.write().unwrap();
+        if **g == new {
+            return false;
+        }
+        *g = Arc::new(new);
+        true
+    }
 }
 
 pub struct SessionManager {
@@ -256,6 +279,7 @@ impl SessionManager {
         let extra_own_ports: Arc<[u16]> = extra_own_ports.into();
         let events = browser.conn.events();
         let pins = PinTable::default();
+        let rules = SharedRules::default();
         let contexts: Arc<Mutex<HashMap<String, String>>> = Arc::default();
         let resolver = Resolver::from_env();
         // The manager, for the guard's reconnect hook (it starts before the manager exists).
@@ -266,14 +290,15 @@ impl SessionManager {
                 let profile = clip_contexts.lock().unwrap().get(context).cloned();
                 profile.and_then(|profile| clip_pins.clipboard(&profile))
             });
-            let (pins, contexts) = (pins.clone(), contexts.clone());
+            let (pins, contexts, rules) = (pins.clone(), contexts.clone(), rules.clone());
             let policy_of = Arc::new(move |context: &str| {
                 let profile = contexts.lock().unwrap().get(context).cloned();
-                match profile {
+                let p = match profile {
                     Some(profile) => pins.address_policy(&profile),
                     // A context no session was opened in: the default rules.
                     None => SessionPolicy::default(),
-                }
+                };
+                crate::sync::tighten_open(&p, &rules.get())
             });
             let late = late.clone();
             let before_ready: crate::guard::BeforeReady = Arc::new(move || {
@@ -308,6 +333,7 @@ impl SessionManager {
             resolver,
             contexts,
             recorder,
+            rules,
             extra_own_ports,
         });
         let _ = late.set(Arc::downgrade(&inner));
@@ -321,7 +347,11 @@ impl SessionManager {
                 let r = table.records.get(id)?;
                 Some(SessionView {
                     allows_downloads: matches!(
-                        policy::judge_action(&r.info.policy, &[], ActionClass::Download),
+                        policy::judge_action(
+                            &crate::sync::tighten_open(&r.info.policy, &inner.rules.get()),
+                            &[],
+                            ActionClass::Download
+                        ),
                         policy::Verdict::Allow
                     ),
                     context: r.context.clone(),
@@ -652,9 +682,17 @@ impl SessionManager {
         self.inner.proxy.set_upload_window(id, window);
     }
 
+    /// The session's policy as it is judged now: what it was created with, narrowed by the
+    /// machine's rules in force.
     pub fn policy(&self, id: &SessionId) -> Result<SessionPolicy, RpcError> {
         let table = self.inner.table.lock().unwrap();
-        Ok(ready(&table, id)?.info.policy.clone())
+        let p = &ready(&table, id)?.info.policy;
+        Ok(crate::sync::tighten_open(p, &self.inner.rules.get()))
+    }
+
+    /// The machine's rules in force (shared with the guard).
+    pub fn rules(&self) -> &SharedRules {
+        &self.inner.rules
     }
 
     pub fn endpoint(&self, id: &SessionId) -> Result<Endpoint, RpcError> {

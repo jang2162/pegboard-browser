@@ -27,5 +27,6 @@ toml_edit = "0.22"
 
 [dev-dependencies]
 tempfile.workspace = true
+proptest = "1"
 # Paused time for the capture-limit test (`tokio::test(start_paused)`).
 tokio = { workspace = true, features = ["test-util"] }

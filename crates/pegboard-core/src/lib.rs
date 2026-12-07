@@ -22,6 +22,7 @@ pub mod runner;
 pub mod service;
 pub mod session;
 pub mod settings;
+pub mod sync;
 pub mod testenv;
 pub mod ui;
 pub mod upload;

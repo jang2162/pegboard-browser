@@ -136,6 +136,8 @@ pub struct Daemon {
     settings_lock: tokio::sync::Mutex<()>,
     /// The recording settings in force (the recorder and the store read them).
     recording: LiveConfig,
+    /// When `config.toml` and `synced.json` were last read (modified time, length).
+    sync_seen: Mutex<Option<(FileStamp, FileStamp)>>,
     chrome_version: String,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
     /// Set once shutdown begins; new sessions and commands are refused from then on.
@@ -156,6 +158,29 @@ fn now() -> String {
 
 fn internal(message: impl Into<String>) -> RpcError {
     rpc_error(codes::INTERNAL, message)
+}
+
+/// A file's modified time and length, to notice a change without reading it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp(Option<(std::time::SystemTime, u64)>);
+
+impl FileStamp {
+    fn of(path: &std::path::Path) -> FileStamp {
+        FileStamp(
+            std::fs::metadata(path)
+                .ok()
+                .and_then(|m| Some((m.modified().ok()?, m.len()))),
+        )
+    }
+}
+
+/// How often the daemon looks for changed rules: 2 s (a test may set
+/// `PEGBOARD_TEST_SYNC_MS`).
+fn sync_period(test: Option<&str>) -> Duration {
+    test.and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| (10..=60_000).contains(ms))
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(2))
 }
 
 /// Longest a command may be given.
@@ -465,6 +490,10 @@ impl Daemon {
     pub async fn start(paths: Paths, how: DaemonStart) -> anyhow::Result<Arc<Daemon>> {
         // Before anything is started: a daemon does not run with settings it cannot use.
         let recording = RecordingConfig::load(&paths).map_err(|e| anyhow!(e))?;
+        crate::sync::LocalPolicy::load(&paths).map_err(|e| anyhow!(e))?;
+        // In force from the start: the local file tightened by the synced settings.
+        let recording =
+            crate::sync::tighten_recording(&recording, &crate::sync::Synced::load(&paths));
         ensure(&paths)?;
         // Copies of uploads a stopped daemon was asking about (no session of it is left).
         crate::confirm::staging::remove_leftovers(&paths.sessions_dir());
@@ -550,6 +579,7 @@ impl Daemon {
                 history: History::default(),
                 settings_lock: tokio::sync::Mutex::new(()),
                 recording,
+                sync_seen: Mutex::new(None),
                 chrome_version,
                 slots: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -631,6 +661,19 @@ impl Daemon {
                 tokio::time::sleep(period).await;
                 let Some(d) = weak.upgrade() else { return };
                 d.prune_soon();
+            }
+        });
+        // The machine's rules: now, then whenever `config.toml` or `synced.json` changes
+        // (phase 5 S7: tightening reaches open sessions at once; loosening applies to them
+        // too only where a session asked for it, never beyond what it was created with).
+        daemon.refresh_sync(None, true);
+        let weak = Arc::downgrade(&daemon);
+        let every = sync_period(crate::testenv::var("PEGBOARD_TEST_SYNC_MS").as_deref());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(d) = weak.upgrade() else { return };
+                d.refresh_sync(None, false);
             }
         });
         // Sessions nobody has used for the idle period are closed like `session close` does.
@@ -1007,7 +1050,13 @@ impl Daemon {
             .map_err(|e| internal(format!("session creation failed: {e}")))?
     }
 
-    async fn create_session_task(&self, p: SessionCreateParams) -> Result<SessionInfo, RpcError> {
+    async fn create_session_task(
+        &self,
+        mut p: SessionCreateParams,
+    ) -> Result<SessionInfo, RpcError> {
+        // Judged by the rules as they are on disk now (phase 5 S7).
+        self.refresh_sync(None, true);
+        p.policy = crate::sync::check_session(&self.sessions.rules().get(), &p.policy)?;
         let info = self.sessions.create(p).await?;
         let id = info.id.clone();
         let mut manifest = Manifest::new(
@@ -1636,8 +1685,52 @@ impl Daemon {
     /// they close at once and opens what they open from the next navigation; shorter
     /// retention prunes now; a new per-recording limit counts from the next recording.
     fn apply_settings(&self, new: RecordingConfig) {
+        self.refresh_sync(Some(new), true);
+    }
+
+    /// Reads the machine's rules again (`config.toml`'s `[policy]` and `[recording]`, and
+    /// `synced.json`) when either file changed or `force`, and puts the tightened result in
+    /// force. `local_recording`: the recording settings just saved (instead of the file's).
+    /// A file that does not read keeps what is in force (and says so).
+    fn refresh_sync(&self, local_recording: Option<RecordingConfig>, force: bool) {
+        let stamps = (
+            FileStamp::of(&self.paths.config),
+            FileStamp::of(&crate::sync::synced_path(&self.paths)),
+        );
+        {
+            let mut seen = self.sync_seen.lock().unwrap();
+            if !force && local_recording.is_none() && seen.as_ref() == Some(&stamps) {
+                return;
+            }
+            *seen = Some(stamps);
+        }
+        let synced = crate::sync::Synced::load(&self.paths);
+        match crate::sync::LocalPolicy::load(&self.paths) {
+            Ok(local) => {
+                let rules =
+                    crate::sync::tighten(&local.rules(), &crate::sync::synced_rules(&synced));
+                if self.sessions.rules().set(rules) {
+                    self.changed(&[Topic::Settings]);
+                }
+            }
+            Err(e) => eprintln!("pegboard: {e}; the rules in force stay"),
+        }
+        let local = match local_recording
+            .map(Ok)
+            .unwrap_or_else(|| RecordingConfig::load(&self.paths))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("pegboard: {e}; the recording settings in force stay");
+                return;
+            }
+        };
+        let new = crate::sync::tighten_recording(&local, &synced);
+        if *self.recording.get() == new {
+            return;
+        }
         // The recorder puts them in force (its LiveConfig is `self.recording`) under its
-        // state lock.
+        // state lock: what they close closes at once (3-3 U19).
         let old = self.recorder.apply_settings(new.clone());
         if new.max_age_days < old.max_age_days || new.max_total_gb < old.max_total_gb {
             self.prune_soon();

@@ -45,7 +45,8 @@ impl Default for RecordingConfig {
     }
 }
 
-/// The whole file: a `[recording]` table and a `[browser]` table, which `settings` reads.
+/// The whole file: a `[recording]` table, a `[browser]` table, which `settings` reads, and a
+/// `[policy]` table, which `sync` reads.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
@@ -53,6 +54,9 @@ struct ConfigFile {
     recording: RecordingConfig,
     #[serde(default, rename = "browser")]
     _browser: Option<toml::Table>,
+    /// `sync::LocalPolicy` reads it.
+    #[serde(default, rename = "policy")]
+    _policy: Option<toml::Table>,
 }
 
 impl RecordingConfig {
