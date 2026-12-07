@@ -1,14 +1,16 @@
 //! The `confirm` channel (design S13, 6.7): the relay subscribes to its daemon's
-//! confirmations (`confirm.subscribe`, a socket connection of its own per stream, opened at
-//! the device's first message) and passes on only those of sessions the stream's device made
-//! through this relay. The device answers with `confirm.respond {confirmId, answer}`; the
+//! confirmations of the stream's device (`confirm.subscribe {origin: "d_…"}`, a socket
+//! connection of its own, opened at the device's first message), so the daemon counts the
+//! device as a responder for its own sessions only, and passes on only those of sessions the
+//! device made through this relay (checked again here). A device has one confirm stream on
+//! a relay: a new one replaces the old (design 3a-53). The device answers with `confirm.respond {confirmId, answer}`; the
 //! daemon gets it with `by: "remote:<device ID>"`, made here.
 //!
 //! To the device: `confirm.pending` (a `ConfirmRequired`: what the 3b window shows, the
 //! session, `expiresAt`) and `confirm.gone {confirmId, outcome}` notices, and the answers to
 //! `confirm.list` (`{pending: [...]}`, its own sessions' only) and `confirm.respond`.
 
-use super::channels::{allowed, audit_call, owns_session, reply, Ctx};
+use super::channels::{allowed, audit_call, lookup_owner, reply, Ctx};
 use super::filter::unknown_method;
 use pegboard_protocol::{
     codes, ConfirmRequired, ConfirmResolved, ConfirmRespondParams, Request, Response, RpcError,
@@ -35,11 +37,13 @@ pub struct Feed {
 }
 
 impl Feed {
-    /// Subscribes (a blocking connect, off the async threads).
+    /// Subscribes for the sessions `device` made through the relay (a blocking connect, off
+    /// the async threads).
     pub async fn open(
         link: std::sync::Arc<dyn super::filter::DaemonLink>,
+        device: String,
     ) -> Result<Feed, RpcError> {
-        let s = tokio::task::spawn_blocking(move || link.confirm_subscribe())
+        let s = tokio::task::spawn_blocking(move || link.confirm_subscribe(&device))
             .await
             .map_err(|e| internal(e.to_string()))??;
         s.set_nonblocking(true)
@@ -74,7 +78,7 @@ pub struct Confirms {
     pub ctx: Ctx,
     /// Confirmations sent to this device, and their sessions.
     sent: HashMap<String, String>,
-    /// Sessions looked up: whether each is this device's.
+    /// Sessions looked up: whether each is this device's (only answers the daemon gave).
     owners: HashMap<String, bool>,
 }
 
@@ -96,11 +100,15 @@ impl Confirms {
             self.ctx.peer.clone(),
             session.to_owned(),
         );
-        let o = tokio::task::spawn_blocking(move || owns_session(&*link, &peer, &s))
+        let o = tokio::task::spawn_blocking(move || lookup_owner(&*link, &peer, &s))
             .await
-            .unwrap_or(false);
-        self.owners.insert(session.to_owned(), o);
-        o
+            .ok()
+            .flatten();
+        // A lookup that failed is not kept: the next notice asks again.
+        if let Some(o) = o {
+            self.owners.insert(session.to_owned(), o);
+        }
+        o.unwrap_or(false)
     }
 
     /// A notice from the daemon: what to send the device, if anything.
@@ -113,6 +121,13 @@ impl Confirms {
                 }
                 self.sent
                     .insert(r.confirm_id.clone(), r.session_id.0.clone());
+                self.ctx.audit.event(
+                    "confirm.pending",
+                    json!({
+                        "confirmId": r.confirm_id, "sessionId": r.session_id.0,
+                        "device": self.ctx.peer.device,
+                    }),
+                );
                 Some(notice("confirm.pending", serde_json::to_value(&r).ok()?))
             }
             "confirm.resolved" => {
@@ -187,5 +202,59 @@ impl Confirms {
             }
             _ => Err(unknown_method(m)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::channels::testing::*;
+    use super::*;
+    use pegboard_tunnel::log::Level;
+    use std::sync::Arc;
+
+    fn required(confirm: &str, session: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "method": "confirm.required", "params": {
+            "confirmId": confirm, "sessionId": session, "sessionName": "x", "profile": "default",
+            "class": "upload", "details": [], "offerAllowForSession": false,
+            "expiresAt": "2026-12-07T00:00:00Z",
+        }})
+    }
+
+    #[tokio::test]
+    async fn a_failed_owner_lookup_is_not_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let link = Arc::new(Link::default());
+        link.answer(
+            "session.info_any",
+            Err(RpcError {
+                code: codes::NOT_RUNNING.into(),
+                message: "the daemon is restarting".into(),
+                data: None,
+            }),
+        );
+        let mut c = Confirms::new(ctx(link.clone(), D1, vec![Level::Confirm], d.path()));
+        // The daemon did not answer: nothing passed on, and nothing kept.
+        assert!(c.notice(&required("c1", "s_aaaaaaaa")).await.is_none());
+        link.answer("session.info_any", Ok(session("s_aaaaaaaa", Some(D1), "t")));
+        let out = c
+            .notice(&required("c2", "s_aaaaaaaa"))
+            .await
+            .expect("asked again");
+        assert_eq!(out["method"], "confirm.pending");
+        assert_eq!(link.calls_of("session.info_any"), 2);
+        // An answer is kept.
+        assert!(c.notice(&required("c3", "s_aaaaaaaa")).await.is_some());
+        assert_eq!(link.calls_of("session.info_any"), 2);
+        // What was sent is in the audit: the confirmation, its session, the device.
+        let audit = std::fs::read_to_string(c.ctx.audit.path()).unwrap();
+        let sent: Vec<Value> = audit
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["event"] == "confirm.pending")
+            .collect();
+        assert_eq!(sent.len(), 2, "{audit}");
+        assert_eq!(sent[0]["confirmId"], "c2");
+        assert_eq!(sent[0]["sessionId"], "s_aaaaaaaa");
+        assert_eq!(sent[0]["device"], D1);
     }
 }

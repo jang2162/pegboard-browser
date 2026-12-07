@@ -73,9 +73,10 @@ pub trait DaemonLink: Send + Sync {
     fn browser_start(&self) -> Result<bool, RpcError>;
     /// Whether the browser is the Pegboard fork (stopping it quits the app).
     fn is_fork(&self) -> bool;
-    /// `confirm.subscribe` on a connection of its own, its answer read: the daemon's
-    /// confirmation notices follow on it, one JSON line each, until it is dropped.
-    fn confirm_subscribe(&self) -> Result<std::os::unix::net::UnixStream, RpcError> {
+    /// `confirm.subscribe {origin: device}` on a connection of its own, its answer read: the
+    /// daemon's notices of the sessions `device` made through the relay follow on it, one
+    /// JSON line each, until it is dropped; the daemon counts it a responder for those only.
+    fn confirm_subscribe(&self, _device: &str) -> Result<std::os::unix::net::UnixStream, RpcError> {
         Err(unknown_method("confirm.subscribe"))
     }
 }
@@ -99,7 +100,7 @@ impl DaemonLink for LocalDaemon {
             .is_ok_and(|s| s.kind == pegboard_core::settings::BrowserKind::Fork)
     }
 
-    fn confirm_subscribe(&self) -> Result<std::os::unix::net::UnixStream, RpcError> {
+    fn confirm_subscribe(&self, device: &str) -> Result<std::os::unix::net::UnixStream, RpcError> {
         use std::io::{Read, Write};
         let io = |e: std::io::Error| RpcError {
             code: codes::NOT_RUNNING.into(),
@@ -109,10 +110,13 @@ impl DaemonLink for LocalDaemon {
         let mut s = std::os::unix::net::UnixStream::connect(&self.paths.socket).map_err(io)?;
         s.set_read_timeout(Some(std::time::Duration::from_secs(10)))
             .map_err(io)?;
-        s.write_all(
-            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"confirm.subscribe\",\"params\":{}}\n",
-        )
-        .map_err(io)?;
+        let mut req = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "confirm.subscribe",
+            "params": { "origin": device },
+        }))
+        .expect("a request serialises");
+        req.push(b'\n');
+        s.write_all(&req).map_err(io)?;
         // The answer line, a byte at a time: the notices after it stay on the socket.
         let mut line = Vec::new();
         let mut b = [0u8; 1];

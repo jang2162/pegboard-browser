@@ -23,8 +23,16 @@ use crate::actionlog::recording_dir;
 use crate::paths::Paths;
 use crate::recording::config::RecordingConfig;
 
-/// The largest model sent (phase 4's application message limit).
+/// Phase 4's application message limit: the whole answer, model and JSON-RPC envelope.
 pub const MAX_MODEL_BYTES: usize = 16 * 1024 * 1024;
+/// Room left for the envelope around the model (`{"jsonrpc":"2.0","id":…,"result":…,
+/// "error":null}`, well under this).
+pub const MODEL_ENVELOPE: usize = 4 * 1024;
+
+/// Whether a model of `len` bytes goes out within the message limit with its envelope.
+pub fn model_fits(len: usize) -> bool {
+    len <= MAX_MODEL_BYTES - MODEL_ENVELOPE
+}
 /// The largest frame sent.
 pub const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -79,7 +87,7 @@ fn model(paths: &Paths, p: &ModelParams) -> Result<Value, RpcError> {
         _ => rpc_error(codes::INTERNAL, "could not read the recording"),
     })?;
     let size = serde_json::to_vec(&model).map_or(usize::MAX, |b| b.len());
-    if size > MAX_MODEL_BYTES {
+    if !model_fits(size) {
         return Err(rpc_error(
             codes::LIMIT_EXCEEDED,
             "the recording is too large to send (its model is over 16 MiB)",
@@ -112,4 +120,27 @@ fn frame(paths: &Paths, config: &RecordingConfig, p: &FrameParams) -> Result<Val
         data: data_encoding::BASE64.encode(&bytes),
     })
     .map_err(|e| rpc_error(codes::INTERNAL, e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_model_leaves_room_for_its_envelope() {
+        let most = MAX_MODEL_BYTES - MODEL_ENVELOPE;
+        assert!(model_fits(most));
+        assert!(!model_fits(most + 1));
+        assert!(!model_fits(MAX_MODEL_BYTES));
+        // The largest model that fits, in the largest envelope the socket writes, is within
+        // the message limit.
+        let model = Value::String("x".repeat(most - 2));
+        let r = pegboard_protocol::Response {
+            jsonrpc: "2.0".into(),
+            id: u64::MAX,
+            result: Some(model),
+            error: None,
+        };
+        assert!(serde_json::to_vec(&r).unwrap().len() <= MAX_MODEL_BYTES);
+    }
 }

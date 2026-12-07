@@ -442,7 +442,10 @@ pub enum ConfirmBy {
     Ui,
     /// A person on another device of the account, through this machine's relay (phase 5
     /// S13): that device's member ID (`d_` and 16 lowercase base32 characters), never
-    /// anything else (`ConfirmBy::remote`). Written `remote:d_…`.
+    /// anything else (`ConfirmBy::remote`). Written `remote:d_…`. It is what the relay
+    /// says: any client of the local socket may send it too (design 11), so it reads as
+    /// "remote, as the relay claims", never as proof of the device. It widens nothing: the
+    /// socket already answers as `api`.
     Remote(String),
 }
 
@@ -557,6 +560,17 @@ pub struct ApiConfirmRespondParams {
     pub answer: ConfirmAnswer,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<ConfirmBy>,
+}
+
+/// `confirm.subscribe` params. Without `origin` the subscriber answers for every session;
+/// with one (a device's member ID, `d_…`) only for the sessions that device made through
+/// the relay (their `SessionOrigin` is `{via: relay, device}`), and it is told of only
+/// theirs. Absent params are `{}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfirmSubscribeParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 #[cfg(test)]

@@ -36,6 +36,8 @@ pub struct Hostile {
     pub blob_override: Mutex<Option<Vec<u8>>>,
     /// `GET /v1/blobs/settings` fails with a server error.
     pub blob_fail: Mutex<bool>,
+    /// No per-device stream limit (the relay must keep its own).
+    pub no_device_limit: Mutex<bool>,
 }
 
 impl Hostile {

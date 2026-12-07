@@ -686,3 +686,149 @@ async fn until_closing_ends_when_that_session_closes_or_the_daemon_stops() {
         .expect("the daemon stopping ends every wait")
         .unwrap();
 }
+
+const D1: &str = "d_aaaaaaaaaaaaaaaa";
+const D2: &str = "d_bbbbbbbbbbbbbbbb";
+
+/// A broker where session A was made through the relay by D1, B by D2; any other is local.
+fn broker_with_origins() -> Arc<ConfirmBroker> {
+    let b = broker();
+    b.set_origin_lookup(Arc::new(|s: &SessionId| {
+        if *s == sid(A) {
+            Some(D1.to_string())
+        } else if *s == sid(B) {
+            Some(D2.to_string())
+        } else {
+            None
+        }
+    }));
+    b
+}
+
+fn scoped(b: &ConfirmBroker, d: &str) -> ConfirmSubscription {
+    b.subscribe_to(ConfirmScope::Origin(d.to_string())).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scoped_subscriber_answers_only_its_origins_sessions() {
+    let b = broker_with_origins();
+    let mut d1 = scoped(&b, D1);
+    // D2's session and a local one: nobody can answer, at once (not after the time limit).
+    for s in [B, "cccccccc"] {
+        let started = tokio::time::Instant::now();
+        let d = b.ask(asking(s, ActionClass::State, false)).await;
+        assert_eq!(d.outcome, ConfirmOutcome::NoResponder, "{s}");
+        assert!(started.elapsed() < Duration::from_millis(10));
+        // What an upload looks at before it copies anything.
+        assert!(!b.has_responder(&sid(s), false), "{s}");
+    }
+    assert!(b.has_responder(&sid(A), false));
+    // D1 is told of its session's question only, and of how it ended.
+    let (id, handle) = ask_in_background(&b, asking(A, ActionClass::State, false)).await;
+    let got = drain(&mut d1);
+    assert!(
+        matches!(&got[..], [ConfirmNotice::Required(r)] if r.confirm_id == id),
+        "{got:?}"
+    );
+    b.respond(&answer(&id, ConfirmAnswer::Approve), ConfirmBy::Api)
+        .unwrap();
+    assert_eq!(handle.await.unwrap().outcome, ConfirmOutcome::Approved);
+    let got = drain(&mut d1);
+    assert!(
+        matches!(&got[..], [ConfirmNotice::Resolved(r)] if r.confirm_id == id),
+        "{got:?}"
+    );
+    // A subscriber for every session still answers them all, and hears all.
+    let mut all = b.subscribe().unwrap();
+    let (id, handle) = ask_in_background(&b, asking(B, ActionClass::State, false)).await;
+    assert!(drain(&mut d1).is_empty(), "D1 heard of D2's question");
+    assert_eq!(drain(&mut all).len(), 1);
+    drop(all);
+    // The last one who could answer B left: it ends, D1's subscription notwithstanding.
+    let d = handle.await.unwrap();
+    assert_eq!((d.confirm_id, d.outcome), (id, ConfirmOutcome::NoResponder));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scoped_subscriber_leaving_ends_only_its_origins_questions() {
+    let b = broker_with_origins();
+    let d1 = scoped(&b, D1);
+    let d2 = scoped(&b, D2);
+    let (_, ha) = ask_in_background(&b, asking(A, ActionClass::State, false)).await;
+    let (_, hb) = ask_in_background(&b, asking(B, ActionClass::State, false)).await;
+    drop(d1);
+    assert_eq!(ha.await.unwrap().outcome, ConfirmOutcome::NoResponder);
+    assert!(!hb.is_finished());
+    // The browser dropping out of a question of D2's session leaves D2 answering it.
+    drop(d2);
+    assert_eq!(hb.await.unwrap().outcome, ConfirmOutcome::NoResponder);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_browser_dropping_out_keeps_a_question_its_origin_answers() {
+    let b = broker_with_origins();
+    b.set_browser(Some(Arc::new(FakeBrowser {
+        fail: true,
+        ..FakeBrowser::default()
+    })));
+    let _d1 = scoped(&b, D1);
+    // D1's session: the browser fails to show it, D1 still answers.
+    let (id, ha) = ask_in_background(&b, asking(A, ActionClass::State, true)).await;
+    // D2's session: once the browser fails, nobody is left.
+    let hb = {
+        let b = b.clone();
+        tokio::spawn(async move { b.ask(asking(B, ActionClass::State, true)).await })
+    };
+    assert_eq!(hb.await.unwrap().outcome, ConfirmOutcome::NoResponder);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!ha.is_finished());
+    b.respond(&answer(&id, ConfirmAnswer::Deny), ConfirmBy::Api)
+        .unwrap();
+    assert_eq!(ha.await.unwrap().outcome, ConfirmOutcome::Denied);
+}
+
+#[tokio::test(start_paused = true)]
+async fn scoped_subscribers_never_take_the_places_of_others() {
+    let b = broker_with_origins();
+    let mut held = Vec::new();
+    for _ in 0..MAX_PER_ORIGIN {
+        held.push(scoped(&b, D1));
+    }
+    let e = b
+        .subscribe_to(ConfirmScope::Origin(D1.into()))
+        .err()
+        .expect("over one origin's cap");
+    assert_eq!(e.code, codes::LIMIT_EXCEEDED);
+    // Another origin and the machine's own subscribers still get theirs.
+    held.push(scoped(&b, D2));
+    let all: Vec<ConfirmSubscription> = (0..MAX_SUBSCRIBERS)
+        .map(|_| b.subscribe().unwrap())
+        .collect();
+    // Scoped ones in all are capped too.
+    let mut n = 0;
+    while let Ok(s) = b.subscribe_to(ConfirmScope::Origin(format!("d_{n:0>16}"))) {
+        held.push(s);
+        n += 1;
+        assert!(n <= MAX_SCOPED_SUBSCRIBERS);
+    }
+    assert_eq!(held.len(), MAX_SCOPED_SUBSCRIBERS);
+    drop(all);
+    drop(held);
+    assert!(b.subscribe_to(ConfirmScope::Origin(D1.into())).is_ok());
+}
+
+#[test]
+fn only_a_relay_origin_names_a_device() {
+    use pegboard_protocol::{OriginVia, SessionOrigin};
+    let o = |via, device: &str| SessionOrigin {
+        via,
+        device: device.into(),
+        device_name: "x".into(),
+    };
+    assert_eq!(
+        relay_device(Some(o(OriginVia::Relay, D1))).as_deref(),
+        Some(D1)
+    );
+    assert_eq!(relay_device(Some(o(OriginVia::Ssh, "ssh"))), None);
+    assert_eq!(relay_device(None), None);
+}

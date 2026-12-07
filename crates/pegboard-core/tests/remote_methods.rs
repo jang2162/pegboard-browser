@@ -63,8 +63,11 @@ impl Handler for Stub {
         }
     }
 
-    fn confirm_subscription(&self) -> Result<ConfirmSubscription, RpcError> {
-        self.broker.subscribe()
+    fn confirm_subscription(
+        &self,
+        scope: pegboard_core::confirm::ConfirmScope,
+    ) -> Result<ConfirmSubscription, RpcError> {
+        self.broker.subscribe_to(scope)
     }
 }
 
@@ -505,15 +508,22 @@ async fn screen_off_frames_are_never_served_by_recording_frame() {
         ..off(10, "https://other.test/")
     };
     lines += &(serde_json::to_string(&marker_with_file).unwrap() + "\n");
+    // A frame line with no address: it cannot be judged against the screen-off rules.
+    let without_url = IndexLine {
+        url: None,
+        ..frame(11, 10, "https://example.test/")
+    };
+    lines += &(serde_json::to_string(&without_url).unwrap() + "\n");
     std::fs::write(t.join("index.jsonl"), lines).unwrap();
     std::fs::write(t.join("000009.jpg"), b"marker").unwrap();
+    std::fs::write(t.join("000010.jpg"), b"no address").unwrap();
 
     for n in [1, 3, 8] {
         let name = format!("{T1}/{n:06}.jpg");
         let answer = frame_of(&h.paths, RA, &name).await.unwrap();
         assert_eq!(served(&answer), frame_bytes(RA, &format!("{n:06}.jpg")));
     }
-    for n in [2, 4, 5, 6, 7, 9] {
+    for n in [2, 4, 5, 6, 7, 9, 10] {
         let name = format!("{T1}/{n:06}.jpg");
         refused(
             frame_of(&h.paths, RA, &name).await,

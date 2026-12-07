@@ -3,7 +3,9 @@
 //!
 //! The broker holds the table of waiting confirmations, the clock and the race between
 //! responders: API subscribers (`confirm.subscribe`, any configuration) and the browser
-//! (the fork's `Pegboard` domain). The first answer ends a confirmation; a late one is
+//! (the fork's `Pegboard` domain). A subscriber answers for every session, or, scoped to an
+//! origin (`confirm.subscribe {origin: "d_…"}`, the relay for one device), only for the
+//! sessions that device made through the relay (phase 5 design 3a-53). The first answer ends a confirmation; a late one is
 //! `confirm_not_found`. A confirmation also ends when its time is up, when its session
 //! closes or the daemon stops, and when nobody is left who could answer it.
 
@@ -33,8 +35,15 @@ const CANCEL_LIMIT: Duration = Duration::from_secs(5);
 /// Notices a subscriber may fall behind by before its connection is dropped.
 const NOTICE_BACKLOG: usize = 256;
 
-/// Subscribers at once: they hold API connections, which are capped too.
+/// Subscribers for every session at once: they hold API connections, which are capped too.
 pub const MAX_SUBSCRIBERS: usize = 8;
+
+/// Subscribers scoped to one origin at once (a relay's stream and, for a moment, the one it
+/// replaces), and scoped subscribers in all. Counted apart from `MAX_SUBSCRIBERS`, so no
+/// device's streams take the places of the machine's own subscribers or of other devices'
+/// (an account has at most 20 members, design 3a-16).
+pub const MAX_PER_ORIGIN: usize = 2;
+pub const MAX_SCOPED_SUBSCRIBERS: usize = 40;
 
 /// `PEGBOARD_TEST_CONFIRM_TIMEOUT_MS` (a test hook, with `PEGBOARD_TEST_HOOKS`), else
 /// `CONFIRM_TIMEOUT`. The hook only shortens the wait, so a client that waits
@@ -118,6 +127,31 @@ pub enum ConfirmNotice {
 /// not know.
 pub type PolicyLookup = Arc<dyn Fn(&SessionId) -> Option<SessionPolicy> + Send + Sync>;
 
+/// The device that made an open session through a relay (its origin's member ID, `d_…`);
+/// `None` for a local session, an ssh one, or one the daemon does not know.
+pub type OriginLookup = Arc<dyn Fn(&SessionId) -> Option<String> + Send + Sync>;
+
+/// The relay device that made a session of this origin (`OriginLookup`): a relay origin's
+/// device; `None` for a local session or an ssh one.
+pub fn relay_device(origin: Option<pegboard_protocol::SessionOrigin>) -> Option<String> {
+    origin
+        .filter(|o| o.via == pegboard_protocol::OriginVia::Relay)
+        .map(|o| o.device)
+}
+
+/// Whose questions a subscriber answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfirmScope {
+    /// Every session's (`confirm.subscribe` with no `origin`).
+    All,
+    /// Only those of sessions the device made through the relay
+    /// (`confirm.subscribe {origin: "d_…"}`).
+    Origin(String),
+}
+
+/// A notice with the origin of its session, for subscribers scoped to an origin.
+type Tagged = (Option<String>, ConfirmNotice);
+
 /// How a confirmation ended, as sent to its asker.
 #[derive(Debug, Clone)]
 struct Ending {
@@ -133,6 +167,8 @@ struct Entry {
     tx: oneshot::Sender<Ending>,
     /// The browser is one of its responders.
     in_browser: bool,
+    /// The relay device that made its session (`OriginLookup`), when one did.
+    origin: Option<String>,
 }
 
 struct Table {
@@ -142,12 +178,18 @@ struct Table {
     /// Sessions being closed: a question of theirs is cancelled at once.
     closing: HashSet<SessionId>,
     browser: Option<Arc<dyn BrowserResponder>>,
+    /// Subscribers for every session.
     subscribers: usize,
+    /// Subscribers scoped to an origin, by origin.
+    scoped: HashMap<String, usize>,
     /// The daemon is stopping: every question is cancelled.
     closed: bool,
     seq: u64,
     lookup: Option<PolicyLookup>,
+    origins: Option<OriginLookup>,
     notices: broadcast::Sender<ConfirmNotice>,
+    /// The same notices with their session's origin (scoped subscribers read these).
+    tagged: broadcast::Sender<Tagged>,
 }
 
 impl Table {
@@ -161,23 +203,35 @@ impl Table {
             in_browser: entry.in_browser,
         };
         let _ = entry.tx.send(ending.clone());
-        let _ = self.notices.send(ConfirmNotice::Resolved(ConfirmResolved {
-            confirm_id: id.to_string(),
-            outcome,
-            by,
-        }));
+        self.notify(
+            entry.origin,
+            ConfirmNotice::Resolved(ConfirmResolved {
+                confirm_id: id.to_string(),
+                outcome,
+                by,
+            }),
+        );
         Some(ending)
+    }
+
+    /// Tells every subscriber and observer (scoped subscribers pick their origin's).
+    fn notify(&self, origin: Option<String>, notice: ConfirmNotice) {
+        let _ = self.notices.send(notice.clone());
+        let _ = self.tagged.send((origin, notice));
+    }
+
+    /// Whether an API subscriber answers a question of a session with this origin: one for
+    /// every session, or one scoped to that origin.
+    fn subscribed_for(&self, origin: Option<&str>) -> bool {
+        self.subscribers > 0 || origin.is_some_and(|o| self.scoped.get(o).is_some_and(|n| *n > 0))
     }
 
     /// Ends every confirmation nobody can answer any more.
     fn end_unanswerable(&mut self) {
-        if self.subscribers > 0 {
-            return;
-        }
         let orphans: Vec<String> = self
             .pending
             .iter()
-            .filter(|(_, e)| !e.in_browser)
+            .filter(|(_, e)| !e.in_browser && !self.subscribed_for(e.origin.as_deref()))
             .map(|(id, _)| id.clone())
             .collect();
         for id in orphans {
@@ -224,21 +278,44 @@ fn cancel_in_background(browser: Arc<dyn BrowserResponder>, ids: Vec<String>) {
     });
 }
 
-/// Notices for one subscriber. While it lives the broker counts it as a responder;
-/// dropping it ends the confirmations nobody else can answer.
+/// Notices for one subscriber. While it lives the broker counts it as a responder for
+/// the sessions of its scope; dropping it ends the confirmations nobody else can answer.
 pub struct ConfirmSubscription {
-    rx: broadcast::Receiver<ConfirmNotice>,
+    rx: Notices,
     broker: Weak<ConfirmBroker>,
 }
 
+enum Notices {
+    All(broadcast::Receiver<ConfirmNotice>),
+    /// Only the notices of sessions with this origin.
+    Origin(String, broadcast::Receiver<Tagged>),
+}
+
 impl ConfirmSubscription {
-    /// The next notice. `Lagged` means notices were lost (the subscriber fell behind).
+    /// The next notice of its scope. `Lagged` means notices were lost (the subscriber fell
+    /// behind).
     pub async fn recv(&mut self) -> Result<ConfirmNotice, broadcast::error::RecvError> {
-        self.rx.recv().await
+        match &mut self.rx {
+            Notices::All(rx) => rx.recv().await,
+            Notices::Origin(origin, rx) => loop {
+                let (o, n) = rx.recv().await?;
+                if o.as_deref() == Some(origin.as_str()) {
+                    return Ok(n);
+                }
+            },
+        }
     }
 
     pub fn try_recv(&mut self) -> Result<ConfirmNotice, broadcast::error::TryRecvError> {
-        self.rx.try_recv()
+        match &mut self.rx {
+            Notices::All(rx) => rx.try_recv(),
+            Notices::Origin(origin, rx) => loop {
+                let (o, n) = rx.try_recv()?;
+                if o.as_deref() == Some(origin.as_str()) {
+                    return Ok(n);
+                }
+            },
+        }
     }
 }
 
@@ -246,7 +323,17 @@ impl Drop for ConfirmSubscription {
     fn drop(&mut self) {
         if let Some(broker) = self.broker.upgrade() {
             let mut t = broker.table.lock().unwrap();
-            t.subscribers -= 1;
+            match &self.rx {
+                Notices::All(_) => t.subscribers -= 1,
+                Notices::Origin(origin, _) => {
+                    if let Some(n) = t.scoped.get_mut(origin) {
+                        *n -= 1;
+                        if *n == 0 {
+                            t.scoped.remove(origin);
+                        }
+                    }
+                }
+            }
             t.end_unanswerable();
         }
     }
@@ -287,6 +374,7 @@ impl Drop for Abandon<'_> {
 impl ConfirmBroker {
     pub fn new(timeout: Duration) -> Arc<ConfirmBroker> {
         let (notices, _) = broadcast::channel(NOTICE_BACKLOG);
+        let (tagged, _) = broadcast::channel(NOTICE_BACKLOG);
         Arc::new_cyclic(|me| ConfirmBroker {
             timeout,
             table: Mutex::new(Table {
@@ -295,10 +383,13 @@ impl ConfirmBroker {
                 closing: HashSet::new(),
                 browser: None,
                 subscribers: 0,
+                scoped: HashMap::new(),
                 closed: false,
                 seq: 0,
                 lookup: None,
+                origins: None,
                 notices,
+                tagged,
             }),
             closing_changed: tokio::sync::Notify::new(),
             me: me.clone(),
@@ -336,13 +427,28 @@ impl ConfirmBroker {
         self.table.lock().unwrap().lookup = Some(lookup);
     }
 
-    /// Whether a question asked now would have a responder: an API subscriber, or the
-    /// browser when the question has a place to show it (`with_place`). A command that must
-    /// do work before it asks (an upload copies its files) looks first, so with nobody to
-    /// answer it is denied without touching a file. `ask` decides again.
-    pub fn has_responder(&self, with_place: bool) -> bool {
+    /// Tells the broker which relay device made each open session. Without it only
+    /// subscribers for every session answer (a scoped one answers nothing).
+    pub fn set_origin_lookup(&self, lookup: OriginLookup) {
+        self.table.lock().unwrap().origins = Some(lookup);
+    }
+
+    /// The relay device that made the session, when one did (outside the table's lock: it
+    /// reaches into the session manager).
+    fn origin_of(&self, session: &SessionId) -> Option<String> {
+        let lookup = self.table.lock().unwrap().origins.clone();
+        lookup.and_then(|f| f(session))
+    }
+
+    /// Whether a question of `session` asked now would have a responder: a subscriber for
+    /// every session or for the session's origin, or the browser when the question has a
+    /// place to show it (`with_place`). A command that must do work before it asks (an
+    /// upload copies its files) looks first, so with nobody to answer it is denied without
+    /// touching a file. `ask` decides again.
+    pub fn has_responder(&self, session: &SessionId, with_place: bool) -> bool {
+        let origin = self.origin_of(session);
         let t = self.table.lock().unwrap();
-        !t.closed && (t.subscribers > 0 || (with_place && t.browser.is_some()))
+        !t.closed && (t.subscribed_for(origin.as_deref()) || (with_place && t.browser.is_some()))
     }
 
     /// Asks the responders and waits for the first answer, the time limit, a cancel, or
@@ -360,6 +466,7 @@ impl ConfirmBroker {
         let lookup = self.table.lock().unwrap().lookup.clone();
         let offer =
             ask.offer_allow_for_session && grantable(lookup.as_ref(), &ask.session_id, ask.class);
+        let origin = self.origin_of(&ask.session_id);
         let (tx, mut rx) = oneshot::channel();
         let (browser, req) = {
             let mut t = self.table.lock().unwrap();
@@ -369,7 +476,7 @@ impl ConfirmBroker {
                 return decided(ConfirmOutcome::Cancelled, None);
             }
             let browser = t.browser.clone().filter(|_| ask.place.is_some());
-            if browser.is_none() && t.subscribers == 0 {
+            if browser.is_none() && !t.subscribed_for(origin.as_deref()) {
                 return decided(ConfirmOutcome::NoResponder, None);
             }
             let req = ConfirmRequired {
@@ -391,11 +498,12 @@ impl ConfirmBroker {
                     seq,
                     tx,
                     in_browser: browser.is_some(),
+                    origin: origin.clone(),
                 },
             );
             // Under the lock, so a subscriber either is counted and told, or is neither
             // (and finds it with `confirm.list`).
-            let _ = t.notices.send(ConfirmNotice::Required(req.clone()));
+            t.notify(origin, ConfirmNotice::Required(req.clone()));
             (browser, req)
         };
         let mut abandon = Abandon {
@@ -458,7 +566,8 @@ impl ConfirmBroker {
             return;
         };
         entry.in_browser = false;
-        if t.subscribers == 0 {
+        let origin = entry.origin.clone();
+        if !t.subscribed_for(origin.as_deref()) {
             t.end(id, ConfirmOutcome::NoResponder, None);
         }
     }
@@ -600,20 +709,48 @@ impl ConfirmBroker {
         list.into_iter().map(|e| e.req.clone()).collect()
     }
 
-    /// A new subscriber: a responder from now on, told of every confirmation asked and
-    /// ended after this call. At most `MAX_SUBSCRIBERS` at once (`limit_exceeded`).
+    /// A new subscriber for every session: a responder from now on, told of every
+    /// confirmation asked and ended after this call. At most `MAX_SUBSCRIBERS` at once
+    /// (`limit_exceeded`).
     pub fn subscribe(&self) -> Result<ConfirmSubscription, RpcError> {
+        self.subscribe_to(ConfirmScope::All)
+    }
+
+    /// A new subscriber of `scope`: a responder from now on for the sessions of its scope
+    /// only, told of their confirmations asked and ended after this call. A scope of an
+    /// origin has its own limits (`MAX_PER_ORIGIN`, `MAX_SCOPED_SUBSCRIBERS`).
+    pub fn subscribe_to(&self, scope: ConfirmScope) -> Result<ConfirmSubscription, RpcError> {
+        let busy = |message: String| RpcError {
+            code: codes::LIMIT_EXCEEDED.to_string(),
+            message,
+            data: None,
+        };
         let mut t = self.table.lock().unwrap();
-        if t.subscribers >= MAX_SUBSCRIBERS {
-            return Err(RpcError {
-                code: codes::LIMIT_EXCEEDED.to_string(),
-                message: format!("at most {MAX_SUBSCRIBERS} confirmation subscribers at once"),
-                data: None,
-            });
-        }
-        t.subscribers += 1;
+        let rx = match scope {
+            ConfirmScope::All => {
+                if t.subscribers >= MAX_SUBSCRIBERS {
+                    return Err(busy(format!(
+                        "at most {MAX_SUBSCRIBERS} confirmation subscribers at once"
+                    )));
+                }
+                t.subscribers += 1;
+                Notices::All(t.notices.subscribe())
+            }
+            ConfirmScope::Origin(origin) => {
+                let all: usize = t.scoped.values().sum();
+                let mine = t.scoped.get(&origin).copied().unwrap_or(0);
+                if mine >= MAX_PER_ORIGIN || all >= MAX_SCOPED_SUBSCRIBERS {
+                    return Err(busy(format!(
+                        "at most {MAX_PER_ORIGIN} confirmation subscribers for one origin \
+                         and {MAX_SCOPED_SUBSCRIBERS} for origins at once"
+                    )));
+                }
+                *t.scoped.entry(origin.clone()).or_insert(0) += 1;
+                Notices::Origin(origin, t.tagged.subscribe())
+            }
+        };
         Ok(ConfirmSubscription {
-            rx: t.notices.subscribe(),
+            rx,
             broker: self.me.clone(),
         })
     }
@@ -683,7 +820,9 @@ pub fn confirm_method(
 /// Who answered through the socket: its client itself (`Api`), or a person on another
 /// device whose answer the relay passes on (`remote:<device id>`, phase 5 S13; a `by` that
 /// is not a device's ID never parses). A client never answers as the browser, the page or a
-/// session grant.
+/// session grant. The socket cannot tell the relay from another local client, so `remote:`
+/// is what the caller claims (design 11): it widens nothing (any local client already
+/// answers as `api`), and the log and screens show it as the relay's word.
 fn api_answer_by(by: Option<ConfirmBy>) -> Result<ConfirmBy, RpcError> {
     match by {
         None => Ok(ConfirmBy::Api),

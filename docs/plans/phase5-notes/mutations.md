@@ -300,3 +300,46 @@ C++·JS라 이 에이전트는 빌드하지 못했다. 조정자가 주 트리�
 | M8 원격 녹화 목록의 ID 꼴 검사 제거 | `relay_answers_are_typed` 잡음 |
 
 시험 없이 남은 것: 계정 역할이 릴레이 이름을 이스케이프하지 않고 넘기는 것(이중 이스케이프 방지; `ui_page`의 이름은 특수 문자가 없어 어느 쪽이든 같다). 창을 띄우지 못한 카드를 다시 띄우지 않는 것. 브라우저 쪽 실제 창(`e2e_remote_ui`)은 이 고침을 아직 모른다.
+
+## 작업 6·7 보안 검토 고침
+
+확인 구독의 범위(I-1)와 Minor M-1~M-9(설계 3a-53~60). 시험은 `pegboard-core`의 `confirm/tests.rs`·`tests/api_server.rs`·`tests/remote_methods.rs`·`replay/remote.rs`, `pegboard-remote`의 `relay/{channels,confirm,recording,audit,caps}.rs` 단위 시험과 `tests/relay_channels.rs`.
+
+| 변형 | 잡은 시험 |
+|---|---|
+| 브로커가 범위 있는 구독자를 응답자로 세지 않음(`subscribed_for`가 범위 없는 것만) | `a_scoped_subscriber_answers_only_its_origins_sessions`, `a_scoped_subscriber_leaving_…`, `the_browser_dropping_out_keeps_…`, `subscribe_takes_an_origin_scope`, `a_confirm_stream_answers_only_for_its_devices_sessions`, `confirmations_go_only_to_the_origin_device`, `remote_confirm_answer_is_recorded_as_remote_by` 잡음 |
+| 범위 있는 구독자가 하나라도 있으면 모든 세션의 응답자(고치기 전 동작) | `a_scoped_subscriber_answers_only_…`, `a_scoped_subscriber_leaving_…`, `the_browser_dropping_out_…`, `subscribe_takes_an_origin_scope`, `a_confirm_stream_answers_only_for_its_devices_sessions` 잡음 |
+| `end_unanswerable`이 범위를 무시(범위 없는 구독자만 봄) | `a_scoped_subscriber_leaving_ends_only_its_origins_questions` 잡음 |
+| `browser_dropped_out`이 범위를 무시 | `the_browser_dropping_out_keeps_a_question_its_origin_answers`(와 `a_browser_that_cannot_show_drops_out`) 잡음 |
+| `has_responder`(업로드 사전 검사)가 세션 출처를 무시 | `a_scoped_subscriber_answers_only_…`, `subscribe_takes_an_origin_scope`, `a_confirm_stream_answers_only_for_its_devices_sessions` 잡음 |
+| 범위 있는 구독의 `recv`가 모든 세션의 알림을 넘김 | 처음엔 **살아남음**(다른 세션의 질문은 응답자가 없어 알림 없이 끝남) → API 시험에 범위 없는 구독자를 두어 다른 세션의 질문이 알려지게 하고, 범위 있는 연결의 첫 줄이 자기 세션 것인지 보게 고쳐 `subscribe_takes_an_origin_scope` 잡음 |
+| 범위 있는 구독의 `try_recv`가 모든 세션의 알림을 넘김 | `a_scoped_subscriber_answers_only_its_origins_sessions` 잡음 |
+| 한 출처 한도(2) 제거 | `scoped_subscribers_never_take_the_places_of_others` 잡음 |
+| 범위 있는 것 전체 한도(40) 제거 | 같은 시험 잡음 |
+| 범위 있는 구독이 범위 없는 8 자리도 차지 | `scoped_subscribers_never_take_…`, `one_device_cannot_use_up_the_confirm_subscriptions` 등 잡음 |
+| `relay_device`가 ssh 출처도 기기로 봄 | `only_a_relay_origin_names_a_device` 잡음 |
+| `confirm.subscribe`가 기기 ID 아닌 `origin`도 받음 | `subscribe_takes_an_origin_scope` 잡음 |
+| 릴레이가 범위 없이 구독(`params: {}`) | `a_confirm_stream_answers_only_for_its_devices_sessions`, `one_device_cannot_use_up_the_confirm_subscriptions` 잡음 |
+| 새 확인 스트림이 옛 것을 닫지 않음 | `one_device_cannot_use_up_the_confirm_subscriptions` 잡음 |
+| 릴레이의 기기당 스트림 상한(16) 제거 | `one_device_holds_at_most_16_streams_on_the_relay`(서버의 기기당 한도를 끈 hostile 서버) 잡음 |
+| 확인 채널이 실패한 출처 조회를 "아님"으로 기억 | `a_failed_owner_lookup_is_not_kept` 잡음 |
+| `lookup_owner`가 데몬 오류를 "아님"으로 | `lookup_owner_tells_a_failure_from_another_devices_session`, `a_failed_owner_lookup_is_not_kept` 잡음 |
+| `confirm.pending` 감사 줄 제거 | `a_failed_owner_lookup_is_not_kept` 잡음 |
+| `Audit::repeated`가 매번 씀 | `repeated_calls_are_one_line_a_window_and_a_count`, `calls_are_audited_once_a_minute_a_kind_and_answers_always` 잡음 |
+| `call.repeated`(센 수) 줄을 쓰지 않음 | `repeated_calls_are_one_line_a_window_and_a_count` 잡음 |
+| `audit_call`이 묶지 않고 매번 씀 | `calls_are_audited_once_a_minute_a_kind_and_answers_always` 잡음 |
+| 성공한 `confirm.respond`도 묶음 | 같은 시험 잡음 |
+| 목록 밖 메서드를 이름마다 따로 셈 | 같은 시험 잡음 |
+| 녹화 기억의 기기당 상한(200) 제거 | `origins_are_kept_newest_and_capped` 잡음 |
+| `Origins::load`가 4096으로 자르지 않음 | `origins_load_caps_what_it_reads` 잡음 |
+| `Origins::load`의 크기 상한(2 MiB) 제거 | 같은 시험 잡음 |
+| 기억을 데몬의 열린 세션 출처보다 먼저(고치기 전 순서) | `an_open_session_is_judged_by_the_daemon_and_memory_only_by_its_own_recording` 잡음 |
+| 기억이 생성 시각을 무시 | 같은 시험과 `origins_are_kept_newest_and_capped` 잡음 |
+| 열린 세션을 세션 ID만으로 같은 녹화로 봄 | `an_open_session_is_judged_by_the_daemon_…` 잡음 |
+| `frame_recorded`가 주소 없는 프레임 줄을 통과(`is_none_or`) | `screen_off_frames_are_never_served_by_recording_frame` 잡음 |
+| 모델 크기 상한에 봉투 몫을 빼지 않음 | `the_model_leaves_room_for_its_envelope` 잡음 |
+| `confirm_on_relay_screen = false`를 받음 | `confirm_on_relay_screen_false_is_refused_until_it_is_applied` 잡음 |
+| `admin::decide`의 `manage` 검사 제거(안쪽 층, Ctx 직접) | `admin_decide_needs_manage_by_itself` 잡음(작업 6에서 살아남던 것) |
+| `credential::decide`의 `allow_login_help` 검사 제거(안쪽 층, Ctx 직접) | `credential_decide_refuses_when_login_help_is_off_by_itself` 잡음(작업 6에서 살아남던 것) |
+
+시험 없이 남은 것: 데몬(`service.rs`)이 브로커에 출처 조회(`set_origin_lookup` → `relay_device`)를 거는 연결과 `daemon.rs`의 업로드 사전 검사가 그 세션 ID로 `has_responder`를 부르는 것은 브라우저가 있는 e2e에서만 돈다(브로커 쪽 판정은 위 시험이 고정). `relay.toml`을 시작 때만 읽는 것은 문서화(설계 3a-40). M-1(로컬 소켓의 `by: "remote:…"` 위조)은 설계 11절에 적고 주석만 고쳤다.

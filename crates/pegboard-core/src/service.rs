@@ -615,6 +615,14 @@ impl Daemon {
             .set_policy_lookup(Arc::new(move |id: &SessionId| {
                 weak.upgrade()?.sessions.policy(id).ok()
             }));
+        // Which device made a session through the relay: a subscriber scoped to that
+        // device answers only those sessions' questions (design 3a-53).
+        let weak = Arc::downgrade(&daemon);
+        daemon
+            .confirm
+            .set_origin_lookup(Arc::new(move |id: &SessionId| {
+                crate::confirm::relay_device(weak.upgrade()?.sessions.info(id).ok()?.origin)
+            }));
         // The fork's domain shows questions in the agent windows while the link lives;
         // stock Chrome has no dialog (only API subscribers answer).
         let _ = daemon.browser.serve_confirmations(&daemon.confirm);
@@ -1508,8 +1516,11 @@ impl crate::api::Handler for Daemon {
         Daemon::request_stop(self)
     }
 
-    fn confirm_subscription(&self) -> Result<ConfirmSubscription, RpcError> {
-        self.confirm.subscribe()
+    fn confirm_subscription(
+        &self,
+        scope: crate::confirm::ConfirmScope,
+    ) -> Result<ConfirmSubscription, RpcError> {
+        self.confirm.subscribe_to(scope)
     }
 
     async fn delivery_failed(&self, req: &Request, resp: &Response) {

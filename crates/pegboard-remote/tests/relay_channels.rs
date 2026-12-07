@@ -116,9 +116,12 @@ async fn confirm_stream(rig: &Rig, m: &Member) -> Stream {
     s
 }
 
-async fn wait_subscribers(fake: &Fake, n: usize) {
+/// Waits until the daemon has a responder for `session` (the relay subscribed for its
+/// device).
+async fn wait_responder(fake: &Fake, session: &Value) {
+    let id = SessionId(session["id"].as_str().unwrap().to_owned());
     for _ in 0..200 {
-        if fake.confirm.has_responder(false) == (n > 0) {
+        if fake.confirm.has_responder(&id, false) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -373,7 +376,8 @@ async fn confirmations_go_only_to_the_origin_device() {
     let s2 = session_of(&rig, &d2).await;
     let mut c1 = confirm_stream(&rig, &d1).await;
     let mut c2 = confirm_stream(&rig, &d2).await;
-    wait_subscribers(&rig.fake, 2).await;
+    wait_responder(&rig.fake, &s1).await;
+    wait_responder(&rig.fake, &s2).await;
     let q1 = ask(&rig.fake, s1["id"].as_str().unwrap());
     let n = next_within(&mut c1, Duration::from_secs(5)).await.unwrap();
     assert_eq!(n["method"], "confirm.pending");
@@ -440,7 +444,7 @@ async fn remote_confirm_answer_is_recorded_as_remote_by() {
     let d1 = device_with(&rig, "laptop-2", &[Level::Use, Level::Confirm]).await;
     let s1 = session_of(&rig, &d1).await;
     let mut c = confirm_stream(&rig, &d1).await;
-    wait_subscribers(&rig.fake, 1).await;
+    wait_responder(&rig.fake, &s1).await;
     let q = ask(&rig.fake, s1["id"].as_str().unwrap());
     let n = next_within(&mut c, Duration::from_secs(5)).await.unwrap();
     let id = n["params"]["confirmId"].as_str().unwrap().to_owned();
@@ -866,4 +870,107 @@ async fn new_channels_are_not_served_while_a_claim_waits() {
         assert_eq!(e.code, codes::LOG_WITHHELD, "{ch:?}");
     }
     assert!(rig.fake.methods().is_empty(), "{:?}", rig.fake.methods());
+}
+
+/// A device's confirm stream answers for that device's sessions only (review I-1): a
+/// question of another device's session, or of the machine's own, has nobody at once, and an
+/// upload would be refused before any file is copied.
+#[tokio::test]
+async fn a_confirm_stream_answers_only_for_its_devices_sessions() {
+    let rig = Rig::new().await;
+    let lv = [Level::Use, Level::Confirm];
+    let d1 = device_with(&rig, "laptop-2", &lv).await;
+    let d2 = device_with(&rig, "phone", &[Level::Use]).await;
+    let s1 = session_of(&rig, &d1).await;
+    let s2 = session_of(&rig, &d2).await;
+    let mut c1 = confirm_stream(&rig, &d1).await;
+    wait_responder(&rig.fake, &s1).await;
+    // The relay subscribed for d1's sessions.
+    assert!(rig.fake.seen.lock().unwrap().iter().any(
+        |(m, p)| m == "confirm.subscribe" && *p == json!({ "origin": id_of(&d1).to_string() })
+    ));
+    for (sid, what) in [
+        (s2["id"].as_str().unwrap(), "d2's"),
+        ("s_localzzz", "a local"),
+    ] {
+        let id = SessionId(sid.to_owned());
+        // What an upload looks at before it copies anything.
+        assert!(!rig.fake.confirm.has_responder(&id, false), "{what}");
+        let d = tokio::time::timeout(Duration::from_secs(2), ask(&rig.fake, sid))
+            .await
+            .unwrap_or_else(|_| panic!("{what} session's question waited"))
+            .unwrap();
+        assert_eq!(d.outcome, ConfirmOutcome::NoResponder, "{what}");
+    }
+    assert!(next_within(&mut c1, Duration::from_millis(300))
+        .await
+        .is_none());
+    // d1's own still reaches it.
+    let q = ask(&rig.fake, s1["id"].as_str().unwrap());
+    let n = next_within(&mut c1, Duration::from_secs(5)).await.unwrap();
+    assert_eq!(n["params"]["sessionId"], s1["id"]);
+    assert!(!q.is_finished());
+}
+
+/// A device has one confirm stream on the relay (a new one replaces the old), so however
+/// many it opens, the daemon's subscriptions stay for the others (review I-1).
+#[tokio::test]
+async fn one_device_cannot_use_up_the_confirm_subscriptions() {
+    let rig = Rig::new().await;
+    let lv = [Level::Use, Level::Confirm];
+    let d1 = device_with(&rig, "laptop-2", &lv).await;
+    let d2 = device_with(&rig, "phone", &lv).await;
+    let s2 = session_of(&rig, &d2).await;
+    let mut first = confirm_stream(&rig, &d1).await;
+    let mut later = Vec::new();
+    for _ in 0..12 {
+        later.push(confirm_stream(&rig, &d1).await);
+    }
+    // The first was replaced: closed.
+    let closed = tokio::time::timeout(Duration::from_secs(5), first.next_message()).await;
+    assert!(
+        matches!(closed, Ok(Err(_))),
+        "the replaced stream is still open"
+    );
+    // The machine's own subscribers still get all their places.
+    let own: Vec<_> = (0..pegboard_core::confirm::MAX_SUBSCRIBERS)
+        .map(|_| rig.fake.confirm.subscribe().expect("a local subscriber"))
+        .collect();
+    // And another device still gets its own, and its questions.
+    let mut c2 = confirm_stream(&rig, &d2).await;
+    wait_responder(&rig.fake, &s2).await;
+    let q = ask(&rig.fake, s2["id"].as_str().unwrap());
+    let n = next_within(&mut c2, Duration::from_secs(5)).await.unwrap();
+    assert_eq!(n["params"]["sessionId"], s2["id"]);
+    // The newest of d1's streams is the one served.
+    let last = later.last_mut().unwrap();
+    let v = last.call("confirm.list", json!({})).await.unwrap();
+    assert_eq!(v, json!({ "pending": [] }));
+    drop((own, q));
+}
+
+/// The relay keeps its own limit of a device's streams (the server's may not hold, review
+/// M-8): one device cannot fill the relay's places during handshakes.
+#[tokio::test]
+async fn one_device_holds_at_most_16_streams_on_the_relay() {
+    let rig = Rig::new().await;
+    *rig.s.app.hostile.no_device_limit.lock().unwrap() = true;
+    let d1 = device_with(&rig, "laptop-2", &[Level::RecordingRead]).await;
+    let d2 = device_with(&rig, "phone", &[Level::RecordingRead]).await;
+    let mut held = Vec::new();
+    for i in 0..16 {
+        held.push(
+            open_on(&rig, &d1, Channel::Recording)
+                .await
+                .unwrap_or_else(|e| panic!("stream {i}: {e:?}")),
+        );
+    }
+    let e = open_on(&rig, &d1, Channel::Recording)
+        .await
+        .err()
+        .expect("a 17th stream of one device is refused");
+    assert_eq!(e.code, codes::RELAY_REFUSED, "{e:?}");
+    assert!(rig.audit().contains("too many streams of this device"));
+    // Another device still opens.
+    assert!(open_on(&rig, &d2, Channel::Recording).await.is_ok());
 }

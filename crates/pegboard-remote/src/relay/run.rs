@@ -38,6 +38,9 @@ pub const EXIT_RESTART: i32 = 1;
 pub const EXIT_NOT_ENROLLED: i32 = 2;
 /// Streams at once (the server's per-relay limit).
 const MAX_STREAMS: usize = 32;
+/// Streams of one device at once (the server's per-device limit, phase 4), so no device
+/// takes the relay's places from the others, even during its handshakes.
+const MAX_DEVICE_STREAMS: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct Opts {
@@ -107,6 +110,8 @@ struct Shared {
     /// Bumped whenever `log` changes.
     log_gen: AtomicU64,
     streams: Mutex<HashMap<u32, StreamHandle>>,
+    /// Each device's confirm stream (one a device: a new one replaces it).
+    confirm_streams: Mutex<HashMap<MemberId, u32>>,
     out: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     draining: AtomicBool,
     version: String,
@@ -275,6 +280,21 @@ impl Shared {
 
     fn me(&self) -> MemberId {
         self.api.me.clone()
+    }
+
+    /// Closes stream `id` now (its task ends when it next looks), telling the device why.
+    fn close_stream(&self, id: u32, reason: &str) {
+        self.serving.lock().unwrap().remove(&id);
+        if let Some(h) = self.streams.lock().unwrap().remove(&id) {
+            self.send(RelayFrame::Close {
+                stream: id,
+                reason: reason.into(),
+            });
+            self.audit.event(
+                "stream.close",
+                serde_json::json!({ "device": h.device, "reason": reason }),
+            );
+        }
     }
 
     fn alive_me(&self) -> bool {
@@ -458,6 +478,7 @@ pub async fn run(
         })),
         log_gen: AtomicU64::new(0),
         streams: Mutex::new(HashMap::new()),
+        confirm_streams: Mutex::new(HashMap::new()),
         out: Mutex::new(None),
         draining: AtomicBool::new(false),
         version: pegboard_core::version().to_owned(),
@@ -686,8 +707,16 @@ fn open_stream(shared: &Arc<Shared>, id: u32, device: MemberId, channel: &str) {
     if shared.canonical_levels(&device).is_empty() {
         return refuse("not_allowed", "no level on this relay");
     }
-    if shared.streams.lock().unwrap().len() >= MAX_STREAMS {
-        return refuse("busy", "too many streams");
+    {
+        let streams = shared.streams.lock().unwrap();
+        if streams.len() >= MAX_STREAMS {
+            drop(streams);
+            return refuse("busy", "too many streams");
+        }
+        if streams.values().filter(|h| h.device == device).count() >= MAX_DEVICE_STREAMS {
+            drop(streams);
+            return refuse("busy", "too many streams of this device");
+        }
     }
     let (tx, rx) = mpsc::unbounded_channel();
     shared.streams.lock().unwrap().insert(
@@ -995,6 +1024,41 @@ fn send_response(
     send_json(shared, id, session, resp)
 }
 
+/// A device's place for its one confirm stream, held while the stream is served.
+struct ConfirmSlot<'a> {
+    shared: &'a Shared,
+    device: MemberId,
+    id: u32,
+}
+
+impl<'a> ConfirmSlot<'a> {
+    /// Takes the device's place; the stream that had it is closed (`replaced`).
+    fn take(shared: &'a Shared, device: &MemberId, id: u32) -> ConfirmSlot<'a> {
+        let old = shared
+            .confirm_streams
+            .lock()
+            .unwrap()
+            .insert(device.clone(), id);
+        if let Some(old) = old.filter(|o| *o != id) {
+            shared.close_stream(old, "replaced");
+        }
+        ConfirmSlot {
+            shared,
+            device: device.clone(),
+            id,
+        }
+    }
+}
+
+impl Drop for ConfirmSlot<'_> {
+    fn drop(&mut self) {
+        let mut held = self.shared.confirm_streams.lock().unwrap();
+        if held.get(&self.device) == Some(&self.id) {
+            held.remove(&self.device);
+        }
+    }
+}
+
 /// A stream past its checks, being served on its channel.
 struct Served<'a> {
     shared: &'a Arc<Shared>,
@@ -1078,10 +1142,15 @@ impl Served<'_> {
                     channels::handle(ch, &ctx, &req)
                 };
                 // The relay stamped this device as the session's origin: kept, for the
-                // `recording` channel's check after the session is gone.
+                // `recording` channel's check after the session is gone (its recording, by
+                // ID and the session's creation time).
                 if ch == Channel::Core && req.method == "session.create" {
-                    if let Some(sid) = r.result.as_ref().and_then(|v| v["id"].as_str()) {
-                        ctx.origins.record(sid, &ctx.peer.device);
+                    if let Some(v) = r.result.as_ref() {
+                        if let (Some(rid), Some(at)) =
+                            (v["recordingId"].as_str(), v["createdAt"].as_str())
+                        {
+                            ctx.origins.record(rid, at, &ctx.peer.device);
+                        }
                     }
                 }
                 r
@@ -1121,8 +1190,11 @@ impl Served<'_> {
             Err(why) => return why,
         };
         let mut confirms = Confirms::new(self.ctx(levels));
+        // One confirm stream a device: this one replaces any before it, so a device that
+        // opens many holds one subscription of the daemon (design 3a-53).
+        let _mine = ConfirmSlot::take(self.shared, self.device, self.id);
         // Subscribed before the first request is answered, so a `confirm.list` misses none.
-        let mut feed = match Feed::open(self.shared.link.clone()).await {
+        let mut feed = match Feed::open(self.shared.link.clone(), self.device.to_string()).await {
             Ok(f) => f,
             Err(_) => return "busy".into(),
         };

@@ -47,10 +47,14 @@ pub struct Caps {
     pub allow_no_expire: bool,
     /// Whether devices holding `credential.provide` (and `screen.view`) may open the
     /// `credential` channel for login help (phase 5 design 9, question 5: on with the level,
-    /// this machine may turn it off).
+    /// this machine may turn it off). Like the whole file it is read when the relay starts:
+    /// turning it off takes effect once the relay restarts (`pegboard relay uninstall` and
+    /// `install`, or a new `relay run`); `credential` streams already open stay until then.
     pub allow_login_help: bool,
     /// Whether a remote session's confirmation also shows on this machine's screen besides
-    /// the device that made the session (phase 5 S13).
+    /// the device that made the session (phase 5 S13). Only `true` is accepted until the
+    /// daemon reads it (phase 5 task 8): `false` is refused as a setting error rather than
+    /// quietly ignored.
     pub confirm_on_relay_screen: bool,
 }
 
@@ -107,6 +111,13 @@ pub fn load_from(path: &Path) -> Result<Caps, String> {
     if c.upload_dirs.iter().any(|d| !d.is_absolute()) {
         return Err(format!(
             "{}: upload_dirs are absolute paths",
+            path.display()
+        ));
+    }
+    if !c.confirm_on_relay_screen {
+        return Err(format!(
+            "{}: confirm_on_relay_screen = false is not supported yet (confirmations still \
+             show on this machine's screen); remove it",
             path.display()
         ));
     }
@@ -395,6 +406,17 @@ mod tests {
         assert!(load_from(&f).is_err());
         std::fs::write(&f, "[remote]\nallow_skip_confirm = [\"eval\"]\n").unwrap();
         assert!(load_from(&f).is_err());
+    }
+
+    #[test]
+    fn confirm_on_relay_screen_false_is_refused_until_it_is_applied() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("relay.toml");
+        std::fs::write(&f, "[remote]\nconfirm_on_relay_screen = false\n").unwrap();
+        let e = load_from(&f).unwrap_err();
+        assert!(e.contains("confirm_on_relay_screen"), "{e}");
+        std::fs::write(&f, "[remote]\nconfirm_on_relay_screen = true\n").unwrap();
+        assert!(load_from(&f).unwrap().confirm_on_relay_screen);
     }
 
     #[test]

@@ -454,7 +454,8 @@ pub(crate) fn frame_recorded(
         ) && l
             .url
             .as_deref()
-            .is_none_or(|u| !screen_off(u) && !off_host(u))
+            // A frame line without its address cannot be judged: not served.
+            .is_some_and(|u| !screen_off(u) && !off_host(u))
     }))
 }
 

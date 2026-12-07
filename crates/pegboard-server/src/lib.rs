@@ -226,6 +226,15 @@ impl App {
 
     /// Test-only (`hostile-test`): the server hides removals: a removed member keeps its
     /// tokens, sockets and streams, and may open new ones.
+    /// Whether a device's streams are limited (`MAX_PER_DEVICE`); a hostile test lifts it.
+    pub fn limits_device_streams(&self) -> bool {
+        #[cfg(feature = "hostile-test")]
+        if *self.hostile.no_device_limit.lock().unwrap() {
+            return false;
+        }
+        true
+    }
+
     pub fn hides_removals(&self) -> bool {
         #[cfg(feature = "hostile-test")]
         if *self.hostile.no_kick.lock().unwrap() {

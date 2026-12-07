@@ -227,7 +227,7 @@ pub async fn run_command_with_hook(
     let mut asked_sources = Vec::new();
     if is_upload && matches!(judged, Judged::Ask) {
         // Nobody to answer: denied before any file is looked at or copied.
-        if !confirm.has_responder(question_place(sessions, runner, id).is_some()) {
+        if !confirm.has_responder(id, question_place(sessions, runner, id).is_some()) {
             entry.confirm = Some(ConfirmLog {
                 outcome: ConfirmOutcome::NoResponder,
                 by: None,

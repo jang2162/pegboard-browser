@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Semaphore;
 
-use crate::confirm::{ConfirmNotice, ConfirmSubscription, CONFIRM_TIMEOUT};
+use crate::confirm::{ConfirmNotice, ConfirmScope, ConfirmSubscription, CONFIRM_TIMEOUT};
 use crate::lock::DaemonLock;
 use crate::paths::Paths;
 use crate::service::Daemon;
@@ -45,9 +45,9 @@ pub trait Handler: Send + Sync + 'static {
     /// Called when the answer to `req` could not be written (the caller went away). The
     /// handler decides which methods need cleaning up after.
     async fn delivery_failed(&self, _req: &Request, _resp: &Response) {}
-    /// A new subscriber of the confirmation broker, for `confirm.subscribe`. The default
-    /// has no broker: the method is unknown.
-    fn confirm_subscription(&self) -> Result<ConfirmSubscription, RpcError> {
+    /// A new subscriber of the confirmation broker, for `confirm.subscribe` (its params
+    /// read as `scope`). The default has no broker: the method is unknown.
+    fn confirm_subscription(&self, _scope: ConfirmScope) -> Result<ConfirmSubscription, RpcError> {
         Err(RpcError {
             code: codes::UNKNOWN_METHOD.to_string(),
             message: "unknown method \"confirm.subscribe\"".to_string(),
@@ -168,7 +168,9 @@ async fn connection(stream: UnixStream, daemon: Arc<dyn Handler>, opts: ServeOpt
         }
         let (response, stop, request) = match serde_json::from_slice::<Request>(&line) {
             Ok(req) if req.method == "confirm.subscribe" => {
-                let subscription = match daemon.confirm_subscription() {
+                let subscription = match subscribe_scope(&req.params)
+                    .and_then(|scope| daemon.confirm_subscription(scope))
+                {
                     Ok(s) => s,
                     Err(e) => {
                         let r = Response {
@@ -228,6 +230,27 @@ async fn connection(stream: UnixStream, daemon: Arc<dyn Handler>, opts: ServeOpt
             // After the answer is written, so the caller sees it.
             daemon.request_stop();
         }
+    }
+}
+
+/// The scope of `confirm.subscribe`: every session without `origin`, else the sessions the
+/// device made through the relay. An `origin` that is not a device's member ID is refused.
+fn subscribe_scope(params: &serde_json::Value) -> Result<ConfirmScope, RpcError> {
+    let bad = |m: String| RpcError {
+        code: codes::INVALID_PARAMS.to_string(),
+        message: m,
+        data: None,
+    };
+    let p: pegboard_protocol::ConfirmSubscribeParams = match params {
+        serde_json::Value::Null => Default::default(),
+        v => serde_json::from_value(v.clone()).map_err(|e| bad(format!("bad params: {e}")))?,
+    };
+    match p.origin {
+        None => Ok(ConfirmScope::All),
+        Some(d) if pegboard_protocol::is_device_id(&d) => Ok(ConfirmScope::Origin(d)),
+        Some(_) => Err(bad(
+            "bad params: origin is a device's member ID (d_…)".to_string()
+        )),
     }
 }
 

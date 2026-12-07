@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use pegboard_core::api::{serve_with, Handler, ServeOptions};
-use pegboard_core::confirm::{confirm_method, ConfirmBroker, ConfirmSubscription};
+use pegboard_core::confirm::{confirm_method, ConfirmBroker, ConfirmScope, ConfirmSubscription};
 use pegboard_core::paths::Paths;
 use pegboard_protocol::{codes, Request, Response, RpcError};
 use serde_json::{json, Value};
@@ -206,12 +206,16 @@ impl Handler for Fake {
         r
     }
 
-    fn confirm_subscription(&self) -> Result<ConfirmSubscription, RpcError> {
+    fn confirm_subscription(&self, scope: ConfirmScope) -> Result<ConfirmSubscription, RpcError> {
+        let params = match &scope {
+            ConfirmScope::All => json!({}),
+            ConfirmScope::Origin(d) => json!({ "origin": d }),
+        };
         self.seen
             .lock()
             .unwrap()
-            .push(("confirm.subscribe".into(), json!({})));
-        self.confirm.subscribe()
+            .push(("confirm.subscribe".into(), params));
+        self.confirm.subscribe_to(scope)
     }
 }
 
@@ -232,6 +236,17 @@ impl Fake {
 /// Serves a `Fake` on `paths`' socket; returns once the socket is there.
 pub async fn serve(paths: &Paths) -> (Arc<Fake>, tokio::task::JoinHandle<()>) {
     let fake = Arc::new(Fake::default());
+    // Like the daemon: a session's relay origin, for the broker's scoped subscribers.
+    let weak = Arc::downgrade(&fake);
+    fake.confirm
+        .set_origin_lookup(Arc::new(move |id: &pegboard_protocol::SessionId| {
+            let fake = weak.upgrade()?;
+            let sessions = fake.sessions.lock().unwrap();
+            let o = &sessions.get(&id.0)?["origin"];
+            (o["via"] == "relay")
+                .then(|| o["device"].as_str().map(str::to_owned))
+                .flatten()
+        }));
     let _ = std::fs::create_dir_all(&paths.home);
     let daemon = {
         let (paths, fake) = (paths.clone(), fake.clone());
