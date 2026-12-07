@@ -51,6 +51,8 @@ pub mod codes {
     pub const LOG_FORK: &str = "log_fork";
     /// The server does not give the log head another member has seen.
     pub const LOG_WITHHELD: &str = "log_withheld";
+    /// A member of the account runs an older Pegboard: a phase 5 entry waits for it.
+    pub const MEMBER_OUTDATED: &str = "member_outdated";
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

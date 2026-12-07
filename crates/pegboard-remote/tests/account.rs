@@ -179,7 +179,13 @@ async fn log_changes_are_told_once() {
         .unwrap();
     let api = account::api_for(&b.home(), &b.store, &bst).unwrap();
     let (_, notices) = account::sync_log(&b.home(), &api, &mut bst).await.unwrap();
-    assert_eq!(notices, ["relay office-mac added by laptop"]);
+    assert_eq!(
+        notices,
+        [
+            "relay office-mac added by laptop",
+            "laptop may recording.read, screen.view, confirm relay office-mac (granted by laptop)"
+        ]
+    );
     let (_, again) = account::sync_log(&b.home(), &api, &mut bst).await.unwrap();
     assert!(again.is_empty());
     // And it is remembered across runs (the state file).
@@ -471,4 +477,115 @@ async fn client_never_logs_secrets() {
             );
         }
     }
+}
+
+/// Review of task 2, I1: approving a relay gives the approver use and manage by the entry,
+/// and the phase 5 defaults by a grant of their own once every member reports phase 5.
+#[tokio::test]
+async fn approving_a_relay_grants_the_phase5_defaults_by_their_own_entry() {
+    let s = TestServer::start().await;
+    let a = first_device(&s, "me").await;
+    let r = Member::new();
+    let (joined, approved) = pair(&s, &a, &r, Kind::Relay, "office-mac", &mut Ui::new(true)).await;
+    let rst = joined.unwrap();
+    match approved.unwrap() {
+        Approved::Added { defaults, .. } => assert!(defaults),
+        x => panic!("{x:?}"),
+    }
+    let mut st = a.state(Kind::Device).unwrap();
+    let api = account::api_for(&a.home(), &a.store, &st).unwrap();
+    let (v, entries) = {
+        let (v, _, e) = account::sync_log_entries(&a.home(), &api, &mut st)
+            .await
+            .unwrap();
+        (v, e)
+    };
+    assert_eq!(
+        v.levels(&rst.me, &st.me),
+        vec![
+            Level::Use,
+            Level::Manage,
+            Level::RecordingRead,
+            Level::ScreenView,
+            Level::Confirm
+        ]
+    );
+    let last = pegboard_tunnel::log::Entry::parse(&entries.last().unwrap().entry).unwrap();
+    assert!(matches!(last.op, pegboard_tunnel::log::Op::Grant { .. }));
+}
+
+/// The version gate: a phase 5 grant waits while a member reports phase 4 rules; taking
+/// levels back does not wait.
+#[tokio::test]
+async fn phase5_grant_waits_for_a_member_on_phase4() {
+    let s = TestServer::start().await;
+    let a = first_device(&s, "me").await;
+    let r = Member::new();
+    let (joined, _) = pair(&s, &a, &r, Kind::Relay, "office-mac", &mut Ui::new(true)).await;
+    let rst = joined.unwrap();
+    // The relay says it runs phase 4 rules.
+    let rapi = account::api_for(&r.home(), &r.store, &rst).unwrap();
+    let me = a.state(Kind::Device).unwrap().me.to_string();
+    let me = me.as_str();
+    rapi.call(
+        "POST",
+        "/v1/features",
+        Some(serde_json::json!({ "logFeatures": 1 })),
+    )
+    .await
+    .unwrap();
+    let e = account::grant(
+        &a.home(),
+        &a.store,
+        "office-mac",
+        me,
+        vec![Level::ScreenInput],
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        pegboard_protocol::RpcError::from(e).code,
+        pegboard_protocol::codes::MEMBER_OUTDATED
+    );
+    // A phase 4 level is not held up.
+    account::grant(
+        &a.home(),
+        &a.store,
+        "office-mac",
+        me,
+        vec![Level::Manage],
+        false,
+    )
+    .await
+    .unwrap();
+    // Nor is taking back phase 5 levels ("all": only those it holds).
+    account::grant(
+        &a.home(),
+        &a.store,
+        "office-mac",
+        me,
+        Level::ALL.to_vec(),
+        false,
+    )
+    .await
+    .unwrap();
+    let mut st = a.state(Kind::Device).unwrap();
+    let api = account::api_for(&a.home(), &a.store, &st).unwrap();
+    let (v, _) = account::sync_log(&a.home(), &api, &mut st).await.unwrap();
+    assert!(v.levels(&rst.me, &st.me).is_empty());
+    // Once the relay reports phase 5 rules, the gate lets the entry through (the log then
+    // refuses it: this device gave its manage away above).
+    rapi.report_features().await.unwrap();
+    let e = account::grant(
+        &a.home(),
+        &a.store,
+        "office-mac",
+        me,
+        vec![Level::ScreenView],
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(e, pegboard_remote::RemoteError::Log(_)), "{e:?}");
 }

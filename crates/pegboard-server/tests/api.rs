@@ -634,3 +634,82 @@ async fn server_never_logs_secrets() {
     let (s, secrets) = exercise().await;
     secrets_absent(&s.logs(), &secrets);
 }
+
+/// Phase 5 design S3: each member reports its own log rules; the list shows only the
+/// account's alive members; values out of range are refused.
+#[tokio::test]
+async fn features_are_reported_by_each_member_about_itself() {
+    let s = TestServer::start().await;
+    let api = s.api();
+    let mut a = Account::new(&s, "a").await;
+    let b = Account::new(&s, "b").await;
+    let r = a.add_member(&api, Kind::Relay, "r").await;
+    let r_id = MemberId::of(Kind::Relay, &r.public().ed25519);
+    let rt = api.login(&r, Kind::Relay).await;
+    for (tok, f) in [(&a.token, 2), (&rt, 1), (&b.token, 2)] {
+        let (st, v) = api
+            .post(
+                "/v1/features",
+                Some(tok),
+                serde_json::json!({ "logFeatures": f }),
+            )
+            .await;
+        assert_eq!(st, 200, "{v}");
+    }
+    for bad in [
+        serde_json::json!({ "logFeatures": 0 }),
+        serde_json::json!({ "logFeatures": 1001 }),
+        serde_json::json!({ "logFeatures": 2, "member": r_id.as_str() }),
+    ] {
+        let (st, _) = api.post("/v1/features", Some(&a.token), bad).await;
+        assert!((400..500).contains(&st), "{st}");
+    }
+    let (_, v) = api.get("/v1/features", Some(&a.token)).await;
+    let mut got: Vec<(String, u64)> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["member"].as_str().unwrap().to_owned(),
+                r["logFeatures"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    got.sort();
+    let mut want = vec![(a.root_id().to_string(), 2), (r_id.to_string(), 1)];
+    want.sort();
+    assert_eq!(got, want);
+    // A removed member drops out.
+    let (st, _) = a
+        .add(
+            &api,
+            None,
+            Op::Remove {
+                id: r_id.clone(),
+                reason: "gone".into(),
+            },
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (_, v) = api.get("/v1/features", Some(&a.token)).await;
+    assert_eq!(v.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_schema_1_store_is_brought_to_schema_2() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let c = rusqlite::Connection::open(dir.path().join("pegboard.sqlite3")).unwrap();
+        c.execute_batch("CREATE TABLE accounts(id INTEGER PRIMARY KEY);")
+            .unwrap();
+        c.pragma_update(None, "user_version", 1).unwrap();
+    }
+    let st = pegboard_server::store::Store::open(dir.path()).unwrap();
+    let v: i64 = st
+        .conn()
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 2);
+    assert!(st.features(1).unwrap().is_empty());
+}

@@ -31,6 +31,9 @@ pub enum RemoteError {
     Relay(&'static str, String),
     #[error("{0}")]
     Io(String),
+    /// A member does not run phase 5's log rules yet (the version gate, design S3).
+    #[error("{0}")]
+    OldMember(String),
     #[error("{0}")]
     Other(String),
 }
@@ -58,6 +61,7 @@ impl From<RemoteError> for RpcError {
             RemoteError::Log(LogError::Fork { .. }) => codes::LOG_FORK,
             RemoteError::Log(LogError::Rollback { .. }) => codes::LOG_FORK,
             RemoteError::Relay(code, _) => code,
+            RemoteError::OldMember(_) => codes::MEMBER_OUTDATED,
             _ => codes::INTERNAL,
         };
         RpcError {

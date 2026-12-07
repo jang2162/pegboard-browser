@@ -88,6 +88,20 @@ impl Channel {
     }
 
     /// Whether flow-control credit records belong on this channel (only the screen's).
+    /// The levels the relay names in its accept on this channel: on `core` only the ones a
+    /// phase 4 device can read (use, manage), so that a newer relay never sends an old
+    /// device a value it refuses (review of task 2, I3); on a phase 5 channel only the ones
+    /// that channel needs.
+    pub fn accept_levels(self, held: &[Level]) -> Vec<Level> {
+        held.iter()
+            .copied()
+            .filter(|l| match self {
+                Channel::Core => !l.is_phase5(),
+                _ => self.required().contains(l),
+            })
+            .collect()
+    }
+
     pub fn has_credit(self) -> bool {
         self == Channel::Screen
     }
@@ -698,5 +712,21 @@ mod tests {
         let (mut d, mut r) = connect(&dev, &relay);
         let rec = d.raw_record(HEAD_CREDIT, &[1, 2]);
         assert_eq!(r.open_with_credit(&rec), Err(ChannelError::Malformed));
+    }
+
+    #[test]
+    fn accept_on_core_names_only_phase4_levels() {
+        use Level::*;
+        let held = [Use, Manage, RecordingRead, ScreenView, Confirm];
+        assert_eq!(Channel::Core.accept_levels(&held), vec![Use, Manage]);
+        assert_eq!(Channel::Screen.accept_levels(&held), vec![ScreenView]);
+        assert_eq!(
+            Channel::Credential.accept_levels(&[ScreenView, CredentialProvide, Use]),
+            vec![ScreenView, CredentialProvide]
+        );
+        // What a phase 4 device parses: only "use" and "manage".
+        for l in Channel::Core.accept_levels(&Level::ALL) {
+            assert!(["use", "manage"].contains(&l.as_str()));
+        }
     }
 }

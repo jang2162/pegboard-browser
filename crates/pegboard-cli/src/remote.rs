@@ -50,14 +50,38 @@ pub enum RelayAdminCmd {
 pub enum LevelArg {
     Use,
     Manage,
+    RecordingRead,
+    ScreenView,
+    ScreenInput,
+    Confirm,
+    CredentialProvide,
+    /// recording-read, screen-view and confirm (what approving a relay gives).
+    Defaults,
+    /// Every level (for ungrant: every level the device holds).
+    All,
 }
 
 impl LevelArg {
-    fn level(self) -> Level {
+    fn levels(self) -> Vec<Level> {
         match self {
-            LevelArg::Use => Level::Use,
-            LevelArg::Manage => Level::Manage,
+            LevelArg::Use => vec![Level::Use],
+            LevelArg::Manage => vec![Level::Manage],
+            LevelArg::RecordingRead => vec![Level::RecordingRead],
+            LevelArg::ScreenView => vec![Level::ScreenView],
+            LevelArg::ScreenInput => vec![Level::ScreenInput],
+            LevelArg::Confirm => vec![Level::Confirm],
+            LevelArg::CredentialProvide => vec![Level::CredentialProvide],
+            LevelArg::Defaults => pegboard_tunnel::log::PHASE5_RELAY_DEFAULTS.to_vec(),
+            LevelArg::All => Level::ALL.to_vec(),
         }
+    }
+
+    fn shown(self) -> String {
+        self.levels()
+            .iter()
+            .map(|l| l.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -258,6 +282,7 @@ pub fn approve(paths: &Paths, code: &str) -> Result<(), RpcError> {
             id,
             name,
             granted,
+            defaults,
         } => {
             println!(
                 "added {} {} ({id})",
@@ -266,6 +291,13 @@ pub fn approve(paths: &Paths, code: &str) -> Result<(), RpcError> {
             );
             for r in granted {
                 println!("it may use relay {}", account::shown(&r, 40));
+            }
+            if kind == Kind::Relay && !defaults {
+                println!(
+                    "remote viewing, recordings and confirmations on it wait until every member \
+                     runs this version: then `pegboard relay grant {} <this device> --level defaults`",
+                    account::shown(&name, 40)
+                );
             }
         }
         Approved::Declined => println!("not approved"),
@@ -386,11 +418,11 @@ pub fn relay_admin(paths: &Paths, cmd: RelayAdminCmd) -> Result<(), RpcError> {
                 &*store,
                 &relay,
                 &device,
-                vec![level.level()],
+                level.levels(),
                 true,
             ))
             .map_err(rpc)?;
-            println!("{d} may {} {r}", level.level().as_str());
+            println!("{d} may {} {r}", level.shown());
         }
         RelayAdminCmd::Ungrant {
             relay,
@@ -402,11 +434,11 @@ pub fn relay_admin(paths: &Paths, cmd: RelayAdminCmd) -> Result<(), RpcError> {
                 &*store,
                 &relay,
                 &device,
-                vec![level.level()],
+                level.levels(),
                 false,
             ))
             .map_err(rpc)?;
-            println!("{d} may no longer {} {r}", level.level().as_str());
+            println!("{d} may no longer {} {r}", level.shown());
         }
         RelayAdminCmd::Remove { relay } => {
             let id = block_on(account::remove(

@@ -629,8 +629,13 @@ mod tests {
     #[test]
     fn brought_chains_only_reduce_phase5_levels_and_settings_come_from_the_canonical_log() {
         use pegboard_tunnel::log::{SettingsRef, Wrap, WRAP_CT};
-        let f = Fx::new();
+        let mut f = Fx::new();
         let (aid, did, r) = (f.aid(), f.did(), f.r.clone());
+        f.push_a(Op::Grant {
+            relay: r.clone(),
+            device: aid.clone(),
+            levels: pegboard_tunnel::log::PHASE5_RELAY_DEFAULTS.to_vec(),
+        });
         assert!(f.st.levels(&r, &aid).contains(&Level::ScreenView));
         let wraps =
             f.st.members()

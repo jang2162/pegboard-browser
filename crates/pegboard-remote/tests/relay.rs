@@ -133,6 +133,67 @@ async fn relay_checks_the_noise_key_not_the_open_frame() {
     assert!(rig.fake.methods().is_empty(), "{:?}", rig.fake.methods());
 }
 
+/// Review of task 2, I2: the relay judges the channel named inside the end-to-end
+/// handshake. The server's frame says `core`; a device that names another channel inside is
+/// refused (no phase 5 channel is served yet).
+#[tokio::test]
+async fn relay_judges_the_channel_inside_the_handshake() {
+    use futures_util::{SinkExt, StreamExt};
+    use pegboard_tunnel::channel::{self, Channel, OpenPayload};
+    use pegboard_tunnel::frame::ClientFrame;
+    let rig = Rig::new().await;
+    let st = rig.a.state(Kind::Device).unwrap();
+    let api = account::api_for(&rig.a.home(), &rig.a.store, &st).unwrap();
+    let mut st2 = st.clone();
+    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st2)
+        .await
+        .unwrap();
+    let relay_x = v.member(&rig.relay_id).unwrap().keys.x25519;
+    let keys = rig.a.store.load(Kind::Device, &rig.s.url).unwrap().unwrap();
+    for inner in [
+        Channel::Screen,
+        Channel::Recording,
+        Channel::Confirm,
+        Channel::Credential,
+        Channel::Admin,
+    ] {
+        let mut ws = api.tunnel_client(&rig.relay_id).await.unwrap();
+        let open = OpenPayload {
+            v: 1,
+            channel: inner,
+            device: st.me.clone(),
+            head: st2.head,
+            client: pegboard_core::version().into(),
+        };
+        let (_init, m1) = channel::initiate(&keys, &relay_x, &open);
+        ws.send(tokio_tungstenite::tungstenite::Message::Binary(
+            ClientFrame::Data(m1).encode().into(),
+        ))
+        .await
+        .unwrap();
+        let got = loop {
+            match tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+            {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(b))) => {
+                    break ClientFrame::decode(&b).unwrap()
+                }
+                Some(Ok(_)) => continue,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            got,
+            ClientFrame::Close {
+                reason: "not_allowed".into()
+            },
+            "{inner:?}"
+        );
+    }
+    assert!(rig.fake.methods().is_empty(), "{:?}", rig.fake.methods());
+}
+
 #[tokio::test]
 async fn device_without_use_is_refused() {
     let rig = Rig::new().await;

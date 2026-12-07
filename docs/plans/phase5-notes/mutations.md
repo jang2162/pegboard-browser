@@ -27,3 +27,17 @@
 | `unwrap`의 "내 몫인가" 검사 뺌 | `wrap_unwrap_roundtrip_for_the_named_member_only` 잡음 |
 
 의존성: `hpke =0.15.2`(MSRV 1.87, 기능 `alloc`·`x25519`·`chacha`·`getrandom`), `chacha20poly1305 0.11`. 설계 8절의 묶음(X25519·HKDF-SHA256·ChaCha20-Poly1305, base)과 같다. `hpke`는 유료 감사가 없다(README). RFC 9180 A.2.1 벡터로 묶음을 확인한다. 구성원의 X25519 키는 Noise 정적 키와 같은 키다(설계 S6가 그렇게 정함). HPKE의 `info`와 Noise의 프롤로그가 달라 서로 섞이지 않는다.
+
+## 작업 2 검토 고침
+
+| 변형 | 잡은 시험 |
+|---|---|
+| 릴레이의 안쪽 `open.channel == core` 검사를 끔 | `relay_judges_the_channel_inside_the_handshake` 잡음 |
+| accept에 기기의 모든 수준을 실음 | `session_create_and_exec_through_the_relay` 잡음 |
+| `accept_levels`가 `core`에 5단계 수준도 실음 | `accept_on_core_names_only_phase4_levels` 잡음 |
+| `relay.add`의 암묵 수준에 `screen.view` 더함 | `a_phase4_relay_add_read_again_gives_no_new_levels` 잡음 |
+| `key.wrap` 서명자의 키 보유 검사를 끔 | `only_a_holder_of_the_epoch_key_signs_settings_or_wraps_it` 잡음 |
+| `settings.set` 서명자의 키 보유 검사를 끔 | 같은 시험 잡음 |
+| 구성원 상한을 1000으로 | `members_are_capped_so_a_key_epoch_fits_in_an_entry` 잡음 |
+| `append`의 판 관문을 끔 | `phase5_grant_waits_for_a_member_on_phase4` 잡음 |
+| 판 관문이 `ungrant`도 막음 | 같은 시험 잡음 |

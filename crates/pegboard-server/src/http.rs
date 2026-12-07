@@ -135,6 +135,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bootstrap", post(bootstrap))
         .route("/v1/log", get(log_get).post(log_post))
         .route("/v1/presence", get(presence))
+        .route("/v1/features", get(features_get).post(features_post))
         .route("/v1/pair", post(crate::pair::open))
         .route("/v1/pair/{channel}", get(crate::pair::socket))
         .route("/v1/tunnel/relay", get(crate::tunnel::relay_socket))
@@ -361,6 +362,52 @@ fn rfc3339(ts: i64) -> String {
                 .ok()
         })
         .unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct FeaturesReq {
+    log_features: u32,
+}
+
+/// A member says which log rules it runs (phase 5 design S3). Only about itself; only a
+/// convenience for the version gate (a member on old rules still fails closed).
+async fn features_post(
+    State(app): State<Arc<App>>,
+    who: Authed,
+    Json(req): Json<FeaturesReq>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if req.log_features == 0 || req.log_features > 1000 {
+        return Err(ApiError::bad_request("logFeatures is out of range"));
+    }
+    app.store
+        .lock()
+        .unwrap()
+        .features_set(who.account, &who.member, req.log_features, app.clock.unix())
+        .map_err(ApiError::internal)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn features_get(
+    State(app): State<Arc<App>>,
+    who: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let st = app
+        .state(who.account)
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)?;
+    let rows = app
+        .store
+        .lock()
+        .unwrap()
+        .features(who.account)
+        .map_err(ApiError::internal)?;
+    let out: Vec<_> = rows
+        .into_iter()
+        .filter(|(m, _)| st.alive(m))
+        .map(|(m, f)| serde_json::json!({ "member": m, "logFeatures": f }))
+        .collect();
+    Ok(Json(serde_json::Value::Array(out)))
 }
 
 async fn presence(

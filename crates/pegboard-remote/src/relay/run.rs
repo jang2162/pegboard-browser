@@ -728,6 +728,14 @@ async fn stream_task(
             format!("the proven device {device} is not the one named"),
         );
     }
+    // The channel is the one inside the end-to-end handshake, not the server's frame (which
+    // the server could change). Until the phase 5 channels are served (task 6) only `core`.
+    if open.channel != Channel::Core {
+        return refuse(
+            "not_allowed",
+            format!("channel {} is not served", open.channel.as_str()),
+        );
+    }
     // Heads (design 11). A head the relay knows (the canonical log's, or a complete brought
     // chain's) must have the same hash. One beyond: fetch; if the server does not give it, a
     // device that may use the relay makes a claim, and this stream may only bring the
@@ -797,7 +805,7 @@ async fn stream_task(
         v: 1,
         relay: shared.me(),
         version: shared.version.clone(),
-        levels: levels.clone(),
+        levels: open.channel.accept_levels(&levels),
         head,
     });
     shared.send(RelayFrame::Data {

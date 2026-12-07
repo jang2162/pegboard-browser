@@ -13,7 +13,18 @@ pub type Result<T> = std::result::Result<T, rusqlite::Error>;
 pub use rusqlite::types::{ToSql, Value};
 
 /// The schema version this build writes.
-pub const SCHEMA: i64 = 1;
+pub const SCHEMA: i64 = 2;
+
+/// Schema 2 (phase 5): the log rules each member reports it runs (design S3).
+const SCHEMA_V2: &str = "
+CREATE TABLE features(
+  account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  member TEXT NOT NULL,
+  log_features INTEGER NOT NULL,
+  reported_at INTEGER NOT NULL,
+  PRIMARY KEY(account, member)
+);
+";
 
 const SCHEMA_V1: &str = "
 CREATE TABLE accounts(
@@ -131,6 +142,10 @@ impl Store {
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if v == 0 {
             conn.execute_batch(SCHEMA_V1)?;
+            conn.execute_batch(SCHEMA_V2)?;
+            conn.pragma_update(None, "user_version", SCHEMA)?;
+        } else if v == 1 {
+            conn.execute_batch(SCHEMA_V2)?;
             conn.pragma_update(None, "user_version", SCHEMA)?;
         } else if v > SCHEMA {
             return Err(rusqlite::Error::InvalidParameterName(format!(
@@ -233,7 +248,7 @@ impl Store {
     /// Forgets an account's log, members, tokens and presence (keeps the account).
     pub fn account_reset(&mut self, account: i64) -> Result<()> {
         let tx = self.conn.transaction()?;
-        for t in ["log", "members", "tokens", "presence"] {
+        for t in ["log", "members", "tokens", "presence", "features"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account = ?1"), [account])?;
         }
         tx.execute(
@@ -462,6 +477,40 @@ impl Store {
                     version,
                     os,
                 });
+            }
+        }
+        Ok(out)
+    }
+
+    // ---- features ----
+
+    pub fn features_set(
+        &self,
+        account: i64,
+        member: &MemberId,
+        log_features: u32,
+        now: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO features(account, member, log_features, reported_at) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(account, member) DO UPDATE SET log_features = excluded.log_features,
+               reported_at = excluded.reported_at",
+            params![account, member.as_str(), log_features, now],
+        )?;
+        Ok(())
+    }
+
+    /// What each member of `account` last reported: (member, log features).
+    pub fn features(&self, account: i64) -> Result<Vec<(MemberId, u32)>> {
+        let mut st = self.conn.prepare(
+            "SELECT member, log_features FROM features WHERE account = ?1 ORDER BY member",
+        )?;
+        let rows = st.query_map([account], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (m, f) = row?;
+            if let Some(m) = MemberId::parse(&m) {
+                out.push((m, f));
             }
         }
         Ok(out)

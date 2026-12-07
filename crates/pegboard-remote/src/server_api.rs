@@ -43,6 +43,8 @@ pub struct ServerApi {
     token: std::sync::Mutex<Option<(String, i64)>>,
     /// The head this member verified: a "removed" answer brings only the entries after it.
     pub known: std::sync::Mutex<Option<u64>>,
+    /// Whether this member told the server its log rules yet (once per `ServerApi`).
+    reported: std::sync::atomic::AtomicBool,
 }
 
 fn now() -> i64 {
@@ -107,6 +109,7 @@ impl ServerApi {
             cache,
             token: std::sync::Mutex::new(None),
             known: std::sync::Mutex::new(None),
+            reported: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -251,6 +254,14 @@ impl ServerApi {
 
     /// The whole account log and the server's head.
     pub async fn log(&self) -> Result<(Vec<SignedEntry>, Head), RemoteError> {
+        // Every member reads the log; that is when it tells the server which rules it runs
+        // (phase 5 design S3). A phase 4 server answers 404, which changes nothing.
+        if !self
+            .reported
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            let _ = self.report_features().await;
+        }
         let v = self.call("GET", "/v1/log", None).await?;
         let entries: Vec<SignedEntry> = serde_json::from_value(v["entries"].clone())
             .map_err(|_| RemoteError::Other("the server's log is malformed".into()))?;
@@ -268,6 +279,46 @@ impl ServerApi {
             Err(RemoteError::Server { status: 409, .. }) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    /// Tells the server the log rules this member runs.
+    pub async fn report_features(&self) -> Result<(), RemoteError> {
+        self.call(
+            "POST",
+            "/v1/features",
+            Some(json!({ "logFeatures": pegboard_tunnel::log::LOG_FEATURES })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// What each alive member last reported. A server without the route gives nothing,
+    /// which the version gate reads as "every member on phase 4".
+    pub async fn features(&self) -> Result<Vec<pegboard_tunnel::log::Presence>, RemoteError> {
+        let v = match self.call("GET", "/v1/features", None).await {
+            Ok(v) => v,
+            Err(RemoteError::Server { status: 404, .. }) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let rows = v
+            .as_array()
+            .ok_or_else(|| RemoteError::Other("the server's features are malformed".into()))?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (Some(m), Some(f)) = (
+                r["member"].as_str().and_then(MemberId::parse),
+                r["logFeatures"].as_u64(),
+            ) else {
+                return Err(RemoteError::Other(
+                    "the server's features are malformed".into(),
+                ));
+            };
+            out.push(pegboard_tunnel::log::Presence {
+                member: m,
+                log_features: u32::try_from(f).unwrap_or(0),
+            });
+        }
+        Ok(out)
     }
 
     pub async fn presence(&self) -> Result<Vec<Presence>, RemoteError> {

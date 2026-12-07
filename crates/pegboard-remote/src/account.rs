@@ -293,7 +293,25 @@ pub async fn append_entries(
 ) -> Result<(State, Vec<SignedEntry>), RemoteError> {
     for _ in 0..4 {
         let (mut verified, _, mut entries) = sync_log_entries(home, api, st).await?;
-        let e = log::build(Some(&verified), api.keys(), op(&verified)?, now());
+        let op = op(&verified)?;
+        // The version gate (phase 5 design S3): a phase 5 entry only when every alive
+        // member runs phase 5 rules.
+        // Taking access back is never held up: a phase 4 member fails closed on it, which
+        // is the safe side.
+        if op.is_phase5() && !matches!(op, Op::Ungrant { .. }) {
+            let features = api.features().await?;
+            if let Err(log::StaleMember(m)) = log::can_sign_phase5(&verified, &features) {
+                let name = verified
+                    .member(&m)
+                    .map(|x| shown(&x.name, 40))
+                    .unwrap_or_else(|| m.to_string());
+                return Err(RemoteError::OldMember(format!(
+                    "{} {name} runs an older Pegboard; update it and try again",
+                    m.kind().as_str()
+                )));
+            }
+        }
+        let e = log::build(Some(&verified), api.keys(), op, now());
         // Checked here first: a refusal says why, without a round trip.
         verified.clone().apply(&e)?;
         if api.append(&e).await?.is_some() {
@@ -491,8 +509,41 @@ pub enum Approved {
         id: MemberId,
         name: String,
         granted: Vec<String>,
+        /// For a relay: whether the approver got the phase 5 default levels on it
+        /// (`PHASE5_RELAY_DEFAULTS`). False when a member still runs phase 4 rules or the
+        /// relay did not report in time; `relay grant` gives them later.
+        defaults: bool,
     },
     Declined,
+}
+
+/// Grants this device `PHASE5_RELAY_DEFAULTS` on `relay` once every alive member reports
+/// phase 5 rules, waiting up to `wait` for them to.
+pub async fn grant_phase5_defaults(
+    home: &Path,
+    api: &ServerApi,
+    st: &mut RemoteState,
+    relay: &MemberId,
+    wait: Duration,
+) -> Result<State, RemoteError> {
+    let until = tokio::time::Instant::now() + wait;
+    loop {
+        let (verified, _, _) = sync_log_entries(home, api, st).await?;
+        let ready = log::can_sign_phase5(&verified, &api.features().await?).is_ok();
+        if ready || tokio::time::Instant::now() >= until {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let (me, r) = (api.me.clone(), relay.clone());
+    append(home, api, st, |_| {
+        Ok(Op::Grant {
+            relay: r.clone(),
+            device: me.clone(),
+            levels: log::PHASE5_RELAY_DEFAULTS.to_vec(),
+        })
+    })
+    .await
 }
 
 /// Approves a newcomer by the code its screen shows (design K22).
@@ -629,11 +680,19 @@ pub async fn approve(
     // Let the newcomer read it before the channel goes.
     let _ = tokio::time::timeout(Duration::from_secs(10), ws.next()).await;
     let _ = ws.close(None).await;
+    // A new relay: the phase 5 defaults for the approver, as their own grant behind the
+    // version gate (design S4; review of task 2, I1). The relay reports its rules when it
+    // first reads the log, right after joining.
+    let defaults = hello.kind == Kind::Relay
+        && grant_phase5_defaults(home, &api, &mut st, &id, Duration::from_secs(20))
+            .await
+            .is_ok();
     Ok(Approved::Added {
         kind: hello.kind,
         id,
         name: hello.name,
         granted,
+        defaults,
     })
 }
 
@@ -738,7 +797,7 @@ pub async fn grant(
     let r = resolve(&verified, relay, Kind::Relay)?;
     let d = resolve(&verified, device, Kind::Device)?;
     let (r2, d2) = (r.clone(), d.clone());
-    let (after, entries) = append_entries(home, &api, &mut st, |_| {
+    let (after, entries) = append_entries(home, &api, &mut st, |v| {
         Ok(if give {
             Op::Grant {
                 relay: r2.clone(),
@@ -746,10 +805,23 @@ pub async fn grant(
                 levels: levels.clone(),
             }
         } else {
+            // Only the levels it holds: an ungrant never names a level it need not (so taking
+            // back use or manage stays an entry a phase 4 member reads).
+            let held = v.levels(&r2, &d2);
+            let take: Vec<Level> = levels
+                .iter()
+                .copied()
+                .filter(|l| held.contains(l))
+                .collect();
+            if take.is_empty() {
+                return Err(RemoteError::Usage(
+                    "that device holds none of those levels on that relay".into(),
+                ));
+            }
             Op::Ungrant {
                 relay: r2.clone(),
                 device: d2.clone(),
-                levels: levels.clone(),
+                levels: take,
             }
         })
     })

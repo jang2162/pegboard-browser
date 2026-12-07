@@ -81,15 +81,20 @@ impl Level {
     }
 }
 
-/// What the device that signs `relay.add` gets on that relay (phase 5 design S4): screen
-/// input and providing credentials are always granted on their own.
-pub const RELAY_ADD_LEVELS: [Level; 5] = [
-    Level::Use,
-    Level::Manage,
-    Level::RecordingRead,
-    Level::ScreenView,
-    Level::Confirm,
-];
+/// What the device that signs `relay.add` gets on that relay by the entry itself: the
+/// phase 4 rule, unchanged, so that an old `relay.add` read again by phase 5 code gives
+/// nothing new (review of task 2, I1).
+pub const RELAY_ADD_LEVELS: [Level; 2] = [Level::Use, Level::Manage];
+
+/// The levels a phase 5 client grants the approver right after `relay.add`, as its own
+/// `grant` entry behind the version gate (phase 5 design S4). Screen input and providing
+/// credentials are always granted on their own.
+pub const PHASE5_RELAY_DEFAULTS: [Level; 3] =
+    [Level::RecordingRead, Level::ScreenView, Level::Confirm];
+
+/// The most alive members an account may have: a `key.epoch` wrapping all of them must fit
+/// in one entry ([`MAX_ENTRY`]).
+pub const MAX_MEMBERS: usize = 20;
 
 /// The most bytes of a sealed settings blob (phase 5 design S5).
 pub const MAX_SETTINGS: u32 = 64 * 1024;
@@ -810,10 +815,12 @@ impl State {
         match &parsed.op {
             Op::Root { .. } => return Err(not_allowed(seq, "a second root")),
             Op::DeviceAdd { member } => {
+                next.check_room(seq)?;
                 next.check_new_member(seq, member, Kind::Device)?;
                 next.insert(member, Some(&by), seq);
             }
             Op::RelayAdd { member } => {
+                next.check_room(seq)?;
                 next.check_new_member(seq, member, Kind::Relay)?;
                 next.insert(member, Some(&by), seq);
                 next.grants.insert(
@@ -909,6 +916,14 @@ impl State {
                 if next.epoch == 0 || *epoch != next.epoch {
                     return Err(not_allowed(seq, "a key wrap is for the current epoch"));
                 }
+                // Only a holder of this epoch's key can give it (no one wraps a key of their
+                // own making for a newcomer first).
+                if !next.wraps.contains_key(&by) {
+                    return Err(not_allowed(
+                        seq,
+                        "the signer does not hold this epoch's key",
+                    ));
+                }
                 next.check_wrap(seq, wrap)?;
                 if next.wraps.contains_key(&wrap.member) {
                     return Err(not_allowed(seq, "that member has this epoch's key"));
@@ -928,6 +943,12 @@ impl State {
                         "a removed member knows this epoch: start a new one first",
                     ));
                 }
+                if !next.wraps.contains_key(&by) {
+                    return Err(not_allowed(
+                        seq,
+                        "the signer does not hold this epoch's key",
+                    ));
+                }
                 let last = next.settings.map(|s| s.version).unwrap_or(0);
                 if settings.version != last + 1 {
                     return Err(not_allowed(seq, "settings versions increase by one"));
@@ -944,6 +965,16 @@ impl State {
         };
         next.len += 1;
         *self = next;
+        Ok(())
+    }
+
+    fn check_room(&self, seq: u64) -> Result<(), LogError> {
+        if self.members.values().filter(|m| m.alive).count() >= MAX_MEMBERS {
+            return Err(not_allowed(
+                seq,
+                "the account has as many members as it may",
+            ));
+        }
         Ok(())
     }
 
@@ -1518,12 +1549,50 @@ mod tests {
     }
 
     #[test]
-    fn relay_add_gives_signer_the_default_phase5_levels() {
+    fn relay_add_gives_its_signer_only_use_and_manage() {
         let f = Fixture::new();
         let (d1, d2, r1) = f.ids();
-        assert_eq!(f.st.levels(&r1, &d1), RELAY_ADD_LEVELS.to_vec());
+        assert_eq!(f.st.levels(&r1, &d1), vec![Level::Use, Level::Manage]);
+        assert!(f.st.levels(&r1, &d2).is_empty());
+    }
+
+    /// Review I1: a phase 4 log where the approver's use and manage were taken back, read
+    /// again by phase 5 rules, gives it nothing.
+    #[test]
+    fn a_phase4_relay_add_read_again_gives_no_new_levels() {
+        let mut f = Fixture::new();
+        let (d1, _, r1) = f.ids();
+        let d1k = f.d1.seed().pipe();
+        f.add(
+            &d1k,
+            Op::Ungrant {
+                relay: r1.clone(),
+                device: d1.clone(),
+                levels: vec![Level::Use, Level::Manage],
+            },
+        )
+        .unwrap();
+        let st = replay(&f.d1.public().ed25519, &f.log).unwrap();
+        assert!(st.levels(&r1, &d1).is_empty(), "{:?}", st.levels(&r1, &d1));
+        for c in crate::channel::Channel::ALL {
+            assert!(!c.allowed(&st.levels(&r1, &d1)), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn phase5_defaults_come_from_their_own_grant() {
+        let mut f = Fixture::new();
+        let (d1, _, r1) = f.ids();
+        let d1k = f.d1.seed().pipe();
+        let g = Op::Grant {
+            relay: r1.clone(),
+            device: d1.clone(),
+            levels: PHASE5_RELAY_DEFAULTS.to_vec(),
+        };
+        assert!(g.is_phase5());
+        f.add(&d1k, g).unwrap();
         assert_eq!(
-            RELAY_ADD_LEVELS.to_vec(),
+            f.st.levels(&r1, &d1),
             vec![
                 Level::Use,
                 Level::Manage,
@@ -1532,7 +1601,6 @@ mod tests {
                 Level::Confirm
             ]
         );
-        assert!(f.st.levels(&r1, &d2).is_empty());
     }
 
     #[test]
@@ -1581,15 +1649,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(
-            f.st.levels(&r1, &d1),
-            vec![
-                Level::Manage,
-                Level::RecordingRead,
-                Level::ScreenView,
-                Level::Confirm
-            ]
-        );
+        assert_eq!(f.st.levels(&r1, &d1), vec![Level::Manage]);
     }
 
     #[test]
@@ -2277,6 +2337,10 @@ mod tests {
         let (_, d2, _) = f.ids();
         let d1k = f.d1.seed().pipe();
         let d2k = f.d2.seed().pipe();
+        let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 1)).unwrap();
+        // While alive and holding the key, d2 may set settings.
+        f.add(&d2k, settings(1, 1)).unwrap();
         f.add(
             &d1k,
             Op::Remove {
@@ -2286,10 +2350,113 @@ mod tests {
         )
         .unwrap();
         let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 2)).unwrap();
+        let st = f.st.clone();
+        for op in [settings(2, 2), epoch_for(&st, 3)] {
+            assert!(matches!(f.add(&d2k, op), Err(LogError::NotAllowed { .. })));
+        }
+    }
+
+    #[test]
+    fn only_a_holder_of_the_epoch_key_signs_settings_or_wraps_it() {
+        let mut f = Fixture::new();
+        let d1k = f.d1.seed().pipe();
+        let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 1)).unwrap();
+        // d3 joins after the epoch: it holds no wrap yet.
+        let d3 = MemberKeys::generate();
+        f.add(
+            &d1k,
+            Op::DeviceAdd {
+                member: member(Kind::Device, "laptop-3", &d3),
+            },
+        )
+        .unwrap();
+        let d3id = id(Kind::Device, &d3);
+        let d4 = MemberKeys::generate();
+        f.add(
+            &d1k,
+            Op::DeviceAdd {
+                member: member(Kind::Device, "laptop-4", &d4),
+            },
+        )
+        .unwrap();
+        let d4id = id(Kind::Device, &d4);
+        for op in [
+            settings(1, 1),
+            Op::KeyWrap {
+                epoch: 1,
+                wrap: wrap(&d4id, 1),
+            },
+            Op::KeyWrap {
+                epoch: 1,
+                wrap: wrap(&d3id, 1),
+            },
+        ] {
+            assert!(
+                matches!(f.add(&d3, op), Err(LogError::NotAllowed { .. })),
+                "a device without the key"
+            );
+        }
+        f.add(
+            &d1k,
+            Op::KeyWrap {
+                epoch: 1,
+                wrap: wrap(&d3id, 1),
+            },
+        )
+        .unwrap();
+        f.add(&d3, settings(1, 1)).unwrap();
+    }
+
+    #[test]
+    fn members_are_capped_so_a_key_epoch_fits_in_an_entry() {
+        let mut f = Fixture::new();
+        let d1k = f.d1.seed().pipe();
+        // The fixture has three alive members; fill to the cap with relays (longer entries).
+        for i in 3..MAX_MEMBERS {
+            f.add(
+                &d1k,
+                Op::RelayAdd {
+                    member: member(Kind::Relay, &format!("relay-{i}"), &MemberKeys::generate()),
+                },
+            )
+            .unwrap();
+        }
         assert!(matches!(
-            f.add(&d2k, epoch_for(&st, 1)),
+            f.add(
+                &d1k,
+                Op::DeviceAdd {
+                    member: member(Kind::Device, "one-more", &MemberKeys::generate()),
+                },
+            ),
             Err(LogError::NotAllowed { .. })
         ));
+        // A real epoch for all of them signs and applies (fits in MAX_ENTRY).
+        let st = f.st.clone();
+        let key = crate::acctkey::AccountKey::generate(1);
+        let wraps = crate::acctkey::wrap_all(&key, &st);
+        assert_eq!(wraps.len(), MAX_MEMBERS);
+        let e = build(Some(&st), &d1k, Op::KeyEpoch { epoch: 1, wraps }, now());
+        assert!(e.entry.len() <= MAX_ENTRY, "{}", e.entry.len());
+        f.try_append(e).unwrap();
+        // After a removal there is room again.
+        let (_, d2, _) = f.ids();
+        f.add(
+            &d1k,
+            Op::Remove {
+                id: d2,
+                reason: "gone".into(),
+            },
+        )
+        .unwrap();
+        f.add(
+            &d1k,
+            Op::DeviceAdd {
+                member: member(Kind::Device, "one-more", &MemberKeys::generate()),
+            },
+        )
+        .unwrap();
     }
 
     #[test]
