@@ -142,7 +142,6 @@ pub fn audit_call(
     let mut fields = json!({
         "via": peer.via, "device": peer.device, "deviceName": peer.name,
         "channel": channel.as_str(), "method": req.method,
-        "outcome": match out { Ok(_) => "ok".to_owned(), Err(e) => e.code.clone() },
     });
     for key in ["sessionId", "recordingId", "confirmId"] {
         if let Some(s) = req.params.get(key).and_then(Value::as_str) {
@@ -162,7 +161,20 @@ pub fn audit_call(
     } else {
         "(other)"
     };
-    let key = format!("{} {} {method}", peer.device, channel.as_str());
+    // The outcome is part of the kind: refusals are not hidden in a count of calls that
+    // went through. A code that is not a plain name is one kind (`error`).
+    let outcome = match out {
+        Ok(_) => "ok",
+        Err(e)
+            if e.code.len() <= 32
+                && e.code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') =>
+        {
+            e.code.as_str()
+        }
+        Err(_) => "error",
+    };
+    fields["outcome"] = outcome.into();
+    let key = format!("{} {} {method} {outcome}", peer.device, channel.as_str());
     audit.repeated(key, "call", fields);
 }
 
@@ -363,6 +375,51 @@ mod tests {
             audit_call(&c.audit, Channel::Confirm, &c.peer, &req, &Ok(json!({})));
         }
         assert_eq!(lines(), 5);
+    }
+
+    /// A refused call is not counted into a kind that was written as `ok` (nor the other
+    /// way): the outcome is part of the kind, and the count line says it.
+    #[test]
+    fn a_counted_call_keeps_its_outcome() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = ctx(Arc::new(Link::default()), D1, vec![], d.path());
+        c.audit = Arc::new(Audit::with_window(
+            d.path(),
+            std::time::Duration::from_millis(100),
+        ));
+        let read = || -> Vec<Value> {
+            std::fs::read_to_string(c.audit.path())
+                .unwrap_or_default()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect()
+        };
+        let req = request("recording.model", json!({ "recordingId": "r_aaaaaaaa" }));
+        audit_call(&c.audit, Channel::Recording, &c.peer, &req, &Ok(json!({})));
+        for _ in 0..20 {
+            audit_call(
+                &c.audit,
+                Channel::Recording,
+                &c.peer,
+                &req,
+                &Err(no_session("s_aaaaaaaa")),
+            );
+        }
+        audit_call(&c.audit, Channel::Recording, &c.peer, &req, &Ok(json!({})));
+        let got = read();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0]["outcome"], "ok");
+        assert_eq!(got[1]["outcome"], codes::SESSION_NOT_FOUND);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        c.audit.event("stream.close", json!({}));
+        let got = read();
+        let count = |outcome: &str| {
+            got.iter()
+                .find(|l| l["event"] == "call.repeated" && l["outcome"] == outcome)
+                .map(|l| l["count"].clone())
+        };
+        assert_eq!(count(codes::SESSION_NOT_FOUND), Some(json!(19)), "{got:?}");
+        assert_eq!(count("ok"), Some(json!(1)), "{got:?}");
     }
 
     #[test]

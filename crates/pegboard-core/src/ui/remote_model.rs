@@ -23,6 +23,12 @@ use crate::recording::screen::{valid_frame_name, valid_target_id};
 pub const MAX_MODEL_ITEMS: usize = 200_000;
 /// The most tabs of a remote model.
 pub const MAX_MODEL_TABS: usize = 1_000;
+/// The most characters of a tab's label shown (a host is at most 253, and `팝업 · `).
+const LABEL_CHARS: usize = 300;
+/// The most characters of an address in a remote model (more is cut, with `…`).
+const MAX_URL_CHARS: usize = 4096;
+/// The most characters of a tab's opener (a target id).
+const OPENER_CHARS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -178,14 +184,45 @@ fn reshown(s: &str, max: usize) -> String {
     }
 }
 
+/// An address cut to `MAX_URL_CHARS` (the page shows it as text only).
+fn cut_url(u: &mut String) {
+    if u.chars().count() > MAX_URL_CHARS {
+        let mut c: String = u.chars().take(MAX_URL_CHARS).collect();
+        c.push('…');
+        *u = c;
+    }
+}
+
+fn cut_url_opt(u: &mut Option<String>) {
+    if let Some(u) = u {
+        cut_url(u);
+    }
+}
+
+fn cut_screen_url(s: &mut Screen) {
+    if let Screen::Frame { url, .. } = s {
+        cut_url_opt(url);
+    }
+}
+
 fn range_ok(r: [usize; 2], len: usize) -> bool {
     r[0] <= r[1] && r[1] <= len
 }
 
 /// The replay model a relay sent for `recording_id`, as the page gets it.
 pub fn remote_model(v: Value, recording_id: &str) -> Result<Value, UiError> {
-    let mut m: RemoteModel =
-        serde_json::from_value(v).map_err(|e| malformed(&display_text(&e.to_string(), 200)))?;
+    let mut m: RemoteModel = serde_json::from_value(v).map_err(|e| {
+        let why = display_text(&e.to_string(), 200);
+        // A field or kind this device does not know is most likely a newer relay's: the code
+        // stays `remote_failed`, the message says so.
+        if why.starts_with("unknown field") || why.starts_with("unknown variant") {
+            malformed(&format!(
+                "{why} (the relay is newer than this device, or not what it says: update this device)"
+            ))
+        } else {
+            malformed(&why)
+        }
+    })?;
     if m.manifest.0.recording_id != recording_id || !valid_recording_id(&m.manifest.0.recording_id)
     {
         return Err(malformed("it names another recording"));
@@ -247,14 +284,38 @@ pub fn remote_model(v: Value, recording_id: &str) -> Result<Value, UiError> {
         for t in v.tabs.values_mut() {
             t.before = screen(std::mem::replace(&mut t.before, Screen::Missing));
             t.after = t.after.take().map(screen);
+            cut_url_opt(&mut t.url);
+            cut_url_opt(&mut t.after_url);
+            cut_screen_url(&mut t.before);
+            if let Some(a) = &mut t.after {
+                cut_screen_url(a);
+            }
         }
+    }
+    // A tab's label is a name (the local model makes it of a host); addresses are cut.
+    for i in &mut m.tab_info {
+        i.label = display_text(&i.label, LABEL_CHARS);
+        cut_url_opt(&mut i.first_url);
+        if let Some(o) = &mut i.opener {
+            *o = display_text(o, OPENER_CHARS);
+        }
+    }
+    for Strict(a) in &mut m.actions {
+        cut_url_opt(&mut a.url);
+    }
+    for v in &mut m.visits {
+        cut_url(&mut v.url);
+    }
+    for Strict(n) in &mut m.network {
+        cut_url(&mut n.url);
     }
     serde_json::to_value(m).map_err(|e| UiError::internal(e.to_string()))
 }
 
 /// The audit fields kept (strings), with the most characters each shows.
-const AUDIT_TEXT: [(&str, usize); 16] = [
+const AUDIT_TEXT: [(&str, usize); 17] = [
     ("ts", 40),
+    ("since", 40),
     ("event", 40),
     ("via", 10),
     ("device", 40),
@@ -271,8 +332,8 @@ const AUDIT_TEXT: [(&str, usize); 16] = [
     ("reason", 300),
     ("error", 300),
 ];
-/// The audit fields kept (counts).
-const AUDIT_NUMBERS: [&str; 2] = ["seq", "theirs"];
+/// The audit fields kept (counts; `count` is `call.repeated`'s, design 3a-59).
+const AUDIT_NUMBERS: [&str; 3] = ["seq", "theirs", "count"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -365,6 +426,12 @@ mod tests {
             m.pointer_mut(path).unwrap()["script"] = json!("<b>");
             let e = remote_model(m, ID).unwrap_err();
             assert_eq!(e.code, "remote_failed", "{path}");
+            // The code stays; the message says a newer relay may be why.
+            assert!(
+                e.message.contains("relay is newer"),
+                "{path}: {}",
+                e.message
+            );
         }
         // Another recording, a tab that is no target id, views that do not fit.
         let e = remote_model(local.clone(), "r_bbbbbbbb").unwrap_err();
@@ -400,6 +467,51 @@ mod tests {
         assert!(out["actions"][0].get("frameBefore").is_none());
         assert_eq!(out["incidents"][0]["frameAfter"], Value::Null);
         assert_eq!(out["views"][0]["tabs"][T1]["before"]["kind"], "missing");
+    }
+
+    /// A tab's label is escaped and cut as a name; every address is cut.
+    #[test]
+    fn a_remote_models_labels_are_escaped_and_addresses_cut() {
+        let local = local_model();
+        let long = format!("https://x.example/{}", "a".repeat(MAX_URL_CHARS * 2));
+        let mut m = local.clone();
+        m["tabInfo"][0]["label"] = json!(format!("팝업 · a\u{202e}b{}", "c".repeat(1000)));
+        m["tabInfo"][0]["firstUrl"] = json!(long);
+        m["tabInfo"][0]["opener"] = json!("o".repeat(500));
+        m["actions"][0]["url"] = json!(long);
+        m["views"][0]["tabs"][T1]["url"] = json!(long);
+        m["views"][0]["tabs"][T1]["before"] =
+            json!({ "kind": "frame", "name": format!("{T1}/000001.jpg"), "ts": "t", "url": long });
+        m["visits"] = json!([{ "ts": "t", "targetId": T1, "url": long, "by": "human" }]);
+        m["network"] = json!([{ "ts": "t", "targetId": T1, "method": "GET", "url": long,
+                                "status": 200, "bytes": 1, "durationMs": 1, "error": null }]);
+        let out = remote_model(m, ID).unwrap();
+        let label = out["tabInfo"][0]["label"].as_str().unwrap();
+        assert!(label.starts_with("팝업 · a\\u{202e}b"), "{label}");
+        assert!(label.chars().count() <= LABEL_CHARS + 1, "{}", label.len());
+        for p in [
+            "/tabInfo/0/firstUrl",
+            "/actions/0/url",
+            &format!("/views/0/tabs/{T1}/url"),
+            &format!("/views/0/tabs/{T1}/before/url"),
+            "/visits/0/url",
+            "/network/0/url",
+        ] {
+            let u = out
+                .pointer(p)
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("{p}"));
+            assert!(u.chars().count() <= MAX_URL_CHARS + 1, "{p}: {}", u.len());
+            assert!(u.starts_with("https://x.example/aaa"), "{p}");
+        }
+        assert!(
+            out["tabInfo"][0]["opener"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count()
+                <= 65
+        );
     }
 
     #[test]

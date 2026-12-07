@@ -1190,14 +1190,17 @@ impl Served<'_> {
             Err(why) => return why,
         };
         let mut confirms = Confirms::new(self.ctx(levels));
-        // One confirm stream a device: this one replaces any before it, so a device that
-        // opens many holds one subscription of the daemon (design 3a-53).
-        let _mine = ConfirmSlot::take(self.shared, self.device, self.id);
         // Subscribed before the first request is answered, so a `confirm.list` misses none.
+        // Subscribed first: a stream that cannot subscribe takes nobody's place, and the
+        // device's stream before it is left served.
         let mut feed = match Feed::open(self.shared.link.clone(), self.device.to_string()).await {
             Ok(f) => f,
             Err(_) => return "busy".into(),
         };
+        // One confirm stream a device: this one replaces any before it, so a device that
+        // opens many holds one subscription of the daemon (design 3a-53; the daemon's two
+        // places an origin cover the moment both are open).
+        let _mine = ConfirmSlot::take(self.shared, self.device, self.id);
         let mut credit = Credit::default();
         let mut next = Some(first);
         loop {

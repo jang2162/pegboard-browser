@@ -21,6 +21,9 @@ pub struct Fake {
     pub recordings: Mutex<Vec<Value>>,
     /// A real confirmation broker: `confirm.subscribe`, `confirm.list`, `confirm.respond`.
     pub confirm: Arc<ConfirmBroker>,
+    /// When set, `confirm.subscribe` is refused (`limit_exceeded`), as a daemon whose places
+    /// are taken.
+    pub refuse_confirm_subscribe: Mutex<bool>,
 }
 
 impl Default for Fake {
@@ -31,6 +34,7 @@ impl Default for Fake {
             sessions: Mutex::new(HashMap::new()),
             recordings: Mutex::new(Vec::new()),
             confirm: ConfirmBroker::new(Duration::from_secs(60)),
+            refuse_confirm_subscribe: Mutex::new(false),
         }
     }
 }
@@ -215,6 +219,13 @@ impl Handler for Fake {
             .lock()
             .unwrap()
             .push(("confirm.subscribe".into(), params));
+        if *self.refuse_confirm_subscribe.lock().unwrap() {
+            return Err(RpcError {
+                code: codes::LIMIT_EXCEEDED.into(),
+                message: "no place".into(),
+                data: None,
+            });
+        }
         self.confirm.subscribe_to(scope)
     }
 }

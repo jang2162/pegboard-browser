@@ -949,6 +949,32 @@ async fn one_device_cannot_use_up_the_confirm_subscriptions() {
     drop((own, q));
 }
 
+/// A new confirm stream that cannot subscribe does not take the device's place: the stream
+/// it would replace keeps being served (recheck of the task 8 review).
+#[tokio::test]
+async fn a_new_confirm_stream_that_cannot_subscribe_leaves_the_old_one() {
+    let rig = Rig::new().await;
+    let lv = [Level::Use, Level::Confirm];
+    let d1 = device_with(&rig, "laptop-2", &lv).await;
+    let s1 = session_of(&rig, &d1).await;
+    let mut old = confirm_stream(&rig, &d1).await;
+    wait_responder(&rig.fake, &s1).await;
+    // The daemon refuses a new subscription (its places taken, or it is restarting).
+    *rig.fake.refuse_confirm_subscribe.lock().unwrap() = true;
+    let mut new = open_on(&rig, &d1, Channel::Confirm).await.unwrap();
+    assert!(
+        new.call("confirm.list", json!({})).await.is_err(),
+        "the new stream was served"
+    );
+    // The old stream is still d1's: open, and told of d1's questions.
+    let v = old.call("confirm.list", json!({})).await.unwrap();
+    assert_eq!(v, json!({ "pending": [] }));
+    let q = ask(&rig.fake, s1["id"].as_str().unwrap());
+    let n = next_within(&mut old, Duration::from_secs(5)).await.unwrap();
+    assert_eq!(n["params"]["sessionId"], s1["id"]);
+    drop(q);
+}
+
 /// The relay keeps its own limit of a device's streams (the server's may not hold, review
 /// M-8): one device cannot fill the relay's places during handshakes.
 #[tokio::test]

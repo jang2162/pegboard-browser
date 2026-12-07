@@ -16,7 +16,7 @@
 
 **원격 글.** 원격 머신·서버·기록에서 온 모든 글(릴레이·기기 이름, 세션 이름, 주소, 확인 내용, 감사 줄, 오류 메시지)은 JSON 문자열 그대로 온다. 이름과 확인 내용은 데몬이 제어·서식·방향·보이지 않는 문자를 `\u{…}`로 바꾸고 길이를 자른다(`display_text`, 3b와 같음, **한 번만**). 페이지는 **`textContent`로만** 넣고 링크·HTML로 만들지 않는다(3-3 U15). 원격 녹화 모델(`remote.recordings.get`)의 글은 로컬 모델과 같은 취급(이미 `replay_view.js`가 글로만 쓴다).
 
-**릴레이의 답은 타입으로 받는다(작업 8 보안 검토).** 데몬은 릴레이의 JSON을 그대로 넘기지 않는다. 재생 모델·감사·녹화 목록·세션 목록·프레임은 데몬이 아는 꼴로 읽고 다시 만든다(모르는 칸이 있는 재생 모델은 `remote_failed`, 감사 줄의 모르는 칸은 빠짐). 그래서 페이지가 받는 꼴은 이 문서의 것뿐이다.
+**릴레이의 답은 타입으로 받는다(작업 8 보안 검토).** 데몬은 릴레이의 JSON을 그대로 넘기지 않는다. 재생 모델·감사·녹화 목록·세션 목록·프레임은 데몬이 아는 꼴로 읽고 다시 만든다(모르는 칸이 있는 재생 모델은 `remote_failed`, 감사 줄의 모르는 칸은 빠짐). 그래서 페이지가 받는 꼴은 이 문서의 것뿐이다. 모르는 칸·종류로 `remote_failed`일 때 `message`는 "… (the relay is newer than this device, or not what it says: update this device)"로 끝난다(릴레이가 이 기기보다 새 판이면 원격 재생 전체가 실패하므로; 코드는 그대로 `remote_failed`). 페이지는 그 메시지를 그대로 보이면 된다.
 
 **프로필 이름.** 원격 세션·확인의 `profile`은 원격 머신의 브라우저 프로필 디렉터리 이름(`PegboardAgent`, `PegboardAgent-<이름>`, 3a-8)이다. 릴레이 상한의 pegboard 프로필 이름(`default`)과 섞지 않는다.
 
@@ -74,7 +74,7 @@
 3-3 `recordings.list`와 같은 인자(`filter` `all`·`failed`·`kept`, 기본 `all`; `limit` 1~100, 기본 50)와 같은 답 꼴(`recordings`, `total`, `next`, `totalBytes`, `keptBytes`). 원격의 `recording` 채널(`recording.read` 또는 `manage`, S10). keep·삭제는 없다(하지 않는 것). `recordingId`가 녹화 ID 꼴(`r_`+8자)이 아닌 줄은 빠진다(`total`에도 세지 않음).
 
 ### `remote.recordings.get {browser, recordingId}`
-재생 모델. `recordings.get`과 같은 함수가 원격에서 만든 것(작업 7 `recording.model`)이라 꼴이 같다. 데몬은 이것을 `ReplayModel`의 꼴로 읽는다: 모르는 칸이 있거나, `manifest.recordingId`가 요청과 다르거나, `tabs`가 타깃 ID 꼴이 아니거나, `views`·`tabInfo`의 개수·범위가 맞지 않으면 `remote_failed`. 배열 하나가 200 000개(탭 1000개)를 넘으면 `too_large`. `manifest.sessionName`·`profile`은 로컬처럼 이스케이프(원격이 이미 이스케이프한 것은 그대로), 녹화가 만들지 않는 꼴의 프레임 이름은 빠진다(동작의 `frameBefore`·`frameAfter`는 없음, 사건의 것은 `null`, 보기의 화면은 `{"kind": "missing"}`). 16 MiB 넘으면 `too_large`. 프레임 주소는 5절.
+재생 모델. `recordings.get`과 같은 함수가 원격에서 만든 것(작업 7 `recording.model`)이라 꼴이 같다. 데몬은 이것을 `ReplayModel`의 꼴로 읽는다: 모르는 칸이 있거나, `manifest.recordingId`가 요청과 다르거나, `tabs`가 타깃 ID 꼴이 아니거나, `views`·`tabInfo`의 개수·범위가 맞지 않으면 `remote_failed`. 배열 하나가 200 000개(탭 1000개)를 넘으면 `too_large`. `manifest.sessionName`·`profile`은 로컬처럼 이스케이프(원격이 이미 이스케이프한 것은 그대로), 녹화가 만들지 않는 꼴의 프레임 이름은 빠진다(동작의 `frameBefore`·`frameAfter`는 없음, 사건의 것은 `null`, 보기의 화면은 `{"kind": "missing"}`). `tabInfo[].label`은 이름처럼 이스케이프(300자), `opener`는 64자, 주소 칸(`tabInfo[].firstUrl`, `actions[].url`, `views[].tabs.*.url`·`afterUrl`·화면의 `url`, `visits[].url`, `network[].url`)은 4096자를 넘으면 잘려 `…`로 끝난다. 16 MiB 넘으면 `too_large`. 프레임 주소는 5절.
 
 ### ★`remote.confirm.respond {confirmId, answer}`
 원격 확인 카드의 답. `confirmId`는 카드의 것(**보는 데몬이 만든 ID**, 릴레이의 ID가 아님). `answer`: `approve` · `deny` · `allowForSession`(카드의 `offerAllowForSession`이 참일 때만, 아니면 `bad_params`). 답 `{}`는 **릴레이가 답을 받은 뒤**에 온다. 이미 답했거나(네이티브 창이 먼저) 답이 가는 중이거나 끝난 것은 `not_found`(먼저 답한 쪽이 이김, 3-3 U20). 이 답으로 그 카드의 네이티브 창은 닫힌다(데몬이 `cancelConfirmation`). 답이 가는 동안 카드는 `remotePending`에서 빠지고, **릴레이에 닿지 못하면**(`offline` 등) 오류로 답하고 카드가 다시 보인다(토픽 `confirmations`; 다시 답할 수 있다).
@@ -110,7 +110,7 @@
              "device": "d_aaaaaaaaaaaaaaaa", "deviceName": "this-mac", "channel": "core",
              "method": "session.list", "outcome": "ok"}, …]}
 ```
-각 줄은 아래 칸 중 릴레이가 쓴 것만(모두 선택): 글 `ts`, `event`, `via`, `device`, `deviceName`, `channel`, `method`, `outcome`, `sessionId`, `recordingId`, `confirmId`, `argv0`, `profile`, `why`, `reason`, `error`(이스케이프, 칸마다 10~300자), 수 `seq`, `theirs`. 다른 칸이나 다른 타입의 값은 빠진다. 릴레이가 `limit`보다 많이 보내거나 꼴이 다르면 `remote_failed`. 값(인자·내용)은 원래 없다(작업 6).
+각 줄은 아래 칸 중 릴레이가 쓴 것만(모두 선택): 글 `ts`, `since`, `event`, `via`, `device`, `deviceName`, `channel`, `method`, `outcome`, `sessionId`, `recordingId`, `confirmId`, `argv0`, `profile`, `why`, `reason`, `error`(이스케이프, 칸마다 10~300자), 수 `seq`, `theirs`, `count`. `event: "call.repeated"` 줄은 1분 동안 같은 (기기, 채널, 메서드, 결과)로 더 온 호출의 수(`count`)와 그 1분의 시작(`since`), 그리고 `outcome`(`ok` 또는 오류 코드, 그 밖은 `error`)을 말한다(설계 3a-59, 3a-79). 다른 칸이나 다른 타입의 값은 빠진다. 릴레이가 `limit`보다 많이 보내거나 꼴이 다르면 `remote_failed`. 값(인자·내용)은 원래 없다(작업 6).
 
 ### `settings.sync.get {}`
 ```json
@@ -124,7 +124,7 @@
 아직 없으면 `{"settings": null, "version": null}`. 이 기기가 계정 키를 못 받았거나 설정을 지금 읽을 수 없으면 `remote_failed`(메시지로 이유).
 
 ### ★✔`settings.sync.set {settings, basedOn}`
-`settings`: `{policy?, recording?, relays?}`(위 꼴, `v`·`version`은 보내지 않는다; 모르는 칸은 `bad_params`). `basedOn`: 읽은 `version`(없었으면 `null`). 읽은 판이 지금과 다르면 확인 창 없이 `conflict`(다시 읽어 보인다). 바뀐 것이 없으면 `bad_params`. `relays`에서 바뀌는(새로 넣는) 키는 계정의 살아 있는 릴레이여야 한다(아니면 `bad_params`; 그대로 둔 옛 키는 괜찮다). 승인 뒤 서명·봉인·기록, 답 `{"settings": {...}, "version": 4}`, 토픽 `settings`. 서명 사이에 다른 기기가 앞서면 `conflict`.
+`settings`: `{policy?, recording?, relays?}`(위 꼴, `v`·`version`은 보내지 않는다; 모르는 칸은 `bad_params`). `basedOn`: 읽은 `version`(없었으면 `null`). 읽은 판이 지금과 다르면 확인 창 없이 `conflict`(다시 읽어 보인다). 바뀐 것이 없으면 `bad_params`. `relays`에서 바뀌는(새로 넣는) 키는 **모두** 계정의 살아 있는 릴레이여야 한다(하나라도 아니면 `bad_params`, 메시지에 그 키; 그대로 둔 옛 키는 괜찮다). 승인 뒤 서명·봉인·기록, 답 `{"settings": {...}, "version": 4}`, 토픽 `settings`. 서명 사이에 다른 기기가 앞서면 `conflict`.
 
 **확인 창의 줄.** 확인 창은 바뀜을 자르지 않고 모두 보인다. 줄 라벨은 칸의 경로(`policy.deny`, `relays.r_….maxSessions`), 값은:
 - 목록 칸: 더한 이름은 `+추가: a, b`, 뺀 이름은 `−제거: c`(따로 한 줄씩). `relays.<id>.profiles`의 없음(`null`)은 "제한 없음".
@@ -156,9 +156,9 @@
 카드 머리는 "원격: home-mac", 세션 ID 먼저(3-3 U20), 답은 `remote.confirm.respond`. 새로 올라온 카드의 단추는 1초 흐림(3a-10, `too_soon`). 카드는 온 차례(오래된 것 먼저).
 
 **한도(작업 8 보안 검토).** 장악된 릴레이가 확인을 쏟아도 화면과 창이 차지 않게:
-- 릴레이 하나에 카드 8개, 모두 합쳐 32개(`remotePending`의 최대). 넘는 것은 카드도 창도 없이 데몬이 곧바로 원격에 `deny`로 답한다.
-- `expiresAt`은 **이 데몬의 마감**: 원격이 말한 시각과 지금부터 5분 중 이른 쪽(RFC 3339 UTC). 그때 카드가 사라지고 창이 닫힌다(답은 원격의 시간 한도가 한다). 이미 지났거나 시각이 아닌 것은 보이지 않는다.
-- 답이 가는 중인 카드는 빠진다(위 `remote.confirm.respond`).
+- 릴레이 하나에 카드 8개, 모두 합쳐 32개(`remotePending`의 최대). 넘는 것은 카드도 창도 없고 **데몬이 답하지도 않는다**(원격의 시간 한도와 원격 화면 창이 정한다; 데몬의 대신 답은 원격에서 사람의 답으로 기록되므로).
+- `expiresAt`은 **이 데몬의 마감**: 받은 때부터 (원격 `expiresAt` − 이 시계의 지금)을 60초 이상 5분 이하로 맞춘 시각(RFC 3339 UTC). 시계가 어긋나 원격 시각이 이미 지난 것으로 보여도 60초는 보인다. 그때 카드가 사라지고 창이 닫힌다(답은 원격의 시간 한도가 한다). 시각이 아닌 것은 보이지 않는다.
+- 답이 가는 중인 카드는 빠진다(위 `remote.confirm.respond`). 이 기기가 답해 릴레이가 받은 확인은 2분 동안 다시 카드가 되지 않는다(이벤트를 놓친 뒤의 전체 목록에 아직 있어도).
 
 ## 4. 네이티브 확인 창 요청 (`Pegboard.requestConfirmation`에 더함)
 
@@ -192,7 +192,7 @@
 - **검사(브라우저).** 3b 한도 그대로(`confirmId` 소문자 16진 32자, 줄 40개, 라벨 40자, 값 1000자, 열린 창 16개), `summary` 300자 이하, `relayName` 61자 이하(60자와 `…`), `relay`는 `r_`+16자. `kind`가 모르는 값이거나 표의 칸 규칙을 어기면 -32000. 문장은 데몬이 검증한 기록의 이름으로 만들었고 이미 이스케이프되어 있다.
 - **ID.** 원격 확인의 `confirmId`는 보는 데몬이 새로 만든 것이다. 릴레이·원격의 ID는 브라우저에 가지 않는다.
 - **원격 창은 릴레이마다 한 번에 하나**(데몬). 그 창이 닫히면(창의 답, 화면 카드의 답, 끝남, 마감) 그 릴레이의 다음(가장 오래된, 창을 띄운 적 없는) 카드의 창을 띄운다. 한 릴레이의 창은 1분에 6개까지, 넘으면 카드만. 창을 띄우지 못하면(`-32000`) 그 카드는 카드로만 남는다(다시 띄우지 않음). 그래서 브라우저의 "원격 창은 릴레이마다 하나" 검사(설계 3a-41)에 데몬이 걸리지 않는다.
-- **이른 답(이중 방어).** 데몬은 창을 띄우라고 보낸 뒤 1초 안에 온 `confirmationAnswered`를 사람의 답으로 치지 않는다: 원격 확인이면 버리고(카드는 남고 그 창은 닫힌 것으로 침), 계정 질문이면 `deny`로 친다. `offerAllowForSession: false`인 원격 창의 `allowForSession` 답도 버린다(카드는 남음).
+- **이른 답(이중 방어).** 데몬은 창을 띄우라고 보낸 뒤 1초 안에 온 `confirmationAnswered`를 사람의 답으로 치지 않는다: 원격 확인이면 버리고(카드는 남고 그 창은 닫힌 것으로 침), 계정 질문이면 `deny`로 친다. `offerAllowForSession: false`인 원격 창의 `allowForSession` 답도 버린다(카드는 남음). 원격 창의 답을 버리면 1초 뒤 **같은 `confirmId`로 창을 한 번 더** 띄운다(한 카드에 한 번만, 1분 몫에 든다). 브라우저는 같은 `confirmId`의 두 번째 `requestConfirmation`을 받아야 한다(첫 창은 이미 닫혀 있다).
 - **`account` 문장의 이름**은 「」로 감싼다. 문장에 나온 구성원과 같은 이름(이름 바꾸기면 새 이름)의 다른 살아 있는 구성원이 있으면 마지막 줄 `{"label": "주의", "value": "같은 이름의 구성원이 또 있다: 「…」. ID로 확인한다"}`가 붙는다. `details`의 이름은 한 번만 이스케이프된다. `relayName`도 한 번만(61자 이하).
 - **답의 길.** 데몬은 컨트롤 연결의 `confirmationAnswered`를 3b 중개자와 이 화면 둘 다에 넘기고, 각자 자기 ID만 받는다. `account` 질문은 `approve`만 승인으로 친다.
 
@@ -202,7 +202,7 @@
 - 원격(새로): `chrome://pegboard/frame/<릴레이 ID>/<녹화 ID>/<타깃>/<숫자>.jpg` → **같은 메서드** `recordings.frame {recordingId, name, browser}`. 첫 칸이 `r_` + 소문자 base32 16자(18자)면 원격, `r_` + 8자(10자)면 로컬. 새 메서드는 없다(목록 그대로).
 - C++ 할 일: `ParseFramePath`가 선택적 첫 칸을 받아 `browser`를 돌려주고, `UiBroker::RequestFrame`이 `browser`가 있을 때만 params에 넣는다. 원격 프레임도 `recordings.frame`으로 가므로 시간 한도는 15초.
 - 머리: 데이터 소스가 이미 `AllowCaching() == false`(응답 `Cache-Control: no-cache`, 3-3 9a와 같음; `chrome://` 응답은 HTTP 캐시에 들어가지 않는다). 캡처 중이거나 이 페이지가 아니면 404(그대로). 새 머리는 없다.
-- 데몬은 원격 프레임을 **메모리에만** 둔다: 최근 64 MiB(가장 오래 안 쓴 것부터 버림), 한 장 8 MiB 이하. 보는 기기의 디스크에 쓰지 않는다(시험 `remote_recording_frames_never_touch_disk`). JPEG(`FF D8 FF`로 시작)가 아니면 `remote_failed`. 릴레이가 `not_allowed`·`no_account`로 답하거나, 다시 읽은 기록에서 이 기기가 그 릴레이의 `recording.read`·`manage`를 잃었거나 릴레이가 폐기되면 그 릴레이의 기억한 프레임을 버린다(로그아웃이면 모두).
+- 데몬은 원격 프레임을 **메모리에만** 둔다: 최근 64 MiB(가장 오래 안 쓴 것부터 버림), 한 장 8 MiB 이하. 보는 기기의 디스크에 쓰지 않는다(시험 `remote_recording_frames_never_touch_disk`). JPEG(`FF D8 FF`로 시작)가 아니면 `remote_failed`. 릴레이가 `not_allowed`·`no_account`로 답하거나, 다시 읽은 기록에서 이 기기가 그 릴레이의 `recording.read`·`manage`를 잃었거나 릴레이가 폐기되면 그 릴레이의 기억한 프레임을 버린다(로그아웃이면 모두). 기억한 프레임을 내줄 때도 기록을 마지막으로 읽은 지 30초가 지났으면 먼저 다시 읽는다.
 - 페이지: 원격 녹화의 재생 보기는 `replay_view.js`에 프레임 주소 함수만 다르게 준다(`frame/${browser}/${id}/${name}`).
 
 ## 6. 알림 토픽

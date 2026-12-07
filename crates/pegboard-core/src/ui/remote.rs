@@ -59,14 +59,25 @@ pub const ASK_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MAX_AUDIT: u64 = 500;
 /// The browser value of this machine (`recordings.frame` without `browser` is the same).
 pub const LOCAL: &str = "local";
-/// Remote confirmations waiting from one relay; more are denied at once.
+/// Remote confirmations waiting from one relay; more are not shown here (nothing answers
+/// them for the person: the remote's own time limit and its screen do).
 pub const MAX_REMOTE_PER_RELAY: usize = 8;
-/// Remote confirmations waiting from all relays (the page's `remotePending`); more are
-/// denied at once.
+/// Remote confirmations waiting from all relays (the page's `remotePending`); more are not
+/// shown here, as above.
 pub const MAX_REMOTE_CARDS: usize = 32;
 /// The longest a remote confirmation is shown, whatever its `expiresAt` says (the remote's
 /// own time limit is 60 s).
 pub const MAX_REMOTE_WAIT: Duration = Duration::from_secs(5 * 60);
+/// The least a remote confirmation is shown, whatever its `expiresAt` says: the two
+/// machines' clocks differ, and the remote's own time limit (and its notice that the
+/// confirmation is gone) ends it there.
+pub const MIN_REMOTE_WAIT: Duration = Duration::from_secs(60);
+/// How long a remote confirmation answered here is remembered, so that a full list read
+/// before the answer reached the remote (`Resync`) does not bring it back.
+pub const ANSWERED_MEMORY: Duration = Duration::from_secs(2 * 60);
+/// A frame kept in memory is served without reading the log again for this long after it
+/// was last read; past it, the log is read first (the level may be gone).
+pub const FRAME_RECHECK: Duration = Duration::from_secs(30);
 /// Native dialogs one relay's confirmations may open in a minute; past it, cards only.
 pub const MAX_DIALOGS_PER_MINUTE: usize = 6;
 /// A dialog's answer this soon after it was asked for is no person's (the browser holds its
@@ -74,6 +85,24 @@ pub const MAX_DIALOGS_PER_MINUTE: usize = 6;
 pub const ANSWER_GUARD: Duration = Duration::from_secs(1);
 /// The most lines a confirmation dialog shows (the browser's limit).
 pub const MAX_DETAILS: usize = 40;
+
+/// Timings of remote confirmations and kept frames (other values for tests).
+#[derive(Debug, Clone, Copy)]
+pub struct RemoteTimings {
+    /// `MIN_REMOTE_WAIT`.
+    pub min_remote_wait: Duration,
+    /// `FRAME_RECHECK`.
+    pub frame_recheck: Duration,
+}
+
+impl Default for RemoteTimings {
+    fn default() -> Self {
+        RemoteTimings {
+            min_remote_wait: MIN_REMOTE_WAIT,
+            frame_recheck: FRAME_RECHECK,
+        }
+    }
+}
 
 /// The levels, in the log's order, and what the dialog calls each.
 pub const LEVELS: [(&str, &str); 7] = [
@@ -424,6 +453,10 @@ impl FrameCache {
         self.map.insert(key, bytes);
     }
 
+    fn has(&self, key: &FrameKey) -> bool {
+        self.map.contains_key(key)
+    }
+
     fn clear(&mut self) {
         *self = FrameCache::default();
     }
@@ -458,6 +491,9 @@ struct Shown {
     /// Its answer is on its way to the relay: not on the page meanwhile, and no other
     /// answer is taken.
     answering: bool,
+    /// Its dialog was shown again once after an answer that did not count (too soon, or
+    /// one not offered).
+    shown_again: bool,
 }
 
 /// The remote confirmations shown here.
@@ -469,6 +505,8 @@ struct Remote {
     dialog: HashMap<String, String>,
     /// Relay -> when its last dialogs were asked for (the last minute's).
     recent: HashMap<String, VecDeque<Instant>>,
+    /// (relay, the relay's id) answered here -> when (the last `ANSWERED_MEMORY`'s).
+    answered: HashMap<(String, String), Instant>,
     seq: u64,
 }
 
@@ -482,6 +520,22 @@ impl Remote {
         }
         Some((s, up))
     }
+
+    /// Remembers that the relay's `remote_id` was answered here.
+    fn answered(&mut self, relay: &str, remote_id: &str) {
+        let now = Instant::now();
+        self.answered
+            .retain(|_, at| now.duration_since(*at) < ANSWERED_MEMORY);
+        self.answered
+            .insert((relay.to_string(), remote_id.to_string()), now);
+    }
+
+    /// Whether the relay's `remote_id` was answered here lately.
+    fn was_answered(&self, relay: &str, remote_id: &str) -> bool {
+        self.answered
+            .get(&(relay.to_string(), remote_id.to_string()))
+            .is_some_and(|at| at.elapsed() < ANSWERED_MEMORY)
+    }
 }
 
 struct Inner {
@@ -490,6 +544,9 @@ struct Inner {
     notify: Box<dyn Fn(Topic) + Send + Sync>,
     ask_timeout: Duration,
     answer_guard: Duration,
+    timings: RemoteTimings,
+    /// When the log was last read (and the kept frames judged by it).
+    observed_at: Mutex<Option<Instant>>,
     frames: Mutex<FrameCache>,
     remote: Mutex<Remote>,
     /// Account questions waiting for the person: when each was asked for, and where its
@@ -784,17 +841,16 @@ fn rfc3339(t: time::OffsetDateTime) -> String {
         .unwrap_or_default()
 }
 
-/// How long a remote confirmation may wait here: until its `expiresAt` (RFC 3339), at
-/// most `MAX_REMOTE_WAIT`; `None` when it is over already or says no time.
-fn remaining(expires_at: &str) -> Option<Duration> {
+/// How long a remote confirmation may wait here, from when it came: until its `expiresAt`
+/// (RFC 3339, the remote's clock) by this clock, but at least `least` (the clocks differ:
+/// one past here may not be there) and at most `MAX_REMOTE_WAIT`; `None` when it says no
+/// time.
+fn remaining(expires_at: &str, least: Duration) -> Option<Duration> {
     let at =
         time::OffsetDateTime::parse(expires_at, &time::format_description::well_known::Rfc3339)
             .ok()?;
-    let left = at - time::OffsetDateTime::now_utc();
-    if left <= time::Duration::ZERO {
-        return None;
-    }
-    Some(Duration::try_from(left).ok()?.min(MAX_REMOTE_WAIT))
+    let left = Duration::try_from(at - time::OffsetDateTime::now_utc()).unwrap_or(Duration::ZERO);
+    Some(left.clamp(least.min(MAX_REMOTE_WAIT), MAX_REMOTE_WAIT))
 }
 
 /// How the synced settings narrow a field (design 6.4.2).
@@ -956,6 +1012,8 @@ impl RemotePage {
                 notify: Box::new(notify),
                 ask_timeout,
                 answer_guard,
+                timings: RemoteTimings::default(),
+                observed_at: Mutex::new(None),
                 frames: Mutex::new(FrameCache::default()),
                 remote: Mutex::new(Remote::default()),
                 questions: Mutex::new(HashMap::new()),
@@ -963,6 +1021,14 @@ impl RemotePage {
                 forward: Mutex::new(None),
             }),
         }
+    }
+
+    /// Other remote timings (tests). Before the page is shared or given its backend.
+    pub fn with_remote_timings(mut self, timings: RemoteTimings) -> RemotePage {
+        Arc::get_mut(&mut self.inner)
+            .expect("timings are set before the page is shared")
+            .timings = timings;
+        self
     }
 
     /// The account's work (this device is in an account): from now on the methods answer,
@@ -1013,6 +1079,7 @@ impl RemotePage {
     /// recordings of any more (no `recording.read` or `manage`, or the relay is gone) are
     /// forgotten.
     fn observe(&self, view: &AccountView) {
+        *self.inner.observed_at.lock().unwrap() = Some(Instant::now());
         let mut frames = self.inner.frames.lock().unwrap();
         for relay in frames.relays() {
             let alive = view
@@ -1093,6 +1160,22 @@ impl RemotePage {
         }
         let backend = self.backend()?;
         let key = (relay.clone(), recording_id.to_string(), name.to_string());
+        // A kept frame is served while the log says it may be: read again when it was read
+        // long enough ago (a failure to read it other than `no_account` leaves the frames as
+        // the last reading judged them).
+        let stale = self
+            .inner
+            .observed_at
+            .lock()
+            .unwrap()
+            .is_none_or(|t| t.elapsed() >= self.inner.timings.frame_recheck);
+        if stale && self.inner.frames.lock().unwrap().has(&key) {
+            if let Err(e) = self.account(&*backend).await {
+                if e.code == "no_account" {
+                    return Err(e);
+                }
+            }
+        }
         if let Some(hit) = self.inner.frames.lock().unwrap().get(&key) {
             return Ok(hit.as_ref().clone());
         }
@@ -1547,16 +1630,16 @@ impl RemotePage {
             ));
         }
         let before = now.unwrap_or_else(|| SyncedSettings::new(0));
-        // A relay's limits that change must be for a relay of the account now.
+        // A relay's limits that change must be for a relay of the account now: every
+        // changed key, not the first of them.
         let view = self.account(backend).await?;
-        let changed_relay = new
+        let not_a_relay = new
             .relays
             .iter()
-            .find(|(k, c)| before.relays.get(*k) != Some(*c))
-            .map(|(k, _)| k);
-        if let Some(k) =
-            changed_relay.filter(|k| !view.member(k).is_some_and(|m| m.kind == MemberKind::Relay))
-        {
+            .filter(|(k, c)| before.relays.get(*k) != Some(*c))
+            .map(|(k, _)| k)
+            .find(|k| !view.member(k).is_some_and(|m| m.kind == MemberKind::Relay));
+        if let Some(k) = not_a_relay {
             return Err(UiError::bad_params(format!(
                 "{k} is no relay of the account"
             )));
@@ -1664,7 +1747,7 @@ fn on_answer(inner: &Arc<Inner>, confirm_id: &str, answer: ConfirmAnswer) -> boo
         let _ = tx.send(answer);
         return true;
     }
-    let (relay, taken) = {
+    let (relay, taken, again) = {
         let mut st = inner.remote.lock().unwrap();
         let st = &mut *st;
         let Some(s) = st.cards.get_mut(confirm_id) else {
@@ -1679,15 +1762,34 @@ fn on_answer(inner: &Arc<Inner>, confirm_id: &str, answer: ConfirmAnswer) -> boo
         let early = s.dialog_at.is_none_or(|t| t.elapsed() < inner.answer_guard);
         let not_offered =
             answer == ConfirmAnswer::AllowForSession && !s.confirm.offer_allow_for_session;
-        // Not a person's answer (or not one it takes): the card stays for one, without a
-        // dialog.
+        // Not a person's answer (or not one it takes): the card stays for one, and its
+        // dialog is shown once more after the guard (so the person sees it was not taken).
         let taken = !(early || not_offered || s.answering);
+        let again = !taken && !s.answering && !s.shown_again;
         if taken {
             s.answering = true;
         }
-        (relay, taken.then(|| s.remote_id.clone()))
+        if again {
+            s.shown_again = true;
+        }
+        (relay, taken.then(|| s.remote_id.clone()), again)
     };
     (inner.notify)(Topic::Confirmations);
+    if again {
+        let weak = Arc::downgrade(inner);
+        let (id, r) = (confirm_id.to_string(), relay.clone());
+        let guard = inner.answer_guard;
+        tokio::spawn(async move {
+            tokio::time::sleep(guard).await;
+            let Some(inner) = weak.upgrade() else { return };
+            if let Some(s) = inner.remote.lock().unwrap().cards.get_mut(&id) {
+                if !s.answering {
+                    s.dialog_at = None;
+                }
+            }
+            next_dialog(&inner, &r);
+        });
+    }
     next_dialog(inner, &relay);
     let Some(remote_id) = taken else {
         return true;
@@ -1723,6 +1825,7 @@ async fn deliver(
         match &r {
             Ok(()) => {
                 st.take(id);
+                st.answered(relay, remote_id);
             }
             Err(_) => {
                 if let Some(s) = st.cards.get_mut(id) {
@@ -1831,13 +1934,15 @@ fn drop_cards(inner: &Arc<Inner>, ids: &[String]) {
 }
 
 /// A remote confirmation come: a card (and its dialog when the relay has none up), unless
-/// the dialog would not take it or its time is over (then the remote's own limit denies it),
-/// or the relay or all relays have as many waiting as they may (then it is denied now).
+/// the dialog would not take it or it says no time, it was answered here lately, or the
+/// relay or all relays have as many waiting as they may. Then it is not shown, and nothing
+/// answers it here: the remote's own time limit and its screen do (an answer made here would
+/// be taken there as a person's).
 fn add_pending(inner: &Arc<Inner>, relay: String, relay_name: &str, confirm: ConfirmRequired) {
     let Some(mut confirm) = shown_confirm(confirm) else {
         return;
     };
-    let Some(wait) = remaining(&confirm.expires_at) else {
+    let Some(wait) = remaining(&confirm.expires_at, inner.timings.min_remote_wait) else {
         return;
     };
     confirm.expires_at = rfc3339(time::OffsetDateTime::now_utc() + wait);
@@ -1849,20 +1954,12 @@ fn add_pending(inner: &Arc<Inner>, relay: String, relay_name: &str, confirm: Con
             .cards
             .values()
             .any(|s| s.relay == relay && s.remote_id == remote_id)
+            || st.was_answered(&relay, &remote_id)
         {
             return;
         }
         let of_relay = st.cards.values().filter(|s| s.relay == relay).count();
         if of_relay >= MAX_REMOTE_PER_RELAY || st.cards.len() >= MAX_REMOTE_CARDS {
-            drop(st);
-            // Too many waiting: no person is asked; the remote gets a "no" now.
-            if let Some(b) = inner.backend.read().unwrap().clone() {
-                tokio::spawn(async move {
-                    let _ = b
-                        .respond_confirm(&relay, &remote_id, ConfirmAnswer::Deny)
-                        .await;
-                });
-            }
             return;
         }
         st.seq += 1;
@@ -1877,6 +1974,7 @@ fn add_pending(inner: &Arc<Inner>, relay: String, relay_name: &str, confirm: Con
                 seq,
                 dialog_at: None,
                 answering: false,
+                shown_again: false,
             },
         );
     }

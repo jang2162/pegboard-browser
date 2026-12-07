@@ -378,3 +378,29 @@ C++·JS라 이 에이전트는 빌드하지 못했다. 조정자가 주 트리�
 | `credential::decide`의 `allow_login_help` 검사 제거(안쪽 층, Ctx 직접) | `credential_decide_refuses_when_login_help_is_off_by_itself` 잡음(작업 6에서 살아남던 것) |
 
 시험 없이 남은 것: 데몬(`service.rs`)이 브로커에 출처 조회(`set_origin_lookup` → `relay_device`)를 거는 연결과 `daemon.rs`의 업로드 사전 검사가 그 세션 ID로 `has_responder`를 부르는 것은 브라우저가 있는 e2e에서만 돈다(브로커 쪽 판정은 위 시험이 고정). `relay.toml`을 시작 때만 읽는 것은 문서화(설계 3a-40). M-1(로컬 소켓의 `by: "remote:…"` 위조)은 설계 11절에 적고 주석만 고쳤다.
+
+## 작업 8 데몬 재검증 고침
+
+재검증 지적(설계 3a-72~80)의 판정 줄을 하나씩 끄거나 바꾸고 시험이 잡는지 봤다(모두 되돌림).
+
+| 변형 | 결과 |
+|---|---|
+| `sync_set`이 바뀐 `relays` 키 중 첫째만 검사 | `the_synced_settings_dialog_hides_nothing` 잡음(살아 있는 키 + 계정에 없는 키) |
+| 감사 묶음 키에서 결과를 뺌 | `a_counted_call_keeps_its_outcome` 잡음 |
+| `call.repeated` 줄에서 `outcome`을 뺌 | 같은 시험 잡음 |
+| `account.audit`가 `count`를 버림 | `relay_answers_are_typed` 잡음 |
+| `account.audit`가 `since`를 버림 | 같은 시험 잡음 |
+| 확인 스트림이 구독 전에 자리를 잡음(고치기 전 순서) | `a_new_confirm_stream_that_cannot_subscribe_leaves_the_old_one` 잡음 |
+| 릴레이당 8 상한 제거 | `remote_confirmations_have_limits` 잡음 |
+| 전체 32 상한 제거 | 같은 시험 잡음 |
+| 원격 마감의 최소(60초) 제거, 지난 것 버림 | `a_clock_ahead_of_the_remotes_still_shows_its_confirmations` 잡음 |
+| 원격 마감의 최대(5분) 제거 | `remote_confirmations_expire_here_too` 잡음 |
+| `tabInfo.label` 이스케이프·자르기 제거 | `a_remote_models_labels_are_escaped_and_addresses_cut` 잡음 |
+| `firstUrl`·`opener`·동작·방문·네트워크·보기·화면 주소 자르기 각각 제거 | 같은 시험 잡음(일곱 모두) |
+| 모르는 칸 메시지의 "relay is newer" 제거 | `a_remote_model_is_taken_as_types_and_cleaned` 잡음 |
+| 프레임 적중 때 기록 다시 읽기 제거 | `a_kept_frame_is_served_only_with_the_level` 잡음 |
+| 무시된 창 답 뒤 다시 띄우기 제거 | `answers_within_the_guard_count_for_nothing` 잡음 |
+| 다시 띄우기를 한 번으로 묶지 않음 | 같은 시험 잡음 |
+| 답한 원격 확인 기억 제거 | `a_resync_does_not_bring_back_what_was_answered` 잡음 |
+
+시험 없이 남은 것: 넘친 확인을 데몬이 `deny`하지 않는 것은 위 상한 시험이 "사람의 답만 갔다"(`responds` 6)로 고정한다. 브라우저가 같은 `confirmId`의 두 번째 창을 받는지는 브라우저 쪽 일이다.

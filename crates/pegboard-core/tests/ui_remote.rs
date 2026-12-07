@@ -12,7 +12,7 @@ use pegboard_core::ui::methods::{Change, METHODS};
 use pegboard_core::ui::remote::{
     AccountChange, AccountView, ConfirmLinkView, GrantView, MemberKind, MemberView, PersonAsker,
     Question, RelayPending, RemoteBackend, RemoteChannel, RemoteConfirmEvent, RemotePage,
-    MAX_FRAME_CACHE_BYTES,
+    RemoteTimings, MAX_FRAME_CACHE_BYTES,
 };
 use pegboard_core::ui::{Topic, UiAnswer, UiError};
 use pegboard_protocol::{
@@ -315,15 +315,28 @@ fn rig_guarded(
     answer: impl Fn(&str, &Value) -> Result<Value, RpcError> + Send + Sync + 'static,
     guard: Duration,
 ) -> Rig {
+    rig_timed(asker, answer, guard, RemoteTimings::default())
+}
+
+/// `rig_guarded` with other remote timings.
+fn rig_timed(
+    asker: Option<FakeAsker>,
+    answer: impl Fn(&str, &Value) -> Result<Value, RpcError> + Send + Sync + 'static,
+    guard: Duration,
+    timings: RemoteTimings,
+) -> Rig {
     let asker = Arc::new(asker.unwrap_or_default());
     let topics = Arc::new(Mutex::new(Vec::new()));
     let t = topics.clone();
-    let page = Arc::new(RemotePage::with_timings(
-        Some(asker.clone() as Arc<dyn PersonAsker>),
-        move |topic| t.lock().unwrap().push(topic),
-        Duration::from_millis(300),
-        guard,
-    ));
+    let page = Arc::new(
+        RemotePage::with_timings(
+            Some(asker.clone() as Arc<dyn PersonAsker>),
+            move |topic| t.lock().unwrap().push(topic),
+            Duration::from_millis(300),
+            guard,
+        )
+        .with_remote_timings(timings),
+    );
     *asker.page.lock().unwrap() = Some(Arc::downgrade(&page));
     let (backend, events) = FakeBackend::new(answer);
     page.set_backend(backend.clone());
@@ -980,26 +993,23 @@ fn dialogs(r: &Rig) -> Vec<String> {
 }
 
 /// A relay that sends confirmation after confirmation fills neither the page nor the
-/// browser's dialogs: 8 a relay and 32 in all wait, more are denied at once, one dialog a
-/// relay is up at a time (the next when it closes), six a minute at most.
+/// browser's dialogs: 8 a relay and 32 in all wait, more are not shown (and not answered
+/// here: the remote's own time limit and its screen decide), one dialog a relay is up at a
+/// time (the next when it closes), six a minute at most.
 #[tokio::test]
 async fn remote_confirmations_have_limits() {
     let r = rig(None);
     for n in 1..=10 {
         r.events.send(pending(HOME, n)).unwrap();
     }
-    until("the denials", || {
-        r.backend.seen.lock().unwrap().responds.len() == 2
-    })
-    .await;
-    assert_eq!(r.page.pending_cards().len(), 8);
-    for (relay, id, a) in r.backend.seen.lock().unwrap().responds.clone() {
-        assert_eq!(relay, HOME);
-        assert!(id == format!("{:032x}", 9) || id == format!("{:032x}", 10));
-        assert_eq!(a, ConfirmAnswer::Deny);
-    }
+    until("eight cards", || r.page.pending_cards().len() == 8).await;
     until("one dialog", || dialogs(&r).len() == 1).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(r.page.pending_cards().len(), 8);
+    assert!(
+        r.backend.seen.lock().unwrap().responds.is_empty(),
+        "nothing is answered for the person"
+    );
     assert_eq!(dialogs(&r).len(), 1, "one dialog a relay at a time");
     // Answering it shows the next one; six a minute, then cards only.
     for k in 1..=6 {
@@ -1012,7 +1022,8 @@ async fn remote_confirmations_have_limits() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(dialogs(&r).len(), 6, "six a minute");
     until("answered", || r.page.pending_cards().len() == 2).await;
-    // Other relays: 32 cards in all.
+    assert_eq!(r.backend.seen.lock().unwrap().responds.len(), 6);
+    // Other relays: 32 cards in all; the rest are not shown, and not denied.
     for k in 0..5u32 {
         let relay = relay_n(k);
         for n in 0..8 {
@@ -1020,28 +1031,37 @@ async fn remote_confirmations_have_limits() {
         }
     }
     until("full", || r.page.pending_cards().len() == 32).await;
-    until("the denials", || {
-        r.backend.seen.lock().unwrap().responds.len() == 2 + 6 + 10
-    })
-    .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(r.page.pending_cards().len(), 32);
+    assert_eq!(
+        r.backend.seen.lock().unwrap().responds.len(),
+        6,
+        "only the person's answers went"
+    );
 }
 
-/// A remote confirmation waits here until its `expiresAt`, five minutes at most; one over
-/// or with no time is not shown.
+/// A remote confirmation waits here until its `expiresAt`, five minutes at most and never
+/// less than the least wait (the clocks of two machines differ); one with no time is not
+/// shown.
 #[tokio::test]
 async fn remote_confirmations_expire_here_too() {
-    let r = rig(None);
+    let floor = Duration::from_millis(600);
+    let r = rig_timed(
+        None,
+        |_, _| Ok(json!({})),
+        Duration::ZERO,
+        RemoteTimings {
+            min_remote_wait: floor,
+            ..RemoteTimings::default()
+        },
+    );
     let mut soon = remote_confirm(&format!("{:032x}", 1), "x");
     soon.expires_at = in_secs(1);
     let mut late = remote_confirm(&format!("{:032x}", 2), "x");
     late.expires_at = in_secs(3600);
-    let mut over = remote_confirm(&format!("{:032x}", 3), "x");
-    over.expires_at = in_secs(-1);
     let mut none = remote_confirm(&format!("{:032x}", 4), "x");
     none.expires_at = "soon".into();
-    for (n, c) in [soon, late, over, none].into_iter().enumerate() {
+    for (n, c) in [soon, late, none].into_iter().enumerate() {
         let relay = if n == 0 { HOME } else { OFFICE };
         r.events
             .send(RemoteConfirmEvent::Pending {
@@ -1078,6 +1098,33 @@ async fn remote_confirmations_expire_here_too() {
     assert!(r.backend.seen.lock().unwrap().responds.is_empty());
 }
 
+/// This machine's clock ahead of the remote's: a confirmation whose `expiresAt` is past
+/// here is still shown for the least wait (the remote's own time limit ends it), not
+/// dropped without a word.
+#[tokio::test]
+async fn a_clock_ahead_of_the_remotes_still_shows_its_confirmations() {
+    let r = rig(None);
+    let mut c = remote_confirm(&format!("{:032x}", 1), "x");
+    // The remote gave it 60 s; this clock is 90 s ahead.
+    c.expires_at = in_secs(-30);
+    r.events
+        .send(RemoteConfirmEvent::Pending {
+            relay: HOME.into(),
+            relay_name: "x".into(),
+            confirm: c,
+        })
+        .unwrap();
+    until("the card", || r.page.pending_cards().len() == 1).await;
+    let at = time::OffsetDateTime::parse(
+        r.page.pending_cards()[0]["expiresAt"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let least = time::OffsetDateTime::now_utc() + time::Duration::seconds(50);
+    assert!(at >= least, "{at}");
+    until("its dialog", || dialogs(&r).len() == 1).await;
+}
+
 /// A dialog's answer that comes too soon is no person's: a remote one counts for nothing
 /// (the card stays), an account question's is a "no".
 #[tokio::test]
@@ -1090,6 +1137,14 @@ async fn answers_within_the_guard_count_for_nothing() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(r.backend.seen.lock().unwrap().responds.is_empty());
     assert_eq!(r.page.pending_cards().len(), 1, "the card stays");
+    // Its dialog is shown once more after the guard (the answer is not lost unseen).
+    until("shown again", || dialogs(&r).len() == 2).await;
+    assert_eq!(dialogs(&r)[1], id);
+    // Too soon again: no third time.
+    assert!(r.page.on_person_answer(&id, ConfirmAnswer::Approve));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(dialogs(&r).len(), 2, "shown again once only");
+    assert!(r.backend.seen.lock().unwrap().responds.is_empty());
     // The page still answers it.
     json_of(
         r.page
@@ -1205,6 +1260,76 @@ async fn a_resync_and_a_rename_set_the_cards_right() {
     until("none", || r.page.pending_cards().is_empty()).await;
 }
 
+/// A confirmation answered here and still in a resync's list (it was read before the
+/// answer reached the remote) does not come back as a card.
+#[tokio::test]
+async fn a_resync_does_not_bring_back_what_was_answered() {
+    let r = rig(None);
+    r.events.send(pending(HOME, 1)).unwrap();
+    until("the card", || r.page.pending_cards().len() == 1).await;
+    let id = r.page.pending_cards()[0]["confirmId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    json_of(
+        r.page
+            .call(
+                "remote.confirm.respond",
+                json!({ "confirmId": id, "answer": "deny" }),
+            )
+            .await,
+    )
+    .await;
+    assert!(r.page.pending_cards().is_empty());
+    r.events
+        .send(RemoteConfirmEvent::Resync {
+            relays: vec![RelayPending {
+                relay: HOME.into(),
+                relay_name: "home-mac".into(),
+                pending: vec![
+                    remote_confirm(&format!("{:032x}", 1), "x"),
+                    remote_confirm(&format!("{:032x}", 2), "x"),
+                ],
+            }],
+        })
+        .unwrap();
+    until("the new one", || r.page.pending_cards().len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(r.page.pending_cards().len(), 1);
+    // A plain notice of it again (a relay that sends it twice) does not bring it back either.
+    r.events.send(pending(HOME, 1)).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(r.page.pending_cards().len(), 1);
+}
+
+/// A frame kept in memory is served only while the log says this device may read the
+/// relay's recordings: a hit reads the log again when it was read long enough ago.
+#[tokio::test]
+async fn a_kept_frame_is_served_only_with_the_level() {
+    let r = rig_timed(
+        None,
+        frame_answer(1000),
+        Duration::ZERO,
+        RemoteTimings {
+            frame_recheck: Duration::ZERO,
+            ..RemoteTimings::default()
+        },
+    );
+    let name = format!("{TARGET}/000001.jpg");
+    r.page.frame(HOME, REC, &name).await.unwrap();
+    let asked = r.backend.seen.lock().unwrap().calls.len();
+    r.page.frame(HOME, REC, &name).await.unwrap();
+    assert_eq!(r.backend.seen.lock().unwrap().calls.len(), asked, "a hit");
+    // The log takes recording.read away; nothing else reads it.
+    r.backend.view.lock().unwrap().grants[1].levels = vec!["use".into()];
+    r.page.frame(HOME, REC, &name).await.unwrap();
+    assert_eq!(
+        r.backend.seen.lock().unwrap().calls.len(),
+        asked + 1,
+        "not served from memory: the relay is asked (and judges)"
+    );
+}
+
 /// Kept frames go when the relay or the log says this device may not read them any more;
 /// a frame must be a JPEG.
 #[tokio::test]
@@ -1269,6 +1394,9 @@ async fn relay_answers_are_typed() {
         }
         "relay.audit.tail" => Ok(json!({ "events": [
             { "ts": "t", "event": "call", "deviceName": "a\u{202e}b", "html": "<b>" },
+            { "ts": "t2", "event": "call.repeated", "count": 41, "since": "t1",
+              "device": "d_x", "channel": "recording", "method": "recording.frame",
+              "outcome": "ok" },
         ]})),
         "recording.list" => {
             let one = |id: &str| {
@@ -1301,7 +1429,13 @@ async fn relay_answers_are_typed() {
     .await;
     assert_eq!(
         v,
-        json!({ "events": [{ "ts": "t", "event": "call", "deviceName": "a\\u{202e}b" }] })
+        json!({ "events": [
+            { "ts": "t", "event": "call", "deviceName": "a\\u{202e}b" },
+            // The relay's count line keeps its count and since (design 3a-59).
+            { "ts": "t2", "event": "call.repeated", "count": 41, "since": "t1",
+              "device": "d_x", "channel": "recording", "method": "recording.frame",
+              "outcome": "ok" },
+        ] })
     );
     let v = json_of(
         r.page
@@ -1472,6 +1606,23 @@ async fn the_synced_settings_dialog_hides_nothing() {
         .await
         .unwrap_err();
     assert_eq!(e.code, "bad_params");
+    assert_eq!(r.asker.shown.lock().unwrap().len(), 2);
+    // Every changed key is checked, not the first: a live relay of the account first does
+    // not let one that is no member through after it.
+    let e = r
+        .page
+        .call(
+            "settings.sync.set",
+            set(
+                json!({ "relays": { OFFICE: { "maxSessions": 5 },
+                                    "r_zzzzzzzzzzzzzzzz": { "maxSessions": 1 } } }),
+                json!(2),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "bad_params", "{}", e.message);
+    assert!(e.message.contains("r_zzzzzzzzzzzzzzzz"), "{}", e.message);
     assert_eq!(r.asker.shown.lock().unwrap().len(), 2);
     // A relay's profiles meet the local ones: naming some narrows, adding one loosens.
     let profiles = |p: Value| json!({ "relays": { OFFICE: { "maxSessions": 4, "profiles": p } } });

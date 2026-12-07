@@ -45,7 +45,7 @@ impl Audit {
         }
     }
 
-    /// A call of kind `key` (a device, channel and method): the first in each window is
+    /// A call of kind `key` (a device, channel, method and outcome): the first in each window is
     /// written in full, the rest of the window only counted, and the count is written as
     /// one `call.repeated {count, since, ...}` line once the window is over (at the next
     /// event). So a device calling fast cannot turn the audit over and push out what came
@@ -63,7 +63,12 @@ impl Audit {
             let mut f = fields.clone();
             if let Some(o) = f.as_object_mut() {
                 // Only who and what, for the count line.
-                o.retain(|k, _| matches!(k.as_str(), "via" | "device" | "channel" | "method"));
+                o.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "via" | "device" | "channel" | "method" | "outcome"
+                    )
+                });
             }
             let old = w.insert(
                 key,
