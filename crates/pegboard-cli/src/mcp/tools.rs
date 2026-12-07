@@ -144,7 +144,7 @@ fn policy_schema() -> Value {
 }
 
 /// The management tools of a mode, in the order `tools/list` shows them.
-fn management_tools(operator: bool) -> Vec<Tool> {
+fn management_tools(operator: bool, browsers: &[String]) -> Vec<Tool> {
     let scope = if operator {
         "every session"
     } else {
@@ -171,6 +171,21 @@ fn management_tools(operator: bool) -> Vec<Tool> {
         "Create a browser session (its own tab group) and return its id and the policy it \
          got. The policy is set by whoever started pegboard mcp and cannot be changed here."
             .to_string()
+    };
+    // More than this machine: the tools that pick a browser say which ones.
+    let several = browsers != ["local"];
+    let browser_prop = json!({
+        "type": "string",
+        "enum": browsers,
+        "description": format!("The browser (default: {}). Only these; a person chose them.", browsers.first().map(String::as_str).unwrap_or("local")),
+    });
+    if several {
+        create_props["browser"] = browser_prop.clone();
+    }
+    let status_schema = if several {
+        schema(json!({ "browser": browser_prop }), &[])
+    } else {
+        schema(json!({}), &[])
     };
     let none = || schema(json!({}), &[]);
     let id_only = || schema(json!({ "sessionId": session_id_schema() }), &["sessionId"]);
@@ -245,7 +260,7 @@ fn management_tools(operator: bool) -> Vec<Tool> {
             Kind::BrowserStatus,
             "pegboard_browser_status",
             "Show whether the browser is running.".to_string(),
-            none(),
+            status_schema,
         ),
     ];
     if operator {
@@ -966,7 +981,7 @@ fn describe_session(s: &SessionInfo) -> String {
 
 impl Registry {
     pub fn new(opts: &Options) -> Registry {
-        let mut tools = management_tools(opts.operator);
+        let mut tools = management_tools(opts.operator, &opts.browsers);
         tools.extend(action_tools(&opts.tools));
         Registry {
             operator: opts.operator,
@@ -1060,7 +1075,8 @@ impl Registry {
                 files_list(ctx, &id)
             }
             Kind::BrowserStatus => {
-                plain(&[])?;
+                let a = plain(&["browser"])?;
+                ctx.core.choose(a.string("browser")?.as_deref())?;
                 self.browser_status(ctx)
             }
             Kind::ProfileList => {
@@ -1096,11 +1112,11 @@ impl Registry {
 
     fn session_create(&self, ctx: &mut Ctx, args: &Map<String, Value>) -> Result<String, RpcError> {
         let a = if self.operator {
-            Args::new(args, &["name", "url", "profile", "policy"], "")?
+            Args::new(args, &["name", "url", "profile", "policy", "browser"], "")?
         } else {
             Args::new(
                 args,
-                &["name", "url", "profile"],
+                &["name", "url", "profile", "browser"],
                 "; the session's policy is set by whoever starts pegboard mcp and cannot be \
                  given or changed here",
             )?
@@ -1119,6 +1135,7 @@ impl Registry {
             url: a.string("url")?,
             profile: a.string("profile")?,
             policy,
+            origin: None,
         };
         if lock(ctx.owned).created_count() >= MAX_CREATED_SESSIONS {
             // Sessions closed elsewhere (idle expiry, a person) no longer count.
@@ -1135,6 +1152,7 @@ impl Registry {
             ));
         }
         let params = serde_json::to_value(params).map_err(|e| invalid(e.to_string()))?;
+        ctx.core.choose(a.string("browser")?.as_deref())?;
         let raw = ctx.core.call("session.create", params)?;
         let decoded = serde_json::from_value::<SessionInfo>(raw.clone())
             .ok()
@@ -1507,7 +1525,13 @@ fn action(ctx: &mut Ctx, word: &'static str, args: &Map<String, Value>) -> Resul
     };
     let mut image = None;
     if ok && word == "screenshot" {
-        match screenshot_image(&ctx.core.files_dir(&id), &r.output) {
+        let shot = if ctx.core.remote_of(&id) {
+            let token = lock(ctx.owned).token(&id).unwrap_or_default().to_string();
+            remote_screenshot(ctx.core, &id, &token, &r.output)
+        } else {
+            screenshot_image(&ctx.core.files_dir(&id), &r.output)
+        };
+        match shot {
             Shot::Image(i) => image = Some(i),
             Shot::TooLarge { name, bytes } => text.push_str(&format!(
                 "\nthe image ({bytes} bytes) is larger than 5 MiB and is not included; it is \
@@ -1671,6 +1695,71 @@ fn screenshot_image(dir: &std::path::Path, output: &Value) -> Shot {
             data: data_encoding::BASE64.encode(&bytes),
             mime_type,
         });
+    }
+    Shot::Missing
+}
+
+/// The image of a remote session's screenshot: the file name of the first .png/.jpg path in
+/// its output, fetched with `files.get` (a regular file directly in the session's files
+/// on the relay's machine, 5 MiB at most).
+fn remote_screenshot(core: &mut dyn Core, id: &SessionId, token: &str, output: &Value) -> Shot {
+    fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+        match v {
+            Value::String(s) => out.push(s),
+            Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+            Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    strings(output, &mut found);
+    for s in found {
+        let path = std::path::Path::new(s);
+        let mime_type = match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            _ => continue,
+        };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        match core.call(
+            "files.get",
+            json!({ "sessionId": id, "token": token, "name": name }),
+        ) {
+            Ok(v) => {
+                let bytes = v["bytes"].as_u64().unwrap_or(0);
+                let Some(data) = v["data"].as_str() else {
+                    continue;
+                };
+                if bytes > MAX_IMAGE_BYTES || data.len() as u64 > MAX_IMAGE_BYTES * 4 / 3 + 4 {
+                    return Shot::TooLarge {
+                        name: name.to_string(),
+                        bytes,
+                    };
+                }
+                // Only base64 goes back to the client.
+                if data_encoding::BASE64.decode(data.as_bytes()).is_err() {
+                    continue;
+                }
+                return Shot::Image(Image {
+                    data: data.to_string(),
+                    mime_type,
+                });
+            }
+            Err(e) if e.code == codes::FILE_TOO_LARGE => {
+                return Shot::TooLarge {
+                    name: name.to_string(),
+                    bytes: MAX_IMAGE_BYTES + 1,
+                };
+            }
+            Err(_) => continue,
+        }
     }
     Shot::Missing
 }

@@ -175,6 +175,10 @@ pub struct Manifest {
     pub record: Vec<RecordExtra>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sizes: Option<Sizes>,
+    /// Where a remote session came from (relay or ssh, which device), as the daemon
+    /// filtered it (design K11). None for a local session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<pegboard_protocol::SessionOrigin>,
 }
 
 impl Manifest {
@@ -201,6 +205,7 @@ impl Manifest {
             screen: ScreenStatus::None,
             record: Vec::new(),
             sizes: None,
+            origin: None,
         }
     }
 }

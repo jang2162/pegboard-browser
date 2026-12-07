@@ -3,12 +3,11 @@
 
 use std::io::{IsTerminal, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod mcp;
+mod remote;
+mod target;
 
 use clap::{Parser, Subcommand};
 use pegboard_core::actionlog::{valid_recording_id, ActionEntry, EntryKind};
@@ -21,21 +20,19 @@ use pegboard_core::paths::{
     Paths,
 };
 use pegboard_core::policy::{self, ClassDefault};
-use pegboard_core::recording::config::RecordingConfig;
 use pegboard_core::recording::screen::valid_frame_name;
 use pegboard_core::runner::succeeded;
 use pegboard_core::service::{launch_config, DaemonStart};
-use pegboard_core::settings::{installed_app, BrowserKind, BrowserSettings, BUNDLE_ID};
+use pegboard_core::settings::{BrowserKind, BrowserSettings};
 use pegboard_protocol::{
     codes, ActionClass, BrowserStatus, CommandExecParams, CommandExecResult, FileInfo, ProfileInfo,
-    RecordExtra, RecordingList, RecordingSummary, RpcError, SessionCreateParams, SessionId,
-    SessionInfo, SessionPolicy,
+    RecordExtra, RecordingList, RecordingSummary, RpcError, SessionCreateParams, SessionInfo,
+    SessionPolicy,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-const START_TIMEOUT: Duration = Duration::from_secs(20);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Exit codes: 0 success, 1 command failure, 2 usage error or rejected command, 3 no daemon.
@@ -68,6 +65,10 @@ struct Cli {
     /// Session for an agent-browser command (else $PEGBOARD_SESSION).
     #[arg(long, value_name = "ID")]
     session: Option<String>,
+    /// The browser of an agent-browser command (else $PEGBOARD_BROWSER): it must agree with
+    /// the session handle, which names its browser.
+    #[arg(long, value_name = "BROWSER", env = "PEGBOARD_BROWSER")]
+    browser: Option<String>,
     #[command(subcommand)]
     command: Cmd,
 }
@@ -119,6 +120,47 @@ enum Cmd {
         /// The policy of every session this server creates.
         #[command(flatten)]
         policy: PolicyArgs,
+        /// The browsers the agent may use: local, relays by name or ID (a person chooses;
+        /// the agent cannot reach any other). The first is the default.
+        #[arg(
+            long = "browser",
+            value_delimiter = ',',
+            value_name = "BROWSER,...",
+            default_value = "local"
+        )]
+        browsers: Vec<String>,
+    },
+    /// Join an account on a Pegboard server: with --bootstrap, as its first device; without,
+    /// by pairing (approve the code on a device of the account).
+    Login {
+        /// The server, https://host[:port].
+        #[arg(long)]
+        server: String,
+        /// The bootstrap code the server's admin gave (first device only).
+        #[arg(long)]
+        bootstrap: Option<String>,
+        /// This device's name in the account (default: the host name).
+        #[arg(long)]
+        name: Option<String>,
+        /// A CA certificate (PEM) for a server with a private CA.
+        #[arg(long)]
+        ca_file: Option<std::path::PathBuf>,
+    },
+    /// Take this device out of its account and forget its key.
+    Logout,
+    /// The account, this device and the server.
+    Whoami,
+    /// Approve a new device or relay by the code its screen shows (at a terminal only).
+    Approve { code: String },
+    /// The account's devices.
+    Device {
+        #[command(subcommand)]
+        command: remote::DeviceCmd,
+    },
+    /// Relays: on a remote machine (enroll, run, …) and a person's changes to them.
+    Relay {
+        #[command(subcommand)]
+        command: RelayCmd,
     },
     #[command(hide = true)]
     Daemon {
@@ -132,22 +174,91 @@ enum Cmd {
 }
 
 #[derive(Subcommand)]
+enum RelayCmd {
+    /// Make this machine a relay of an account (pairs: approve its code on a device).
+    Enroll {
+        /// The server, https://host[:port].
+        #[arg(long)]
+        server: String,
+        /// The relay's name in the account (default: the host name).
+        #[arg(long)]
+        name: Option<String>,
+        /// A CA certificate (PEM) for a server with a private CA.
+        #[arg(long)]
+        ca_file: Option<std::path::PathBuf>,
+    },
+    /// Run the relay in this terminal (`relay install` runs it at login).
+    Run,
+    /// Run the relay at login, as a per-user LaunchAgent (the app's pegboard).
+    Install {
+        /// Install a pegboard that is not inside Pegboard.app (development only).
+        #[arg(long)]
+        allow_dev_binary: bool,
+    },
+    /// Stop running the relay at login.
+    Uninstall,
+    /// The relay's allow-list and caps over standard input and output (what `--browser
+    /// ssh://` runs on the other machine).
+    #[command(hide = true)]
+    Stdio,
+    /// The relay's enrollment and its last connection.
+    Status,
+    /// Forget this machine's relay key and enrollment (it stays in the account's log until
+    /// a device removes it).
+    Forget,
+    #[command(flatten)]
+    Admin(remote::RelayAdminCmd),
+}
+
+#[derive(Subcommand)]
 enum BrowserCmd {
-    Start,
+    Start {
+        #[command(flatten)]
+        at: At,
+    },
     Stop {
         /// Do not ask before closing the Pegboard browser (it closes every window of it).
         #[arg(long)]
         yes: bool,
+        #[command(flatten)]
+        at: At,
     },
-    Status,
+    Status {
+        #[command(flatten)]
+        at: At,
+    },
+    /// This machine's browser and the account's relays.
+    List {
+        /// Ask each connected relay for its browser and sessions (5 s each).
+        #[arg(long)]
+        details: bool,
+    },
+}
+
+/// `--browser`: where a command goes.
+#[derive(clap::Args, Debug, Default, Clone)]
+struct At {
+    /// local (default), a relay's name or r_… ID, or ssh://[user@]host[:port]
+    /// (else $PEGBOARD_BROWSER).
+    #[arg(long, value_name = "BROWSER", env = "PEGBOARD_BROWSER")]
+    browser: Option<String>,
 }
 
 #[derive(Subcommand)]
 enum ProfileCmd {
-    List,
-    Create { name: String },
-    Open { name: String },
-    Delete { name: String },
+    List {
+        #[command(flatten)]
+        at: At,
+    },
+    Create {
+        name: String,
+    },
+    Open {
+        name: String,
+    },
+    Delete {
+        name: String,
+    },
 }
 
 /// The session policy options, the same for `session create` and `mcp`.
@@ -230,16 +341,25 @@ enum SessionCmd {
         profile: Option<String>,
         #[command(flatten)]
         policy: PolicyArgs,
+        #[command(flatten)]
+        at: At,
     },
-    List,
+    List {
+        #[command(flatten)]
+        at: At,
+    },
     Info {
         id: String,
+        #[command(flatten)]
+        at: At,
     },
     Close {
         id: String,
         /// Leave the session's tabs open (ungrouped).
         #[arg(long)]
         keep_tabs: bool,
+        #[command(flatten)]
+        at: At,
     },
 }
 
@@ -422,15 +542,42 @@ fn usage(message: &str) -> ! {
 
 /// A session as the user gives it: the id, and the token after a `.` when there is one.
 /// A wrong or missing token is for the daemon to refuse; a malformed id is a usage error.
-fn parse_handle(text: &str) -> (SessionId, Option<String>) {
-    let (id, token) = match text.split_once('.') {
-        Some((id, token)) => (id, Some(token.to_string())),
-        None => (text, None),
-    };
-    match SessionId::parse(id) {
-        Some(id) => (id, token),
-        None => usage(&format!("{id:?} is not a session id")),
+/// A session handle (`<id>.<token>[@<browser>]`), or a usage error.
+fn parse_handle(text: &str) -> target::Handle {
+    match target::handle(text) {
+        Ok(h) => h,
+        Err(e) => usage(&e.message),
     }
+}
+
+/// The id alone, for `session info` and `session close` (see `target::handle_or_id`).
+fn parse_handle_or_id(text: &str) -> target::Handle {
+    match target::handle_or_id(text) {
+        Ok(h) => h,
+        Err(e) => usage(&e.message),
+    }
+}
+
+/// A handle's token, or null for the id alone (as before remote sessions).
+fn token_or_null(h: &target::Handle) -> Value {
+    if h.token.is_empty() {
+        Value::Null
+    } else {
+        Value::String(h.token.clone())
+    }
+}
+
+/// The core API for `at` and, when the command names a session, that session's handle.
+fn core_at(
+    paths: &Paths,
+    at: &At,
+    handle: Option<&target::Handle>,
+) -> Result<target::Core, RpcError> {
+    target::core_for(
+        paths,
+        at.browser.as_deref(),
+        handle.and_then(|h| h.at.as_deref()),
+    )
 }
 
 fn call<P: Serialize, R: DeserializeOwned>(
@@ -454,7 +601,25 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
             operator,
             tools,
             policy,
+            browsers,
         } => {
+            let mut seen: Vec<String> = Vec::new();
+            for b in &browsers {
+                match pegboard_remote::client::parse_browser(b) {
+                    Ok(pegboard_remote::client::Target::Ssh(_)) => usage(
+                        "pegboard mcp --browser takes local and relays (ssh:// is for the CLI)",
+                    ),
+                    Ok(_) => {}
+                    Err(e) => usage(&e),
+                }
+                if seen.contains(b) {
+                    usage(&format!("--browser lists {b} twice"));
+                }
+                seen.push(b.clone());
+            }
+            if operator && seen.iter().any(|b| b != "local") {
+                usage("pegboard mcp --operator drives this machine's browser only");
+            }
             let mut bundles: Vec<mcp::Bundle> = Vec::new();
             for b in tools {
                 if !bundles.contains(&b) {
@@ -463,13 +628,27 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
             }
             let opts = mcp::Options {
                 operator,
+                browsers: seen,
                 tools: bundles,
                 policy: policy.checked(),
             };
             std::process::exit(mcp::run(opts, paths.clone()))
         }
         Cmd::Browser { command } => match command {
-            BrowserCmd::Start => {
+            BrowserCmd::Start { at } if at.browser.as_deref().is_some_and(|b| b != "local") => {
+                let mut core = core_at(paths, &at, None)?;
+                let v: Value = core.call("browser.start", json!({}))?;
+                println!(
+                    "{}",
+                    if v["started"] == true {
+                        "started"
+                    } else {
+                        "already running"
+                    }
+                );
+                Ok(())
+            }
+            BrowserCmd::Start { .. } => {
                 let started = browser_start(paths)?;
                 println!(
                     "{}",
@@ -481,9 +660,17 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
                 );
                 Ok(())
             }
-            BrowserCmd::Stop { yes } => browser_stop(paths, yes),
-            BrowserCmd::Status => {
-                let s: BrowserStatus = call(paths, "browser.status", json!({}))?;
+            BrowserCmd::Stop { at, .. } if at.browser.as_deref().is_some_and(|b| b != "local") => {
+                let mut core = core_at(paths, &at, None)?;
+                let _: Value = core.call("browser.stop", json!({}))?;
+                println!("stopped");
+                Ok(())
+            }
+            BrowserCmd::Stop { yes, .. } => browser_stop(paths, yes),
+            BrowserCmd::List { details } => remote::browser_list(paths, json, details),
+            BrowserCmd::Status { at } => {
+                let s: BrowserStatus =
+                    core_at(paths, &at, None)?.call("browser.status", json!({}))?;
                 if json {
                     print_json(&s);
                 } else {
@@ -514,8 +701,34 @@ fn run(cli: Cli, paths: &Paths) -> Result<(), RpcError> {
         Cmd::Recording { command } => recording(paths, command, json),
         Cmd::Files {
             command: FilesCmd::List,
-        } => files_list(paths, session_of(cli.session), json),
-        Cmd::Agent(argv) => agent_command(paths, session_of(cli.session), argv, json),
+        } => files_list(paths, session_of(cli.session), json, cli.browser),
+        Cmd::Agent(argv) => agent_command(paths, session_of(cli.session), argv, json, cli.browser),
+        Cmd::Login {
+            server,
+            bootstrap,
+            name,
+            ca_file,
+        } => remote::login(paths, &server, bootstrap, name, ca_file),
+        Cmd::Logout => remote::logout(paths),
+        Cmd::Whoami => remote::whoami(paths, json),
+        Cmd::Approve { code } => remote::approve(paths, &code),
+        Cmd::Device { command } => remote::device(paths, command, json),
+        Cmd::Relay { command } => match command {
+            RelayCmd::Enroll {
+                server,
+                name,
+                ca_file,
+            } => remote::relay_enroll(paths, &server, name, ca_file),
+            RelayCmd::Run => std::process::exit(remote::relay_run(paths)),
+            RelayCmd::Install { allow_dev_binary } => {
+                remote::relay_install(paths, allow_dev_binary)
+            }
+            RelayCmd::Uninstall => remote::relay_uninstall(),
+            RelayCmd::Stdio => std::process::exit(remote::relay_stdio(paths)),
+            RelayCmd::Status => remote::relay_status(paths, json),
+            RelayCmd::Forget => remote::relay_forget(paths),
+            RelayCmd::Admin(c) => remote::relay_admin(paths, c),
+        },
     }
 }
 
@@ -534,13 +747,15 @@ fn session_of(flag: Option<String>) -> String {
     id
 }
 
-fn files_list(paths: &Paths, session: String, json: bool) -> Result<(), RpcError> {
-    let (id, token) = parse_handle(&session);
-    let files: Vec<FileInfo> = call(
-        paths,
-        "files.list",
-        json!({ "sessionId": id, "token": token }),
-    )?;
+fn files_list(
+    paths: &Paths,
+    session: String,
+    json: bool,
+    browser: Option<String>,
+) -> Result<(), RpcError> {
+    let h = parse_handle(&session);
+    let files: Vec<FileInfo> = core_at(paths, &At { browser }, Some(&h))?
+        .call("files.list", json!({ "sessionId": h.id, "token": h.token }))?;
     if json {
         print_json(&files);
     } else {
@@ -577,8 +792,9 @@ pub(crate) fn download_lines(output: &Value) -> Vec<String> {
 
 fn profile(paths: &Paths, command: ProfileCmd, json: bool) -> Result<(), RpcError> {
     match command {
-        ProfileCmd::List => {
-            let list: Vec<ProfileInfo> = call(paths, "profile.list", json!({}))?;
+        ProfileCmd::List { at } => {
+            let list: Vec<ProfileInfo> =
+                core_at(paths, &at, None)?.call("profile.list", json!({}))?;
             if json {
                 print_json(&list);
             }
@@ -847,21 +1063,27 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
             url,
             profile,
             policy,
+            at,
         } => {
             // The daemon judges it again; this saves a round trip and works without one.
             let policy = policy.checked();
-            let s: SessionInfo = call(
-                paths,
+            let mut core = core_at(paths, &at, None)?;
+            let s: SessionInfo = core.call(
                 "session.create",
                 SessionCreateParams {
                     name,
                     url,
                     profile,
                     policy,
+                    origin: None,
                 },
             )?;
-            // The handle is `<id>.<token>`; this is the only place a token is printed.
-            let handle = format!("{}.{}", s.id.0, s.token.clone().unwrap_or_default());
+            // The handle is `<id>.<token>` (and `@<relay>` for a remote session); this is the
+            // only place a token is printed.
+            let mut handle = format!("{}.{}", s.id.0, s.token.clone().unwrap_or_default());
+            if let Some(at) = core.suffix() {
+                handle = format!("{handle}@{at}");
+            }
             if json {
                 let mut v = serde_json::to_value(&s).unwrap_or_default();
                 if let Some(map) = v.as_object_mut() {
@@ -874,8 +1096,9 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
                 println!("{handle}");
             }
         }
-        SessionCmd::List => {
-            let list: Vec<SessionInfo> = call(paths, "session.list", json!({}))?;
+        SessionCmd::List { at } => {
+            let list: Vec<SessionInfo> =
+                core_at(paths, &at, None)?.call("session.list", json!({}))?;
             if json {
                 print_json(&list);
             }
@@ -883,12 +1106,11 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
                 println!("{}", describe(s));
             }
         }
-        SessionCmd::Info { id } => {
-            let (id, token) = parse_handle(&id);
-            let s: SessionInfo = call(
-                paths,
+        SessionCmd::Info { id, at } => {
+            let h = parse_handle_or_id(&id);
+            let s: SessionInfo = core_at(paths, &at, Some(&h))?.call(
                 "session.info",
-                json!({ "sessionId": id, "token": token }),
+                json!({ "sessionId": h.id, "token": token_or_null(&h) }),
             )?;
             if json {
                 print_json(&s);
@@ -900,12 +1122,11 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
                 }
             }
         }
-        SessionCmd::Close { id, keep_tabs } => {
-            let (id, token) = parse_handle(&id);
-            let s: SessionInfo = call(
-                paths,
+        SessionCmd::Close { id, keep_tabs, at } => {
+            let h = parse_handle_or_id(&id);
+            let s: SessionInfo = core_at(paths, &at, Some(&h))?.call(
                 "session.close",
-                json!({ "sessionId": id, "keepTabs": keep_tabs, "token": token }),
+                json!({ "sessionId": h.id, "keepTabs": keep_tabs, "token": token_or_null(&h) }),
             )?;
             if json {
                 print_json(&s);
@@ -1169,16 +1390,16 @@ fn agent_command(
     session: String,
     argv: Vec<String>,
     json: bool,
+    browser: Option<String>,
 ) -> Result<(), RpcError> {
-    let (session_id, token) = parse_handle(&session);
-    let r: CommandExecResult = call(
-        paths,
+    let h = parse_handle(&session);
+    let r: CommandExecResult = core_at(paths, &At { browser }, Some(&h))?.call(
         "command.exec",
         CommandExecParams {
-            session_id,
+            session_id: h.id,
             argv,
             timeout_ms: None,
-            token,
+            token: Some(h.token),
         },
     )?;
     if json {
@@ -1209,168 +1430,11 @@ pub(crate) fn failure_reason(r: &CommandExecResult) -> String {
         .unwrap_or_else(|| r.stderr.trim().to_string())
 }
 
-fn socket_answers(paths: &Paths) -> bool {
-    UnixStream::connect(&paths.socket).is_ok()
-}
-
 fn io_failure(what: &str, e: impl std::fmt::Display) -> RpcError {
     error(codes::INTERNAL, format!("{what}: {e}"))
 }
 
-/// Whether some process holds the daemon lock (a daemon is running or starting).
-fn lock_is_held(paths: &Paths) -> bool {
-    matches!(DaemonLock::try_acquire(paths), Ok(None))
-}
-
-/// SIGTERM, then SIGKILL after 10 s, so the daemon can close its browser first.
-fn stop_child(child: &mut std::process::Child) {
-    // SAFETY: plain syscall on a child process of ours.
-    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-fn spawn_daemon(paths: &Paths) -> Result<std::process::Child, RpcError> {
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(paths.home.join("daemon.log"))
-        .map_err(|e| io_failure("opening daemon.log", e))?;
-    let exe = self_exe().map_err(|e| io_failure("finding the executable", e))?;
-    Command::new(exe)
-        .arg("daemon")
-        .stdin(Stdio::null())
-        .stdout(log.try_clone().map_err(|e| io_failure("daemon.log", e))?)
-        .stderr(log)
-        // Its own process group, so a Ctrl-C in this terminal does not stop it.
-        .process_group(0)
-        .spawn()
-        .map_err(|e| io_failure("starting the daemon", e))
-}
-
-/// This executable, symbolic links resolved: a `pegboard` on `PATH` that links to
-/// `/Applications/Pegboard.app/Contents/Helpers/pegboard` (design R20) starts the app's own
-/// daemon, which finds the app's agent-browser beside it.
-fn self_exe() -> std::io::Result<std::path::PathBuf> {
-    canonical_exe(std::env::current_exe()?)
-}
-
-fn canonical_exe(exe: std::path::PathBuf) -> std::io::Result<std::path::PathBuf> {
-    exe.canonicalize()
-}
-
-/// A daemon that answers and is not shutting down.
-fn daemon_is_usable(paths: &Paths) -> bool {
-    Client::connect(paths)
-        .and_then(|mut c| c.call::<_, BrowserStatus>("browser.status", json!({})))
-        .is_ok_and(|s| !s.stopping)
-}
-
-/// Starts the browser and its daemon unless a daemon is usable; `true` when this call
-/// started it. A `config.toml` that cannot be used is a usage error, found before anything
-/// starts (the daemon checks it again). Stock: the daemon is started, and it launches
-/// Chrome. Fork: the Pegboard app is opened, and it starts the daemon.
-pub(crate) fn browser_start(paths: &Paths) -> Result<bool, RpcError> {
-    RecordingConfig::load(paths).map_err(|e| error(codes::INVALID_PARAMS, e))?;
-    let settings = BrowserSettings::load(paths).map_err(|e| error(codes::INVALID_PARAMS, e))?;
-    ensure_home(paths).map_err(|e| io_failure("creating the pegboard home", e))?;
-    match settings.kind {
-        BrowserKind::Stock => start_daemon(paths),
-        BrowserKind::Fork => start_app(paths),
-    }
-}
-
-/// The message when the fork is chosen and not installed.
-const APP_NOT_FOUND: &str = "Pegboard.app not found; set [browser] kind = \"stock\"";
-
-/// Opens the Pegboard app (`open -b`) unless its daemon is usable, and waits for the daemon
-/// it starts to answer.
-fn start_app(paths: &Paths) -> Result<bool, RpcError> {
-    if daemon_is_usable(paths) {
-        return Ok(false);
-    }
-    if installed_app().is_none() {
-        return Err(error(codes::BROWSER_FAILED, APP_NOT_FOUND));
-    }
-    let opened = Command::new("open")
-        .args(["-b", BUNDLE_ID])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| io_failure("running open", e))?;
-    if !opened.success() {
-        return Err(error(codes::BROWSER_FAILED, APP_NOT_FOUND));
-    }
-    let deadline = Instant::now() + START_TIMEOUT;
-    while !daemon_is_usable(paths) {
-        if Instant::now() >= deadline {
-            return Err(error(
-                codes::BROWSER_FAILED,
-                format!(
-                    "Pegboard's daemon did not answer within 20 s; see {}",
-                    paths.home.join("daemon.log").display()
-                ),
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    Ok(true)
-}
-
-/// Starts the daemon (which launches the browser) unless one is usable.
-fn start_daemon(paths: &Paths) -> Result<bool, RpcError> {
-    let log_path = paths.home.join("daemon.log");
-    let deadline = Instant::now() + START_TIMEOUT;
-    let mut child: Option<std::process::Child> = None;
-    let mut spawned = false;
-    loop {
-        if socket_answers(paths) {
-            // A daemon that is shutting down is waited out, then replaced.
-            if daemon_is_usable(paths) {
-                return Ok(spawned);
-            }
-        } else if !spawned && !lock_is_held(paths) {
-            // Nobody serves and nobody is starting (or the one that was has gone): start one.
-            child = Some(spawn_daemon(paths)?);
-            spawned = true;
-        }
-        if let Some(c) = child.as_mut() {
-            if let Ok(Some(status)) = c.try_wait() {
-                // It lost the race to another daemon, which is fine; otherwise it failed.
-                if lock_is_held(paths) {
-                    child = None;
-                } else {
-                    return Err(error(
-                        codes::BROWSER_FAILED,
-                        format!("the daemon exited ({status}); see {}", log_path.display()),
-                    ));
-                }
-            }
-        }
-        if Instant::now() >= deadline {
-            if let Some(c) = child.as_mut() {
-                stop_child(c);
-            }
-            return Err(error(
-                codes::BROWSER_FAILED,
-                format!(
-                    "the daemon did not answer within 20 s; see {}",
-                    log_path.display()
-                ),
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
+pub(crate) use pegboard_core::launcher::{browser_start, socket_answers};
 
 /// Stock: the daemon closes its sessions and its browser (`browser.stop`). Fork: the
 /// browser is asked to quit (`browser.quit`), which closes the person's windows too, so a
@@ -1665,7 +1729,10 @@ mod tests {
         std::os::unix::fs::symlink(&inside, &first).unwrap();
         std::os::unix::fs::symlink(&first, &second).unwrap();
         let want = std::fs::canonicalize(&inside).unwrap();
-        assert_eq!(super::canonical_exe(second).unwrap(), want);
+        assert_eq!(
+            pegboard_core::launcher::canonical_exe(second).unwrap(),
+            want
+        );
         assert!(want.ends_with("Pegboard.app/Contents/Helpers/pegboard"));
     }
 

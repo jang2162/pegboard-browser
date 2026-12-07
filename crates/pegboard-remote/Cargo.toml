@@ -1,0 +1,41 @@
+[package]
+name = "pegboard-remote"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Pegboard's remote side: key store, server client, relay and the remote transport"
+
+[dependencies]
+pegboard-core = { path = "../pegboard-core" }
+pegboard-protocol = { path = "../pegboard-protocol" }
+pegboard-tunnel = { path = "../pegboard-tunnel" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+data-encoding = "2"
+zeroize = "1"
+libc = "0.2"
+tokio.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
+rustls-native-certs = "0.8"
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+time.workspace = true
+rand.workspace = true
+toml = "0.8"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+async-trait = "0.1"
+tempfile.workspace = true
+pegboard-testkit = { path = "../pegboard-testkit" }
+pegboard-server = { path = "../pegboard-server", features = ["hostile-test"] }
+rusqlite = { version = "0.37", features = ["bundled"] }

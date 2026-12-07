@@ -201,6 +201,7 @@ async fn create(h: &Harness, allow: bool, profile: Option<&str>) -> Result<Agent
             url: None,
             profile: profile.map(String::from),
             policy: policy(allow),
+            origin: None,
         })
         .await?;
     h.sessions.lock().unwrap().push(info.id.clone());

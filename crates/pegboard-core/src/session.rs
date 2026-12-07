@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use pegboard_protocol::{
     codes, ActionClass, ProfileInfo, ProfileKind, RpcError, SessionCloseParams,
-    SessionCreateParams, SessionId, SessionInfo, SessionPolicy, SessionState,
+    SessionCreateParams, SessionId, SessionInfo, SessionOrigin, SessionPolicy, SessionState,
 };
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, OnceCell};
@@ -57,6 +57,51 @@ pub fn group_title(name: Option<&str>, id: &SessionId) -> String {
     let mut title: String = name.chars().take(MAX_TITLE_CHARS - 1).collect();
     title.push('…');
     title
+}
+
+/// What a remote session's tab group title starts with (design K11), so that whoever sits at
+/// this machine sees which tabs are driven from elsewhere.
+pub const REMOTE_PREFIX: &str = "[원격] ";
+
+/// The tab group title of a session: `group_title`, after `REMOTE_PREFIX` for a remote one,
+/// the whole at most 60 characters.
+pub fn session_title(name: Option<&str>, id: &SessionId, remote: bool) -> String {
+    let title = group_title(name, id);
+    if !remote {
+        return title;
+    }
+    let room = MAX_TITLE_CHARS - REMOTE_PREFIX.chars().count();
+    let cut = if title.chars().count() <= room {
+        title
+    } else {
+        let mut t: String = title.chars().take(room - 1).collect();
+        t.push('…');
+        t
+    };
+    format!("{REMOTE_PREFIX}{cut}")
+}
+
+/// A remote session's origin as the daemon keeps it: the device is a member ID or `ssh`,
+/// and the name is shown filtered (control, format and direction characters escaped, 60
+/// characters), like other text from outside.
+pub fn checked_origin(o: &SessionOrigin) -> Result<SessionOrigin, RpcError> {
+    let device_ok = o.device == "ssh"
+        || (o.device.starts_with("d_")
+            && o.device.len() <= 40
+            && o.device[2..]
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+    if !device_ok {
+        return Err(rpc_error(
+            codes::INVALID_PARAMS,
+            "origin.device is not a device",
+        ));
+    }
+    Ok(SessionOrigin {
+        via: o.via,
+        device: o.device.clone(),
+        device_name: crate::confirm::details::display_text(&o.device_name, MAX_TITLE_CHARS),
+    })
 }
 
 /// Cycles grey, blue, red, yellow, green, pink, purple, cyan, orange.
@@ -374,7 +419,8 @@ impl SessionManager {
             .await
             .map_err(browser_failed)?;
 
-        let title = group_title(p.name.as_deref(), &id);
+        let origin = p.origin.as_ref().map(checked_origin).transpose()?;
+        let title = session_title(p.name.as_deref(), &id, origin.is_some());
         let color = group_color(usize::try_from(seq).unwrap_or(0));
         let (group, first) = runtime
             .bridge
@@ -435,6 +481,7 @@ impl SessionManager {
             token: None,
             policy: session_policy,
             allowed_for_session: Vec::new(),
+            origin,
         };
         inner.table.lock().unwrap().records.insert(
             id.clone(),
@@ -1715,6 +1762,41 @@ mod tests {
         let e = early_setup_gate(true).unwrap_err();
         assert_eq!(e.code, codes::BROWSER_FAILED);
         assert!(e.message.contains("still setting up"), "{e:?}");
+    }
+
+    #[test]
+    fn remote_sessions_are_marked_in_their_title() {
+        let id = SessionId("s_abcdefgh".into());
+        assert_eq!(session_title(Some("가격"), &id, false), "가격");
+        assert_eq!(session_title(Some("가격"), &id, true), "[원격] 가격");
+        assert_eq!(session_title(None, &id, true), "[원격] s_abcdefgh");
+        let long = session_title(Some(&"a".repeat(200)), &id, true);
+        assert_eq!(long.chars().count(), 60);
+        assert!(long.starts_with("[원격] ") && long.ends_with('…'));
+        let exact = session_title(Some(&"a".repeat(55)), &id, true);
+        assert_eq!(exact, format!("[원격] {}", "a".repeat(55)));
+    }
+
+    #[test]
+    fn origin_is_checked_and_its_name_filtered() {
+        use pegboard_protocol::OriginVia;
+        let o = |device: &str, name: &str| SessionOrigin {
+            via: OriginVia::Relay,
+            device: device.into(),
+            device_name: name.into(),
+        };
+        let got = checked_origin(&o("d_abcdefgh23456712", "lap\u{202e}top\n")).unwrap();
+        assert_eq!(got.device, "d_abcdefgh23456712");
+        let got = checked_origin(&o("d_abc", "evil\u{202E}gnp.exe\nx")).unwrap();
+        assert!(!got.device_name.contains('\u{202E}'));
+        assert!(!got.device_name.contains('\n'));
+        assert!(got.device_name.contains("\\u{202e}"));
+        assert!(checked_origin(&o(&"x".repeat(3), "a")).is_err());
+        assert!(checked_origin(&o("d_ABC", "a")).is_err());
+        assert!(checked_origin(&o("r_abc", "a")).is_err());
+        assert!(checked_origin(&o("ssh", "203.0.113.4")).is_ok());
+        let long = checked_origin(&o("ssh", &"n".repeat(100))).unwrap();
+        assert!(long.device_name.chars().count() <= 61);
     }
 
     #[test]

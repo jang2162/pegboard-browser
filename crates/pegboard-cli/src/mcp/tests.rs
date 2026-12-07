@@ -344,6 +344,7 @@ impl Core for Stub {
 
 fn opts(operator: bool, policy: SessionPolicy) -> Options {
     Options {
+        browsers: vec!["local".into()],
         operator,
         tools: vec![Bundle::Core, Bundle::Tabs],
         policy,
@@ -1697,6 +1698,7 @@ fn bundles_choose_the_action_tools() {
     let names = |tools: Vec<Bundle>| {
         let mut h = Harness::with(
             Options {
+                browsers: vec!["local".into()],
                 operator: false,
                 tools,
                 policy: SessionPolicy::default(),
@@ -1720,6 +1722,7 @@ fn bundles_choose_the_action_tools() {
     assert_eq!(all, words);
     let mut h = Harness::with(
         Options {
+            browsers: vec!["local".into()],
             operator: false,
             tools: vec![Bundle::State],
             policy: SessionPolicy::default(),
@@ -1838,6 +1841,7 @@ fn unwrap_markers(text: &str) -> (String, String) {
 fn everything_agent_browser_says_is_wrapped_in_markers() {
     let mut h = Harness::with(
         Options {
+            browsers: vec!["local".into()],
             operator: false,
             tools: vec![Bundle::All],
             policy: SessionPolicy::default(),
@@ -2034,4 +2038,169 @@ fn handle_shaped_strings_lose_their_token() {
     ));
     h.call("pegboard_click", json!({ "selector": handle }));
     assert!(!h.out.join("\n").contains(token));
+}
+
+// ---- phase 4: browsers (K13) ----
+
+/// A relay's core API as the MCP server sees it: the stub, plus `files.get` (its files are
+/// on another machine).
+#[derive(Clone)]
+struct RemoteStub {
+    inner: Stub,
+    gets: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Core for RemoteStub {
+    fn ensure_running(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        if method == "files.get" {
+            self.gets.lock().unwrap().push(params.clone());
+            let png = b"\x89PNG\r\n\x1a\nremote";
+            return Ok(
+                json!({ "name": params["name"], "bytes": png.len(), "data": data_encoding::BASE64.encode(png) }),
+            );
+        }
+        self.inner.call(method, params)
+    }
+    fn files_dir(&self, _id: &SessionId) -> std::path::PathBuf {
+        std::path::PathBuf::from("/nonexistent")
+    }
+}
+
+fn two_browsers() -> (Harness, Stub, RemoteStub, multi::Routes) {
+    let local = Stub::new();
+    let remote = RemoteStub {
+        inner: Stub::new(),
+        gets: Default::default(),
+    };
+    remote.inner.state.lock().unwrap().next = 500;
+    let routes: multi::Routes = Default::default();
+    let names = vec!["local".to_string(), "office-mac".to_string()];
+    let core = multi::MultiCore::new(
+        names.clone(),
+        vec![Box::new(local.clone()), Box::new(remote.clone())],
+        routes.clone(),
+    );
+    let mut o = opts(false, SessionPolicy::default());
+    o.browsers = names;
+    let owned = Arc::new(Mutex::new(Owned::default()));
+    let h = Harness {
+        server: Server::new(&o, Box::new(core), owned.clone()),
+        stub: local.clone(),
+        owned,
+        next_id: 0,
+        out: Vec::new(),
+    };
+    (h, local, remote, routes)
+}
+
+fn create_schema(h: &mut Harness) -> Value {
+    let reply = h.request("tools/list", json!({}));
+    reply["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "pegboard_session_create")
+        .unwrap()["inputSchema"]
+        .clone()
+}
+
+#[test]
+fn mcp_default_is_local_only() {
+    let mut h = Harness::new(false);
+    assert!(create_schema(&mut h)["properties"].get("browser").is_none());
+    let (err, text) = h.call(
+        "pegboard_session_create",
+        json!({ "browser": "office-mac" }),
+    );
+    assert!(
+        err && text.contains("not one this server may use"),
+        "{text}"
+    );
+    assert!(h.stub.calls_of("session.create").is_empty());
+    let (err, _) = h.call(
+        "pegboard_browser_status",
+        json!({ "browser": "office-mac" }),
+    );
+    assert!(err);
+    // local by name is this machine.
+    h.create(json!({ "browser": "local" }));
+}
+
+#[test]
+fn mcp_refuses_a_browser_outside_its_list() {
+    let (mut h, local, remote, _) = two_browsers();
+    assert_eq!(
+        create_schema(&mut h)["properties"]["browser"]["enum"],
+        json!(["local", "office-mac"])
+    );
+    let (err, text) = h.call("pegboard_session_create", json!({ "browser": "home-mac" }));
+    assert!(
+        err && text.contains("not one this server may use"),
+        "{text}"
+    );
+    assert!(
+        local.calls_of("session.create").is_empty()
+            && remote.inner.calls_of("session.create").is_empty()
+    );
+    // Default: the first. Named: that one; its session's commands go there.
+    h.create(json!({}));
+    assert_eq!(local.calls_of("session.create").len(), 1);
+    let r = h.create(json!({ "browser": "office-mac" }));
+    assert_eq!(remote.inner.calls_of("session.create").len(), 1);
+    let (err, text) = h.call("pegboard_snapshot", json!({ "sessionId": r }));
+    assert!(!err, "{text}");
+    assert_eq!(remote.inner.calls_of("command.exec").len(), 1);
+    assert!(local.calls_of("command.exec").is_empty());
+}
+
+#[test]
+fn mcp_remote_screenshot_comes_back_as_an_image() {
+    let (mut h, _local, remote, _) = two_browsers();
+    let r = h.create(json!({ "browser": "office-mac" }));
+    remote.inner.state.lock().unwrap().exec_reply = Some(Ok(
+        json!({ "success": true, "data": { "path": format!("/Users/someone/.pegboard/sessions/{r}/files/shot.png") } }),
+    ));
+    let reply = h.request(
+        "tools/call",
+        json!({ "name": "pegboard_screenshot", "arguments": { "sessionId": r } }),
+    );
+    let c = reply["result"]["content"].as_array().unwrap().clone();
+    assert_eq!(c.len(), 2, "{c:?}");
+    assert_eq!(c[1]["type"], "image");
+    let got = remote.gets.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0]["name"], "shot.png");
+    assert_eq!(got[0]["sessionId"], r.as_str());
+    assert_eq!(got[0]["token"], token_of(&r));
+}
+
+#[test]
+fn mcp_closes_its_remote_sessions_on_exit() {
+    let (mut h, local, remote, routes) = two_browsers();
+    let a = h.create(json!({}));
+    let r = h.create(json!({ "browser": "office-mac" }));
+    let (l2, r2, routes2) = (local.clone(), remote.clone(), routes.clone());
+    close_created(&h.owned, &move || {
+        Box::new(multi::MultiCore::new(
+            vec!["local".into(), "office-mac".into()],
+            vec![Box::new(l2.clone()), Box::new(r2.clone())],
+            routes2.clone(),
+        )) as Box<dyn Core>
+    });
+    let lc: Vec<String> = local
+        .calls_of("session.close")
+        .iter()
+        .map(|p| p["sessionId"].as_str().unwrap().to_owned())
+        .collect();
+    let rc: Vec<String> = remote
+        .inner
+        .calls_of("session.close")
+        .iter()
+        .map(|p| p["sessionId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(lc, [a]);
+    assert_eq!(rc, [r]);
 }

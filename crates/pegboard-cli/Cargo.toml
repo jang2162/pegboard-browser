@@ -11,16 +11,19 @@ path = "src/main.rs"
 [dependencies]
 pegboard-core = { path = "../pegboard-core" }
 pegboard-protocol = { path = "../pegboard-protocol" }
+pegboard-remote = { path = "../pegboard-remote" }
+pegboard-tunnel = { path = "../pegboard-tunnel" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
 data-encoding = "2"
 rand.workspace = true
 
 [dev-dependencies]
+pegboard-testkit = { path = "../pegboard-testkit" }
 tempfile.workspace = true
 time.workspace = true
 tokio-tungstenite.workspace = true

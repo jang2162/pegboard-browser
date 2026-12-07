@@ -1,0 +1,25 @@
+[package]
+name = "pegboard-tunnel"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Identities, the signed account log, pairing and the end-to-end channel (no I/O)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+rand.workspace = true
+data-encoding = "2"
+subtle = "2.6"
+zeroize = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+hkdf = "0.12"
+ed25519-dalek = { version = "2.2", features = ["rand_core", "zeroize"] }
+x25519-dalek = { version = "2.0", features = ["static_secrets", "zeroize"] }
+snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom", "use-sha2"] }
+spake2 = "0.4"
+
+[dev-dependencies]
+proptest = "1"

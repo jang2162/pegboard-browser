@@ -274,6 +274,15 @@ struct SessionIdParams {
     token: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FilesGetParams {
+    session_id: SessionId,
+    #[serde(default)]
+    token: Option<String>,
+    name: String,
+}
+
 /// Unknown fields are refused: a misspelt `keepTabs` would close the tabs.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -872,6 +881,25 @@ impl Daemon {
                 self.authorize(&id, p.token.as_deref())?;
                 to_value(list_files(&self.paths.session_files(&id)))
             }
+            // A file of the session's files directory by name (a remote screenshot, design
+            // 6.10): a regular file directly inside, links not followed, 5 MiB at most.
+            "files.get" => {
+                let p: FilesGetParams = params(p)?;
+                let id = checked_session(&p.session_id)?;
+                self.authorize(&id, p.token.as_deref())?;
+                let dir = self.paths.session_files(&id);
+                let name = p.name.clone();
+                let bytes = tokio::task::spawn_blocking(move || {
+                    crate::downloads::read_session_file(&dir, &name, crate::downloads::MAX_FILE_GET)
+                })
+                .await
+                .map_err(|e| internal(e.to_string()))??;
+                to_value(pegboard_protocol::FileData {
+                    name: p.name,
+                    bytes: bytes.len() as u64,
+                    data: data_encoding::BASE64.encode(&bytes),
+                })
+            }
             "recording.list" => {
                 let store = self.store.clone();
                 let list = tokio::task::spawn_blocking(move || store.list())
@@ -992,6 +1020,7 @@ impl Daemon {
             AGENT_BROWSER_VERSION,
         );
         manifest.record = info.policy.record.clone();
+        manifest.origin = info.origin.clone();
         let (log, manifest) = match self.store.open(manifest) {
             Ok(log) => {
                 let manifest = log.manifest_handle();
@@ -1882,6 +1911,7 @@ mod tests {
             token: None,
             policy: SessionPolicy::default(),
             allowed_for_session: Vec::new(),
+            origin: None,
         };
         assert!(with_grants(&broker, info.clone())
             .allowed_for_session
