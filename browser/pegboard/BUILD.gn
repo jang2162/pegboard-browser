@@ -4,7 +4,8 @@
 # (pegboard-cdp-domain.patch), //pegboard/browser_parts (the browser-wide parts:
 # agent profiles' marks, //pegboard/bootstrap, which starts pegboardd with the
 # DevTools pipe, //pegboard/updater, the Sparkle updater, and
-# //pegboard/bookmarks, the bookmark sets) from //chrome/browser
+# //pegboard/bookmarks, the bookmark sets, and //pegboard/webui,
+# chrome://pegboard, also used by //pegboard/devtools) from //chrome/browser
 # (pegboard-bootstrap.patch), and //pegboard/bookmarks:bar_hooks from the
 # bookmark bar (pegboard-bookmark-sets.patch). They share //pegboard/common and
 # //pegboard/ui.

@@ -28,12 +28,14 @@ use crate::link::BrowserLink;
 use crate::paths::{ensure, Paths};
 use crate::profiles::{rpc_error, Profiles};
 use crate::proxy::server::{LinkUpstream, ProxyServer};
-use crate::recording::config::RecordingConfig;
+use crate::recording::config::{LiveConfig, RecordingConfig};
 use crate::recording::recorder::{Recorder, RecorderOptions};
 use crate::recording::replay::ReplayServer;
 use crate::recording::store::RecordingStore;
 use crate::runner::{Runner, AGENT_BROWSER_VERSION};
 use crate::session::SessionManager;
+use crate::ui::history::History;
+use crate::ui::{Topic, UiAnswer, UiBackend, UiError, UiNotifier};
 
 /// Time one session may take to close while the daemon shuts down.
 const SESSION_CLOSE_LIMIT: Duration = Duration::from_secs(15);
@@ -118,12 +120,22 @@ pub struct Daemon {
     recorder: Arc<Recorder>,
     /// The recordings on disk and their retention.
     store: Arc<RecordingStore>,
-    /// Serves the replay page (`recording.open`); its tokens end with the daemon.
-    replay: Arc<ReplayServer>,
+    /// Serves the replay page (`recording.open`) on stock Chrome; its tokens end with the
+    /// daemon. None on the fork: chrome://pegboard shows recordings there (3-3 U18), and the
+    /// daemon listens for nothing but the session proxies.
+    replay: Option<Arc<ReplayServer>>,
     /// Kept alive for the daemon's lifetime (it serves the session endpoints).
     _proxy: Arc<ProxyServer>,
     /// Commands that ask a person wait here (`confirm.*`).
     confirm: Arc<ConfirmBroker>,
+    /// Tells the built-in Pegboard page what changed (fork only).
+    ui_notifier: Option<UiNotifier>,
+    /// The page's past decisions, cached per recording.
+    history: History,
+    /// One settings write at a time.
+    settings_lock: tokio::sync::Mutex<()>,
+    /// The recording settings in force (the recorder and the store read them).
+    recording: LiveConfig,
     chrome_version: String,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
     /// Set once shutdown begins; new sessions and commands are refused from then on.
@@ -333,6 +345,15 @@ struct RecordTargetParams {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TestSettingsParams {
+    session_id: SessionId,
+    #[serde(default)]
+    token: Option<String>,
+    recording: crate::ui::settings::RecordingSettings,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SetScreenParams {
     session_id: SessionId,
@@ -474,46 +495,76 @@ impl Daemon {
             .await?,
         );
         let profiles = Profiles::load(&paths)?;
-        // The settings read at start; the file is not read again.
+        // The settings read at start, then those the Pegboard page saves (`apply_settings`).
+        let recording = LiveConfig::new(recording);
         let store = RecordingStore::new(paths.clone(), recording.clone());
         let recorder = Recorder::start(RecorderOptions {
             link: browser.link.clone(),
             agents: browser.agents.clone(),
-            config: recording,
+            config: recording.clone(),
         });
         // Before the sessions: its port is one of pegboard's own, which they never reach.
-        let replay = ReplayServer::start(paths.clone()).await?;
+        let replay = if browser.is_fork() {
+            None
+        } else {
+            Some(ReplayServer::start(paths.clone()).await?)
+        };
         let sessions = SessionManager::new(
             browser.clone(),
             proxy.clone(),
             profiles,
             paths.clone(),
             recorder.clone(),
-            vec![replay.port()],
+            replay.iter().map(|r| r.port()).collect(),
         );
         // Once, here: it is what lets the runner tell `tab_gone` from other failures.
         runner.set_session_targets_provider(sessions.targets_fn());
         let (stop, _) = watch::channel(false);
         let idle = idle_period(crate::testenv::var("PEGBOARD_TEST_IDLE_SECS").as_deref());
         let confirm = ConfirmBroker::new(confirm_timeout());
-        let daemon = Arc::new_cyclic(|me| Daemon {
-            paths,
-            browser,
-            sessions,
-            runner,
-            recorder,
-            store,
-            replay,
-            _proxy: proxy,
-            confirm,
-            chrome_version,
-            slots: Mutex::new(HashMap::new()),
-            stopping: AtomicBool::new(false),
-            idle,
-            shutdown_done: AsyncMutex::new(false),
-            stop,
-            me: me.clone(),
+        let daemon = Arc::new_cyclic(|me: &Weak<Daemon>| {
+            // The built-in page's requests are answered by this daemon (fork only); until
+            // it is assembled they get `internal`.
+            let backend: Weak<dyn UiBackend> = me.clone();
+            let ui_notifier = browser.serve_ui(backend).map(|(_, notifier)| notifier);
+            Daemon {
+                paths,
+                browser,
+                sessions,
+                runner,
+                recorder,
+                store,
+                replay,
+                _proxy: proxy,
+                confirm,
+                ui_notifier,
+                history: History::default(),
+                settings_lock: tokio::sync::Mutex::new(()),
+                recording,
+                chrome_version,
+                slots: Mutex::new(HashMap::new()),
+                stopping: AtomicBool::new(false),
+                idle,
+                shutdown_done: AsyncMutex::new(false),
+                stop,
+                me: me.clone(),
+            }
         });
+        // A confirmation asked or ended: the page reads them again.
+        if daemon.ui_notifier.is_some() {
+            let mut notices = daemon.confirm.observe();
+            let weak = Arc::downgrade(&daemon);
+            tokio::spawn(async move {
+                loop {
+                    match notices.recv().await {
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    }
+                    let Some(d) = weak.upgrade() else { return };
+                    d.changed(&[Topic::Confirmations]);
+                }
+            });
+        }
         // What a person may allow for the rest of a session depends on its policy.
         let weak = Arc::downgrade(&daemon);
         daemon
@@ -785,6 +836,20 @@ impl Daemon {
                 let set = self.recorder.set_screen_for_test(&id, p.on).await;
                 Ok(json!({ "set": set }))
             }
+            // Test hook: saves the recording settings as the Pegboard page does (stock Chrome
+            // has no page): written to config.toml and put in force. Needs a session's
+            // token, like the other hooks.
+            "test.setSettings" if crate::testenv::hooks() => {
+                let p: TestSettingsParams = params(p)?;
+                let id = checked_session(&p.session_id)?;
+                self.authorize(&id, p.token.as_deref())?;
+                // The file as it is when the save takes its turn.
+                let (config, _) = self
+                    .save_settings(p.recording, None)
+                    .await
+                    .map_err(|e| invalid(format!("{}: {}", e.code, e.message)))?;
+                Ok(json!({ "recording": crate::ui::settings::recording_json(&config) }))
+            }
             // Test hook: how many virtual connections ride the daemon's one browser
             // connection now. Needs a session's token, like the other hooks.
             "test.linkStats" if crate::testenv::hooks() => {
@@ -826,7 +891,22 @@ impl Daemon {
                 let p: OpenParams = params(p)?;
                 // Checks the id and that the recording is there (and not being deleted).
                 self.store.get(&p.recording_id)?;
-                let (url, expires) = self.replay.grant(&p.recording_id);
+                // The fork: the person's window shows chrome://pegboard/recordings/<id>.
+                let Some(replay) = &self.replay else {
+                    self.browser
+                        .conn
+                        .send(
+                            "Pegboard.openUi",
+                            json!({ "path": format!("recordings/{}", p.recording_id) }),
+                            None,
+                        )
+                        .await
+                        .map_err(|e| {
+                            internal(format!("could not open the Pegboard page: {e:#}"))
+                        })?;
+                    return Ok(json!({ "opened": "pegboard" }));
+                };
+                let (url, expires) = replay.grant(&p.recording_id);
                 let expires_at = expires
                     .format(&time::format_description::well_known::Rfc3339)
                     .unwrap_or_default();
@@ -836,7 +916,9 @@ impl Daemon {
             // `pegboard mcp --operator`).
             "recording.keep" => {
                 let p: KeepParams = params(p)?;
-                to_value(self.store.set_keep(&p.recording_id, p.keep)?)
+                let summary = self.store.set_keep(&p.recording_id, p.keep)?;
+                self.changed(&[Topic::Recordings]);
+                to_value(summary)
             }
             "recording.delete" => {
                 let p: DeleteParams = params(p)?;
@@ -844,6 +926,7 @@ impl Daemon {
                 tokio::task::spawn_blocking(move || store.delete(&p.recording_id))
                     .await
                     .map_err(|e| internal(e.to_string()))??;
+                self.changed(&[Topic::Recordings]);
                 Ok(json!({}))
             }
             "recording.prune" => {
@@ -854,6 +937,9 @@ impl Daemon {
                     .await
                     .map_err(|e| internal(e.to_string()))?
                     .map_err(|e| internal(e.to_string()))?;
+                if !actions.is_empty() {
+                    self.changed(&[Topic::Recordings]);
+                }
                 Ok(json!({ "actions": actions }))
             }
             other => Err(rpc_error(
@@ -959,6 +1045,7 @@ impl Daemon {
             self.discard(&id, Some(log), true).await;
             return Err(rpc_error(codes::NOT_RUNNING, "pegboard is shutting down"));
         }
+        self.changed(&[Topic::Sessions, Topic::Recordings]);
         Ok(SessionInfo {
             token: Some(token),
             ..info
@@ -1128,6 +1215,7 @@ impl Daemon {
         } else {
             self.confirm.reopen_session(&id);
         }
+        self.changed(&[Topic::Sessions, Topic::Recordings]);
         self.prune_soon();
         result
     }
@@ -1138,7 +1226,14 @@ impl Daemon {
             return;
         }
         let store = self.store.clone();
-        tokio::task::spawn_blocking(move || prune_now(&store));
+        let notifier = self.ui_notifier.clone();
+        tokio::task::spawn_blocking(move || {
+            if prune_now(&store) {
+                if let Some(n) = notifier {
+                    n.notify(Topic::Recordings);
+                }
+            }
+        });
     }
 
     async fn exec(&self, p: CommandExecParams) -> Result<CommandExecResult, RpcError> {
@@ -1167,6 +1262,8 @@ impl Daemon {
             // starts a fresh daemon.
             self.runner.kill_daemon(&id);
         }
+        // Its last command and its recording changed.
+        self.changed(&[Topic::Sessions, Topic::Recordings]);
         result
     }
 
@@ -1180,7 +1277,7 @@ impl Daemon {
             return;
         }
         *done = true;
-        stop_taking_requests(&self.stopping, &self.replay);
+        stop_taking_requests(&self.stopping, self.replay.as_deref());
         let slots: Vec<(SessionId, Arc<Slot>)> = self.slots.lock().unwrap().drain().collect();
         let browser_alive = !self.browser.has_exited();
         for (id, slot) in slots {
@@ -1206,20 +1303,28 @@ fn with_grants(confirm: &ConfirmBroker, info: SessionInfo) -> SessionInfo {
 
 /// The first step of shutting down: new sessions and commands are refused, and no replay
 /// link outlives the daemon.
-fn stop_taking_requests(stopping: &AtomicBool, replay: &ReplayServer) {
+fn stop_taking_requests(stopping: &AtomicBool, replay: Option<&ReplayServer>) {
     stopping.store(true, Ordering::SeqCst);
-    replay.revoke_all();
+    if let Some(replay) = replay {
+        replay.revoke_all();
+    }
 }
 
 /// The retention rules, now; what was done goes to daemon.log.
-fn prune_now(store: &RecordingStore) {
+/// Runs the retention rules; whether they changed anything.
+fn prune_now(store: &RecordingStore) -> bool {
     match store.prune(time::OffsetDateTime::now_utc(), false) {
         Ok(done) => {
+            let any = !done.is_empty();
             for action in done {
                 eprintln!("pegboard: retention: {action:?}");
             }
+            any
         }
-        Err(e) => eprintln!("pegboard: retention: {e}"),
+        Err(e) => {
+            eprintln!("pegboard: retention: {e}");
+            false
+        }
     }
 }
 
@@ -1265,6 +1370,256 @@ fn status_of(
         stopping,
         hosted: browser.is_hosted(),
         version: crate::version().to_string(),
+    }
+}
+
+/// `sessions.*` of the page: one session id.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UiSessionParams {
+    session_id: SessionId,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UiFrameParams {
+    recording_id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UiSettingsParams {
+    recording: crate::ui::settings::RecordingSettings,
+    expected_version: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UiNoParams {}
+
+/// Each class's default verdict (`allow`, `ask`, `deny`), for the page's policy table.
+fn class_defaults() -> Value {
+    use crate::policy::{class_default, ClassDefault};
+    let mut out = serde_json::Map::new();
+    for class in pegboard_protocol::ActionClass::ALL {
+        let word = match class_default(class) {
+            ClassDefault::Allow => "allow",
+            ClassDefault::Ask => "ask",
+            ClassDefault::Deny => "deny",
+        };
+        out.insert(class.as_str().to_string(), json!(word));
+    }
+    Value::Object(out)
+}
+
+/// The page's params as `T` (unknown fields refused).
+fn ui_params<T: DeserializeOwned>(p: Value) -> Result<T, UiError> {
+    serde_json::from_value(p).map_err(|e| UiError::bad_params(format!("bad params: {e}")))
+}
+
+fn ui_json<T: Serialize>(v: T) -> Result<UiAnswer, UiError> {
+    serde_json::to_value(v)
+        .map(UiAnswer::Json)
+        .map_err(|e| UiError::internal(e.to_string()))
+}
+
+/// A blocking job of the page's (the store, files), off the async threads.
+async fn ui_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, UiError> + Send + 'static,
+) -> Result<T, UiError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| UiError::internal(e.to_string()))?
+}
+
+impl Daemon {
+    /// Tells the built-in page's open tabs to read these again (fork only).
+    fn changed(&self, topics: &[Topic]) {
+        if let Some(n) = &self.ui_notifier {
+            for t in topics {
+                n.notify(*t);
+            }
+        }
+    }
+
+    async fn ui_call(&self, method: &str, p: Value) -> Result<UiAnswer, UiError> {
+        match method {
+            "overview" => {
+                let _: UiNoParams = ui_params(p)?;
+                let store = self.store.clone();
+                let list =
+                    ui_blocking(move || store.list().map_err(|e| UiError::internal(e.to_string())))
+                        .await?;
+                let sessions: Vec<SessionInfo> = self
+                    .sessions
+                    .list()
+                    .into_iter()
+                    .map(|s| with_grants(&self.confirm, s))
+                    .map(|mut s| {
+                        s.name = crate::ui::shown_name(&s.name);
+                        s.profile = crate::ui::shown_profile(&s.profile);
+                        s
+                    })
+                    .collect();
+                // The cards say what the dialog says: the profile's directory (U20).
+                let pending = crate::ui::pending_as_shown(self.confirm.pending());
+                ui_json(json!({
+                    "status": self.status(),
+                    "sessions": sessions,
+                    "pending": pending,
+                    "storage": { "totalBytes": list.total_bytes, "keptBytes": list.kept_bytes },
+                    "classDefaults": class_defaults(),
+                }))
+            }
+            "recordings.list" => {
+                let p: crate::ui::ListParams = ui_params(p)?;
+                let store = self.store.clone();
+                let list =
+                    ui_blocking(move || store.list().map_err(|e| UiError::internal(e.to_string())))
+                        .await?;
+                crate::ui::recordings_page(list, &p).map(UiAnswer::Json)
+            }
+            "recordings.get" => {
+                let p: RecordingParams = ui_params(p)?;
+                let paths = self.paths.clone();
+                ui_blocking(move || {
+                    let model = crate::recording::replay::model::build(&paths, &p.recording_id)
+                        .map_err(|e| match e.kind() {
+                            std::io::ErrorKind::NotFound
+                            | std::io::ErrorKind::InvalidInput
+                            | std::io::ErrorKind::InvalidData => {
+                                UiError::not_found("no such recording")
+                            }
+                            _ => UiError::internal(e.to_string()),
+                        })?;
+                    ui_json(model)
+                })
+                .await
+            }
+            "recordings.frame" => {
+                let p: UiFrameParams = ui_params(p)?;
+                let paths = self.paths.clone();
+                ui_blocking(move || {
+                    crate::ui::read_frame(&paths, &p.recording_id, &p.name).map(UiAnswer::Bytes)
+                })
+                .await
+            }
+            "recordings.keep" => {
+                let p: KeepParams = ui_params(p)?;
+                let summary = self
+                    .store
+                    .set_keep(&p.recording_id, p.keep)
+                    .map_err(UiError::from_rpc)?;
+                self.changed(&[Topic::Recordings]);
+                ui_json(summary)
+            }
+            "recordings.delete" => {
+                let p: DeleteParams = ui_params(p)?;
+                let store = self.store.clone();
+                ui_blocking(move || store.delete(&p.recording_id).map_err(UiError::from_rpc))
+                    .await?;
+                self.changed(&[Topic::Recordings]);
+                ui_json(json!({}))
+            }
+            "confirmations.history" => {
+                let _: UiNoParams = ui_params(p)?;
+                let me = self.me().map_err(UiError::from_rpc)?;
+                let mut decisions = ui_blocking(move || {
+                    me.history
+                        .list(&me.paths)
+                        .map_err(|e| UiError::internal(e.to_string()))
+                })
+                .await?;
+                for d in &mut decisions {
+                    d.session_name = crate::ui::shown_name(&d.session_name);
+                }
+                ui_json(json!({ "decisions": decisions }))
+            }
+            "confirmations.respond" => crate::ui::respond(&self.confirm, p),
+            "sessions.tabs" => {
+                let p: UiSessionParams = ui_params(p)?;
+                let id = checked_session(&p.session_id).map_err(UiError::from_rpc)?;
+                let info = self.sessions.info(&id).map_err(UiError::from_rpc)?;
+                ui_json(json!({ "targetIds": info.targets, "profile": info.profile }))
+            }
+            "sessions.close" => {
+                let p: UiSessionParams = ui_params(p)?;
+                let id = checked_session(&p.session_id).map_err(UiError::from_rpc)?;
+                let slot = self.open_slot(&id).map_err(UiError::from_rpc)?;
+                let info = self
+                    .close_open_slot(id, slot, false)
+                    .await
+                    .map_err(UiError::from_rpc)?;
+                ui_json(info)
+            }
+            "settings.get" => {
+                let _: UiNoParams = ui_params(p)?;
+                let paths = self.paths.clone();
+                let (config, version) =
+                    ui_blocking(move || crate::ui::settings::get(&paths)).await?;
+                // In force: what the recorder and the store use now. It differs from the file
+                // only after a hand edit (the file is read at start and when saved here).
+                let in_force = self.recording.get();
+                ui_json(json!({
+                    "recording": crate::ui::settings::recording_json(&config),
+                    "version": version,
+                    "inForce": crate::ui::settings::recording_json(&in_force),
+                    "fileMatches": *in_force == config,
+                    "policyDefaults": pegboard_protocol::SessionPolicy::default(),
+                    "classDefaults": class_defaults(),
+                    "status": self.status(),
+                }))
+            }
+            "settings.set" => {
+                let p: UiSettingsParams = ui_params(p)?;
+                let (config, version) = self
+                    .save_settings(p.recording, Some(p.expected_version))
+                    .await?;
+                ui_json(json!({
+                    "recording": crate::ui::settings::recording_json(&config),
+                    "version": version,
+                }))
+            }
+            _ => Err(UiError::bad_params("unknown method")),
+        }
+    }
+
+    /// Writes the recording settings (`settings.set`, one at a time).
+    async fn save_settings(
+        &self,
+        new: crate::ui::settings::RecordingSettings,
+        expected_version: Option<String>,
+    ) -> Result<(RecordingConfig, String), UiError> {
+        let saved = crate::ui::settings::save(
+            &self.settings_lock,
+            &self.paths,
+            new,
+            expected_version,
+            |config| self.apply_settings(config),
+        )
+        .await?;
+        self.changed(&[Topic::Settings]);
+        Ok(saved)
+    }
+
+    /// Puts saved recording settings in force (3-3 design U19): the recorder closes what
+    /// they close at once and opens what they open from the next navigation; shorter
+    /// retention prunes now; a new per-recording limit counts from the next recording.
+    fn apply_settings(&self, new: RecordingConfig) {
+        // The recorder puts them in force (its LiveConfig is `self.recording`) under its
+        // state lock.
+        let old = self.recorder.apply_settings(new.clone());
+        if new.max_age_days < old.max_age_days || new.max_total_gb < old.max_total_gb {
+            self.prune_soon();
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl UiBackend for Daemon {
+    async fn call(&self, method: &str, params: Value) -> Result<UiAnswer, UiError> {
+        self.ui_call(method, params).await
     }
 }
 
@@ -1389,6 +1744,37 @@ mod tests {
         assert_eq!(e.code, codes::INVALID_PARAMS);
     }
 
+    /// The page's methods are answered only over the `Pegboard` domain (`ui_call`), never by
+    /// the socket's dispatch, which falls back to `unknown_method` for them (the real
+    /// daemon is asked in e2e_recording `socket_does_not_offer_ui_methods`).
+    #[test]
+    fn socket_does_not_offer_ui_methods() {
+        let src = include_str!("service.rs");
+        let start = src.find("    async fn dispatch(").unwrap();
+        let end = start + src[start..].find("\n    fn status(").unwrap();
+        let dispatch = &src[start..end];
+        for (m, _) in crate::ui::methods::METHODS {
+            assert!(
+                !dispatch.contains(&format!("\"{m}\"")),
+                "{m} in the socket's dispatch"
+            );
+        }
+        // Of the page's code, only the settings save (the test hook) is reachable.
+        let rest = dispatch.replace("crate::ui::settings::recording_json", "");
+        let rest = rest.replace("save_settings(", "");
+        for word in [
+            "ui_call",
+            "UiBackend",
+            "ui::",
+            "methods::",
+            "lookup(",
+            "UiError",
+        ] {
+            assert!(!rest.contains(word), "{word} in the socket's dispatch");
+        }
+        assert!(dispatch.contains("codes::UNKNOWN_METHOD"));
+    }
+
     #[test]
     fn oversized_argv_is_refused() {
         let words = |n: usize, len: usize| vec!["a".repeat(len); n];
@@ -1468,7 +1854,7 @@ mod tests {
         };
         assert_eq!(status(&path), "200");
         let stopping = AtomicBool::new(false);
-        stop_taking_requests(&stopping, &replay);
+        stop_taking_requests(&stopping, Some(&replay));
         assert!(stopping.load(Ordering::SeqCst));
         assert_eq!(status(&path), "404");
     }

@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pegboard <noreply@pegboard.invalid>
+Date: Fri, 4 Dec 2026 15:00:00 +0900
+Subject: [PATCH] pegboard-ui.patch
+
+Extensions can neither open nor capture chrome://pegboard, Pegboard's own page (recordings, confirmations, settings), as upstream already keeps them from chrome://feedback: tabs.create, tabs.update and windows.create refuse it (ExtensionTabUtil::PrepareURLForNavigation) and tabs.captureVisibleTab refuses a tab showing it (ChromeExtensionsClient::IsCapturableURL). Scripts and the debugger are refused there by upstream already (a chrome:// page is a restricted URL). The host is written out because //chrome/common cannot depend on //pegboard. Touches chrome/browser/extensions/extension_tab_util.cc and chrome/common/extensions/chrome_extensions_client.cc.
+---
+ chrome/browser/extensions/extension_tab_util.cc      | 3 ++-
+ chrome/common/extensions/chrome_extensions_client.cc | 3 ++-
+ 2 files changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/extensions/extension_tab_util.cc b/chrome/browser/extensions/extension_tab_util.cc
+index dd919b9675f6..6b588d21f97e 100644
+--- a/chrome/browser/extensions/extension_tab_util.cc
++++ b/chrome/browser/extensions/extension_tab_util.cc
+@@ -1173,7 +1173,8 @@ base::expected<GURL, std::string> ExtensionTabUtil::PrepareURLForNavigation(
+   // more of a native surface that shouldn't be accessible to (or triggerable
+   // by) extensions.
+   if (extension && url.SchemeIs(content::kChromeUIScheme) &&
+-      (url.host() == chrome::kChromeUIFeedbackHost
++      (url.host() == chrome::kChromeUIFeedbackHost ||
++       url.host() == "pegboard"  // Pegboard's own page (pegboard-ui.patch)
+ #if BUILDFLAG(IS_CHROMEOS)
+        || url.host() == ash::kChromeUIOSFeedbackHost
+ #endif
+diff --git a/chrome/common/extensions/chrome_extensions_client.cc b/chrome/common/extensions/chrome_extensions_client.cc
+index 8b1b79fefcdd..39f249f86119 100644
+--- a/chrome/common/extensions/chrome_extensions_client.cc
++++ b/chrome/common/extensions/chrome_extensions_client.cc
+@@ -170,7 +170,8 @@ bool ChromeExtensionsClient::IsCapturableURL(const GURL& url,
+   // triggerable by) extensions.
+   // See also https://crbug.com/477664550.
+   if (url.SchemeIs(content::kChromeUIScheme) &&
+-      (url.host() == chrome::kChromeUIFeedbackHost
++      (url.host() == chrome::kChromeUIFeedbackHost ||
++       url.host() == "pegboard"  // Pegboard's own page (pegboard-ui.patch)
+ #if BUILDFLAG(IS_CHROMEOS)
+        || url.host() == ash::kChromeUIOSFeedbackHost
+ #endif

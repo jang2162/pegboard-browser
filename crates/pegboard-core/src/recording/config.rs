@@ -73,7 +73,8 @@ impl RecordingConfig {
         file.recording.checked()
     }
 
-    fn checked(mut self) -> Result<RecordingConfig, String> {
+    /// The checks every way in makes (the file at start, the Pegboard page's settings).
+    pub fn checked(mut self) -> Result<RecordingConfig, String> {
         if !MAX_AGE_DAYS.contains(&self.max_age_days) {
             return Err(format!(
                 "max_age_days must be from {} to {} (is {})",
@@ -146,6 +147,36 @@ impl RecordingConfig {
             _ if target_of(&parsed).is_none() => true,
             _ => host_listed(&parsed, &self.screen_off_domains),
         }
+    }
+}
+
+/// The recording settings in force, shared by the recorder and the store: the file's at
+/// start, then each one the Pegboard page saves (3-3 design U19). Readers take a snapshot.
+#[derive(Clone, Default)]
+pub struct LiveConfig(std::sync::Arc<std::sync::RwLock<std::sync::Arc<RecordingConfig>>>);
+
+impl LiveConfig {
+    pub fn new(config: RecordingConfig) -> LiveConfig {
+        LiveConfig(std::sync::Arc::new(std::sync::RwLock::new(
+            std::sync::Arc::new(config),
+        )))
+    }
+
+    /// The settings now.
+    pub fn get(&self) -> std::sync::Arc<RecordingConfig> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Puts `config` in force; the settings before.
+    pub fn set(&self, config: RecordingConfig) -> std::sync::Arc<RecordingConfig> {
+        let mut now = self.0.write().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *now, std::sync::Arc::new(config))
+    }
+}
+
+impl From<RecordingConfig> for LiveConfig {
+    fn from(config: RecordingConfig) -> LiveConfig {
+        LiveConfig::new(config)
     }
 }
 

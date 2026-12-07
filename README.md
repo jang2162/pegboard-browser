@@ -16,6 +16,8 @@ AI 에이전트가 브라우저를 쓰되, 사람이 쓰는 브라우저 데이�
 
 **3c단계(배포).** 서명·공증한 `Pegboard.app`을 깃허브 릴리스의 DMG로 설치하고, 앱이 Sparkle로 스스로 업데이트한다(채널 `stable`, `canary`). 첫 배포 빌드 `156.0.8078.109-pb.1`~`pb.3`을 2026-12-02에 냈고 `pb.3`이 첫 안정판이다. 사람이 고르는 업데이트와 종료 때 설치되는 자동 업데이트를 실제 피드로 왕복해 확인했다. 업스트림 손 패치는 파일 18개, 129줄(3c에서 +9줄: 도움말 화면의 업데이트 줄, 키체인 항목 이름). 배포는 CI가 아니라 개발 기기의 `browser/scripts/release.sh`로 한다([browser/release/README.md](browser/release/README.md)).
 
+**3-3단계(내장 Pegboard 화면).** 포크에 브라우저 안의 `chrome://pegboard`가 생겼다(아래 "Pegboard 화면"): 지금 세션과 확인, 녹화 목록과 그 자리의 재생, 지난 결정, 녹화 설정. `recording open`은 포크에서 이 화면으로 열고 루프백 재생 서버를 띄우지 않는다. 사람 프로필에서만 열리고 데이터는 파이프로만 오간다. 업스트림 손 패치는 파일 27개, 203줄(3-3에서 +6줄: 확장 프로그램이 이 페이지를 열거나 찍지 못하게). 자동 시험은 끝났고(2026-12-04) 사람 확인은 [목록](docs/plans/phase3-3-notes/manual-check.md)만 있다(아직 안 함). 사이드 패널은 하지 않았다.
+
 ## 준비
 
 - Rust (stable). `cargo build --release`로 `target/release/pegboard`를 만든다.
@@ -106,7 +108,7 @@ pegboard session info "$PEGBOARD_SESSION"   # 세션과 정책
 pegboard session list         # 세션 목록 (토큰은 나오지 않는다)
 pegboard recording list       # 녹화 목록 (크기, 화면, keep, 실패 수; --session, --failed, --kept)
 pegboard recording show <기록 id>     # 동작 기록 (텍스트)
-pegboard recording open <기록 id>     # 재생 화면을 기본 브라우저로 (링크는 30분)
+pegboard recording open <기록 id>     # 포크: 사람 창의 Pegboard 화면에서, 순정: 기본 브라우저로 (링크는 30분)
 pegboard recording keep <기록 id>     # 보존 정리에서 빼기 (unkeep으로 되돌림)
 pegboard recording delete <기록 id>   # 진행 중인 녹화는 recording_running
 pegboard recording prune --dry-run    # 지금 정리하면 지울 것
@@ -286,17 +288,29 @@ kind = "fork"                # "fork"(Pegboard.app) 또는 "stock"(순정 Chrome
 
 ```bash
 pegboard recording list --failed      # 실패가 있는 녹화
-pegboard recording open <기록 id>      # 사람의 기본 브라우저에서 재생 화면을 연다
+pegboard recording open <기록 id>      # 녹화 하나를 재생 화면으로 연다
 ```
 
-- 데몬이 루프백(`127.0.0.1`)의 자기 포트에 그 녹화 하나에만 쓰는 일회용 링크를 만들고, CLI가 macOS `open`으로 기본 브라우저에서 연다(에이전트 창에서 열지 않는다). 링크는 30분 동안, 또는 데몬이 끝날 때까지 쓸 수 있다. 끝나면 다시 `recording open`을 한다. `open`에 실패하면 링크를 찍고 종료 코드 1로 끝난다.
+- **포크(3단계 앱)**: 사람 창의 Pegboard 화면(`chrome://pegboard/recordings/<id>`)에서 연다(아래 "Pegboard 화면"). 데몬은 루프백 재생 서버를 띄우지 않고, CLI는 `opened <id> in Pegboard`를 찍는다(`--json`: `{"opened":"pegboard"}`). 사람 창이 없으면 새로 연다. 에이전트 창에서는 열지 않는다.
+- **순정 모드(개발·시험용)**: 데몬이 루프백(`127.0.0.1`)의 자기 포트에 그 녹화 하나에만 쓰는 일회용 링크를 만들고, CLI가 macOS `open`으로 기본 브라우저에서 연다(에이전트 창에서 열지 않는다). 링크는 30분 동안, 또는 데몬이 끝날 때까지 쓸 수 있다. 끝나면 다시 `recording open`을 한다. `open`에 실패하면 링크를 찍고 종료 코드 1로 끝난다.
 - 머리글에 세션 이름, 시간, 명령·실패·거부·사람 개입 수. 가운데에 그 시점의 탭 화면, 오른쪽에 동작 목록, 아래에 시간축이 있다.
 - 열면 첫 사고(실패, 거부, 사람 개입) 직전 화면에서 시작한다. 시간축의 사고 표시(✗ 실패, ⛔ 거부, 👤 사람 개입)를 누르면 그 동작의 직전 화면, 한 번 더 누르면 직후 화면이다. "◀ 직전", "직후 ▶" 단추와 좌우 화살표 키(앞·다음 동작)로도 옮긴다. 탭이 여럿이면 화면 아래의 탭 단추로 고른다. 선택 기록이 있으면 "네트워크 · 콘솔" 칸에 그 동작 앞뒤의 줄이 나온다.
 - 화면 대신 나오는 말: "화면 기록 꺼짐"(끈 도메인), "화면 없음"(그 시각의 그림이 없다), "화면 기록 멈춤(녹화 하나 1GB)", "화면 지워짐"(보존 정리). 동작 목록의 값은 동작 기록 그대로 가려진 채 보이고(가린 항목 끝에 🔒), 페이지에서 온 글은 글로만 보인다.
 
+### Pegboard 화면 (`chrome://pegboard`, 3-3)
+
+포크에는 브라우저 안의 전용 화면이 있다. 주소창에 `chrome://pegboard`, 앱 메뉴의 "Pegboard 열기"(에이전트 창이 앞에 있어도 사람 창에서 연다), 또는 `recording open`으로 연다. 설계는 [3-3 설계](docs/plans/2026-12-04-phase3-3-builtin-ui-design.md).
+
+- **지금**: 열린 세션(데몬의 세션 ID가 먼저, 에이전트가 붙인 이름은 흐린 둘째 줄), 그 세션의 탭(누르면 그 에이전트 탭이 앞으로), 대기 중인 확인(누르면 답한다. 확인 창과 같은 확인이고 한쪽에서 답하면 다른 쪽이 닫힌다).
+- **기록**: 녹화 목록(전체·실패·보존·글 찾기), 녹화 하나를 그 자리에서 재생(재생 화면과 같은 보기), 방문한 페이지(글로만, 링크가 아니다. 복사 단추), 보존·삭제.
+- **확인**: 대기 중인 확인과 지난 결정(최근 200개, 녹화로 가는 링크).
+- **설정**: 녹화 설정(보존 일수, 전체·녹화 하나 GB, 화면 끄는 도메인)을 고쳐 `config.toml`에 쓴다. 바로 적용된다: 끄는 도메인을 더하면 지금 그 도메인에 있는 탭의 화면 기록이 곧바로 꺼지고, 빼면 그 탭의 다음 탐색부터 찍는다. 보존이 줄면 곧바로 정리한다. 녹화 하나 GB는 새 녹화부터. 다른 곳에서 파일을 고쳤으면 "다른 곳에서 바뀜"으로 다시 읽는다. 기본 정책은 읽기만 한다.
+- 사람 프로필의 일반 창에서만 열린다. 에이전트 프로필, 시크릿·게스트 창, 웹 페이지, 확장 프로그램(열기·화면 찍기·스크립트), 에이전트의 CDP는 열거나 읽을 수 없다. 바꾸는 동작(답하기, 보존·삭제, 세션 닫기, 설정 저장)은 사람의 클릭이 있어야 한다.
+- 데이터는 브라우저와 데몬 사이의 파이프로만 오간다(새 포트 없음). 데몬이 없으면 위에 띠가 뜨고, 데몬이 다시 붙으면 저절로 다시 읽는다.
+
 ### 에이전트가 보는 것과 보지 못하는 것
 
-- MCP 기본 모드의 에이전트는 자기 세션의 녹화를 텍스트로만 읽는다(`pegboard_recording_list`, `pegboard_recording_get`. 사람 개입 항목과 프레임 이름까지). 화면 그림은 받을 길이 없다: 재생 화면을 여는 도구가 없고, 재생 서버의 포트는 "pegboard 자신의 포트"라 세션에서 어떤 정책으로도 닿지 않으며, 세션은 화면 스트림(`Page.startScreencast` 등)을 시작하거나 멈출 수 없다.
+- MCP 기본 모드의 에이전트는 자기 세션의 녹화를 텍스트로만 읽는다(`pegboard_recording_list`, `pegboard_recording_get`. 사람 개입 항목과 프레임 이름까지). 화면 그림은 받을 길이 없다: 재생 화면과 Pegboard 화면을 여는 도구가 없고(에이전트 프로필에서는 `chrome://pegboard`가 열리지 않는다), 순정 모드 재생 서버의 포트는 "pegboard 자신의 포트"라 세션에서 어떤 정책으로도 닿지 않으며, 세션은 화면 스트림(`Page.startScreencast` 등)을 시작하거나 멈출 수 없다.
 - `pegboard_recording_keep`, `pegboard_recording_delete`는 운영자 모드에만 있다. 보존과 삭제는 사람이 정한다. `recording prune`과 `recording open`은 MCP에 없다.
 
 ## 아직 안 되는 것
@@ -411,7 +425,18 @@ pegboard recording open <기록 id>      # 사람의 기본 브라우저에서 �
 - 동작 기록의 `frameBefore`, `frameAfter`가 가리키는 파일은 없을 수 있다(디스크 쓰기 실패, 녹화 하나의 한도, 세션 끝의 쓰기 제한, 보존 정리). 재생 화면은 "화면 없음"으로 보인다.
 - 끈 도메인과 상관없는 탐색에서, 새 주소의 첫 그림 전에 받은 한두 장은 이전 페이지의 그림인데 `index.jsonl`에는 새 주소로 적힐 수 있다.
 - 재생 화면에서 직후 화면이 따로 없는 동작(사람 개입, 거부된 명령, 다른 탭)의 "직후"는 다음 동작 시각(마지막이면 녹화 끝)의 그 탭 화면이다.
-- 재생 링크는 루프백에 열리므로 30분 동안 링크를 아는 같은 머신의 다른 프로세스도 그 녹화를 볼 수 있다.
+- 재생 링크(순정 모드만. 포크에는 재생 서버가 없다)는 루프백에 열리므로 30분 동안 링크를 아는 같은 머신의 다른 프로세스도 그 녹화를 볼 수 있다.
+
+### Pegboard 화면 (3-3)
+
+- 같은 사용자의 프로세스는 코어 API 소켓의 `recording.open`으로 사람 창에 이 화면을 열 수 있다(읽을 수는 없다: 화면의 데이터는 파이프로만 온다). 다른 경로(`../`, 주소, 쿼리)는 거부한다.
+- 확장 프로그램이 이 페이지를 열거나(`tabs.create`·`update`, `windows.create`) 찍는 것(`captureVisibleTab`)은 막았고, 스크립트와 디버거는 업스트림이 원래 막는다. 사람이 이 페이지에서 연 DevTools와 DevTools 확장 패널은 막지 않는다(사람의 도구다).
+- 바꾸는 동작의 "사람의 클릭"은 브라우저가 판정한다(사용자 활성화를 소비). 데몬은 그 판정을 다시 하지 않는다. 탭이 앞으로 나오거나 창이 활성화되거나 화면이 뜬 뒤 1초 동안은 누른 것이 무시되고("화면이 막 바뀌었습니다"), 확인 카드의 단추는 카드가 같은 자리에 1초 머문 뒤에 켜진다. 녹화 삭제는 두 번 누른다.
+- 이 탭이 캡처되거나 공유되는 동안(탭 캡처, 이 탭을 고른 화면 공유)은 내용 대신 "화면 공유 중"만 보인다. 화면 전체나 창을 공유할 때는 알아채지 못하고 그대로 보인다.
+- 방문한 페이지의 복사는 보이는 주소 그대로일 때만 된다(보이지 않는 글자가 든 주소, 잘린 주소는 복사 단추가 꺼진다).
+- 녹화 설정을 화면에서 저장하는 순간과 사람이 `config.toml`을 손으로 고치는 순간이 몇 밀리초 안으로 겹치면 손으로 고친 것이 덮어써질 수 있다(저장 직전에 판을 다시 보지만 이름 바꾸기와의 사이는 막지 못한다). 기본 정책과 다른 표는 화면에서 고치지 않는다.
+- 지난 결정은 최근 200개까지 보인다. 녹화 중인 녹화는 화면이 보이는 동안 2초마다 다시 읽는다.
+- 사이드 패널은 없다(3-3의 선택 작업, 하지 않음).
 
 ## 시험
 
@@ -422,7 +447,8 @@ cargo test -p pegboard-cli --test e2e_mcp_isolation -- --ignored --test-threads=
 cargo test --workspace -- --ignored --test-threads=1                 # 실제 브라우저를 띄우는 전체 시험 (몇 분, 창이 뜬다)
 cargo test -p pegboard-core --test e2e_clipboard -- --ignored --test-threads=1  # 클립보드 시험
 cargo test -p pegboard-cli --test e2e_recording -- --ignored --test-threads=1 --skip diag_   # 녹화 시험 (2b)
-cargo test -p pegboard-core --test e2e_replay -- --ignored --test-threads=1     # 재생 화면 시험 (2b)
+cargo test -p pegboard-core --test e2e_replay -- --ignored --test-threads=1     # 재생 화면 시험 (2b, 3-3)
+PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p pegboard-core --test e2e_webui -- --ignored --test-threads=1   # chrome://pegboard (3-3, 포크만)
 cargo test -p pegboard-cli --release --test e2e_recording recording_overhead_meets_the_targets -- --ignored --nocapture   # 녹화가 명령에 더하는 시간 (배포용 빌드)
 PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> PEGBOARD_TEST_APP=<Pegboard.app> \
   cargo test --workspace -- --ignored --test-threads=1 --skip diag_    # 같은 시험을 포크 구성으로 (데몬이 포크를 파이프로 띄운다)

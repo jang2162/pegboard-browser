@@ -380,6 +380,8 @@ pub enum ConfirmBy {
     Api,
     /// An earlier "allow for the rest of the session".
     Session,
+    /// The built-in Pegboard page (`chrome://pegboard`) in a person's window.
+    Ui,
 }
 
 /// One line a confirmation shows.
@@ -488,6 +490,7 @@ mod tests {
             v,
             serde_json::json!({"confirmId": "x", "outcome": "noResponder", "by": "api"})
         );
+        assert_eq!(serde_json::to_value(ConfirmBy::Ui).unwrap(), "ui");
         let v = serde_json::to_value(ConfirmRequired {
             confirm_id: "x".into(),
             session_id: SessionId("s_abcdefgh".into()),

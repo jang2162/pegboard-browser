@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Pegboard test: chrome://pegboard probe",
+  "version": "0.0.1",
+  "description": "Tries every way an extension could open, capture, script or debug chrome://pegboard (e2e_webui).",
+  "permissions": ["tabs", "scripting", "debugger", "activeTab"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "worker.js" }
+}

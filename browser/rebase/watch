@@ -34,3 +34,15 @@ components/bookmarks/browser/bookmark_utils.h               # GetMostRecentlyMod
 chrome/browser/ui/bookmarks/bookmark_context_menu_controller.cc  # add to / remove from bar, left upstream
 chrome/browser/ui/views/bookmarks/bookmark_menu_delegate.cc # bookmark menus left upstream (K14)
 chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm
+content/public/browser/webui_config.h               # chrome://pegboard (3-3): its config, IsWebUIEnabled
+content/public/browser/webui_config_map.h           # AddWebUIConfig from PreProfileInit
+content/public/browser/web_ui_data_source.h         # SetRequestFilter, CSP overrides
+content/public/browser/web_ui_message_handler.h     # chrome.send handlers
+content/public/browser/url_data_source.cc           # the default CSP the page overrides
+content/browser/webui/url_data_manager_backend.cc   # the response headers (Cache-Control no-cache)
+chrome/browser/chrome_browser_main.cc               # RegisterChromeWebUIConfigs right after PreProfileInit
+chrome/browser/extensions/api/tabs/tabs_api.cc      # extensions' navigations go through PrepareURLForNavigation
+extensions/common/permissions/permissions_data.cc   # chrome:// is a restricted URL (scripts)
+chrome/browser/extensions/api/debugger/debugger_api.cc  # and for the debugger
+content/public/browser/render_frame_host.h          # ConsumeTransientUserActivation
+ui/webui/resources/js/cr.ts                         # sendWithPromise, addWebUiListener

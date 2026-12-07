@@ -32,14 +32,14 @@ use crate::actionlog::{
 };
 use crate::paths::Paths;
 use crate::profiles::rpc_error;
-use crate::recording::config::RecordingConfig;
+use crate::recording::config::{LiveConfig, RecordingConfig};
 use crate::recording::format::jsonl_lines;
 use crate::recording::retention::{self, Facts, PruneAction};
 
 pub struct RecordingStore {
     paths: Paths,
     /// Parsed once when the daemon started.
-    config: RecordingConfig,
+    config: LiveConfig,
     state: Mutex<State>,
     /// Removes a directory tree (`remove_dir_all`; slowed down in tests).
     remove_tree: Remover,
@@ -245,26 +245,27 @@ struct Found {
 }
 
 impl RecordingStore {
-    pub fn new(paths: Paths, config: RecordingConfig) -> Arc<RecordingStore> {
+    pub fn new(paths: Paths, config: impl Into<LiveConfig>) -> Arc<RecordingStore> {
         RecordingStore::with_remover(paths, config, Box::new(|p| std::fs::remove_dir_all(p)))
     }
 
     fn with_remover(
         paths: Paths,
-        config: RecordingConfig,
+        config: impl Into<LiveConfig>,
         remove_tree: Remover,
     ) -> Arc<RecordingStore> {
         Arc::new(RecordingStore {
             paths,
-            config,
+            config: config.into(),
             state: Mutex::new(State::default()),
             remove_tree,
             retired: Default::default(),
         })
     }
 
-    pub fn config(&self) -> &RecordingConfig {
-        &self.config
+    /// The settings in force now.
+    pub fn config(&self) -> Arc<RecordingConfig> {
+        self.config.get()
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -603,7 +604,7 @@ impl RecordingStore {
             // What another prune or a delete is removing right now is theirs.
             let found = self.all(&mut st, true, true)?;
             let facts: Vec<Facts> = found.iter().map(|f| facts_of(f, now)).collect();
-            let plan = retention::plan(&facts, now, &self.config);
+            let plan = retention::plan(&facts, now, &self.config.get());
             if dry_run {
                 return Ok(plan);
             }
@@ -751,6 +752,10 @@ mod tests {
         }
 
         fn store(&self, config: RecordingConfig) -> Arc<RecordingStore> {
+            RecordingStore::new(self.paths.clone(), config)
+        }
+
+        fn store_live(&self, config: LiveConfig) -> Arc<RecordingStore> {
             RecordingStore::new(self.paths.clone(), config)
         }
 
@@ -1118,6 +1123,33 @@ mod tests {
         }
         assert!(target.join("manifest.json").exists());
         assert!(store.list().unwrap().recordings.is_empty());
+    }
+
+    /// The store reads the settings in force at each prune (the Pegboard page may have
+    /// changed them since the daemon started).
+    #[test]
+    fn shorter_retention_prunes_at_the_next_prune() {
+        let fx = Fixture::new();
+        let live = LiveConfig::new(RecordingConfig::default());
+        let store = fx.store_live(live.clone());
+        fx.plant(
+            &manifest(
+                "r_oldddddd",
+                &ago(Duration::days(5)),
+                Some(&ago(Duration::days(5))),
+            ),
+            10,
+            &[],
+        );
+        let now = time::OffsetDateTime::now_utc();
+        assert!(store.prune(now, false).unwrap().is_empty());
+        live.set(RecordingConfig {
+            max_age_days: 3,
+            ..RecordingConfig::default()
+        });
+        assert_eq!(store.config().max_age_days, 3);
+        assert!(!store.prune(now, false).unwrap().is_empty());
+        assert!(!fx.dir("r_oldddddd").exists());
     }
 
     #[test]

@@ -50,6 +50,9 @@ setup() {
   mkdir -p "$w/build/config/mac" "$w/chrome/browser/ui/views/bookmarks"
   printf '%s\n' '  SetID(VIEW_ID_BOOKMARK_BAR);' '  return pegboard::BarFolder(browser_);' \
     > "$w/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc"
+  mkdir -p "$w/chrome/common"
+  printf '%s\n' 'inline constexpr char kChromeUIFeedbackHost[] = "feedback";' \
+    > "$w/chrome/common/webui_url_constants.cc"
   echo '  mac_min_system_version = "13.0"' > "$w/build/config/mac/mac_sdk.gni"
   g -C "$w" add -A
   g -C "$w" commit -qm old
@@ -271,6 +274,35 @@ test_bar_sites_left_reported() {
   report "$NEW" | grep -q "sites left (bookmark_bar_view.cc after the patches): 2 -- a person" ||
     fail "$(report "$NEW")"
   grep -q "2 bookmark bar sites left unpatched" "$T/osascript.log" || fail "not notified"
+}
+
+test_pegboard_host_collision_reported() {
+  setup
+  check
+  [ "$(state 'd["pegboardHostUpstream"]')" = 0 ] || fail "$(state 'd.get("pegboardHostUpstream")')"
+  report "$NEW" | grep -q "chrome://pegboard host upstream (webui_url_constants.cc): 0$" ||
+    fail "$(report "$NEW")"
+  # Upstream adds a page named pegboard.
+  setup_new_tag_with 'chrome/common/webui_url_constants.cc' \
+    'inline constexpr char kChromeUIPegboardHost[] = "pegboard";'
+  check
+  [ "$(state 'd["pegboardHostUpstream"]')" = 1 ] || fail "$(state 'd.get("pegboardHostUpstream")')"
+  grep -q "Upstream has a chrome://pegboard host" "$T/osascript.log" || fail "not notified"
+}
+
+# Moves the NEW tag to a commit that appends line $2 to file $1.
+setup_new_tag_with() {
+  local w="$T/work"
+  g -C "$w" checkout -q "$NEW"
+  mkdir -p "$w/$(dirname "$1")"
+  printf '%s\n' "$2" >> "$w/$1"
+  g -C "$w" add "$1"
+  g -C "$w" commit -qm "add $1"
+  g -C "$w" tag -f "$NEW" > /dev/null
+  g -C "$T/origin.git" fetch -q -f "$w" "refs/tags/$NEW:refs/tags/$NEW"
+  g -C "$T/src" tag -d "$NEW" > /dev/null 2>&1 || true
+  releases "$NEW:$(g -C "$T/origin.git" rev-parse "$NEW^{commit}"):9" "$OLD:$(g -C "$T/origin.git" rev-parse "$OLD^{commit}"):15"
+  rm -f "$T/repo/target/rebase/latest.json" "$T/osascript.log"
 }
 
 # Moves the NEW tag to a commit whose bar file has two unpatched sites.

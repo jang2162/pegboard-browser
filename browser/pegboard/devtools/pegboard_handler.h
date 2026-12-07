@@ -23,6 +23,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "pegboard/ui/confirm_dialog.h"
+#include "pegboard/webui/ui_broker.h"
 
 class Profile;
 
@@ -70,7 +71,8 @@ class PegboardHandler : public protocol::Pegboard::Backend,
                         public ProfileManagerObserver,
                         public ProfileObserver,
                         public TabStripModelObserver,
-                        public BrowserTabStripTrackerDelegate {
+                        public BrowserTabStripTrackerDelegate,
+                        public webui::UiOwner {
  public:
   // Whether `channel` may have the domain at all: a browser target session of
   // the DevTools pipe client, its own or one opened on it. That is, a trusted
@@ -126,6 +128,19 @@ class PegboardHandler : public protocol::Pegboard::Backend,
           details,
       bool offer_allow_for_session) override;
   protocol::Response CancelConfirmation(const std::string& confirm_id) override;
+  protocol::Response UiRespond(int request_id,
+                               std::optional<std::string> result,
+                               std::optional<protocol::Binary> data,
+                               std::optional<std::string> error,
+                               std::optional<std::string> message) override;
+  protocol::Response UiNotify(
+      std::unique_ptr<protocol::Array<std::string>> topics) override;
+  protocol::Response OpenUi(const std::string& path) override;
+
+  // webui::UiOwner:
+  void SendUiRequest(int request_id,
+                     const std::string& method,
+                     const std::string& params) override;
 
   // ProfileManagerObserver:
   void OnProfileAdded(Profile* profile) override;

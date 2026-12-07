@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Pegboard</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header id="top">
+  <span id="brand">Pegboard</span>
+  <span id="status" aria-live="polite"></span>
+</header>
+<p id="banner" role="alert" hidden></p>
+<p id="captured" role="alert" hidden></p>
+<div id="layout">
+  <nav id="nav" aria-label="Pegboard"></nav>
+  <div id="content">
+    <p id="notice" role="status" hidden></p>
+    <main id="app"></main>
+  </div>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

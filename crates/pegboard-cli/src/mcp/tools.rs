@@ -1540,6 +1540,7 @@ fn confirmed_note(output: &Value) -> Option<String> {
         "session" => "confirmed by a person earlier (allowed for the rest of this session)".into(),
         "browser" => "confirmed by a person in the Pegboard browser".into(),
         "api" => "confirmed by a person (confirmation client)".into(),
+        "ui" => "confirmed by a person on the Pegboard page".into(),
         _ => "confirmed by a person".into(),
     })
 }

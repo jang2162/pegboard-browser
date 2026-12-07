@@ -1,0 +1,69 @@
+# chrome://pegboard, the built-in Pegboard page (3-3): its WebUI config
+# (registered from //pegboard/browser_parts), controller, message handler, the
+# broker that carries its requests to the Pegboard CDP domain's owner (the
+# daemon; //pegboard/devtools calls it), and its resources, embedded as a C++
+# header by embed_resources.py (no grit, no pak).
+
+action("resources") {
+  visibility = [ ":*" ]
+  script = "embed_resources.py"
+  inputs = [
+    "resources/app.css",
+    "resources/app.js",
+    "resources/index.html",
+    "resources/replay_view.js",
+  ]
+  outputs = [ "$target_gen_dir/resources.h" ]
+  args = [ rebase_path(outputs[0], root_build_dir) ] +
+         rebase_path(inputs, root_build_dir)
+}
+
+source_set("webui") {
+  visibility = [
+    "//pegboard/browser_parts:*",
+    "//pegboard/devtools:*",
+  ]
+  sources = [
+    "open_ui.cc",
+    "open_ui.h",
+    "pegboard_ui.cc",
+    "pegboard_ui.h",
+    "pegboard_ui_config.cc",
+    "pegboard_ui_config.h",
+    "pegboard_ui_methods.h",
+    "test_commands.cc",
+    "test_commands.h",
+    "ui_broker.cc",
+    "ui_broker.h",
+    "ui_handler.cc",
+    "ui_handler.h",
+  ]
+
+  # Like //pegboard/devtools, this uses //chrome/browser headers without
+  # depending on //chrome/browser, which depends on it.
+  check_includes = false
+  public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+  deps = [
+    ":resources",
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/tab_list",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs:tabs_public",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//pegboard/common",
+    "//pegboard/ui",
+    "//ui/base",
+    "//ui/base/clipboard",
+    "//services/network/public/mojom",
+    "//url",
+  ]
+  if (is_mac) {
+    sources += [ "menu_mac.mm" ]
+    frameworks = [ "AppKit.framework" ]
+  }
+}

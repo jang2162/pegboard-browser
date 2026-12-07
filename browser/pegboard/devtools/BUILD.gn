@@ -31,6 +31,7 @@ source_set("devtools") {
     "//content/public/browser",
     "//pegboard/common",
     "//pegboard/ui",
+    "//pegboard/webui",
     "//third_party/inspector_protocol:crdtp",
     "//ui/base",
     "//ui/gfx/range",

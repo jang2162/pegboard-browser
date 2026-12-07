@@ -968,3 +968,167 @@ fn an_external_link_opens_in_a_persons_profile() {
     eprintln!("OBSERVED cookie of /external: {cookie:?}");
     assert!(cookie.contains("who=person"), "{cookie:?}");
 }
+
+// ---- 3-3 task 8: recording open shows chrome://pegboard; no replay server on the fork ----
+
+/// On the fork the daemon listens for the session proxy only: no loopback replay server, with
+/// or without a session, and before and after `recording open`.
+#[test]
+#[ignore]
+fn daemon_listens_only_for_session_proxies() {
+    let Some(app) = app_under_test() else { return };
+    let mut a = App::new(app);
+    a.open(&[]);
+    let daemon = a.wait_for_daemon(None, DAEMON_START);
+    let before = tcp_listeners(daemon);
+    assert!(before.len() <= 1, "{before:?}");
+    let s = a.create_session("/page");
+    let (code, _, err) = a.cli(&["get", "url"], Some(&s));
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = a.cli(&["--json", "session", "info", &s], None);
+    assert_eq!(code, 0, "{err}");
+    let rid = json(&out)["recordingId"].as_str().unwrap().to_string();
+    let (code, _, err) = a.cli(&["recording", "open", &rid], None);
+    assert_eq!(code, 0, "{err}");
+    let after = tcp_listeners(daemon);
+    assert_eq!(after.len(), 1, "the session proxy only: {after:?}");
+    assert!(
+        before.is_empty() || before == after,
+        "{before:?} -> {after:?}"
+    );
+}
+
+/// `recording open` on the fork opens the recording in the person's window's built-in page
+/// (test hooks: the browser's tab list), not a link in the default browser.
+#[test]
+#[ignore]
+fn recording_open_shows_the_builtin_page() {
+    let Some(app) = app_under_test() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let commands = dir.path().join("ui-commands.jsonl");
+    let log = dir.path().join("ui-log.jsonl");
+    std::fs::write(&commands, "").unwrap();
+    let mut a = App::new(app).with_env(&[
+        ("PEGBOARD_TEST_UI_COMMANDS", &commands.display().to_string()),
+        ("PEGBOARD_TEST_UI_LOG", &log.display().to_string()),
+    ]);
+    a.open(&[&a.server.url("/mark/person")]);
+    a.wait_for_daemon(None, DAEMON_START);
+    let s = a.create_session("/mark/agent");
+    let (code, _, err) = a.cli(&["get", "url"], Some(&s));
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = a.cli(&["--json", "session", "info", &s], None);
+    assert_eq!(code, 0, "{err}");
+    let rid = json(&out)["recordingId"].as_str().unwrap().to_string();
+    let (code, out, err) = a.cli(&["recording", "open", &rid], None);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim(), format!("opened {rid} in Pegboard"));
+    let (code, out, _) = a.cli(&["--json", "recording", "open", &rid], None);
+    assert_eq!(code, 0);
+    assert_eq!(json(&out), serde_json::json!({ "opened": "pegboard" }));
+    // The browser's tabs: the page in the person's profile, as a WebUI, once.
+    let want = format!("chrome://pegboard/recordings/{rid}");
+    let mut tabs = Value::Null;
+    let mut asked = String::new();
+    let found = eventually(SETTLE, || {
+        // The browser runs each new line once.
+        asked.push_str("{\"cmd\":\"tabs\"}\n");
+        std::fs::write(&commands, &asked).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let Some(last) = text.lines().rfind(|l| !l.is_empty()) else {
+            return false;
+        };
+        tabs = json(last)["tabs"].clone();
+        tabs.as_array().is_some_and(|t| {
+            t.iter()
+                .filter(|t| t["url"] == want.as_str())
+                .all(|t| t["agent"] == false && t["webui"] == true)
+                && t.iter().filter(|t| t["url"] == want.as_str()).count() == 1
+        })
+    });
+    assert!(found, "{tabs}");
+}
+
+/// Runs one browser test-hook command (PEGBOARD_TEST_UI_COMMANDS) and returns its log line.
+fn ui_command(commands: &Path, log: &Path, mut command: Value) -> Value {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = format!(
+        "c{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    );
+    command["id"] = Value::String(id.clone());
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(commands)
+        .unwrap();
+    writeln!(f, "{command}").unwrap();
+    let mut found = Value::Null;
+    eventually(SETTLE, || {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        match text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|l| l["id"] == id.as_str())
+        {
+            Some(l) => {
+                found = l;
+                true
+            }
+            None => {
+                std::thread::sleep(Duration::from_millis(100));
+                false
+            }
+        }
+    });
+    found
+}
+
+/// After its daemon was killed and the browser started it again, an open chrome://pegboard
+/// reads again by itself, at once: the new daemon answers the page's first request (it
+/// listens from the moment it claims the domain) (3-3 manual check 13).
+#[test]
+#[ignore]
+fn the_page_reads_again_when_its_daemon_comes_back() {
+    let Some(app) = app_under_test() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let commands = dir.path().join("ui-commands.jsonl");
+    let log = dir.path().join("ui-log.jsonl");
+    std::fs::write(&commands, "").unwrap();
+    let mut a = App::new(app).with_env(&[
+        ("PEGBOARD_TEST_UI_COMMANDS", &commands.display().to_string()),
+        ("PEGBOARD_TEST_UI_LOG", &log.display().to_string()),
+    ]);
+    a.open(&[&a.server.url("/mark/person")]);
+    let first = a.wait_for_daemon(None, DAEMON_START);
+    let opened = ui_command(&commands, &log, json!({ "cmd": "open", "path": "" }));
+    assert_eq!(opened["ok"], true, "{opened}");
+    let shows = |what: &str| {
+        let expr = format!(
+            "(document.getElementById('status').textContent === '데몬 연결됨' || \
+              document.getElementById('status').textContent.startsWith('데몬 연결됨 ·')) && \
+             !!document.querySelector('#app h2') && !document.querySelector('#app p.error') \
+             ? '{what}' : null"
+        );
+        let r = ui_command(&commands, &log, json!({ "cmd": "eval", "expr": expr }));
+        r["result"] == what
+    };
+    assert!(
+        eventually(SETTLE, || shows("first")),
+        "the page did not read at first"
+    );
+    // SAFETY: plain syscall on this test's daemon.
+    unsafe { libc::kill(first, libc::SIGKILL) };
+    let second = a.wait_for_daemon(Some(first), SETTLE);
+    let back = Instant::now();
+    assert_ne!(second, first);
+    // Sooner than the browser's time limit for an answer (15 s): no request was lost.
+    assert!(
+        eventually(Duration::from_secs(8), || shows("again")),
+        "the page did not read again within 8 s of the daemon's return"
+    );
+    eprintln!(
+        "OBSERVED the page read again {:?} after the daemon came back",
+        back.elapsed()
+    );
+}

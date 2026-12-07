@@ -180,7 +180,8 @@ test_parses_test_result_lines() {
   rt
   [ "$RC" = 0 ] || fail "rc $RC: $(cat "$T/out")"
   [ "$(summary '[(n, s["passed"], s["failed"], s["ignored"], s["timedOut"]) for n, s in d.items()]')" = \
-    "[('fork-core', 20, 0, 1, False), ('fork-cli', 20, 0, 0, False)]" ] || fail "$(summary 'd')"
+    "[('fork-core', 20, 0, 1, False), ('fork-cli', 20, 0, 0, False), ('webui', 20, 0, 1, False)]" ] ||
+    fail "$(summary 'd')"
   grep -q "fork-core: 20 passed, 0 failed, 1 ignored" "$T/repo/target/rebase/156.0.8078.129/test/summary.txt" || fail "txt"
   [ -s "$T/repo/target/rebase/156.0.8078.129/test/fork-core.log" ] || fail "no log"
   printf 'test result: FAILED. 11 passed; 2 failed; 0 ignored; 0 measured\n' >> "$T/core.out"

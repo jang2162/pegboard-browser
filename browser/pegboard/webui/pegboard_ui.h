@@ -1,0 +1,38 @@
+// Copyright 2026 The Pegboard Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef PEGBOARD_WEBUI_PEGBOARD_UI_H_
+#define PEGBOARD_WEBUI_PEGBOARD_UI_H_
+
+#include <string>
+#include <string_view>
+
+#include "content/public/browser/web_ui_controller.h"
+
+namespace pegboard::webui {
+
+// Whether `path` (after chrome://pegboard/) is a frame of a recording as the
+// page asks for one: frame/r_<8 of a-z2-7>/<32 of 0-9A-F>/<6 to 10 digits>.jpg.
+// Fills the recording id and the frame name (<target>/<file>).
+bool ParseFramePath(std::string_view path,
+                    std::string* recording_id,
+                    std::string* name);
+
+// chrome://pegboard (3-3 design 5.4): its data source (the built-in
+// resources and the recordings' frames, with a CSP that allows only its own
+// scripts and Trusted Types without a policy) and its message handler.
+class PegboardUI : public content::WebUIController {
+ public:
+  explicit PegboardUI(content::WebUI* web_ui);
+  PegboardUI(const PegboardUI&) = delete;
+  PegboardUI& operator=(const PegboardUI&) = delete;
+  ~PegboardUI() override;
+
+ private:
+  WEB_UI_CONTROLLER_TYPE_DECL();
+};
+
+}  // namespace pegboard::webui
+
+#endif  // PEGBOARD_WEBUI_PEGBOARD_UI_H_

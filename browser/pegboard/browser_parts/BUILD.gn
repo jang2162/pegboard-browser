@@ -48,6 +48,7 @@ source_set("browser_parts") {
     "//pegboard/common",
     "//pegboard/ui",
     "//pegboard/updater",
+    "//pegboard/webui",
     "//skia",
     "//ui/base/mojom",
   ]

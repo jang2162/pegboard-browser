@@ -136,3 +136,12 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
 
 #extras { margin-top: 8px; }
 #extra-lines { margin: 4px 0; padding-left: 20px; font-size: 12px; overflow-wrap: anywhere; }
+
+#timeline .mark:not(.ok) { z-index: 1; }
+.mark.more { border-radius: 8px; color: var(--text); font-size: 8px; letter-spacing: -0.5px; overflow: hidden; }
+#mark-list { list-style: none; margin: 4px 0; padding: 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+#mark-list button { border: none; text-align: left; width: 100%; overflow-wrap: anywhere; }
+#actions .off-sign {
+  display: inline-block;
+  background: linear-gradient(to top right, transparent 44%, var(--muted) 44%, var(--muted) 56%, transparent 56%);
+}

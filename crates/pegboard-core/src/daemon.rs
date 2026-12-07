@@ -982,7 +982,7 @@ async fn clear_command(
     }
 }
 
-fn confirm_log(d: &ConfirmDecision) -> ConfirmLog {
+pub(crate) fn confirm_log(d: &ConfirmDecision) -> ConfirmLog {
     ConfirmLog {
         outcome: d.outcome,
         by: d.by,
