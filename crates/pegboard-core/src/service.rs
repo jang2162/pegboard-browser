@@ -1458,14 +1458,16 @@ impl Daemon {
                     .map(|s| with_grants(&self.confirm, s))
                     .map(|mut s| {
                         s.name = crate::ui::shown_name(&s.name);
-                        s.profile = crate::ui::shown_name(&s.profile);
+                        s.profile = crate::ui::shown_profile(&s.profile);
                         s
                     })
                     .collect();
+                // The cards say what the dialog says: the profile's directory (U20).
+                let pending = crate::ui::pending_as_shown(self.confirm.pending());
                 ui_json(json!({
                     "status": self.status(),
                     "sessions": sessions,
-                    "pending": self.confirm.pending(),
+                    "pending": pending,
                     "storage": { "totalBytes": list.total_bytes, "keptBytes": list.kept_bytes },
                     "classDefaults": class_defaults(),
                 }))

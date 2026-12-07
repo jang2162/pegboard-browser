@@ -352,6 +352,32 @@ pub fn shown_name(s: &str) -> String {
     crate::confirm::details::display_text(s, crate::confirm::details::NAME_CHARS)
 }
 
+/// A session's profile as the page shows it: its browser profile directory, as the
+/// confirmation dialog and the recordings name it ("default" -> "PegboardAgent"). The
+/// pegboard name "default" could be taken for the person's own "Default" profile; a name
+/// that is no valid profile name is shown as it is.
+pub fn shown_profile(name: &str) -> String {
+    if crate::profiles::valid_profile_name(name) {
+        shown_name(&crate::profiles::profile_dir(name))
+    } else {
+        shown_name(name)
+    }
+}
+
+/// The waiting confirmations as the page's cards show them: each profile as the dialog
+/// names it (`shown_profile`).
+pub fn pending_as_shown(
+    pending: Vec<pegboard_protocol::ConfirmRequired>,
+) -> Vec<pegboard_protocol::ConfirmRequired> {
+    pending
+        .into_iter()
+        .map(|mut c| {
+            c.profile = shown_profile(&c.profile);
+            c
+        })
+        .collect()
+}
+
 /// Which recordings `recordings.list` shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

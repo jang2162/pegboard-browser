@@ -1745,7 +1745,7 @@ async fn now_lists_sessions_and_pending_confirmations() {
     let policy = texts(&c, &s, "[data-session] .policy").await;
     assert!(policy[0].contains("스크립트 실행 허용"), "{policy:?}");
     assert_eq!(
-        texts(&c, &s, "#nav button[data-view=\"confirmations\"]").await,
+        texts(&c, &s, "#nav a[data-view=\"confirmations\"]").await,
         ["확인 (1)"]
     );
     // The card as the dialog: session and profile first, what is asked in a sentence, the
@@ -1757,7 +1757,7 @@ async fn now_lists_sessions_and_pending_confirmations() {
     );
     assert_eq!(
         texts(&c, &s, "[data-confirm] .sentence").await,
-        ["[업로드] 파일 1개를 https://upload.test 에 올리려 합니다"]
+        ["파일 1개를 https://upload.test 에 올리려 합니다"]
     );
     let left = || async {
         let t = texts(&c, &s, "[data-confirm] .left").await;
@@ -1841,7 +1841,7 @@ async fn recordings_filter_and_open() {
     let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
         return;
     };
-    click(&c, &s, "#nav button[data-view=\"recordings\"]").await;
+    click(&c, &s, "#nav a[data-view=\"recordings\"]").await;
     wait_for(&c, &s, "[data-recording=\"r_bbbbbbbb\"]").await;
     assert_eq!(
         eval(&c, &s, "location.pathname", false).await,
@@ -1941,11 +1941,18 @@ async fn visited_pages_are_text_with_copy() {
     let got = eval(
         &c,
         &s,
-        "({ links: document.querySelectorAll('a').length, url: document.querySelector('li.visit .url').textContent })",
+        "({ links: [...document.querySelectorAll('a')].filter(a => a.parentElement.id !== 'nav').length, \
+            nav: [...document.querySelectorAll('#nav a')].map(a => a.getAttribute('href')).join(' '), \
+            url: document.querySelector('li.visit .url').textContent })",
         false,
     )
     .await;
+    // No link but the left tabs' four fixed paths (U15: an address is text, never a link).
     assert_eq!(got["links"], 0, "{got}");
+    assert_eq!(
+        got["nav"], "/ /recordings /confirmations /settings",
+        "{got}"
+    );
     assert_eq!(got["url"], format!("https://visited.test/{EVIL}"), "{got}");
     let copied = {
         let (c, s) = (c.clone(), s.clone());
@@ -2018,7 +2025,7 @@ async fn settings_round_trip_and_conflict() {
     let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
         return;
     };
-    click(&c, &s, "#nav button[data-view=\"settings\"]").await;
+    click(&c, &s, "#nav a[data-view=\"settings\"]").await;
     wait_for(&c, &s, "#save").await;
     eval(
         &c,
@@ -2132,7 +2139,7 @@ async fn no_link_or_html_from_daemon_text_anywhere() {
         return;
     };
     for view in ["now", "recordings", "confirmations", "settings"] {
-        click(&c, &s, &format!("#nav button[data-view=\"{view}\"]")).await;
+        click(&c, &s, &format!("#nav a[data-view=\"{view}\"]")).await;
         tokio::time::sleep(Duration::from_millis(800)).await;
     }
     eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
@@ -2141,14 +2148,17 @@ async fn no_link_or_html_from_daemon_text_anywhere() {
     let got = eval(
         &c,
         &s,
-        "({ pwned: typeof window.pwned, links: document.querySelectorAll('a[href]').length, \
+        "({ pwned: typeof window.pwned, \
+           links: [...document.querySelectorAll('a[href]')].filter(a => a.parentElement.id !== 'nav').length, \
+           nav: [...document.querySelectorAll('#nav a')].map(a => a.getAttribute('href')).join(' '), \
            foreignImgs: [...document.querySelectorAll('img')].filter(i => i.id !== 'frame').length })",
         false,
     )
     .await;
     assert_eq!(
         got,
-        json!({ "pwned": "undefined", "links": 0, "foreignImgs": 0 })
+        json!({ "pwned": "undefined", "links": 0, "foreignImgs": 0,
+                "nav": "/ /recordings /confirmations /settings" })
     );
 }
 
@@ -2503,8 +2513,21 @@ async fn keyboard_and_screen_reader_find_their_way() {
         "{label}"
     );
     // Enter on a recording: the replay opens and the focus is on its heading.
-    click(&c, &s, "#nav button[data-view=\"recordings\"]").await;
+    click(&c, &s, "#nav a[data-view=\"recordings\"]").await;
     wait_for(&c, &s, "[data-recording=\"r_aaaaaaaa\"]").await;
+    // The left tabs are links and the one shown is the current page (said by a screen
+    // reader; it did not say it on buttons, 3-3 manual check 5).
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "[...document.querySelectorAll('#nav [aria-current]')].map(e => e.tagName + ' ' + \
+               e.dataset.view + ' ' + e.getAttribute('aria-current') + ' ' + e.getAttribute('href'))",
+            false,
+        )
+        .await,
+        json!(["A recordings page /recordings"])
+    );
     eval(
         &c,
         &s,
@@ -2604,7 +2627,7 @@ async fn an_empty_history_says_so() {
     let Some((_f, c, s, _d, _o)) = page_with(answer).await else {
         return;
     };
-    click(&c, &s, "#nav button[data-view=\"confirmations\"]").await;
+    click(&c, &s, "#nav a[data-view=\"confirmations\"]").await;
     wait_for(&c, &s, "table.history tr.empty").await;
     assert_eq!(
         texts(&c, &s, "table.history tr.empty td").await,
@@ -2619,5 +2642,17 @@ async fn an_empty_history_says_so() {
         )
         .await,
         json!(6)
+    );
+    // The table is as wide as the view, not as its header row.
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "(() => { const t = document.querySelector('table.history'); \
+               return t.getBoundingClientRect().width >= t.parentElement.clientWidth - 1; })()",
+            false
+        )
+        .await,
+        json!(true)
     );
 }

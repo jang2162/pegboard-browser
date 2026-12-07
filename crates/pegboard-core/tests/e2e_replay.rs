@@ -403,6 +403,16 @@ fn replay_page_shows_page_text_as_text() {
         );
         open_page(conn, &session, &id).await;
         until(conn, &session, LOADED_FRAME).await;
+        // A person's mark says "사람 개입" once (3-3 manual check 5: it said it twice).
+        let names = conn
+            .evaluate(
+                &session,
+                "[...document.querySelectorAll('#timeline .mark')].map(m => m.getAttribute('aria-label')).join('|')",
+            )
+            .await
+            .unwrap();
+        let names = names.as_str().unwrap();
+        assert_eq!(names.matches("사람 개입").count(), 1, "{names}");
         // The human entry too (its tab label holds the navigated URL).
         click(conn, &session, "#actions li[data-seq=\"2\"]").await;
         tokio::time::sleep(Duration::from_millis(1000)).await;

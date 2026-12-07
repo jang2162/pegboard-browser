@@ -508,3 +508,26 @@ fn recording_names_are_escaped_for_the_page() {
     );
     assert_eq!(v["recordings"][0]["profile"], "P\\u{2066}");
 }
+
+/// A confirmation card names the profile as the dialog does: its directory (3-3 manual
+/// check 7, second round: the card said "default", the dialog "PegboardAgent").
+#[test]
+fn cards_name_the_profile_as_the_dialog_does() {
+    assert_eq!(shown_profile("default"), "PegboardAgent");
+    assert_eq!(shown_profile("work"), "PegboardAgent-work");
+    // Not a profile name: as it is, escaped.
+    assert_eq!(shown_profile("P\u{2066}"), "P\\u{2066}");
+    let card = |profile: &str| pegboard_protocol::ConfirmRequired {
+        confirm_id: "0".repeat(32),
+        session_id: SessionId("s_aaaaaaaa".into()),
+        session_name: "n".into(),
+        profile: profile.into(),
+        class: ActionClass::State,
+        details: Vec::new(),
+        offer_allow_for_session: false,
+        expires_at: "2026-12-07T00:00:00Z".into(),
+    };
+    let shown = pending_as_shown(vec![card("default"), card("work")]);
+    let names: Vec<&str> = shown.iter().map(|c| c.profile.as_str()).collect();
+    assert_eq!(names, ["PegboardAgent", "PegboardAgent-work"]);
+}

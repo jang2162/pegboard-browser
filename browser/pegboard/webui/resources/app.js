@@ -209,8 +209,9 @@ function route(moveFocus) {
     clearInterval(state.refresh);
     state.refresh = null;
   }
-  for (const b of document.querySelectorAll('#nav button')) {
-    b.setAttribute('aria-current', b.dataset.view === state.view ? 'page' : 'false');
+  for (const b of document.querySelectorAll('#nav a')) {
+    if (b.dataset.view === state.view) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   }
   say('');
   const shown = render();
@@ -329,8 +330,8 @@ function confirmCard(c) {
               el('span', 'meta', ' · 프로필 ' + plain(c.profile, 60)), left);
   card.append(head);
   card.append(el('p', 'name', '에이전트가 붙인 이름: «' + plain(c.sessionName) + '»'));
-  card.append(el('p', 'sentence',
-                 '[' + (CLASS_WORD[c.class] || plain(c.class, 40)) + '] ' + confirmSentence(c)));
+  // The dialog's sentence as it is (it names what is asked; no class word before it).
+  card.append(el('p', 'sentence', confirmSentence(c)));
   const lines = el('dl', 'details');
   for (const d of c.details || []) {
     lines.append(el('dt', null, plain(d.label, 40)), el('dd', null, plain(d.value, 1000)));
@@ -418,7 +419,7 @@ async function loadOverview() {
   const status = o.status || {};
   $('status').textContent = '데몬 연결됨' + (status.version ? ' · ' + plain(status.version, 40) : '');
   const pending = (o.pending || []).length;
-  const tab = document.querySelector('#nav button[data-view="confirmations"]');
+  const tab = document.querySelector('#nav a[data-view="confirmations"]');
   if (tab) tab.textContent = '확인' + (pending ? ' (' + pending + ')' : '');
   return o;
 }
@@ -788,11 +789,20 @@ function setCaptured(captured) {
 }
 
 function build() {
+  // Links, not buttons: aria-current="page" is said on a link (VoiceOver did not say it on
+  // the buttons, 3-3 manual check 5). A plain click stays in this page; a click with a
+  // modifier or the middle button opens the view in a new tab as a link does.
   const nav = $('nav');
   for (const [view, word] of VIEWS) {
-    const b = button(word, () => go(view));
-    b.dataset.view = view;
-    nav.append(b);
+    const a = el('a', null, word);
+    a.href = '/' + (view === 'now' ? '' : view);
+    a.dataset.view = view;
+    a.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      go(view);
+    });
+    nav.append(a);
   }
 }
 

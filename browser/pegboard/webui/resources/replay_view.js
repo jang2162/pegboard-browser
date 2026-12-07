@@ -265,7 +265,9 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
 
   function markTitle(a) {
     const kind = kindOf(a);
-    return clock(a.ts) + ' ' + (KIND_WORD[kind] ? KIND_WORD[kind] + ': ' : '') + describe(a);
+    // A person's step already says so (describe: "사람 개입: …"); the others get their word.
+    const word = kind !== 'human' && KIND_WORD[kind] ? KIND_WORD[kind] + ': ' : '';
+    return clock(a.ts) + ' ' + word + describe(a);
   }
 
   // Where each action sits on the timeline, in % of its width.
@@ -383,8 +385,9 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
     markCurrent();
   }
 
-  // How a tab is named: the host of its address at the moment shown (on the screen after a
-  // navigation, where it went: the model's afterUrl), else the model's label (never its id).
+  // How a tab is named: the host of its address at the moment shown (on the screen after
+  // it went to another page, that page: the model's afterUrl), else the model's label
+  // (never its id).
   function tabName(target, view) {
     const tv = view && view.tabs ? view.tabs[target] : null;
     const url = tv && ((state.side === 'after' && tv.afterUrl) || tv.url);
