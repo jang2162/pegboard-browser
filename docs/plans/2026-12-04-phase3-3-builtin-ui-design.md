@@ -401,11 +401,12 @@ chrome/common/extensions/chrome_extensions_client.cc   (IsCapturableURL, 172행 
 - **작업 8**: 포크에서는 데몬이 재생 서버를 띄우지 않고(`daemon_listens_only_for_session_proxies`), `recording.open`이 `Pegboard.openUi recordings/<id>`를 부른다. CLI 출력 `opened <id> in Pegboard`(`--json`: `{"opened":"pegboard"}`). 순정 모드는 2b 그대로.
 - **작업 10(관문에서 멈춤)**: 업스트림 줄은 관문 안이다(항목 ID `side_panel_entry_id.h` 1줄, 머리글이 `CHECK`하는 동작 ID `chrome_action_id.h` 1줄, `WebUIContentsWrapperT`의 `static_assert`가 보는 WebUI 이름 목록 `histograms.xml` 1줄). 그러나 사이드 패널의 WebUI는 `TopChromeWebUIController`·`TopChromeWebUIConfig`여야 하고, 같은 호스트의 탭 화면도 그 컨트롤러가 되어 확대가 꺼지고(`ZoomDisableLock`) 표시 방식이 `kUIElement`가 된다. 호스트를 따로 두면 확장 프로그램 막기 패치가 늘어난다. 탭 화면을 바꾸는 일이라 하지 않고 열린 항목으로 넘겼다(아래).
 - **작업 11**: `rebase/watch`에 화면이 기대는 파일, `rebase.sh check`에 "chrome://pegboard host upstream" 줄(업스트림 `webui_url_constants.cc`에 `"pegboard"`가 있으면 알림). 159 미리 보기: `pegboard-ui.patch`는 `159.0.8154.59`에 깨끗이 얹히고 그 판에 `pegboard` 호스트는 없다.
+- **작업 9(사람 확인)**: 1차(2026-12-04)와 2차(2026-12-07), 결과와 고친 것은 `phase3-3-notes/manual-check.md` 3절. 설계와 다르게 된 것: 화면의 프로필 이름은 pegboard 프로필 이름이 아니라 **브라우저 프로필 디렉터리**(`PegboardAgent`, `PegboardAgent-<이름>`)다. 확인 창(3b B14)과 기록이 그 이름을 쓰고(U20 "확인 창과 같은 내용"), "default"는 사람의 "Default" 프로필로 읽힐 수 있다. 확인 카드의 문장은 확인 창의 문장 그대로다(분류 낱말을 앞에 붙이지 않는다). 왼쪽 탭은 단추가 아니라 고정 경로 넷의 링크이고 지금 것에 `aria-current="page"`(VoiceOver가 단추에서는 읽지 않았다). U15의 "링크 없음"은 데몬에서 온 글에 대한 것이고, 시험은 이 네 링크만 빼고 센다. 페이지는 데몬이 멈췄다 다시 뜨면 timeout·데몬 없음·바쁨에서 2초부터 15초까지 늘려 가며 다시 읽는다.
 - **작업 12(canary)**: 사용자 승인을 기다린다. 9절의 canary 조건은 아직이다.
 
 ## 10. 열린 항목 (3-3 뒤)
 
-- 사이드 패널(작업 10을 관문에서 멈췄다: 9a절). 하려면 탭 화면의 확대를 지키는 방법(컨트롤러가 탭에서는 `TopChrome`의 확대 잠금을 건너뛰기, 또는 패널 전용 호스트와 그 확장 막기)을 먼저 정한다.
+- 사이드 패널(**보류**: 작업 10을 관문에서 멈췄다, 9a절). 하려면 탭 화면의 확대를 지키는 방법(컨트롤러가 탭에서는 `TopChrome`의 확대 잠금을 건너뛰기, 또는 패널 전용 호스트와 그 확장 막기)을 먼저 정한다.
 - 기본 정책 편집(5단계 설정 동기화와 함께).
 - 원격 녹화 열람과 원격 화면 실시간 보기(5단계)를 이 화면에 붙이기: 화면 통로의 메서드에 릴레이 대상을 더하는 꼴이 될 것으로 본다.
 - 주소창 자동 완성 목록(`chrome://chrome-urls`, 내장 주소 제안)에 `chrome://pegboard` 넣기(업스트림 줄이 든다).
