@@ -61,7 +61,14 @@ const ERROR_WORD = {
 // A device's levels on a relay (the account's log).
 const LEVEL_WORD = {
   use: '사용', manage: '관리', 'recording.read': '녹화 보기', 'screen.view': '화면 보기',
-  'screen.input': '화면 조작', confirm: '확인 답하기', 'credential.provide': '로그인 도움',
+  'screen.input': '원격 화면 조작', confirm: '확인 답하기',
+  'credential.provide': '로그인 정보 제공(비밀번호·패스키)',
+};
+// The levels that let a device act as a person on the relay's machine: picking one says what
+// it gives, and its give button is drawn as a dangerous one.
+const LEVEL_DANGER = {
+  'screen.input': '이 기기가 그 릴레이 머신의 브라우저 화면을 마우스와 키보드로 직접 조작할 수 있게 됩니다.',
+  'credential.provide': '이 기기가 그 릴레이 머신의 브라우저에 비밀번호·패스키를 넘겨 로그인시킬 수 있게 됩니다.',
 };
 const SCREEN_WORD = {
   none: '화면 기록 없음', recorded: '화면 있음', capped: '화면 멈춤(용량)', pruned: '화면 지워짐',
@@ -103,9 +110,16 @@ function plain(text, max) {
   return s.length > m ? s.slice(0, m) + '…' : s;
 }
 
+// A name a remote machine or the account's log chose, as plain() and with the characters
+// the page's own lines use around names and IDs (« » ( ) ·) escaped as the dialog does
+// (//pegboard/ui/confirm_dialog.cc NameText): a name cannot imitate them.
+function nameText(text, max) {
+  return plain(text, max).replace(/[«»()·]/g, (c) => '\\u{' + c.codePointAt(0).toString(16) + '}');
+}
+
 function clock(ts) {
   const t = Date.parse(ts);
-  if (Number.isNaN(t)) return String(ts || '');
+  if (Number.isNaN(t)) return plain(ts || '', 40);
   const d = new Date(t);
   const two = (n) => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' +
@@ -130,8 +144,64 @@ function errorWithMessage(e) {
   return errorText(e) + (e && e.message ? ' — ' + plain(e.message, 300) : '');
 }
 
+// ---- remote reads take turns ----
+//
+// A read that goes over a relay may take up to the browser's limit (15 s, 30 s for a model)
+// when the relay is slow or does not answer. The browser takes at most 16 requests of a page
+// at once (UiBroker kMaxPerPage; more are `busy`), so the remote reads wait their turn here:
+// at most REMOTE_PER_RELAY a relay and REMOTE_MOST in all. The rest of the page's share stays
+// for this machine's own reads (overview, the confirmations) and the frames, so a slow or
+// hostile relay cannot make them busy. Answers (★) never wait here: a person's click is
+// taken by the browser at once or not at all.
+const REMOTE_READS = new Set([
+  'remote.browsers', 'remote.sessions', 'remote.recordings.list', 'remote.recordings.get',
+  'account.audit',
+]);
+const REMOTE_MOST = 6;
+const REMOTE_PER_RELAY = 2;
+// Beyond this many waiting, a remote read is busy at once (the now view asks again later).
+const REMOTE_QUEUE_MOST = 48;
+const remoteQueue = [];
+const remoteRunning = new Map();  // relay ('' for none) -> how many
+let remoteRunningAll = 0;
+
+function remoteTurn() {
+  for (let i = 0; i < remoteQueue.length && remoteRunningAll < REMOTE_MOST;) {
+    const job = remoteQueue[i];
+    if ((remoteRunning.get(job.relay) || 0) >= REMOTE_PER_RELAY) {
+      i++;
+      continue;
+    }
+    remoteQueue.splice(i, 1);
+    remoteRunningAll++;
+    remoteRunning.set(job.relay, (remoteRunning.get(job.relay) || 0) + 1);
+    job.send().then(job.ok, job.fail).finally(() => {
+      remoteRunningAll--;
+      const n = remoteRunning.get(job.relay) - 1;
+      if (n > 0) remoteRunning.set(job.relay, n);
+      else remoteRunning.delete(job.relay);
+      remoteTurn();
+    });
+  }
+}
+
+function remoteRead(relay, send) {
+  if (remoteQueue.length >= REMOTE_QUEUE_MOST) {
+    return Promise.reject({code: 'busy', message: 'too many remote reads waiting'});
+  }
+  return new Promise((ok, fail) => {
+    remoteQueue.push({relay, send, ok, fail});
+    remoteTurn();
+  });
+}
+
 function request(method, params) {
-  return sendWithPromise('request', method, JSON.stringify(params || {})).then((v) => {
+  const json = JSON.stringify(params || {});
+  const send = () => sendWithPromise('request', method, json);
+  const sent = REMOTE_READS.has(method) ?
+      remoteRead(String((params && params.browser) || ''), send) :
+      send();
+  return sent.then((v) => {
     retryDelay = RETRY_FIRST;
     return v;
   }, (e) => {
@@ -186,6 +256,9 @@ const state = {
   replay: null,
   refresh: null,
   captured: false,
+  // A change notice or a view's timer came while the person was editing (editing()): the
+  // view is read again once the edit is over.
+  held: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -256,6 +329,7 @@ function route(moveFocus) {
     clearInterval(state.refresh);
     state.refresh = null;
   }
+  state.held = false;
   steadies.clear();
   // A remote session's view belongs to "now".
   const current = state.view === 'remote' ? 'now' : state.view;
@@ -304,15 +378,28 @@ async function loadRemote() {
   return state.remote;
 }
 
-// The policy that differs from the defaults, in words.
+// The page's word for `key` in `words`; a key it does not know as plain text (also one such
+// as "constructor" that every object has).
+function word(words, key, max) {
+  return typeof key === 'string' && Object.hasOwn(words, key) ? words[key] : plain(key, max);
+}
+
+// A command class in words.
+function classWord(c) {
+  return word(CLASS_WORD, c, 30);
+}
+
+// The policy that differs from the defaults, in words (a remote session's comes from another
+// machine: every name in it is plain text).
 function policyLine(s) {
   const p = s.policy || {};
   const parts = [];
-  for (const c of p.allow || []) parts.push((CLASS_WORD[c] || c) + ' 허용');
-  for (const c of p.deny || []) parts.push((CLASS_WORD[c] || c) + ' 거부');
-  for (const c of s.allowedForSession || []) parts.push((CLASS_WORD[c] || c) + ' 세션 동안 허용');
-  parts.push((p.allowDomains || []).length ? '도메인 ' + p.allowDomains.join(', ') + '만' :
-                                             '도메인 제한 없음');
+  for (const c of p.allow || []) parts.push(classWord(c) + ' 허용');
+  for (const c of p.deny || []) parts.push(classWord(c) + ' 거부');
+  for (const c of s.allowedForSession || []) parts.push(classWord(c) + ' 세션 동안 허용');
+  const domains = Array.isArray(p.allowDomains) ? p.allowDomains : [];
+  parts.push(domains.length ? '도메인 ' + domains.map((d) => plain(d, 253)).join(', ') + '만' :
+                              '도메인 제한 없음');
   if (p.uploadDir) parts.push('업로드 폴더 있음');
   if (p.noExpire) parts.push('만료 없음');
   return '정책: ' + parts.join(' · ');
@@ -375,8 +462,11 @@ function steady(card, buttons) {
   if (!e) {
     e = {card, buttons: [], where: '', since: 0};
     steadies.set(card, e);
-    card.dataset.ready = 'false';
   }
+  // New buttons (also in a part that held still: 이름 바꾸기 brings 이름 저장) start their
+  // second now, and so do the part's others until the next tick measures them.
+  card.dataset.ready = 'false';
+  e.where = '';
   for (const b of buttons) {
     b.disabled = card.dataset.ready !== 'true';
     e.buttons.push(b);
@@ -386,6 +476,49 @@ function steady(card, buttons) {
 
 function isSteady(card) {
   return card.dataset.ready === 'true';
+}
+
+// ---- edits are not wiped ----
+//
+// The person is editing in the view: a field of it has the focus, or a part of it was changed
+// and not saved yet (data-dirty, set by the part). A change notice or a view's timer (the
+// devices view's 30 s) then does not read the view again, which would put the saved values
+// back over the edit; it is read once the edit is over (tickConfirms), or when the person
+// saves or leaves. The now and confirmations views are never held: their cards come at once.
+const FIELD_TYPES = ['text', 'number', 'search'];
+
+function editing() {
+  const main = $('app');
+  const a = document.activeElement;
+  if (a && a !== main && main.contains(a) &&
+      ((a.tagName === 'INPUT' && FIELD_TYPES.includes(a.type)) || a.tagName === 'SELECT' ||
+       a.tagName === 'TEXTAREA')) {
+    return true;
+  }
+  return !!main.querySelector('[data-dirty="true"]');
+}
+
+function holdsEdits() {
+  return state.view !== 'now' && state.view !== 'confirmations' && editing();
+}
+
+// Reads the view again, unless the person is editing in it (then once the edit is over).
+function renderUnlessEditing() {
+  if (holdsEdits()) {
+    state.held = true;
+    return;
+  }
+  render();
+}
+
+// Marks `part` as changed and not saved when a field in it changes.
+function tracksEdits(part) {
+  const dirty = () => {
+    part.dataset.dirty = 'true';
+  };
+  part.addEventListener('input', dirty);
+  part.addEventListener('change', dirty);
+  return part;
 }
 // The one box the cards live in (the now and confirmations views place it).
 const confirmBox = el('div', 'confirms');
@@ -415,11 +548,17 @@ function confirmCard(c) {
   const card = el('article', 'card confirm');
   card.dataset.confirm = String(c.confirmId);
   if (remote) card.dataset.remote = String(remote.relay);
-  card.setAttribute('aria-label', (remote ? '원격 ' + plain(remote.relayName, 61) + '의 ' : '') +
+  card.setAttribute('aria-label', (remote ? '원격 ' + nameText(remote.relayName, 61) + ' (' +
+                                                 plain(remote.relay, 18) + ')의 ' : '') +
                                       '기다리는 확인, 세션 ' + plain(c.sessionId, 64));
   card.dataset.ready = 'false';
-  // A remote one says first which relay asks (the dialog's "원격: <name>" line).
-  if (remote) card.append(el('p', 'remote-head', '원격: ' + plain(remote.relayName, 61)));
+  // A remote one says first which relay asks, by its name and its member ID (the dialog's
+  // "원격: <name> (<relay>)" line): a relay that took another's name still shows its own ID.
+  if (remote) {
+    const head = el('p', 'remote-head', '원격: ' + nameText(remote.relayName, 61) + ' ');
+    head.append(el('span', 'relay-id', '(' + plain(remote.relay, 18) + ')'));
+    card.append(head);
+  }
   // First what the daemon knows (the session's ID and profile, a remote machine's profile
   // directory for a remote one), as the dialog does; the name an agent chose after, on its
   // own line.
@@ -456,7 +595,7 @@ function confirmCard(c) {
 }
 
 // Puts the waiting confirmations in the box: cards that still wait stay where they are,
-// gone ones go, new ones are added last.
+// gone ones go, new ones are added last. How many there are.
 function fillConfirms(pending, remotePending) {
   const all = [...pending, ...(state.remote && state.remote.noAccount ? [] : remotePending || [])];
   const keyOf = (c) => (c.remote ? 'r:' : 'l:') + String(c.confirmId);
@@ -476,6 +615,7 @@ function fillConfirms(pending, remotePending) {
     }
     if (e.card.parentNode !== confirmBox) confirmBox.append(e.card);
   }
+  return all.length;
 }
 
 // Places `before`, the box, `after` in `main`, leaving the box (and a focused button in it)
@@ -491,20 +631,36 @@ function placeAroundConfirms(main, before, after) {
   }
 }
 
-// Every 100 ms: a card's buttons work once it has been shown at the same place for
-// SETTLE_MS; the time left counts down.
+// Where `e`'s part and each of its buttons are on the page ('' when not shown): a button that
+// moved inside a part that did not (a line above it came or went) starts its second again.
+function placeOf(e) {
+  const r = e.card.getBoundingClientRect();
+  if (!e.card.isConnected || document.visibilityState !== 'visible' || r.width <= 0) return '';
+  const at = (q) => Math.round(q.left + scrollX) + ',' + Math.round(q.top + scrollY) + ',' +
+      Math.round(q.width) + ',' + Math.round(q.height);
+  let where = at(r);
+  for (const b of e.buttons) {
+    if (b.isConnected) where += '|' + at(b.getBoundingClientRect());
+  }
+  return where;
+}
+
+// Every 100 ms: a card's buttons work once it and they have been shown at the same place for
+// SETTLE_MS; the time left counts down. A view held back for an edit is read once the edit
+// is over.
 function tickConfirms() {
   const now = performance.now();
+  if (state.held && !holdsEdits()) {
+    state.held = false;
+    if (state.connected && !state.captured) render();
+  }
   // A part read again replaced its old one: the old one's entry goes.
   for (const [card, e] of steadies) {
     if (card.isConnected) e.seen = true;
     else if (e.seen) steadies.delete(card);
   }
   for (const e of [...cards.values(), ...steadies.values()]) {
-    const r = e.card.getBoundingClientRect();
-    const where = e.card.isConnected && document.visibilityState === 'visible' && r.width > 0 ?
-        Math.round(r.left + scrollX) + ',' + Math.round(r.top + scrollY) + ',' + Math.round(r.width) :
-        '';
+    const where = placeOf(e);
     if (where !== e.where) {
       e.where = where;
       e.since = now;
@@ -532,26 +688,57 @@ async function loadOverview() {
   return o;
 }
 
+// The now view's remote part: each relay's sessions this machine made (remote.js), under
+// "원격". One element kept across renders, filled after the local part is shown: the remote
+// reads (one or more a relay, each up to 15 s) never hold back this machine's cards. One
+// read of it at a time; a render meanwhile asks for one more after it.
+const remoteSlot = el('div', 'remote-groups');
+let remoteReading = false;
+let remoteAgain = false;
+
+function fillRemoteSlot() {
+  if (remoteReading) {
+    remoteAgain = true;
+    return;
+  }
+  remoteReading = true;
+  remoteAgain = false;
+  (async () => {
+    let parts = null;
+    try {
+      parts = await remoteGroups(page, await loadRemote());
+    } catch (e) {
+      // (While captured the view shows nothing; it reads again afterwards.)
+      if (!(e && e.code === 'being_captured')) {
+        parts = [el('p', 'error', '원격 브라우저를 읽지 못했습니다: ' + errorText(e))];
+        retryLater(e);
+      }
+    }
+    if (parts && state.view === 'now') remoteSlot.replaceChildren(...parts);
+  })().finally(() => {
+    remoteReading = false;
+    if (remoteAgain && state.view === 'now' && state.connected && !state.captured) fillRemoteSlot();
+  });
+}
+
 async function renderNow(main) {
   try {
-    const [o, remote] = await Promise.all([loadOverview(), loadRemote()]);
-    if (state.view !== 'now') return;
-    const groups = await remoteGroups(page, remote);
+    const o = await loadOverview();
     if (state.view !== 'now') return;
     const sessions = o.sessions || [];
-    const pending = o.pending || [];
-    const remotePending = remote.noAccount ? [] : o.remotePending || [];
-    // Confirmations first: a session that comes or goes does not move them.
-    fillConfirms(pending, remotePending);
+    // Confirmations first: a session that comes or goes does not move them. The remote cards
+    // come with the overview (the daemon keeps them), so they are here at once as well.
+    const waiting = fillConfirms(o.pending || [], o.remotePending || []);
     const after = [el('h2', null, '열린 세션 ' + sessions.length)];
     for (const s of sessions) after.push(sessionCard(s));
-    // Then each relay's sessions this machine made (remote.js), under "원격".
-    after.push(...groups);
-    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + (pending.length + remotePending.length))],
-                        after);
+    after.push(remoteSlot);
+    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + waiting)], after);
   } catch (e) {
     failed(main, e);
+    return;
   }
+  // Then the remote part, which may be slow or fail without touching the rest.
+  fillRemoteSlot();
 }
 
 let recordingFilter = 'all';
@@ -635,9 +822,10 @@ async function renderRecordings(main) {
             el('span', 'id', plain(rec.sessionId, 64)),
             el('span', 'name', '«' + plain(rec.sessionName, 40) + '»'),
             el('span', 'counts',
-               '명령 ' + rec.commands + ' · 실패 ' + rec.failed + ' · 거부 ' + rec.denied +
-                   ' · 사람 개입 ' + rec.human),
-            el('span', 'screen', (rec.running ? '진행 중 · ' : '') + (SCREEN_WORD[rec.screen] || rec.screen)),
+               '명령 ' + plain(rec.commands, 12) + ' · 실패 ' + plain(rec.failed, 12) + ' · 거부 ' +
+                   plain(rec.denied, 12) + ' · 사람 개입 ' + plain(rec.human, 12)),
+            el('span', 'screen',
+               (rec.running ? '진행 중 · ' : '') + word(SCREEN_WORD, rec.screen, 20)),
             el('span', 'size', bytes(rec.totalBytes)),
             el('span', 'keep', rec.keep ? '★' : ''));
         list.append(li);
@@ -670,7 +858,7 @@ function visitsList(model, view) {
     const shown = plain(v.url, 2000);
     const url = el('span', 'url', shown);
     li.append(el('span', 'when', clock(v.ts)), el('span', 'tab', plain(label.get(v.targetId) || '탭', 60)),
-              el('span', 'by', by[v.by] || v.by), url);
+              el('span', 'by', word(by, v.by, 20)), url);
     const copy = button('복사', (e) => {
       e.stopPropagation();
       sendWithPromise('copy', String(v.url))
@@ -785,43 +973,55 @@ async function renderRecording(main, id, browser) {
 }
 
 async function renderConfirmations(main) {
+  let table;
   try {
-    const [o, h, remote] =
-        await Promise.all([loadOverview(), request('confirmations.history'), loadRemote()]);
+    // The waiting cards first (the overview has the remote ones too), then the history: a
+    // slow history does not hold the cards back.
+    const o = await loadOverview();
     if (state.view !== 'confirmations') return;
-    const remotePending = remote.noAccount ? [] : o.remotePending || [];
-    fillConfirms(o.pending || [], remotePending);
-    const parts = [el('h2', null, '지난 결정')];
-    const table = el('table', 'history');
+    const waiting = fillConfirms(o.pending || [], o.remotePending || []);
+    table = el('table', 'history');
     const head = el('tr');
     for (const t of ['시각', '세션', '명령', '결과', '누가', '']) head.append(el('th', null, t));
     table.append(head);
-    for (const d of h.decisions || []) {
-      const row = el('tr');
-      row.dataset.recording = String(d.recordingId);
-      row.append(el('td', null, clock(d.ts)),
-                 el('td', null, String(d.sessionId) + ' «' + plain(d.sessionName, 30) + '»'),
-                 el('td', null, plain(d.command, 30)),
-                 el('td', null, OUTCOME_WORD[d.outcome] || plain(d.outcome, 30)),
-                 el('td', null, d.by ? BY_WORD[d.by] || plain(d.by, 20) : '-'));
-      const cell = el('td');
-      cell.append(button('녹화로', () => go('recordings', d.recordingId)));
-      row.append(cell);
-      table.append(row);
-    }
-    if (!(h.decisions || []).length) {
-      const row = el('tr', 'empty');
-      const cell = el('td', null, '아직 지난 결정이 없습니다');
-      cell.colSpan = 6;
-      row.append(cell);
-      table.append(row);
-    }
-    parts.push(table);
-    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + ((o.pending || []).length + remotePending.length))],
-                        parts);
+    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + waiting)],
+                        [el('h2', null, '지난 결정'), table]);
   } catch (e) {
     failed(main, e);
+    return;
   }
+  const line = (text) => {
+    const row = el('tr', 'empty');
+    const cell = el('td', null, text);
+    cell.colSpan = 6;
+    row.append(cell);
+    return row;
+  };
+  let h;
+  try {
+    h = await request('confirmations.history');
+  } catch (e) {
+    if (table.isConnected && !(e && e.code === 'being_captured')) {
+      table.append(line('지난 결정을 읽지 못했습니다: ' + errorText(e)));
+      retryLater(e);
+    }
+    return;
+  }
+  if (!table.isConnected) return;
+  for (const d of h.decisions || []) {
+    const row = el('tr');
+    row.dataset.recording = String(d.recordingId);
+    row.append(el('td', null, clock(d.ts)),
+               el('td', null, plain(d.sessionId, 64) + ' «' + plain(d.sessionName, 30) + '»'),
+               el('td', null, plain(d.command, 30)),
+               el('td', null, OUTCOME_WORD[d.outcome] || plain(d.outcome, 30)),
+               el('td', null, d.by ? BY_WORD[d.by] || plain(d.by, 20) : '-'));
+    const cell = el('td');
+    cell.append(button('녹화로', () => go('recordings', d.recordingId)));
+    row.append(cell);
+    table.append(row);
+  }
+  if (!(h.decisions || []).length) table.append(line('아직 지난 결정이 없습니다'));
 }
 
 function numberField(label, value, step) {
@@ -873,6 +1073,7 @@ function domainList(initial, what, addWord) {
       li.dataset.domain = d;
       li.append(el('span', null, plain(d, 253)), button('빼기', () => {
         domains.splice(i, 1);
+        list.dataset.dirty = 'true';
         fill();
       }));
       list.append(li);
@@ -885,7 +1086,10 @@ function domainList(initial, what, addWord) {
   add.setAttribute('aria-label', what);
   const addButton = button(addWord, () => {
     const d = add.value.trim().toLowerCase();
-    if (d && !domains.includes(d)) domains.push(d);
+    if (d && !domains.includes(d)) {
+      domains.push(d);
+      list.dataset.dirty = 'true';
+    }
     add.value = '';
     fill();
   });
@@ -919,12 +1123,17 @@ function policyFields(p, prefix) {
   };
 }
 
-function saveError(e, what) {
+function saveError(e, what, splits) {
   if (e && e.code === 'conflict') {
     say('다른 곳에서 ' + what + '이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
     render();
   } else if (e && e.code === 'denied') {
     say('바꾸지 않았습니다(확인 창에서 취소)');
+  } else if (splits && e && e.code === 'bad_params') {
+    // The synced settings' dialog shows every change uncut: too many lines or too long a
+    // value is refused before it (ui-protocol-5a.md settings.sync.set).
+    say('저장하지 못했습니다: ' + errorWithMessage(e) +
+        '. 바뀐 것이 너무 많거나 깁니다. 몇 칸씩 나눠 저장하세요(확인 창은 바뀐 것을 자르지 않고 모두 보입니다).', true);
   } else {
     say('저장하지 못했습니다: ' + errorWithMessage(e), true);
   }
@@ -955,7 +1164,7 @@ function localPolicySection(lp) {
   box.append(...fields.nodes, extras.node, save,
              el('p', 'muted', '조이는 바뀜은 열린 세션에 바로, 푸는 바뀜은 열린 세션이 모두 닫힌 뒤 적용됩니다.'));
   steady(box, [save]);
-  return box;
+  return tracksEdits(box);
 }
 
 // "모든 기기": the account's synced settings (settings.sync.*), signed after the native
@@ -1042,7 +1251,7 @@ async function syncSection(remote) {
     }).then((r) => {
       say('저장했습니다' + (r && r.version != null ? ' (' + r.version + '판)' : ''));
       render();
-    }).catch((e) => saveError(e, '모든 기기 설정'));
+    }).catch((e) => saveError(e, '모든 기기 설정', true));
   });
   save.id = 'save-sync';
   box.append(el('h3', null, '정책'), ...fields.nodes, el('h3', null, '녹화'), daysField,
@@ -1051,7 +1260,7 @@ async function syncSection(remote) {
   box.append(save);
   // The save holds still a second after it shows (3a-10).
   steady(box, [save]);
-  return box;
+  return tracksEdits(box);
 }
 
 async function renderSettings(main) {
@@ -1067,7 +1276,7 @@ async function renderSettings(main) {
     if (state.view !== 'settings') return;
     const rec = s.recording || {};
     // "이 기기": this machine's config.toml (3-3 recording settings and [policy]).
-    const form = el('section', 'settings');
+    const form = tracksEdits(el('section', 'settings'));
     form.dataset.scope = 'device';
     form.append(el('h2', null, '이 기기'), el('h3', null, '녹화'));
     const [daysField, days] = numberField('보존 일수', rec.maxAgeDays, '1');
@@ -1118,7 +1327,7 @@ async function renderSettings(main) {
     const table = el('table');
     for (const [c, v] of Object.entries(s.classDefaults || {})) {
       const row = el('tr');
-      row.append(el('td', null, CLASS_WORD[c] || c), el('td', null, VERDICT_WORD[v] || v));
+      row.append(el('td', null, classWord(c)), el('td', null, word(VERDICT_WORD, v, 20)));
       table.append(row);
     }
     policy.append(table, el('p', 'muted', '세션마다의 정책은 세션을 만들 때(CLI, MCP 옵션) 정해집니다.'));
@@ -1191,8 +1400,9 @@ const TOPICS_OF = {
 
 // What devices.js and remote.js use of this page.
 const page = {
-  el, button, plain, clock, bytes, request, say, errorText, errorWithMessage, failed, go,
-  steady, isSteady, loadRemote, sessionPolicyLine: policyLine, CLASS_WORD, LEVEL_WORD, state,
+  el, button, plain, nameText, clock, bytes, request, say, errorText, errorWithMessage, failed,
+  go, steady, isSteady, loadRemote, sessionPolicyLine: policyLine, word, renderUnlessEditing,
+  CLASS_WORD, LEVEL_WORD, LEVEL_DANGER, state,
   // A view's own timer (devices: read again every 30 s while shown); stopped on leaving.
   every(ms, fn) {
     if (state.refresh) clearInterval(state.refresh);
@@ -1214,7 +1424,8 @@ addWebUiListener('pegboard-changed', (topics) => {
   document.body.dataset.changed = (topics || []).join(' ');
   // A recording's detail reads itself (2 s while it runs); the others read again.
   if (state.view === 'recordings' && state.recordingId) return;
-  if ((topics || []).some((t) => (TOPICS_OF[state.view] || []).includes(t))) render();
+  // Not over an edit in progress: read once it is over.
+  if ((topics || []).some((t) => (TOPICS_OF[state.view] || []).includes(t))) renderUnlessEditing();
 });
 sendWithPromise('ready').then((s) => {
   setConnected(!!s.connected);

@@ -18,6 +18,8 @@ const MEMBER_ID = /^[dr]_[a-z2-7]{16}$/;
 // How often the view reads the log again while it is shown (another device's change is not
 // told to this page).
 const REFRESH_MS = 30000;
+// How long the first click on 폐기 keeps the button armed (as deleting a recording).
+const ARMED_MS = 5000;
 
 function nameOf(page, members, id) {
   const m = members.find((x) => x.id === id);
@@ -60,10 +62,18 @@ function memberRow(page, m, view) {
   if (m.alive && canManage && MEMBER_ID.test(String(m.id))) {
     const rename = button('이름 바꾸기', () => {
       if (!page.isSteady(row)) return;
+      // An edit in progress: the view is not read again over it.
+      row.dataset.dirty = 'true';
       const input = el('input');
       input.type = 'text';
       input.maxLength = 64;
-      input.value = m.name;
+      // The name as the log has it. The daemon escaped what cannot be shown (\u{…}, a
+      // doubled backslash) and cut a long one (…): such a name is not the log's, and saving it
+      // would rename the member to its escapes; the field is then empty and shows it greyed.
+      const shown = String(m.name == null ? '' : m.name);
+      const asLogged = !shown.includes('\\') && !shown.endsWith('…') && plain(shown, 64) === shown;
+      input.value = asLogged ? shown : '';
+      if (!asLogged) input.placeholder = '새 이름 (지금: ' + plain(shown, 64) + ')';
       input.setAttribute('aria-label', plain(m.name, 64) + '의 새 이름');
       const ok = button('이름 저장', () => {
         if (!page.isSteady(row)) return;
@@ -81,23 +91,40 @@ function memberRow(page, m, view) {
     rename.dataset.change = 'rename-open';
     cell.append(rename);
     page.steady(row, [rename]);
-    // Removing this machine is `pegboard logout` in a terminal.
+    // Removing this machine is `pegboard logout` in a terminal. Removing takes two clicks:
+    // the first arms the button for 5 s and says what removing does, the second (not part of
+    // a double click) removes; unanswered, the button goes back.
     if (!me) {
       let armedAt = 0;
+      const what = el('p', 'warn', '폐기하면 ' + plain(m.name, 64) + '은(는) 계정에서 빠지고 계정 키의 세대가 바뀝니다. ' +
+                                       '되돌릴 수 없습니다(다시 넣으려면 새로 짝짓기).');
+      what.hidden = true;
+      const disarm = () => {
+        armedAt = 0;
+        remove.dataset.armed = 'false';
+        remove.textContent = '폐기';
+        what.hidden = true;
+      };
       const remove = button('폐기', () => {
         if (!page.isSteady(row)) return;
         const now = performance.now();
-        if (!armedAt || now - armedAt > 5000) {
+        if (!armedAt || now - armedAt > ARMED_MS) {
           armedAt = now;
+          remove.dataset.armed = 'true';
           remove.textContent = '정말 폐기 (한 번 더 누르기)';
+          what.hidden = false;
+          setTimeout(() => {
+            if (armedAt && performance.now() - armedAt >= ARMED_MS) disarm();
+          }, ARMED_MS + 50);
           return;
         }
         if (now - armedAt < 600) return;
-        armedAt = 0;
+        disarm();
         change(page, 'account.remove', {member: m.id}, () => page.state.view === 'devices' && renderAgain(page));
       }, 'danger');
       remove.dataset.change = 'remove';
-      cell.append(remove);
+      remove.dataset.armed = 'false';
+      cell.append(remove, what);
       page.steady(row, [remove]);
     }
   }
@@ -108,7 +135,7 @@ function memberRow(page, m, view) {
 // The relay × device table of levels; on a relay this machine manages, buttons to give and
 // take levels (and on this machine's own column, to give its own up).
 function grantsTable(page, view, relays, devices) {
-  const {el, button, plain, LEVEL_WORD} = page;
+  const {el, button, plain, LEVEL_WORD, LEVEL_DANGER} = page;
   const table = el('table', 'grants');
   const head = el('tr');
   head.append(el('th', null, '릴레이 \\ 기기'));
@@ -162,7 +189,23 @@ function grantsTable(page, view, relays, devices) {
                    () => page.state.view === 'devices' && renderAgain(page));
           });
           give.dataset.change = 'grant';
-          cell.append(pick, give);
+          // A level that lets the device act as a person there says so, and its button is a
+          // dangerous one.
+          const warn = el('p', 'warn');
+          const picked = () => {
+            const danger = LEVEL_DANGER[pick.value];
+            warn.textContent = danger || '';
+            warn.hidden = !danger;
+            give.className = danger ? 'danger' : '';
+            give.dataset.danger = danger ? 'true' : 'false';
+          };
+          pick.addEventListener('change', () => {
+            // A level picked and not given yet: the view is not read again over it.
+            cell.dataset.dirty = 'true';
+            picked();
+          });
+          picked();
+          cell.append(pick, give, warn);
           page.steady(cell, [give]);
         }
       }
@@ -195,6 +238,25 @@ function presenceList(page, view, relays) {
   return box;
 }
 
+// An audit event (account.audit: the fields the relay's audit writes, each optional) as one
+// line of text: when, what, who, and the rest as name=value.
+const AUDIT_FIRST = ['event', 'via', 'deviceName', 'device', 'channel', 'method', 'outcome'];
+const AUDIT_REST = ['sessionId', 'recordingId', 'confirmId', 'argv0', 'profile', 'why', 'reason',
+                    'error', 'seq', 'theirs'];
+
+function auditLine(page, ev) {
+  const {plain, clock} = page;
+  if (!ev || typeof ev !== 'object') return plain(ev, 300);
+  const parts = [ev.ts == null ? '-' : clock(ev.ts)];
+  for (const k of AUDIT_FIRST) {
+    if (ev[k] != null) parts.push(k === 'device' ? '(' + plain(ev[k], 18) + ')' : plain(ev[k], 300));
+  }
+  for (const k of AUDIT_REST) {
+    if (ev[k] != null) parts.push(k + '=' + plain(ev[k], 300));
+  }
+  return plain(parts.join(' '), 2000);
+}
+
 // The relay's audit tail (manage only), each event as one line of text.
 function auditBox(page, relay) {
   const {el, button, plain} = page;
@@ -204,7 +266,7 @@ function auditBox(page, relay) {
     page.request('account.audit', {browser: relay.id, limit: 100}).then((r) => {
       const list = el('ol', 'audit-lines');
       for (const ev of Array.isArray(r.events) ? r.events : []) {
-        list.append(el('li', null, plain(JSON.stringify(ev), 500)));
+        list.append(el('li', null, auditLine(page, ev)));
       }
       if (!list.firstChild) list.append(el('li', 'muted', '없음'));
       box.replaceChildren(show, list);
@@ -271,11 +333,12 @@ export async function renderDevices(page, main) {
                el('p', null, '새 기기에서 pegboard login 을 하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 ' +
                                  'pegboard approve <코드> 로 승인하세요. 이 화면에서는 승인하지 않습니다.'));
     main.replaceChildren(...parts);
-    // Another device's change is not told: read again while shown.
+    // Another device's change is not told: read again while shown, not over an edit in
+    // progress (a new name being typed, a level picked).
     page.every(REFRESH_MS, () => {
       if (document.visibilityState === 'visible' && page.state.view === 'devices' &&
           !page.state.captured && page.state.connected) {
-        renderAgain(page);
+        page.renderUnlessEditing();
       }
     });
   } catch (e) {

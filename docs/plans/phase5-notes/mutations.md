@@ -242,12 +242,47 @@ C++·JS라 이 에이전트는 빌드하지 못했다. 조정자가 주 트리�
 | `resources/devices.js` `const manages = view.manages.includes(r.id)` | `true` | `devices_view_shows_the_verified_log_not_presence_names` |
 | `resources/devices.js` `memberRow`의 `if (!me)`(폐기 단추) | 제거 | 같은 시험 |
 | `resources/remote.js` `remoteSessionCard`의 `el('span', 'meta', …)` | `meta.innerHTML = …`(Trusted Types가 막음: 예외로 화면이 빔) | `remote_text_is_text_in_every_new_view` |
-| `resources/app.js` `confirmCard`의 `'원격: ' + plain(remote.relayName, 61)` | 제거 | `remote_confirmation_shows_…`, `remote_text_is_text_…` |
+| `resources/app.js` `confirmCard`의 `'원격: ' + nameText(remote.relayName, 61) + ' '`(검토 뒤 꼴) | 제거 | `remote_confirmation_shows_…`, `remote_text_is_text_…` |
 | `resources/app.js` 기록 목록의 `if (RECORDING_ID.test(id))` | 제거 | `remote_recordings_play_in_the_page`(`../x`가 경로로) |
 | `resources/app.js` `renderSettings`의 `if (!remote.noAccount)` | 제거 | `settings_scopes_this_device_and_all_devices`(계정 없음) |
 | `resources/app.js` `VIEWS`의 `['devices', '기기']` | 제거 | `left_links_are_five_…`, `remote_text_is_text_…`, 3-3 `visited_pages_are_text_with_copy` |
 | `resources/app.js` `route`의 `state.view === 'remote' ? 'now'` | `state.view` | `left_links_are_five_…` |
 | `resources/app.js` `render`의 `if (!state.connected \|\| state.captured)` | `!state.connected`만 | `remote_views_hide_while_the_tab_is_captured`(`#app` 비지 않음; 읽기는 브라우저가 계속 막음) |
+| **브라우저 검토 고침(아래 줄들)** | | |
+| `resources/app.js` `renderNow`가 `loadOverview()`만 기다림 | 옛 꼴: `const [o, remote] = await Promise.all([loadOverview(), loadRemote()]); const groups = await remoteGroups(page, remote);` 뒤에 카드 놓기 | `local_cards_come_first_and_remote_reads_take_turns`(5초 안에 로컬 카드 없음) |
+| `resources/app.js` `request`의 `REMOTE_READS.has(method) ? remoteRead(…) : send()` | 언제나 `send()` | 같은 시험(`remote.sessions` 20개가 한꺼번에, 알림의 `overview`가 `busy`라 `#app > p.error`) |
+| `resources/app.js` `remoteTurn`의 `remoteRunningAll < REMOTE_MOST` | 조건 제거 | 같은 시험(원격 읽기 6개 넘음) |
+| `resources/app.js` `remoteTurn`의 릴레이당 `>= REMOTE_PER_RELAY` 검사 | 제거 | 잡는 시험 없음(시험의 릴레이마다 읽기가 하나뿐; `REMOTE_MOST`가 받침) |
+| `resources/app.js` `fillRemoteSlot`의 `if (remoteReading) { remoteAgain = true; return; }` | 제거 | 잡는 시험 없음(기다리는 줄이 늘 뿐 동시 개수는 `REMOTE_MOST`가 막음) |
+| `resources/app.js` `renderConfirmations`의 지난 결정을 카드 뒤에 | `Promise.all([loadOverview(), request('confirmations.history')])`로 되돌림 | 잡는 시험 없음(가짜 데몬의 history는 곧바로 답함) |
+| `devtools/pegboard_handler.cc` `RequestConfirmation`의 `if (confirmations_->persons() >= kMaxPersonConfirmations)` | `if (!local)` 블록 밖(종류와 상관없이 검사)으로 옮김 | `person_dialogs_leave_room_for_local_ones`(로컬이 거절됨; `confirmation_kinds_are_checked`는 못 잡음) |
+| 같은 함수 `confirmations_->size() >= kMaxConfirmations` | `confirmations_->size() >= kMaxPersonConfirmations` | `person_dialogs_leave_room_for_local_ones` |
+| `devtools/pegboard_handler.cc` `kMaxConfirmations = 16` | `9` | `person_dialogs_leave_room_for_local_ones`(둘째 로컬부터 거절) |
+| `webui/ui_broker.cc` `TimeoutOf`의 `account.grant`, `account.ungrant`, `account.remove`, `settings.sync.set` 각각(`account.rename`은 위 줄) | 그 비교 하나씩 제거(15초) | `account_changes_wait_past_fifteen_seconds`(그 메서드의 `ok` 없음) |
+| `resources/app.js` `steady()`의 `card.dataset.ready = 'false'; e.where = '';`(이미 있는 상자에도) | 새 상자일 때만 `ready = 'false'`(옛 꼴) | `every_change_button_is_dim_after_a_render`(막 나온 이름 저장이 곧바로 보냄) |
+| `resources/app.js` `placeOf`의 `for (const b of e.buttons)` 고리 | 제거(상자 자리만) | `a_button_that_moves_in_a_still_part_waits_again` |
+| `resources/app.js` `renderUnlessEditing`의 `if (holdsEdits()) {…}` | 제거(언제나 `render()`) | `every_change_button_is_dim_after_a_render`(알림 뒤 이름 칸이 사라짐) |
+| `resources/devices.js` 이름 바꾸기의 `row.dataset.dirty = 'true'` | 제거 | 같은 시험(같은 단언; 칸에 포커스가 없어 표시만이 붙잡음) |
+| `resources/devices.js` 이름 바꾸기의 `input.value = asLogged ? shown : ''` | `input.value = shown` | 같은 시험(이스케이프한 이름이 칸에) |
+| `resources/devices.js` 폐기의 `setTimeout(… disarm() …, ARMED_MS)` | 제거 | 같은 시험(5.6초 뒤에도 `data-armed="true"`) |
+| `resources/devices.js` 폐기의 `what.hidden = false` | 제거 | 같은 시험(결과 줄이 숨음) |
+| `resources/devices.js` 폐기의 `if (!page.isSteady(row)) return;`와 `page.steady(row, [remove])` | 둘 다 제거 | 같은 시험(다시 그린 곧바로 눌러 `data-armed="true"`) |
+| `resources/devices.js` 빼기의 `if (!page.isSteady(cell)) return;`와 `page.steady(cell, [take])` | 둘 다 제거 | 같은 시험(곧바로 `account.ungrant`) |
+| `resources/devices.js` 이름 바꾸기(열기)의 `if (!page.isSteady(row)) return;`와 `page.steady(row, [rename])` | 둘 다 제거 | 같은 시험(곧바로 칸이 열림) |
+| `resources/devices.js` 이름 저장의 `if (!page.isSteady(row)) return;`와 `page.steady(row, [ok])` | 둘 다 제거 | 같은 시험(곧바로 `account.rename`) |
+| `resources/app.js` `syncSection`·`localPolicySection`의 `if (!isSteady(box)) return;`와 `steady(box, [save])` 각각 | 둘 다 제거 | 같은 시험(곧바로 `settings.sync.set`·`policy.local.set`) |
+| `resources/devices.js` `const danger = LEVEL_DANGER[pick.value]` | `undefined` | `dangerous_levels_say_what_they_give` |
+| `resources/app.js` `LEVEL_WORD`의 `'screen.input': '원격 화면 조작'` | `'화면 조작'` | 같은 시험 |
+| `ui/confirm_dialog.cc` `MakeContents`의 `IsolateQuoted(DisplayText(request.summary, …))` | `DisplayText(request.summary, …)` | `remote_confirmation_shows_a_remote_header_and_answers`(날 줄에 U+2068 없음) |
+| `ui/confirm_dialog.cc` 줄 값의 `if (request.kind == ConfirmKind::kAccount) { shown = IsolateQuoted(shown); }` | 제거 | 같은 시험("주의" 줄) |
+| `ui/confirm_dialog.cc` `Open`의 `kRemoteTitle` | `kTitle` | 같은 시험(`lines[0]`) |
+| `ui/confirm_dialog.cc` 원격 머리의 `u" (", Isolated(DisplayText(request.relay, kIdChars), kLri), u")"` | 제거 | 같은 시험, `a_relay_name_cannot_pose_as_the_remote_head` |
+| `ui/confirm_dialog.cc` 원격 머리의 `NameText(request.relay_name, kRelayNameChars)` | `DisplayText(request.relay_name, kRelayNameChars)` | `a_relay_name_cannot_pose_as_the_remote_head`(`«`·`·`·`(`가 그대로) |
+| `resources/app.js` `confirmCard`의 `nameText(remote.relayName, 61)`(머리) | `plain(remote.relayName, 61)` | 같은 시험(화면 카드) |
+| `resources/app.js` `confirmCard`의 `head.append(el('span', 'relay-id', …))` | 제거 | `remote_confirmation_shows_…`, `remote_text_is_text_…`, `a_relay_name_…` |
+| `resources/app.js` `saveError`의 `else if (splits && e && e.code === 'bad_params')` 가지 | 제거 | `settings_scopes_this_device_and_all_devices`("나눠" 없음) |
+| `resources/devices.js` `auditLine` | `plain(JSON.stringify(ev), 500)`(옛 꼴) | 잡는 시험 없음(둘 다 글이고 이름·메서드가 들어 있음) |
+| `resources/app.js` `policyLine`의 `domains.map((d) => plain(d, 253))`, `classWord`, `clock`의 `plain(ts || '', 40)`, 녹화 목록의 `plain(rec.commands, 12)` 등, `word(by, v.by, 20)` | 옛 꼴(그대로 넣기) | 잡는 시험 없음: 모두 `textContent`라 HTML은 원래 글이고, `plain`은 제어·서식 문자만 바꿈(시험의 이름에 그런 문자가 없음) |
 
 시험 없이 남은 것: 응답 머리 `X-Content-Type-Options: nosniff`는 content의 `URLDataSource`가 붙이지 않고(`url_data_manager_backend.cc`가 CSP·X-Frame-Options·`Cache-Control: no-cache`·Content-Type·CORP만) 업스트림 패치 없이는 더할 곳이 없다(5a 증가 0줄). 프레임은 `image/jpeg`로만, 페이지 CSP `default-src 'none'`·`img-src 'self'`와 CORP `same-origin` 그대로.
 

@@ -77,8 +77,13 @@ constexpr char16_t kLri = 0x2066;  // LEFT-TO-RIGHT ISOLATE
 constexpr char16_t kFsi = 0x2068;  // FIRST STRONG ISOLATE
 constexpr char16_t kPdi = 0x2069;  // POP DIRECTIONAL ISOLATE
 constexpr char16_t kLrm = 0x200E;  // LEFT-TO-RIGHT MARK
+constexpr char16_t kOpenQuote = 0x300C;   // 「 LEFT CORNER BRACKET
+constexpr char16_t kCloseQuote = 0x300D;  // 」 RIGHT CORNER BRACKET
 
 constexpr char16_t kTitle[] = u"에이전트가 확인을 요청합니다";
+// A remote session's command: its own title, so it is not taken for one of
+// this machine's agents.
+constexpr char16_t kRemoteTitle[] = u"원격 머신의 에이전트가 확인을 요청합니다";
 constexpr char16_t kApproveLabel[] = u"허용";
 constexpr char16_t kDenyLabel[] = u"거부";
 constexpr char16_t kAllowForSessionLabel[] = u"이 세션에서 계속 허용";
@@ -96,6 +101,33 @@ constexpr size_t kRelayNameChars = 61;
 // Text inside a sentence of the other language direction kept apart from it.
 std::u16string Isolated(std::u16string text, char16_t opener) {
   return base::StrCat({std::u16string(1, opener), text, std::u16string(1, kPdi)});
+}
+
+// An account change's text with each name it quotes in 「」 (the daemon's
+// rule, ui-protocol-5a.md section 4) kept apart from the words around it: a
+// name in a right-to-left script does not reorder the sentence. The daemon
+// escaped every bidirectional control already (so it cannot send these
+// isolates itself); this is the direction of the name's own letters. A 」 in
+// a name ends its isolate early: the rest then reads as before, no worse.
+std::u16string IsolateQuoted(const std::u16string& text) {
+  std::u16string out;
+  out.reserve(text.size() + 8);
+  bool inside = false;
+  for (char16_t c : text) {
+    if (c == kCloseQuote && inside) {
+      out.push_back(kPdi);
+      inside = false;
+    }
+    out.push_back(c);
+    if (c == kOpenQuote && !inside) {
+      out.push_back(kFsi);
+      inside = true;
+    }
+  }
+  if (inside) {
+    out.push_back(kPdi);
+  }
+  return out;
 }
 
 // A path left to right, its directories in their order also when some are in
@@ -214,17 +246,22 @@ std::unique_ptr<views::View> MakeContents(const ConfirmRequest& request,
     // The change in one sentence, large; the daemon made it from the names in
     // the account's verified log. Text of a label, never markup.
     contents->AddChildView(MakeLabel(
-        DisplayText(request.summary, kSummaryChars), width,
+        IsolateQuoted(DisplayText(request.summary, kSummaryChars)), width,
         views::style::STYLE_PRIMARY, false, lines, 0,
         views::style::CONTEXT_DIALOG_TITLE));
   } else {
     if (request.kind == ConfirmKind::kRemoteCommand) {
-      // Which relay asks, before anything a remote machine chose.
+      // Which relay asks, before anything a remote machine chose: its name and
+      // its member ID (a relay named as another still shows its own ID), in
+      // large type, so the head reads apart from a local dialog's.
       contents->AddChildView(MakeLabel(
           base::StrCat(
               {u"원격: ",
-               Isolated(NameText(request.relay_name, kRelayNameChars), kFsi)}),
-          width, views::style::STYLE_EMPHASIZED, false, lines));
+               Isolated(NameText(request.relay_name, kRelayNameChars), kFsi),
+               u" (", Isolated(DisplayText(request.relay, kIdChars), kLri),
+               u")"}),
+          width, views::style::STYLE_PRIMARY, false, lines, 0,
+          views::style::CONTEXT_DIALOG_TITLE));
     }
     // First what the daemon and the browser know: the session's ID and the
     // window's profile (a remote session's: the remote machine's profile
@@ -255,7 +292,10 @@ std::unique_ptr<views::View> MakeContents(const ConfirmRequest& request,
     rows->AddChildView(MakeLabel(DisplayText(label, kLabelChars), row_width,
                                  views::style::STYLE_SECONDARY, false, lines));
     std::u16string shown = DisplayText(value, kValueChars);
-    if (IsPathLabel(label)) {
+    if (request.kind == ConfirmKind::kAccount) {
+      // The relay's and the device's names in 「」 (and the "주의" line's).
+      shown = IsolateQuoted(shown);
+    } else if (IsPathLabel(label)) {
       shown = PathText(std::move(shown));
     }
     rows->AddChildView(MakeLabel(shown, row_width, views::style::STYLE_PRIMARY,
@@ -372,7 +412,10 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
   const std::u16string approve_label =
       account ? kAccountApproveLabel : kApproveLabel;
   const std::u16string deny_label = account ? kAccountDenyLabel : kDenyLabel;
-  const std::u16string title = account ? kAccountTitle : kTitle;
+  const std::u16string title =
+      account ? kAccountTitle
+              : (request_.kind == ConfirmKind::kRemoteCommand ? kRemoteTitle
+                                                             : kTitle);
   delegate_->SetTitle(title);
   delegate_->SetShowCloseButton(false);
   delegate_->set_fixed_width(width);

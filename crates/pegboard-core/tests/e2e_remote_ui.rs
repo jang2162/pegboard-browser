@@ -334,13 +334,33 @@ fn remote_session(id: &str, name: &str, profile: &str, recording: &str) -> Value
     })
 }
 
+/// A deadline as the daemon gives a remote card: its own, at most 5 minutes from now
+/// (ui-protocol-5a.md `remotePending`).
+fn deadline() -> String {
+    (time::OffsetDateTime::now_utc() + time::Duration::minutes(4))
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
 fn remote_pending(id: &str, name: &str, relay_name: &str) -> Value {
     json!({
         "confirmId": id, "sessionId": "s_abcdefgh", "sessionName": name,
         "profile": "PegboardAgent-work", "class": "upload",
         "details": [{ "label": "대상 페이지", "value": name }, { "label": "파일", "value": name }],
-        "offerAllowForSession": false, "expiresAt": "2099-01-01T00:00:00Z",
+        "offerAllowForSession": false, "expiresAt": deadline(),
         "remote": { "relay": HOME, "relayName": relay_name },
+    })
+}
+
+/// One of this machine's waiting confirmations (overview `pending`, 3b `ConfirmRequired`).
+fn local_pending(id: &str) -> Value {
+    json!({
+        "confirmId": id, "sessionId": "s_localabc", "sessionName": "local",
+        "profile": "PegboardAgent", "class": "state",
+        "details": [{ "label": "출처", "value": "https://a.test" }],
+        "offerAllowForSession": false, "expiresAt": deadline(),
     })
 }
 
@@ -472,7 +492,10 @@ fn account_daemon(name: &'static str, pending: Arc<Mutex<Vec<Value>>>) -> Arc<An
             ],
             "manages": [OFFICE],
         })),
-        "account.audit" => Ok(json!({ "events": [{ "ev": name }] })),
+        // The relay audit's own fields only (the daemon drops any other).
+        "account.audit" => Ok(json!({ "events": [{
+            "ts": "2026-12-07T00:00:00Z", "event": "call", "via": "relay", "device": LAPTOP,
+            "deviceName": name, "channel": "core", "method": "session.list", "outcome": "ok" }] })),
         "settings.sync.get" => {
             let v = *sync_version.lock().unwrap();
             Ok(json!({
@@ -644,11 +667,11 @@ async fn remote_frame_paths_are_checked() {
     assert_eq!(d.asked("recordings.frame").len(), 2);
 }
 
-/// A remote confirmation: on the page a card under "원격: home-mac" answered by
-/// remote.confirm.respond; as a native dialog on the person's window with the line
-/// "원격: home-mac" first, the remote machine's profile directory, and the answer as
-/// confirmationAnswered. An account change's dialog: its sentence, 승인 and 취소 (the default),
-/// no allowForSession.
+/// A remote confirmation: on the page a card under "원격: home-mac (<relay id>)" answered by
+/// remote.confirm.respond; as a native dialog on the person's window with its own title, the
+/// line "원격: home-mac (<relay id>)" first, the remote machine's profile directory, and the
+/// answer as confirmationAnswered. An account change's dialog: its sentence (each 「」 name in
+/// an isolate of its own), the "주의" line, 승인 and 취소 (the default), no allowForSession.
 #[tokio::test]
 #[ignore]
 async fn remote_confirmation_shows_a_remote_header_and_answers() {
@@ -674,7 +697,7 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     wait_for(&c, &s, &format!("{card}[data-ready=\"true\"] button")).await;
     assert_eq!(
         texts(&c, &s, &format!("{card} .remote-head")).await,
-        ["원격: home-mac"]
+        [format!("원격: home-mac ({HOME})")]
     );
     let head = texts(&c, &s, &format!("{card} .card-head")).await;
     assert!(
@@ -714,7 +737,11 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     assert_eq!(shown["profile"], "Default");
     let done = log.wait("confirm", &id, 10).await;
     let lines = common::DialogLog::lines(&done);
-    assert_eq!(lines[1], "원격: home-mac", "{lines:?}");
+    assert_eq!(
+        lines[0], "원격 머신의 에이전트가 확인을 요청합니다",
+        "{lines:?}"
+    );
+    assert_eq!(lines[1], format!("원격: home-mac ({HOME})"), "{lines:?}");
     assert!(
         lines[2].starts_with("세션 s_abcdefgh · 프로필 PegboardAgent-work"),
         "{lines:?}"
@@ -733,14 +760,17 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     }
     assert_eq!(got.unwrap()["answer"], "approve");
 
-    // The account kind.
+    // The account kind, in the daemon's words (names in 「」, the warning when two members
+    // share a name).
     let id = "4c".repeat(16);
-    let summary = "laptop-2에게 office-mac의 화면 조작 권한을 준다";
+    let summary = "「laptop-2」에게 「office-mac」의 원격 화면 조작 권한을 준다";
+    let twins = "같은 이름의 구성원이 또 있다: 「laptop-2」. ID로 확인한다";
     owner
         .send(
             "Pegboard.requestConfirmation",
             json!({ "confirmId": id, "kind": "account", "summary": summary,
-                    "details": [{ "label": "권한", "value": "screen.input" }],
+                    "details": [{ "label": "권한", "value": "screen.input" },
+                                { "label": "주의", "value": twins }],
                     "offerAllowForSession": false }),
             None,
         )
@@ -750,6 +780,18 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     let lines = common::DialogLog::lines(&done);
     assert_eq!(lines[0], "Pegboard 계정 바꾸기");
     assert_eq!(lines[1], summary);
+    // Each quoted name is isolated from the sentence (a right-to-left name cannot reorder it).
+    assert_eq!(
+        done["lines"][1],
+        "「\u{2068}laptop-2\u{2069}」에게 「\u{2068}office-mac\u{2069}」의 원격 화면 조작 권한을 준다"
+    );
+    assert!(lines.contains(&twins.to_string()), "{lines:?}");
+    assert!(
+        done["lines"].as_array().unwrap().contains(&json!(
+            "같은 이름의 구성원이 또 있다: 「\u{2068}laptop-2\u{2069}」. ID로 확인한다"
+        )),
+        "{done}"
+    );
     assert_eq!(done["buttons"], json!(["승인", "취소"]));
     assert_eq!(done["defaultButton"], "취소");
     assert_eq!(done["dialogKind"], "account");
@@ -898,7 +940,6 @@ async fn remote_text_is_text_in_every_new_view() {
         visit(&c, &s, &path).await;
         tokio::time::sleep(Duration::from_millis(1000)).await;
     }
-    click(&c, &s, &format!("button[data-audit=\"{OFFICE}\"]")).await;
     let got = eval(
         &c,
         &s,
@@ -922,7 +963,20 @@ async fn remote_text_is_text_in_every_new_view() {
     wait_for(&c, &s, "[data-confirm] .remote-head").await;
     assert_eq!(
         texts(&c, &s, "[data-confirm] .remote-head").await,
-        [format!("원격: {EVIL}")]
+        [format!("원격: {EVIL} ({HOME})")]
+    );
+    // The audit line is text too, in the relay audit's fields.
+    visit(&c, &s, "/devices").await;
+    wait_for(&c, &s, &format!("button[data-audit=\"{OFFICE}\"]")).await;
+    tokio::time::sleep(SETTLE).await;
+    click(&c, &s, &format!("button[data-audit=\"{OFFICE}\"]")).await;
+    wait_for(&c, &s, ".audit-lines li").await;
+    let audit = texts(&c, &s, ".audit-lines li").await;
+    assert!(audit[0].contains(EVIL), "{audit:?}");
+    assert!(audit[0].contains("session.list"), "{audit:?}");
+    assert_eq!(
+        eval(&c, &s, "typeof window.pwned", false).await,
+        json!("undefined")
     );
 }
 
@@ -986,8 +1040,18 @@ async fn devices_view_shows_the_verified_log_not_presence_names() {
 #[tokio::test]
 #[ignore]
 async fn settings_scopes_this_device_and_all_devices() {
-    let Some((_f, c, s, d, _o)) = page_at("settings", account_daemon("n", Arc::default())).await
-    else {
+    let base = account_daemon("n", Arc::default());
+    // More changes than the dialog shows uncut: bad_params before any dialog (the daemon's).
+    let answer: Arc<Answerer> = Arc::new(move |method: &str, p: &Value| {
+        if method == "settings.sync.set" && p["settings"]["recording"]["maxAgeDays"] == 999 {
+            return Err((
+                "bad_params".into(),
+                "too many changed lines to show; save fewer at a time".into(),
+            ));
+        }
+        base(method, p)
+    });
+    let Some((_f, c, s, d, _o)) = page_at("settings", answer).await else {
         return;
     };
     wait_for(&c, &s, "[data-scope=\"all\"] #save-sync").await;
@@ -1020,6 +1084,28 @@ async fn settings_scopes_this_device_and_all_devices() {
     )
     .await;
     assert_eq!(stale["err"]["code"], "conflict", "{stale}");
+    // Too much at once: the daemon's message and how to go on (save in parts).
+    wait_for(&c, &s, "section.sync[data-ready=\"true\"]").await;
+    eval(
+        &c,
+        &s,
+        "(() => { const i = document.querySelector('section.sync input[type=number]'); \
+           i.value = '999'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
+        false,
+    )
+    .await;
+    click(&c, &s, "#save-sync").await;
+    let said = until(
+        &c,
+        &s,
+        "(() => { const n = document.getElementById('notice'); \
+           return n && n.textContent.includes('나눠') ? n.textContent : null; })()",
+    )
+    .await;
+    assert!(
+        said.as_str().unwrap().contains("save fewer at a time"),
+        "{said}"
+    );
 
     // No account: no "모든 기기".
     let Some((_f2, c2, s2, _d2, _o2)) = page_at("settings", no_account_daemon()).await else {
@@ -1243,43 +1329,61 @@ async fn remote_cards_and_device_buttons_are_dim_for_a_second() {
     assert_eq!(sent[0]["device"], LAPTOP);
 }
 
-/// An account change waits for the person's dialog: the browser gives it 90 s, not 15.
+/// An account change and a synced settings save wait for the person's dialog: the browser
+/// gives each of the five 90 s, not 15 (all asked at once, each answered after 20 s).
 #[tokio::test]
 #[ignore]
 async fn account_changes_wait_past_fifteen_seconds() {
+    const SLOW: [&str; 6] = [
+        "account.grant",
+        "account.ungrant",
+        "account.rename",
+        "account.remove",
+        "settings.sync.set",
+        "remote.recordings.get",
+    ];
     let base = account_daemon("n", Arc::default());
     let answer: Arc<Answerer> = Arc::new(move |method: &str, p: &Value| {
-        if method == "account.rename" || method == "remote.recordings.get" {
+        if SLOW.contains(&method) {
             return Err(("__after__".into(), "20".into()));
         }
         base(method, p)
     });
-    let Some((_f, c, s, _d, _o)) = page_at("", answer).await else {
+    let Some((_f, c, s, d, _o)) = page_at("", answer).await else {
         return;
     };
-    let r = eval(
-        &c,
-        &s,
-        &request_js(
-            "account.rename",
-            &json!({ "member": LAPTOP, "name": "x" }).to_string(),
+    let ask = |method: &'static str, params: Value| {
+        let c = &c;
+        let s = &s;
+        async move {
+            // Each with a person's input of its own (a change takes one).
+            let gesture = method != "remote.recordings.get";
+            let r = eval(c, s, &request_js(method, &params.to_string()), gesture).await;
+            (method, r)
+        }
+    };
+    let levels = json!({ "relay": OFFICE, "device": LAPTOP, "levels": ["use"] });
+    let got = tokio::join!(
+        ask("account.grant", levels.clone()),
+        ask("account.ungrant", levels),
+        ask("account.rename", json!({ "member": LAPTOP, "name": "x" })),
+        ask("account.remove", json!({ "member": LAPTOP })),
+        ask(
+            "settings.sync.set",
+            json!({ "settings": { "policy": { "deny": [] } }, "basedOn": 3 })
         ),
-        true,
-    )
-    .await;
-    assert!(r.get("ok").is_some(), "{r}");
-    // remote.recordings.get has 30 s, as recordings.get.
-    let r = eval(
-        &c,
-        &s,
-        &request_js(
+        // remote.recordings.get has 30 s, as recordings.get.
+        ask(
             "remote.recordings.get",
-            &json!({ "browser": OFFICE, "recordingId": "r_aaaaaaaa" }).to_string(),
+            json!({ "browser": OFFICE, "recordingId": "r_aaaaaaaa" })
         ),
-        false,
-    )
-    .await;
-    assert!(r.get("ok").is_some(), "{r}");
+    );
+    for (method, r) in [got.0, got.1, got.2, got.3, got.4, got.5] {
+        assert!(r.get("ok").is_some(), "{method}: {r}");
+    }
+    for method in SLOW {
+        assert_eq!(d.asked(method).len(), 1, "{method}");
+    }
 }
 
 /// While the tab is captured the devices view shows the band only, its reads (remote.browsers,
@@ -1417,4 +1521,549 @@ async fn remote_profile_shows_the_directory_name() {
         head[0].starts_with(" · 프로필 PegboardAgent-work"),
         "{head:?}"
     );
+}
+
+// ---- the review of the browser side (local cards first, the 1 s lock everywhere, names) ----
+
+/// `n` relays of the account where this machine holds `use` (ids "r_" and 16 of [a-z2-7]).
+fn many_relays(n: usize) -> Vec<Value> {
+    (0..n)
+        .map(|i| {
+            let c = (b'a' + i as u8) as char;
+            json!({ "browser": format!("r_{}{c}", "e".repeat(15)), "name": format!("relay {c}"),
+                    "os": "macos", "online": true, "version": "0.5.0", "levels": ["use"],
+                    "confirm": "off" })
+        })
+        .collect()
+}
+
+/// The now view shows this machine's waiting confirmation as soon as the overview is read,
+/// while the relays never answer: the remote reads wait their turn (at most 6 at once, the
+/// rest of the page's 16 kept), so the overview read again on each notice is never `busy`,
+/// the view never fails as a whole, and the local card is answered.
+#[tokio::test]
+#[ignore]
+async fn local_cards_come_first_and_remote_reads_take_turns() {
+    let local = "8a".repeat(16);
+    let pending = local_pending(&local);
+    let base = account_daemon("n", Arc::default());
+    let relays = many_relays(20);
+    let answer: Arc<Answerer> = Arc::new(move |method: &str, p: &Value| match method {
+        "overview" => {
+            let mut o = base(method, p)?;
+            o["pending"] = json!([pending.clone()]);
+            Ok(o)
+        }
+        "remote.browsers" => Ok(json!({ "me": { "id": ME, "name": "this-mac" },
+                                         "browsers": relays.clone() })),
+        // A relay that never answers (the browser's 15 s limit ends each).
+        "remote.sessions" => Err(("__silent__".into(), String::new())),
+        _ => base(method, p),
+    });
+    let Some(f) = Fork::start(&[], None).await else {
+        return;
+    };
+    let (owner, events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let d = FakeDaemon::start(owner.clone(), events, answer);
+    let c = f.session().await;
+    let (_, s) = tab_in(&c, &ctx, PAGE).await;
+    let card = format!("[data-confirm=\"{local}\"]");
+    // Within a few seconds, not after the relays' 15 s.
+    let started = std::time::Instant::now();
+    wait_for(&c, &s, &card).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let asked = d.asked("remote.sessions").len();
+    assert!((1..=6).contains(&asked), "{asked} remote reads at once");
+    // Notices: each reads the overview again; none is busy, the view stays.
+    for _ in 0..6 {
+        owner
+            .send(
+                "Pegboard.uiNotify",
+                json!({ "topics": ["confirmations", "sessions"] }),
+                None,
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(d.asked("overview").len() >= 4);
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "document.querySelector('#app > p.error') ? document.querySelector('#app > p.error').textContent : null",
+            false
+        )
+        .await,
+        Value::Null
+    );
+    assert!(d.asked("remote.sessions").len() <= 6);
+    wait_for(&c, &s, &format!("{card}[data-ready=\"true\"]")).await;
+    click(&c, &s, &format!("{card} button")).await;
+    assert_eq!(
+        d.wait_asked("confirmations.respond").await,
+        [json!({ "confirmId": local, "answer": "approve" })]
+    );
+}
+
+/// With the 8 remote or account dialogs of a person's window all open, this machine's own
+/// confirmations still show (the other 8 of the 16 are theirs), and the 17th is refused.
+#[tokio::test]
+#[ignore]
+async fn person_dialogs_leave_room_for_local_ones() {
+    let log = common::DialogLog::new();
+    let Some(f) = Fork::start(&[], Some((&log, "*=none"))).await else {
+        return;
+    };
+    let (owner, _events) = f.owner().await;
+    let id = |n: u32| format!("{:032x}", 0xbee0_0000_u64 + u64::from(n));
+    for n in 0..8 {
+        owner
+            .send(
+                "Pegboard.requestConfirmation",
+                json!({ "confirmId": id(n), "kind": "account", "summary": format!("s{n}"),
+                        "details": [], "offerAllowForSession": false }),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    assert!(owner
+        .send(
+            "Pegboard.requestConfirmation",
+            json!({ "confirmId": id(8), "kind": "account", "summary": "s8",
+                    "details": [], "offerAllowForSession": false }),
+            None,
+        )
+        .await
+        .is_err());
+    // An agent profile's window and tab, as the daemon's session has them.
+    let dir = "PegboardAgent-room";
+    let ctx = owner
+        .send(
+            "Pegboard.openProfileWindow",
+            json!({ "profileDirectory": dir }),
+            None,
+        )
+        .await
+        .unwrap()["browserContextId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let tab = owner
+        .send(
+            "Pegboard.createGroup",
+            json!({ "browserContextId": ctx, "title": "t", "color": "blue" }),
+            None,
+        )
+        .await
+        .unwrap()["targetId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let local = |n: u32| {
+        json!({ "confirmId": id(n), "browserContextId": ctx, "targetIds": [tab],
+                "sessionId": "s_0123abcd", "sessionName": "local", "profileDirectory": dir,
+                "actionClass": "state", "details": [{ "label": "출처", "value": "https://a.test" }],
+                "offerAllowForSession": false })
+    };
+    for n in 10..18 {
+        owner
+            .send("Pegboard.requestConfirmation", local(n), None)
+            .await
+            .unwrap_or_else(|e| panic!("local {n}: {e:#}"));
+    }
+    let shown = log.wait("confirm_shown", &id(10), 5).await;
+    assert_eq!(shown["dialogKind"], "command");
+    assert_eq!(shown["profile"], dir);
+    // Sixteen open: the next is refused, whatever its kind.
+    assert!(owner
+        .send("Pegboard.requestConfirmation", local(18), None)
+        .await
+        .is_err());
+}
+
+/// `sel`'s element made again by a render (a notice of `topic`): the old one marked first,
+/// then waited out.
+async fn rendered_again(c: &CdpConn, s: &str, owner: &CdpConn, topic: &str, sel: &str) {
+    eval(
+        c,
+        s,
+        &format!(
+            "window.__old = document.querySelector({}); true",
+            json!(sel)
+        ),
+        false,
+    )
+    .await;
+    owner
+        .send("Pegboard.uiNotify", json!({ "topics": [topic] }), None)
+        .await
+        .unwrap();
+    until(
+        c,
+        s,
+        &format!(
+            "(() => {{ const e = document.querySelector({}); return e && e !== window.__old ? 1 : null; }})()",
+            json!(sel)
+        ),
+    )
+    .await;
+}
+
+/// Every change button of the devices and settings views is dim for a second after a render
+/// (빼기, 이름 바꾸기 and its 이름 저장, 폐기, both saves): a click then does nothing; once it
+/// held still it goes. 폐기 armed says what it does and goes back after 5 s. The rename field
+/// starts from the log's name, or empty for a name the daemon escaped; while it is open a
+/// notice does not read the view again over it.
+#[tokio::test]
+#[ignore]
+async fn every_change_button_is_dim_after_a_render() {
+    // A name the daemon escaped (a right-to-left override, as `\u{202e}` text).
+    let name: &'static str = "n\\u{202e}";
+    let Some((_f, c, s, d, owner)) = page_at("devices", account_daemon(name, Arc::default())).await
+    else {
+        return;
+    };
+    let laptop = format!("tr[data-member=\"{LAPTOP}\"]");
+    wait_for(&c, &s, &format!("{laptop}[data-ready=\"true\"]")).await;
+
+    // 빼기 (ungrant).
+    let take = format!(
+        "td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"] button[data-change=\"ungrant\"]"
+    );
+    rendered_again(&c, &s, &owner, "devices", &take).await;
+    click(&c, &s, &take).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(d.asked("account.ungrant").is_empty());
+    wait_for(
+        &c,
+        &s,
+        &format!(
+            "td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"][data-ready=\"true\"]"
+        ),
+    )
+    .await;
+    click(&c, &s, &take).await;
+    d.wait_asked("account.ungrant").await;
+
+    // 폐기: dim, then armed with what it does, back after 5 s, then two clicks remove.
+    let remove = format!("{laptop} button[data-change=\"remove\"]");
+    rendered_again(&c, &s, &owner, "devices", &remove).await;
+    click(&c, &s, &remove).await;
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            &format!("document.querySelector({}).dataset.armed", json!(remove)),
+            false
+        )
+        .await,
+        json!("false")
+    );
+    wait_for(&c, &s, &format!("{laptop}[data-ready=\"true\"]")).await;
+    click(&c, &s, &remove).await;
+    let warn = format!("{laptop} p.warn");
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            &format!("document.querySelector({}).hidden", json!(warn)),
+            false
+        )
+        .await,
+        json!(false)
+    );
+    let said = texts(&c, &s, &warn).await;
+    assert!(said[0].contains("계정에서 빠지고"), "{said:?}");
+    assert!(said[0].contains("세대"), "{said:?}");
+    assert!(said[0].contains("되돌릴 수 없습니다"), "{said:?}");
+    tokio::time::sleep(Duration::from_millis(5600)).await;
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            &format!("document.querySelector({}).dataset.armed", json!(remove)),
+            false
+        )
+        .await,
+        json!("false")
+    );
+    assert_eq!(texts(&c, &s, &remove).await, ["폐기"]);
+    assert!(d.asked("account.remove").is_empty());
+    wait_for(&c, &s, &format!("{laptop}[data-ready=\"true\"]")).await;
+    click(&c, &s, &remove).await;
+    // The armed button and its line moved the row: it holds still a second again (the
+    // page measures it within 100 ms).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for(&c, &s, &format!("{laptop}[data-ready=\"true\"]")).await;
+    click(&c, &s, &remove).await;
+    assert_eq!(
+        d.wait_asked("account.remove").await,
+        [json!({ "member": LAPTOP })]
+    );
+
+    // 이름 바꾸기: dim after a render; open, the escaped name not in the field.
+    let open = format!("{laptop} button[data-change=\"rename-open\"]");
+    rendered_again(&c, &s, &owner, "devices", &open).await;
+    click(&c, &s, &open).await;
+    assert!(texts(&c, &s, &format!("{laptop} input")).await.is_empty());
+    wait_for(&c, &s, &format!("{laptop}[data-ready=\"true\"]")).await;
+    click(&c, &s, &open).await;
+    let field = format!("{laptop} input");
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            &format!("document.querySelector({}).value", json!(field)),
+            false
+        )
+        .await,
+        json!("")
+    );
+    let hint = eval(
+        &c,
+        &s,
+        &format!("document.querySelector({}).placeholder", json!(field)),
+        false,
+    )
+    .await;
+    assert!(hint.as_str().unwrap().contains(name), "{hint}");
+    // 이름 저장 just came: dim.
+    eval(
+        &c,
+        &s,
+        &format!(
+            "document.querySelector({}).value = 'laptop-3'; true",
+            json!(field)
+        ),
+        false,
+    )
+    .await;
+    let save = format!("{laptop} button[data-change=\"rename\"]");
+    click(&c, &s, &save).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(d.asked("account.rename").is_empty());
+    // A notice while the field is open does not read the view again over it.
+    owner
+        .send("Pegboard.uiNotify", json!({ "topics": ["devices"] }), None)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            &format!("document.querySelector({}).value", json!(field)),
+            false
+        )
+        .await,
+        json!("laptop-3")
+    );
+    wait_for(&c, &s, &format!("{laptop}[data-ready=\"true\"]")).await;
+    click(&c, &s, &save).await;
+    assert_eq!(
+        d.wait_asked("account.rename").await,
+        [json!({ "member": LAPTOP, "name": "laptop-3" })]
+    );
+    // A name the daemon did not escape starts in the field as it is.
+    let home = format!("tr[data-member=\"{HOME}\"]");
+    wait_for(
+        &c,
+        &s,
+        &format!("{home}[data-ready=\"true\"] button[data-change=\"rename-open\"]"),
+    )
+    .await;
+    click(
+        &c,
+        &s,
+        &format!("{home} button[data-change=\"rename-open\"]"),
+    )
+    .await;
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            &format!("document.querySelector('{home} input').value"),
+            false
+        )
+        .await,
+        json!("home-mac")
+    );
+
+    // The two saves of the settings view.
+    visit(&c, &s, "/settings").await;
+    for (button, part, method) in [
+        ("#save-sync", "section.sync", "settings.sync.set"),
+        (
+            "#save-local-policy",
+            "section.local-policy",
+            "policy.local.set",
+        ),
+    ] {
+        wait_for(&c, &s, &format!("{part}[data-ready=\"true\"] {button}")).await;
+        rendered_again(&c, &s, &owner, "settings", button).await;
+        click(&c, &s, button).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(d.asked(method).is_empty(), "{method}");
+        wait_for(&c, &s, &format!("{part}[data-ready=\"true\"]")).await;
+        click(&c, &s, button).await;
+        d.wait_asked(method).await;
+    }
+}
+
+/// Picking a level that lets a device act as a person on the relay's machine says so and
+/// draws the give button as a dangerous one; the levels are named plainly.
+#[tokio::test]
+#[ignore]
+async fn dangerous_levels_say_what_they_give() {
+    let Some((_f, c, s, _d, _o)) = page_at("devices", account_daemon("n", Arc::default())).await
+    else {
+        return;
+    };
+    let cell = format!("td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"]");
+    wait_for(&c, &s, &format!("{cell} select")).await;
+    let words = texts(&c, &s, &format!("{cell} option")).await;
+    assert!(words.contains(&"원격 화면 조작".to_string()), "{words:?}");
+    assert!(
+        words.contains(&"로그인 정보 제공(비밀번호·패스키)".to_string()),
+        "{words:?}"
+    );
+    let pick = |level: &str| {
+        format!(
+            "(() => {{ const p = document.querySelector('{cell} select'); p.value = {}; \
+               p.dispatchEvent(new Event('change')); \
+               const g = document.querySelector('{cell} button[data-change=\"grant\"]'); \
+               const w = document.querySelector('{cell} p.warn'); \
+               return {{ danger: g.classList.contains('danger'), warn: w.hidden ? null : w.textContent }}; }})()",
+            json!(level)
+        )
+    };
+    for level in ["screen.input", "credential.provide"] {
+        let got = eval(&c, &s, &pick(level), false).await;
+        assert_eq!(got["danger"], true, "{level}: {got}");
+        assert!(
+            got["warn"]
+                .as_str()
+                .is_some_and(|w| w.contains("릴레이 머신")),
+            "{level}: {got}"
+        );
+    }
+    let got = eval(&c, &s, &pick("recording.read"), false).await;
+    assert_eq!(got, json!({ "danger": false, "warn": null }));
+}
+
+/// A relay's name with the characters the card's and the dialog's own lines use (« · ( )) and
+/// a direction override comes as text that cannot pose as those lines, its ID beside it.
+#[tokio::test]
+#[ignore]
+async fn a_relay_name_cannot_pose_as_the_remote_head() {
+    let relay_name = "a«b·c\u{202e}d (r_x)";
+    let log = common::DialogLog::new();
+    let Some(f) = Fork::start(&[], Some((&log, "*=none"))).await else {
+        return;
+    };
+    let (owner, events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let pending = Arc::new(Mutex::new(vec![remote_pending(
+        &"9a".repeat(16),
+        "n",
+        relay_name,
+    )]));
+    let _d = FakeDaemon::start(owner.clone(), events, account_daemon("n", pending));
+    let c = f.session().await;
+    let (_, s) = open_page(&c, &ctx, "confirmations").await;
+    wait_for(&c, &s, "[data-confirm] .remote-head").await;
+    assert_eq!(
+        texts(&c, &s, "[data-confirm] .remote-head").await,
+        [format!(
+            "원격: a\\u{{ab}}b\\u{{b7}}c\u{FFFD}d \\u{{28}}r_x\\u{{29}} ({HOME})"
+        )]
+    );
+    let id = "9b".repeat(16);
+    owner
+        .send(
+            "Pegboard.requestConfirmation",
+            json!({ "confirmId": id, "kind": "command",
+                    "remote": { "relay": HOME, "relayName": relay_name },
+                    "sessionId": "s_abcdefgh", "sessionName": "n",
+                    "profileDirectory": "PegboardAgent", "actionClass": "state",
+                    "details": [], "offerAllowForSession": false }),
+            None,
+        )
+        .await
+        .unwrap();
+    log.wait("confirm_shown", &id, 5).await;
+    owner
+        .send(
+            "Pegboard.cancelConfirmation",
+            json!({ "confirmId": id }),
+            None,
+        )
+        .await
+        .unwrap();
+    let done = log.wait("confirm", &id, 5).await;
+    let lines = common::DialogLog::lines(&done);
+    assert_eq!(
+        lines[1],
+        format!("원격: a\\u{{ab}}b\\u{{b7}}c\\u{{202e}}d \\u{{28}}r_x\\u{{29}} ({HOME})"),
+        "{lines:?}"
+    );
+}
+
+/// A button that moves inside a part that stays where it is (a line came above it) waits its
+/// second again: a click meant for what was there is not taken.
+#[tokio::test]
+#[ignore]
+async fn a_button_that_moves_in_a_still_part_waits_again() {
+    let Some((_f, c, s, d, _o)) = page_at("devices", account_daemon("n", Arc::default())).await
+    else {
+        return;
+    };
+    let cell = format!("td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"]");
+    let give = format!("{cell} button[data-change=\"grant\"]");
+    wait_for(&c, &s, &give).await;
+    // The cell keeps its size whatever comes into it.
+    eval(
+        &c,
+        &s,
+        &format!(
+            "(() => {{ const t = document.querySelector('{cell}'); t.style.height = '400px'; \
+               t.style.width = '400px'; t.style.display = 'block'; return true; }})()"
+        ),
+        false,
+    )
+    .await;
+    tokio::time::sleep(SETTLE).await;
+    wait_for(&c, &s, &format!("{cell}[data-ready=\"true\"]")).await;
+    // A line comes above the button, and at once a click on where the button now is.
+    let moved = eval(
+        &c,
+        &s,
+        &format!(
+            "(() => {{ const t = document.querySelector('{cell}'); \
+               const r0 = t.getBoundingClientRect(); \
+               const line = document.createElement('div'); line.style.height = '40px'; \
+               t.prepend(line); \
+               const r1 = t.getBoundingClientRect(); \
+               return r0.top === r1.top && r0.height === r1.height; }})()"
+        ),
+        false,
+    )
+    .await;
+    assert_eq!(moved, json!(true), "the cell itself moved");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    click(&c, &s, &give).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(d.asked("account.grant").is_empty());
+    wait_for(&c, &s, &format!("{cell}[data-ready=\"true\"]")).await;
+    click(&c, &s, &give).await;
+    d.wait_asked("account.grant").await;
 }

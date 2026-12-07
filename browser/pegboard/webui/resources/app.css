@@ -210,3 +210,7 @@ table.grants td.levels ul.held { list-style: none; margin: 0; padding: 0; }
 table.grants td.levels select { margin: 2px 4px 2px 0; }
 .audit-lines { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
 p.error { color: var(--failed); }
+/* Phase 5a review: remote cards stand apart; a dangerous level or a removal says so. */
+.card.confirm[data-remote] { border-left: 3px solid var(--accent); }
+.card.confirm .remote-head .relay-id { font-family: ui-monospace, Menlo, monospace; font-weight: 400; }
+p.warn { color: var(--failed); font-weight: 600; margin: 2px 0; }
