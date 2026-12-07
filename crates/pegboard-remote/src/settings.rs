@@ -98,29 +98,47 @@ pub async fn apply(
         }
         return Ok(Pulled::None);
     };
-    if let Some(SyncedFile::Known { settings }) = read_file(&path) {
-        if settings.version == r.version {
-            return Ok(Pulled::Known(settings));
+    let before = read_file(&path);
+    let hash = pegboard_tunnel::b64(&r.hash);
+    if let Some(SyncedFile::Known { settings, hash: h }) = &before {
+        if settings.version == r.version && h.as_deref() == Some(hash.as_str()) {
+            return Ok(Pulled::Known(settings.clone()));
         }
     }
+    // What this member read before keeps tightening while the newer settings cannot be
+    // read: a version it cannot open never loosens what it knew (security review C1).
+    let last = match &before {
+        Some(SyncedFile::Known { settings, .. }) => Some(settings.clone()),
+        Some(SyncedFile::Unreadable { last, .. }) => last.clone(),
+        _ => None,
+    };
+    let unreadable = SyncedFile::Unreadable {
+        version: r.version,
+        last,
+    };
     let key = match acctkey::key_for(verified, r.epoch, me, api.keys()) {
         Ok(Some(k)) => k,
         Ok(None) | Err(_) => {
-            write_file(&path, &SyncedFile::Unreadable { version: r.version })?;
+            write_file(&path, &unreadable)?;
             return Ok(Pulled::NoKey { version: r.version });
         }
     };
     let kept = |why: String| -> Result<Pulled, RemoteError> {
-        // Nothing read before: unreadable (no new session) rather than no settings.
-        if read_file(&path).is_none() {
-            write_file(&path, &SyncedFile::Unreadable { version: r.version })?;
+        // Settings read before stay in force; nothing read before (no file, or a file that
+        // says there are none while the log names some) is unreadable: no new session.
+        if !matches!(before, Some(SyncedFile::Known { .. })) {
+            write_file(&path, &unreadable)?;
         }
         Ok(Pulled::Kept {
             version: r.version,
             why,
         })
     };
-    let mut blob = api.settings_blob().await?;
+    // A server or network that fails is the same as a blob withheld (review I4).
+    let mut blob = match api.settings_blob().await {
+        Ok(b) => b,
+        Err(e) => return kept(e.to_string()),
+    };
     // This device logged it and the server lacks it: put it now (it checks the hash too).
     if me.kind() == Kind::Device
         && blob
@@ -151,6 +169,7 @@ pub async fn apply(
         &path,
         &SyncedFile::Known {
             settings: settings.clone(),
+            hash: Some(hash),
         },
     )?;
     Ok(Pulled::Known(settings))
@@ -341,11 +360,14 @@ pub async fn publish(
         Ok(Op::SettingsSet { settings: r })
     })
     .await?;
-    if api.put_settings_blob(&blob).await.is_ok() {
-        let _ = std::fs::remove_file(home.join(PENDING_FILE));
-    }
+    let _ = api.put_settings_blob(&blob).await;
     let (verified, _) = sync_log(home, api, st).await?;
-    apply(home, api, &verified, &st.me).await?;
+    // The sealed copy stays until this device reads that version back from the server.
+    if let Pulled::Known(s) = apply(home, api, &verified, &st.me).await? {
+        if s.version == version {
+            let _ = std::fs::remove_file(home.join(PENDING_FILE));
+        }
+    }
     Ok(new)
 }
 
@@ -361,12 +383,14 @@ pub async fn rotate_after_remove(
     if verified.epoch() == 0 || !verified.epoch_stale() {
         return Ok(());
     }
-    let current = match verified.settings() {
+    // The key first: the removed member must not read what comes next even when the
+    // settings cannot be sealed again now (they are on the next change).
+    let readable = match verified.settings() {
         None => None,
-        Some(_) => current(home, api, st).await?,
+        Some(_) => current(home, api, st).await.ok().flatten(),
     };
     let _ = ensure_key(home, api, st).await?;
-    if let Some(s) = current {
+    if let Some(s) = readable {
         let v = s.version;
         publish(home, api, st, s, Some(v)).await?;
     }

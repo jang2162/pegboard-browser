@@ -742,9 +742,15 @@ pub async fn remove(
     })
     .await?;
     tell_relays(&api, &st, &after, &entries).await;
-    // A new key epoch and the settings sealed again (design 6.4.3). A failure here is made
-    // good by the next settings change: no settings are logged on a stale epoch.
-    let _ = crate::settings::rotate_after_remove(home, &api, &mut st).await;
+    // A new key epoch and the settings sealed again (design 6.4.3). A failure is said, and
+    // made good by the account role of a running daemon (or the next settings change): no
+    // settings are logged on a stale epoch.
+    if let Err(e) = crate::settings::rotate_after_remove(home, &api, &mut st).await {
+        eprintln!(
+            "pegboard: the account key could not be changed after the removal: {e}; \
+             it is tried again while Pegboard runs (or run this again)"
+        );
+    }
     Ok(id)
 }
 

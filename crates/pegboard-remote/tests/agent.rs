@@ -29,7 +29,7 @@ async fn agent_keeps_this_devices_settings_read() {
         .unwrap();
     let path = settings::synced_file(&b.home(), Kind::Device);
     for _ in 0..200 {
-        if let Some(SyncedFile::Known { settings }) = std::fs::read(&path)
+        if let Some(SyncedFile::Known { settings, .. }) = std::fs::read(&path)
             .ok()
             .and_then(|x| serde_json::from_slice(&x).ok())
         {
@@ -65,4 +65,42 @@ async fn agent_and_cli_share_remote_json_without_losing_the_head() {
     // A process that read the file before saves what it had: the newer head stays.
     state::save(&home, &stale).unwrap();
     assert_eq!(rig.a.state(Kind::Device).unwrap().head, newer.head);
+}
+
+/// Security review I6: a removal whose key change did not happen (the removing command
+/// stopped) is made good by the account role: a new epoch, the settings sealed again.
+#[tokio::test]
+async fn agent_changes_the_key_after_a_removal_that_did_not() {
+    let rig = Rig::new().await;
+    let b = rig.device("phone", false).await;
+    let mut st = rig.a.state(Kind::Device).unwrap();
+    let api = account::api_for(&rig.a.home(), &rig.a.store, &st).unwrap();
+    let mut s = SyncedSettings::new(0);
+    s.policy.forbid_clipboard = true;
+    settings::publish(&rig.a.home(), &api, &mut st, s, None)
+        .await
+        .unwrap();
+    let bid = b.state(Kind::Device).unwrap().me;
+    account::append_entries(&rig.a.home(), &api, &mut st, |_| {
+        Ok(pegboard_tunnel::log::Op::Remove {
+            id: bid.clone(),
+            reason: "lost".into(),
+        })
+    })
+    .await
+    .unwrap();
+    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st)
+        .await
+        .unwrap();
+    assert!(v.epoch_stale());
+    pegboard_remote::agent::round(&rig.a.home(), &rig.a.store)
+        .await
+        .unwrap();
+    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st)
+        .await
+        .unwrap();
+    assert_eq!(v.epoch(), 2);
+    assert!(!v.epoch_stale());
+    let r = v.settings().unwrap();
+    assert_eq!((r.epoch, r.version), (2, 2));
 }

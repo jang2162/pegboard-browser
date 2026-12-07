@@ -60,11 +60,24 @@ pub async fn settings_put(
             "that is not the blob the log's last settings.set names",
         ));
     }
-    app.store
-        .lock()
-        .unwrap()
-        .blob_put(who.account, SETTINGS, &hash, &blob)
-        .map_err(ApiError::internal)?;
+    {
+        // Checked again under the store lock appends hold: a late put of an older blob
+        // cannot replace the newer one (security review I5).
+        let store = app.store.lock().unwrap();
+        if app
+            .cached_settings(who.account)
+            .flatten()
+            .map(|now| now.hash)
+            != Some(hash)
+        {
+            return Err(ApiError::conflict(
+                "the log's settings changed meanwhile; fetch it and try again",
+            ));
+        }
+        store
+            .blob_put(who.account, SETTINGS, &hash, &blob)
+            .map_err(ApiError::internal)?;
+    }
     app.audit(
         Some(who.account),
         Some(&who.member),
@@ -80,6 +93,10 @@ pub async fn settings_get(
     State(app): State<Arc<App>>,
     who: Authed,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    #[cfg(feature = "hostile-test")]
+    if *app.hostile.blob_fail.lock().unwrap() {
+        return Err(ApiError::internal("hostile"));
+    }
     #[cfg(feature = "hostile-test")]
     if let Some(b) = app.hostile.blob_override.lock().unwrap().clone() {
         return Ok(Json(

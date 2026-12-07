@@ -207,7 +207,7 @@ async fn cli_against_a_compose_server() {
         let got = std::fs::read(&synced)
             .ok()
             .and_then(|b| serde_json::from_slice::<pegboard_core::sync::SyncedFile>(&b).ok());
-        if let Some(pegboard_core::sync::SyncedFile::Known { settings }) = got {
+        if let Some(pegboard_core::sync::SyncedFile::Known { settings, .. }) = got {
             assert_eq!(settings, s);
             break;
         }

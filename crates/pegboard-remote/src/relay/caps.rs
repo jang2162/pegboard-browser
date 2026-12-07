@@ -137,9 +137,9 @@ pub fn effective(caps: &Caps, home: &Path, me: &str) -> Caps {
     match Synced::load_from(&home.join(SYNCED_RELAY_FILE)) {
         Synced::None => caps.clone(),
         Synced::Known(s) => with_synced(caps, s.relays.get(me)),
-        Synced::Unreadable => Caps {
+        Synced::Unreadable { last } => Caps {
             max_sessions: 0,
-            ..caps.clone()
+            ..with_synced(caps, last.as_ref().and_then(|s| s.relays.get(me)))
         },
     }
 }
@@ -474,5 +474,79 @@ mod tests {
             check_create(&Caps::default(), &p, 0).unwrap_err().code,
             codes::INVALID_PARAMS
         );
+    }
+}
+
+#[cfg(test)]
+mod prop {
+    use super::*;
+    use pegboard_core::sync::SyncCaps;
+    use proptest::prelude::*;
+
+    fn classes() -> impl Strategy<Value = Vec<ActionClass>> {
+        proptest::sample::subsequence(ActionClass::ALL.to_vec(), 0..=ActionClass::ALL.len())
+    }
+
+    fn names() -> impl Strategy<Value = Vec<String>> {
+        proptest::sample::subsequence(vec!["default".to_string(), "work".to_string()], 0..=2)
+    }
+
+    proptest! {
+        /// The relay's caps with the synced ones are never wider than either (security
+        /// review, minor).
+        #[test]
+        fn with_synced_is_never_wider(profiles in names(), deny in classes(),
+                                      skip in proptest::sample::subsequence(
+                                          vec![ActionClass::Upload, ActionClass::State], 0..=2),
+                                      max in 0usize..10,
+                                      sp in proptest::option::of(names()), sd in classes(),
+                                      sm in proptest::option::of(0u32..10)) {
+            let caps = Caps { profiles: profiles.clone(), deny: deny.clone(),
+                              allow_skip_confirm: skip, max_sessions: max, ..Caps::default() };
+            let s = SyncCaps { profiles: sp.clone(), deny: sd.clone(), max_sessions: sm };
+            let out = with_synced(&caps, Some(&s));
+            prop_assert!(out.profiles.iter().all(|p| profiles.contains(p)));
+            if let Some(sp) = &sp { prop_assert!(out.profiles.iter().all(|p| sp.contains(p))); }
+            prop_assert!(deny.iter().chain(sd.iter()).all(|d| out.deny.contains(d)));
+            prop_assert!(out.allow_skip_confirm.iter().all(|a| caps.allow_skip_confirm.contains(a) && !out.deny.contains(a)));
+            prop_assert!(out.max_sessions <= max);
+            if let Some(m) = sm { prop_assert!(out.max_sessions <= m as usize); }
+        }
+    }
+}
+
+#[cfg(test)]
+mod effective_tests {
+    use super::*;
+    use pegboard_core::sync::{SyncCaps, SyncedFile, SyncedSettings, SYNCED_RELAY_FILE};
+
+    /// An unreadable synced file allows no new session, and what the relay knew before keeps
+    /// narrowing its caps (security review C1).
+    #[test]
+    fn unreadable_settings_allow_no_session_and_keep_what_was_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let caps = Caps::default();
+        assert_eq!(effective(&caps, dir.path(), "r1"), caps);
+        let mut last = SyncedSettings::new(1);
+        last.relays.insert(
+            "r1".into(),
+            SyncCaps {
+                profiles: None,
+                deny: vec![ActionClass::Eval],
+                max_sessions: Some(2),
+            },
+        );
+        let f = SyncedFile::Unreadable {
+            version: 2,
+            last: Some(last),
+        };
+        std::fs::write(
+            dir.path().join(SYNCED_RELAY_FILE),
+            serde_json::to_vec(&f).unwrap(),
+        )
+        .unwrap();
+        let got = effective(&caps, dir.path(), "r1");
+        assert_eq!(got.max_sessions, 0);
+        assert!(got.deny.contains(&ActionClass::Eval));
     }
 }

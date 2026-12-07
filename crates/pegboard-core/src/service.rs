@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context};
 use pegboard_protocol::{
-    codes, BrowserStatus, CommandExecParams, CommandExecResult, Request, Response, RpcError,
-    SessionCloseParams, SessionCreateParams, SessionId, SessionInfo, JSONRPC,
+    codes, ActionClass, BrowserStatus, CommandExecParams, CommandExecResult, Request, Response,
+    RpcError, SessionCloseParams, SessionCreateParams, SessionId, SessionInfo, JSONRPC,
 };
 use rand::RngCore;
 use serde::de::DeserializeOwned;
@@ -136,8 +136,8 @@ pub struct Daemon {
     settings_lock: tokio::sync::Mutex<()>,
     /// The recording settings in force (the recorder and the store read them).
     recording: LiveConfig,
-    /// When `config.toml` and the two synced files were last read (modified time, length).
-    sync_seen: Mutex<Option<(FileStamp, FileStamp, FileStamp)>>,
+    /// What `refresh_sync` last read and put in force (one lock around reading and setting).
+    sync_memo: Mutex<crate::sync::RulesReader>,
     chrome_version: String,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
     /// Set once shutdown begins; new sessions and commands are refused from then on.
@@ -158,20 +158,6 @@ fn now() -> String {
 
 fn internal(message: impl Into<String>) -> RpcError {
     rpc_error(codes::INTERNAL, message)
-}
-
-/// A file's modified time and length, to notice a change without reading it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FileStamp(Option<(std::time::SystemTime, u64)>);
-
-impl FileStamp {
-    fn of(path: &std::path::Path) -> FileStamp {
-        FileStamp(
-            std::fs::metadata(path)
-                .ok()
-                .and_then(|m| Some((m.modified().ok()?, m.len()))),
-        )
-    }
 }
 
 /// How often the daemon looks for changed rules: 2 s (a test may set
@@ -579,7 +565,7 @@ impl Daemon {
                 history: History::default(),
                 settings_lock: tokio::sync::Mutex::new(()),
                 recording,
-                sync_seen: Mutex::new(None),
+                sync_memo: Mutex::new(crate::sync::RulesReader::default()),
                 chrome_version,
                 slots: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -729,6 +715,47 @@ impl Daemon {
                 );
             }
         }
+    }
+
+    /// Closes the open sessions the machine's rules now forbid outright: a session that
+    /// allowed the clipboard once the rules forbid it (its profile's clipboard was left
+    /// unshielded; security review I3), and one without `--allow-domain` once the rules
+    /// require it. Tightening takes effect at once (design 6.4.4).
+    fn end_sessions_the_rules_forbid(&self) {
+        let rules = self.sessions.rules().get();
+        let ids: Vec<SessionId> = self
+            .sessions
+            .list()
+            .into_iter()
+            .filter(|i| {
+                (rules.forbid_clipboard && i.policy.allow.contains(&ActionClass::Clipboard))
+                    || (rules.require_allow_domain && i.policy.allow_domains.is_empty())
+            })
+            .map(|i| i.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Ok(me) = self.me() else { return };
+        tokio::spawn(async move {
+            for id in ids {
+                let slot = me.slots.lock().unwrap().get(&id).cloned();
+                let Some(slot) = slot else { continue };
+                if slot.closing.swap(true, Ordering::SeqCst) {
+                    continue;
+                }
+                eprintln!(
+                    "pegboard: closing session {}: the machine's rules no longer allow it",
+                    id.0
+                );
+                if let Err(e) = me.close_slot(id.clone(), slot, false).await {
+                    eprintln!(
+                        "pegboard: closing session {}: {}: {}",
+                        id.0, e.code, e.message
+                    );
+                }
+            }
+        });
     }
 
     /// Closes every session of a browser context (its download policy is gone).
@@ -1056,7 +1083,7 @@ impl Daemon {
     ) -> Result<SessionInfo, RpcError> {
         // Judged by the rules as they are on disk now (phase 5 S7).
         self.refresh_sync(None, true);
-        p.policy = crate::sync::check_session(&self.sessions.rules().get(), &p.policy)?;
+        p.policy = crate::sync::check_session(&self.sessions.rules().for_new(), &p.policy)?;
         let info = self.sessions.create(p).await?;
         let id = info.id.clone();
         let mut manifest = Manifest::new(
@@ -1693,40 +1720,21 @@ impl Daemon {
     /// force. `local_recording`: the recording settings just saved (instead of the file's).
     /// A file that does not read keeps what is in force (and says so).
     fn refresh_sync(&self, local_recording: Option<RecordingConfig>, force: bool) {
-        let stamps = (
-            FileStamp::of(&self.paths.config),
-            FileStamp::of(&crate::sync::synced_path(&self.paths)),
-            FileStamp::of(&crate::sync::synced_relay_path(&self.paths)),
-        );
-        {
-            let mut seen = self.sync_seen.lock().unwrap();
-            if !force && local_recording.is_none() && seen.as_ref() == Some(&stamps) {
-                return;
-            }
-            *seen = Some(stamps);
-        }
-        let synced = crate::sync::Synced::load(&self.paths);
-        match crate::sync::LocalPolicy::load(&self.paths) {
-            Ok(local) => {
-                let rules =
-                    crate::sync::tighten(&local.rules(), &crate::sync::synced_rules(&synced));
-                if self.sessions.rules().set(rules) {
-                    self.changed(&[Topic::Settings]);
-                }
-            }
-            Err(e) => eprintln!("pegboard: {e}; the rules in force stay"),
-        }
-        let local = match local_recording
-            .map(Ok)
-            .unwrap_or_else(|| RecordingConfig::load(&self.paths))
-        {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("pegboard: {e}; the recording settings in force stay");
-                return;
-            }
+        // Reading and putting in force under one lock: a slower caller cannot put older
+        // rules over newer ones (security review I2).
+        let mut memo = self.sync_memo.lock().unwrap();
+        let in_force = (*self.recording.get()).clone();
+        let Some((rules, new)) = memo.read(&self.paths, local_recording, &in_force, force) else {
+            return;
         };
-        let new = crate::sync::tighten_recording(&local, &synced);
+        let forbid = (rules.forbid_clipboard, rules.require_allow_domain);
+        if self.sessions.rules().set(rules) {
+            self.changed(&[Topic::Settings]);
+        }
+        if forbid.0 || forbid.1 {
+            self.end_sessions_the_rules_forbid();
+        }
+        // Still under the lock: the recording settings are put in force in reading order too.
         if *self.recording.get() == new {
             return;
         }
@@ -1736,6 +1744,7 @@ impl Daemon {
         if new.max_age_days < old.max_age_days || new.max_total_gb < old.max_total_gb {
             self.prune_soon();
         }
+        drop(memo);
     }
 }
 

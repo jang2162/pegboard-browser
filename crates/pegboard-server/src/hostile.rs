@@ -34,6 +34,8 @@ pub struct Hostile {
     pub features_lie: Mutex<Option<Result<serde_json::Value, u16>>>,
     /// `GET /v1/blobs/settings` answers these bytes instead (to everyone).
     pub blob_override: Mutex<Option<Vec<u8>>>,
+    /// `GET /v1/blobs/settings` fails with a server error.
+    pub blob_fail: Mutex<bool>,
 }
 
 impl Hostile {

@@ -345,9 +345,11 @@ async fn log_post(
         }
         s.append(who.account, &e, &next)
             .map_err(|_| ApiError::conflict("the log has moved on; fetch it and sign again"))?;
+        // Under the store lock, so a blob put (which checks the cached state under the same
+        // lock) never sees the log ahead of the cache.
+        app.set_state(who.account, next.clone());
     }
     let seq = next.head.seq;
-    app.set_state(who.account, next);
     app.audit(
         Some(who.account),
         Some(&who.member),

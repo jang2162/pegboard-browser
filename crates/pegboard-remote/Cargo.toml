@@ -35,6 +35,7 @@ security-framework = "3"
 
 [dev-dependencies]
 async-trait = "0.1"
+proptest = "1"
 tempfile.workspace = true
 pegboard-testkit = { path = "../pegboard-testkit" }
 pegboard-server = { path = "../pegboard-server", features = ["hostile-test"] }

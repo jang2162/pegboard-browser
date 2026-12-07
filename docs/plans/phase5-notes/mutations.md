@@ -85,3 +85,30 @@
 | `state::save`의 옛 머리 가드 제거 | `agent_and_cli_share_remote_json_without_losing_the_head` 잡음 |
 | 에이전트 한 바퀴에서 `settings::apply` 제거 | `agent_keeps_this_devices_settings_read` 잡음 |
 | 소켓 디스패치에 `account.grant` 추가 | `socket_offers_no_viewer_methods` 잡음 |
+
+## 작업 4 보안 검토 고침 (C1, I1~I6, 사소한 것)
+
+| 변형 | 잡은 시험 |
+|---|---|
+| `merge`가 읽을 수 없는 쪽이 있으면 아는 설정을 버림(`last: None`) | `unreadable_settings_keep_what_was_known`, `the_device_and_relay_files_both_only_tighten` 잡음 |
+| `synced_rules`가 읽을 수 없을 때 `last`를 무시 | 같은 두 시험과 `a_broken_config_keeps_the_last_policy_and_new_settings_still_tighten` 잡음 |
+| `tighten_recording`이 읽을 수 없을 때 `last`를 무시 | `unreadable_settings_keep_what_was_known`, `tightened_recording_is_never_wider` 잡음 |
+| `apply`의 키 없음 경로가 `last`를 버림 | `a_member_without_the_key_writes_unreadable` 잡음 |
+| `kept`가 `SyncedFile::None`을 "읽은 적 있음"으로 침 | `server_cannot_read_change_or_roll_back_settings` 잡음 |
+| 덩어리 GET 오류를 `?`로 돌려줌(파일을 안 씀) | 같은 시험 잡음 |
+| 깨진 `config.toml`이 마지막 `[policy]`를 버림 | `a_broken_config_keeps_the_last_policy_and_new_settings_still_tighten` 잡음 |
+| 동기화 파일이 깨지면 알던 설정을 버림(`RulesReader`) | 같은 시험 잡음 |
+| 파일 스탬프를 길이만으로 | 같은 시험 잡음 |
+| 열린 세션이 곧바로 풀림(`SharedRules::set`이 조임 없이 새 값) | `open_sessions_tighten_at_once_and_loosen_only_after` 잡음 |
+| 계정 역할이 놓친 세대 교체를 하지 않음 | `agent_changes_the_key_after_a_removal_that_did_not` 잡음 |
+| 동기화 `neverSkipConfirm`의 분류 검사를 끔 | `synced_never_skip_confirm_takes_only_asking_classes` 잡음 |
+| `parse`의 판 대조를 끔 | `disk_sizes_paths_and_allow_domains_are_never_synced` 잡음 |
+| `tighten`의 `neverSkipConfirm`·`forbidRecordExtras`를 교집합으로 | `per_field_directions_match_the_design_table`, `tighten_is_never_wider_than_local/_synced` 잡음 |
+| `tighten`의 `forceNoLocalhost`·`forbidPrivateNetwork`·`forbidClipboard`·`requireAllowDomain`·`unreadable`을 AND로(하나씩) | 각각 `tighten_is_never_wider_than_local/_synced` 잡음(`unreadable` 말고는 `per_field_directions_…`도) |
+| 녹화 화면 끄기 도메인을 로컬 것만 | `per_field_directions_match_the_design_table`, `tightened_recording_is_never_wider` 잡음 |
+| 릴레이 `effective`가 읽을 수 없을 때 세션 수를 그대로 | 처음엔 **살아남음** → `unreadable_settings_allow_no_session_and_keep_what_was_known` 추가로 잡음 |
+| `check_session`이 `unreadable`을 무시 | `request_wider_than_effective_is_refused_with_sync_cap` 잡음 |
+| 서버 PUT의 크기·해시 대조만 끔 | **살아남음(같은 동작)**: 저장 잠금 안의 재대조가 같은 조건으로 거절한다 |
+| 서버 PUT의 잠금 안 재대조만 끔 | **살아남음(같은 동작)**: 앞의 대조가 거절한다. 경합(I5)은 결정적으로 재현하는 시험이 없다. 둘을 함께 끄면 `blob_put_requires_the_logged_hash` 잡음 |
+
+시험 없이 남은 것(시험 기기 e2e가 필요): `forbidClipboard`가 켜지면 클립보드를 허용한 열린 세션을 닫고 새 타깃에 쉴드를 넣는 것(I3, `end_sessions_the_rules_forbid`와 `clipboard_of`), `requireAllowDomain`이 켜지면 `--allow-domain` 없는 열린 세션을 닫는 것.

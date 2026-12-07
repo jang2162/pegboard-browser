@@ -180,6 +180,19 @@ impl App {
         Ok(Some(st))
     }
 
+    /// The cached state's last `settings.set` (`None`: not cached). Called with the store
+    /// lock held, as appends set the cache under it.
+    pub fn cached_settings(
+        &self,
+        account: i64,
+    ) -> Option<Option<pegboard_tunnel::log::SettingsRef>> {
+        self.states
+            .lock()
+            .unwrap()
+            .get(&account)
+            .map(|s| s.settings().copied())
+    }
+
     fn set_state(&self, account: i64, st: State) {
         self.states.lock().unwrap().insert(account, st);
     }

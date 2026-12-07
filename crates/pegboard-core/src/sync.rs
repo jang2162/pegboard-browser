@@ -125,6 +125,17 @@ impl SyncedSettings {
         if lists.iter().any(|n| *n > MAX_LIST) {
             return Err("synced settings: a list is too long".into());
         }
+        if self
+            .policy
+            .never_skip_confirm
+            .iter()
+            .any(|c| class_default(*c) != ClassDefault::Ask)
+        {
+            return Err(
+                "synced settings: neverSkipConfirm takes only classes that ask (upload, state)"
+                    .into(),
+            );
+        }
         if let Some(d) = self.recording.max_age_days {
             if !(1..=3650).contains(&d) {
                 return Err(format!("synced settings: maxAgeDays {d} is not 1 to 3650"));
@@ -161,55 +172,98 @@ pub enum Synced {
     #[default]
     None,
     Known(SyncedSettings),
-    /// The log names settings this machine cannot read (yet): new sessions wait.
-    Unreadable,
+    /// The log names settings this machine cannot read (yet): new sessions wait. `last` is
+    /// what it read before, which keeps tightening meanwhile (a newer version it cannot
+    /// read never loosens what it knew).
+    Unreadable {
+        last: Option<SyncedSettings>,
+    },
 }
 
-/// The file's form.
+/// The file's form. `hash` (hex SHA-256 of the blob the settings came from) lets the remote
+/// side tell a blob it already opened from another of the same version.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase", deny_unknown_fields)]
 pub enum SyncedFile {
     None,
-    Known { settings: SyncedSettings },
-    Unreadable { version: u64 },
+    Known {
+        settings: SyncedSettings,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hash: Option<String>,
+    },
+    Unreadable {
+        version: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last: Option<SyncedSettings>,
+    },
 }
 
 impl Synced {
     /// Reads both files and keeps the narrower of each field (`merge`). A file that does not
-    /// read is `Unreadable`, which wins.
+    /// read is `Unreadable` (with nothing known from it).
     pub fn load(paths: &Paths) -> Synced {
         Synced::load_from(&synced_path(paths)).merge(Synced::load_from(&synced_relay_path(paths)))
     }
 
-    /// The two together, each field the narrower (design 6.4.2's directions).
+    /// The two together, each field the narrower (design 6.4.2's directions). Either side
+    /// unreadable makes the whole unreadable, but what either side knows still tightens.
     pub fn merge(self, other: Synced) -> Synced {
-        match (self, other) {
-            (Synced::Unreadable, _) | (_, Synced::Unreadable) => Synced::Unreadable,
-            (Synced::None, x) | (x, Synced::None) => x,
-            (Synced::Known(a), Synced::Known(b)) => Synced::Known(merge_settings(a, b)),
+        let unreadable = self.is_unreadable() || other.is_unreadable();
+        let known = match (self.into_tightening(), other.into_tightening()) {
+            (None, x) | (x, None) => x,
+            (Some(a), Some(b)) => Some(merge_settings(a, b)),
+        };
+        match (unreadable, known) {
+            (true, last) => Synced::Unreadable { last },
+            (false, None) => Synced::None,
+            (false, Some(s)) => Synced::Known(s),
         }
+    }
+
+    /// `self`, but marked unreadable (keeping what it knew as `last`).
+    pub fn unreadable(self) -> Synced {
+        Synced::Unreadable {
+            last: self.into_tightening(),
+        }
+    }
+
+    pub fn is_unreadable(&self) -> bool {
+        matches!(self, Synced::Unreadable { .. })
     }
 
     pub fn load_from(path: &Path) -> Synced {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Synced::None,
-            Err(_) => return Synced::Unreadable,
+            Err(_) => return Synced::Unreadable { last: None },
         };
         match serde_json::from_slice::<SyncedFile>(&bytes) {
             Ok(SyncedFile::None) => Synced::None,
-            Ok(SyncedFile::Known { settings }) => match settings.clone().checked() {
+            Ok(SyncedFile::Known { settings, .. }) => match settings.checked() {
                 Ok(s) => Synced::Known(s),
-                Err(_) => Synced::Unreadable,
+                Err(_) => Synced::Unreadable { last: None },
             },
-            Ok(SyncedFile::Unreadable { .. }) | Err(_) => Synced::Unreadable,
+            Ok(SyncedFile::Unreadable { last, .. }) => Synced::Unreadable {
+                last: last.and_then(|s| s.checked().ok()),
+            },
+            Err(_) => Synced::Unreadable { last: None },
         }
     }
 
-    fn settings(&self) -> Option<&SyncedSettings> {
+    /// The settings that tighten: the known ones, or the last known while unreadable.
+    pub fn tightening(&self) -> Option<&SyncedSettings> {
         match self {
             Synced::Known(s) => Some(s),
-            _ => None,
+            Synced::Unreadable { last } => last.as_ref(),
+            Synced::None => None,
+        }
+    }
+
+    fn into_tightening(self) -> Option<SyncedSettings> {
+        match self {
+            Synced::Known(s) => Some(s),
+            Synced::Unreadable { last } => last,
+            Synced::None => None,
         }
     }
 }
@@ -371,15 +425,12 @@ impl Rules {
     }
 }
 
-/// The rules the synced settings say on their own.
+/// The rules the synced settings say on their own (while unreadable: the last known ones,
+/// and no new session).
 pub fn synced_rules(synced: &Synced) -> Rules {
-    match synced {
-        Synced::None => Rules::default(),
-        Synced::Unreadable => Rules {
-            unreadable: true,
-            ..Rules::default()
-        },
-        Synced::Known(s) => Rules {
+    let mut r = match synced.tightening() {
+        None => Rules::default(),
+        Some(s) => Rules {
             deny: sorted(&s.policy.deny),
             never_skip_confirm: sorted(&s.policy.never_skip_confirm),
             force_no_localhost: s.policy.force_no_localhost,
@@ -389,7 +440,9 @@ pub fn synced_rules(synced: &Synced) -> Rules {
             forbid_record_extras: sorted(&s.recording.forbid_record_extras),
             unreadable: false,
         },
-    }
+    };
+    r.unreadable = synced.is_unreadable();
+    r
 }
 
 /// The one tightening (design 6.4.2): each field the narrower of the two.
@@ -410,7 +463,7 @@ pub fn tighten(local: &Rules, synced: &Rules) -> Rules {
 /// screen-off lists. Disk sizes stay the machine's own.
 pub fn tighten_recording(local: &RecordingConfig, synced: &Synced) -> RecordingConfig {
     let mut out = local.clone();
-    if let Some(s) = synced.settings() {
+    if let Some(s) = synced.tightening() {
         if let Some(d) = s.recording.max_age_days {
             out.max_age_days = out.max_age_days.min(d);
         }
@@ -423,7 +476,7 @@ pub fn tighten_recording(local: &RecordingConfig, synced: &Synced) -> RecordingC
 
 /// The synced caps for one relay, if the settings name it.
 pub fn caps_for<'a>(synced: &'a Synced, relay: &str) -> Option<&'a SyncCaps> {
-    synced.settings()?.relays.get(relay)
+    synced.tightening()?.relays.get(relay)
 }
 
 fn sync_denied(cap: &str, message: &str) -> RpcError {
@@ -515,6 +568,80 @@ pub fn tighten_open(policy: &SessionPolicy, rules: &Rules) -> SessionPolicy {
     // keeps `policy()` honest about what the rules allow from now on.
     p.record.retain(|x| !rules.forbid_record_extras.contains(x));
     p
+}
+
+/// A file's bytes (or none), to notice any change (the files are small: `config.toml` and
+/// the synced files, 64 KiB or less).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp(Option<Vec<u8>>);
+
+impl FileStamp {
+    fn of(path: &Path) -> FileStamp {
+        FileStamp(std::fs::read(path).ok())
+    }
+}
+
+/// What the daemon last read of the machine's rules (`config.toml`'s `[policy]` and
+/// `[recording]`, the synced files), so that a file that stops reading keeps what it said:
+/// a broken `config.toml` keeps the last `[policy]` that read, and new synced settings
+/// still tighten it (security review I1); a synced file that stops reading keeps tightening
+/// with what was known (C1).
+#[derive(Default)]
+pub struct RulesReader {
+    seen: Option<(FileStamp, FileStamp, FileStamp)>,
+    local: Option<LocalPolicy>,
+    local_recording: Option<RecordingConfig>,
+    synced: Synced,
+}
+
+impl RulesReader {
+    /// The rules and recording settings to put in force, or `None` when no file changed
+    /// (and not `force`, and no `saved` recording settings). `saved`: recording settings
+    /// just saved (instead of the file's); `in_force`: those in force now (the base when
+    /// `[recording]` never read).
+    pub fn read(
+        &mut self,
+        paths: &Paths,
+        saved: Option<RecordingConfig>,
+        in_force: &RecordingConfig,
+        force: bool,
+    ) -> Option<(Rules, RecordingConfig)> {
+        let stamps = (
+            FileStamp::of(&paths.config),
+            FileStamp::of(&synced_path(paths)),
+            FileStamp::of(&synced_relay_path(paths)),
+        );
+        if !force && saved.is_none() && self.seen.as_ref() == Some(&stamps) {
+            return None;
+        }
+        self.seen = Some(stamps);
+        let mut synced = Synced::load(paths);
+        if let Synced::Unreadable { last: None } = synced {
+            synced = std::mem::take(&mut self.synced).unreadable();
+        }
+        self.synced = synced.clone();
+        match LocalPolicy::load(paths) {
+            Ok(local) => self.local = Some(local),
+            Err(e) => eprintln!("pegboard: {e}; the last [policy] that read stays"),
+        }
+        let rules = match &self.local {
+            Some(local) => tighten(&local.rules(), &synced_rules(&synced)),
+            // Never read: no new session until it does.
+            None => Rules {
+                unreadable: true,
+                ..synced_rules(&synced)
+            },
+        };
+        match saved
+            .map(Ok)
+            .unwrap_or_else(|| RecordingConfig::load(paths))
+        {
+            Ok(r) => self.local_recording = Some(r),
+            Err(e) => eprintln!("pegboard: {e}; the last recording settings that read stay"),
+        }
+        let local = self.local_recording.as_ref().unwrap_or(in_force);
+        Some((rules, tighten_recording(local, &synced)))
+    }
 }
 
 #[cfg(test)]

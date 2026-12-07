@@ -280,14 +280,15 @@ fn synced_file_reads_fail_closed() {
     let p = dir.path().join(SYNCED_FILE);
     assert_eq!(Synced::load_from(&p), Synced::None);
     std::fs::write(&p, "{").unwrap();
-    assert_eq!(Synced::load_from(&p), Synced::Unreadable);
+    assert_eq!(Synced::load_from(&p), Synced::Unreadable { last: None });
     std::fs::write(&p, r#"{"state":"unreadable","version":3}"#).unwrap();
-    assert_eq!(Synced::load_from(&p), Synced::Unreadable);
+    assert_eq!(Synced::load_from(&p), Synced::Unreadable { last: None });
     std::fs::write(&p, r#"{"state":"none"}"#).unwrap();
     assert_eq!(Synced::load_from(&p), Synced::None);
     let s = SyncedSettings::new(2);
     let f = SyncedFile::Known {
         settings: s.clone(),
+        hash: None,
     };
     std::fs::write(&p, serde_json::to_vec(&f).unwrap()).unwrap();
     assert_eq!(Synced::load_from(&p), Synced::Known(s));
@@ -313,6 +314,7 @@ fn the_device_and_relay_files_both_only_tighten() {
     let write = |name: &str, s: &SyncedSettings| {
         let f = SyncedFile::Known {
             settings: s.clone(),
+            hash: None,
         };
         std::fs::write(dir.path().join(name), serde_json::to_vec(&f).unwrap()).unwrap();
     };
@@ -350,9 +352,219 @@ fn the_device_and_relay_files_both_only_tighten() {
     assert_eq!(r.profiles, Some(vec!["work".to_string()]));
     assert_eq!(r.deny, vec![ActionClass::Upload]);
     assert_eq!(r.max_sessions, Some(4));
-    // Either file unreadable: no new session.
+    // Either file unreadable: no new session, and the other file still tightens (security
+    // review C1).
     std::fs::write(dir.path().join(SYNCED_RELAY_FILE), b"{").unwrap();
-    assert_eq!(Synced::load(&paths), Synced::Unreadable);
+    assert_eq!(
+        Synced::load(&paths),
+        Synced::Unreadable {
+            last: Some(a.clone())
+        }
+    );
+    let r = synced_rules(&Synced::load(&paths));
+    assert!(r.unreadable);
+    assert_eq!(r.deny, vec![ActionClass::Eval]);
     std::fs::remove_file(dir.path().join(SYNCED_RELAY_FILE)).unwrap();
     assert_eq!(Synced::load(&paths), Synced::Known(a));
+}
+
+/// Security review C1: settings once known keep tightening after the log names a version
+/// this machine cannot read: the deny classes of open sessions and the screen-off domains
+/// stay, from either file.
+#[test]
+fn unreadable_settings_keep_what_was_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::paths::paths_in(dir.path());
+    let mut known = SyncedSettings::new(2);
+    known.policy.deny = vec![ActionClass::Eval];
+    known.recording.screen_off_domains = vec!["bank.example".into()];
+    let unreadable = SyncedFile::Unreadable {
+        version: 3,
+        last: Some(known.clone()),
+    };
+    std::fs::write(
+        synced_path(&paths),
+        serde_json::to_vec(&unreadable).unwrap(),
+    )
+    .unwrap();
+    // The relay file of another account is unreadable with nothing known.
+    std::fs::write(
+        synced_relay_path(&paths),
+        br#"{"state":"unreadable","version":1}"#,
+    )
+    .unwrap();
+    let synced = Synced::load(&paths);
+    assert!(synced.is_unreadable());
+    let rules = tighten(&Rules::default(), &synced_rules(&synced));
+    assert!(rules.unreadable);
+    assert_eq!(rules.deny, vec![ActionClass::Eval]);
+    let open = tighten_open(
+        &SessionPolicy {
+            allow: vec![ActionClass::Eval],
+            ..SessionPolicy::default()
+        },
+        &rules,
+    );
+    assert!(open.allow.is_empty());
+    assert!(open.deny.contains(&ActionClass::Eval));
+    let rec = tighten_recording(&RecordingConfig::default(), &synced);
+    assert!(rec.screen_off_domains.contains(&"bank.example".to_string()));
+    // Marking known settings unreadable keeps them as `last`.
+    assert_eq!(
+        Synced::Known(known.clone()).unreadable(),
+        Synced::Unreadable { last: Some(known) }
+    );
+}
+
+/// Security review I1: a `config.toml` broken while the daemon runs keeps the last
+/// `[policy]` that read, and newer synced settings still tighten it. I2: a file whose
+/// change keeps its length is noticed (the stamp is the content).
+#[test]
+fn a_broken_config_keeps_the_last_policy_and_new_settings_still_tighten() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::paths::paths_in(dir.path());
+    std::fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+    std::fs::write(&paths.config, "[policy]\ndeny = [\"eval\"]\n").unwrap();
+    let mut r = RulesReader::default();
+    let base = RecordingConfig::default();
+    let (rules, _) = r.read(&paths, None, &base, false).unwrap();
+    assert_eq!(rules.deny, vec![ActionClass::Eval]);
+    assert!(!rules.unreadable);
+    assert!(
+        r.read(&paths, None, &base, false).is_none(),
+        "nothing changed"
+    );
+    std::fs::write(&paths.config, "[policy\n").unwrap();
+    let mut s = SyncedSettings::new(1);
+    s.policy.forbid_clipboard = true;
+    s.recording.screen_off_domains = vec!["bank.example".into()];
+    std::fs::write(
+        synced_path(&paths),
+        serde_json::to_vec(&SyncedFile::Known {
+            settings: s,
+            hash: None,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let (rules, rec) = r.read(&paths, None, &base, false).unwrap();
+    assert_eq!(rules.deny, vec![ActionClass::Eval]);
+    assert!(rules.forbid_clipboard);
+    assert!(rec.screen_off_domains.contains(&"bank.example".to_string()));
+    // Same length, other content: read again.
+    std::fs::write(&paths.config, "[policx\n").unwrap();
+    assert!(r.read(&paths, None, &base, false).is_some());
+    // The synced file stops reading: what was known keeps tightening.
+    std::fs::write(synced_path(&paths), b"{").unwrap();
+    let (rules, rec) = r.read(&paths, None, &base, false).unwrap();
+    assert!(rules.unreadable);
+    assert!(rules.forbid_clipboard);
+    assert!(rec.screen_off_domains.contains(&"bank.example".to_string()));
+    // Never read at all: no new session.
+    let dir2 = tempfile::tempdir().unwrap();
+    let paths2 = crate::paths::paths_in(dir2.path());
+    std::fs::create_dir_all(paths2.config.parent().unwrap()).unwrap();
+    std::fs::write(&paths2.config, "[policy\n").unwrap();
+    let (rules, _) = RulesReader::default()
+        .read(&paths2, None, &base, true)
+        .unwrap();
+    assert!(rules.unreadable);
+}
+
+#[test]
+fn synced_never_skip_confirm_takes_only_asking_classes() {
+    let mut s = SyncedSettings::new(1);
+    s.policy.never_skip_confirm = vec![ActionClass::Eval];
+    assert!(s.checked().is_err());
+    let mut s = SyncedSettings::new(1);
+    s.policy.never_skip_confirm = vec![ActionClass::Upload];
+    assert!(s.checked().is_ok());
+}
+
+prop_compose! {
+    fn settings()(r in rules(), age in proptest::option::of(1u32..400),
+                  domains in proptest::sample::subsequence(
+                      vec!["a.example".to_string(), "b.example".to_string()], 0..=2),
+                  prof in proptest::option::of(proptest::sample::subsequence(
+                      vec!["default".to_string(), "work".to_string()], 0..=2)),
+                  rdeny in classes(), max in proptest::option::of(0u32..10))
+        -> SyncedSettings {
+        let mut s = SyncedSettings::new(1);
+        s.policy = SyncPolicy {
+            deny: r.deny,
+            never_skip_confirm: r.never_skip_confirm,
+            force_no_localhost: r.force_no_localhost,
+            forbid_private_network: r.forbid_private_network,
+            forbid_clipboard: r.forbid_clipboard,
+            require_allow_domain: r.require_allow_domain,
+        };
+        s.recording = SyncRecording {
+            max_age_days: age,
+            screen_off_domains: domains,
+            forbid_record_extras: r.forbid_record_extras,
+        };
+        s.relays.insert("r1".into(), SyncCaps { profiles: prof, deny: rdeny, max_sessions: max });
+        s
+    }
+}
+
+/// `b` allows nothing `a` does not (field by field, caps of relay r1 included).
+fn settings_no_wider(m: &SyncedSettings, a: &SyncedSettings) -> bool {
+    let ra = synced_rules(&Synced::Known(a.clone()));
+    let rm = synced_rules(&Synced::Known(m.clone()));
+    let age = match (m.recording.max_age_days, a.recording.max_age_days) {
+        (_, None) => true,
+        (Some(x), Some(y)) => x <= y,
+        (None, Some(_)) => false,
+    };
+    let (cm, ca) = (&m.relays["r1"], &a.relays["r1"]);
+    let profiles = match (&cm.profiles, &ca.profiles) {
+        (_, None) => true,
+        (Some(x), Some(y)) => x.iter().all(|p| y.contains(p)),
+        (None, Some(_)) => false,
+    };
+    let max = match (cm.max_sessions, ca.max_sessions) {
+        (_, None) => true,
+        (Some(x), Some(y)) => x <= y,
+        (None, Some(_)) => false,
+    };
+    rm.at_least_as_strict_as(&ra)
+        && age
+        && a.recording
+            .screen_off_domains
+            .iter()
+            .all(|d| m.recording.screen_off_domains.contains(d))
+        && profiles
+        && max
+        && ca.deny.iter().all(|d| cm.deny.contains(d))
+}
+
+proptest! {
+    /// The two synced files merged are never wider than either (security review, minor).
+    #[test]
+    fn merged_settings_are_never_wider_than_either(a in settings(), b in settings()) {
+        let m = merge_settings(a.clone(), b.clone());
+        prop_assert!(settings_no_wider(&m, &a));
+        prop_assert!(settings_no_wider(&m, &b));
+    }
+
+    /// The recording settings in force are never wider than the local ones or the synced.
+    #[test]
+    fn tightened_recording_is_never_wider(age in 1u32..400, s in settings(),
+                                          unreadable in any::<bool>()) {
+        let local = RecordingConfig {
+            max_age_days: age,
+            screen_off_domains: vec!["c.example".into()],
+            ..RecordingConfig::default()
+        };
+        let synced = if unreadable { Synced::Known(s.clone()).unreadable() } else { Synced::Known(s.clone()) };
+        let out = tighten_recording(&local, &synced);
+        prop_assert!(out.max_age_days <= age);
+        if let Some(d) = s.recording.max_age_days { prop_assert!(out.max_age_days <= d); }
+        prop_assert!(out.screen_off_domains.contains(&"c.example".to_string()));
+        for d in &s.recording.screen_off_domains {
+            prop_assert!(out.screen_off_domains.contains(d));
+        }
+        prop_assert_eq!(out.max_total_gb, local.max_total_gb);
+    }
 }

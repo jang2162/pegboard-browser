@@ -1571,6 +1571,7 @@ dependencies = [
  "pegboard-server",
  "pegboard-testkit",
  "pegboard-tunnel",
+ "proptest",
  "rand 0.8.8",
  "rusqlite",
  "rustls",

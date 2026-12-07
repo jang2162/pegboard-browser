@@ -1,6 +1,6 @@
 //! The account role of the daemon (phase 5 design S2, task 5): while the daemon runs, this
-//! device keeps the account's synced settings read (`synced.json`) and gives the account
-//! key to members that joined without it. It is started only when the home has a
+//! device keeps the account's synced settings read (`synced.json`), gives the account key
+//! to members that joined without it and changes the key after a removal that did not. It is started only when the home has a
 //! `remote.json`; the CLI keeps doing the same itself on remote commands.
 //!
 //! The confirmation streams to relays (design 6.7) join this agent in a later task.
@@ -43,6 +43,12 @@ pub async fn round(home: &std::path::Path, store: &dyn KeyStore) -> Result<(), c
     let api = api_for(home, store, &st)?;
     let (verified, _) = sync_log(home, &api, &mut st).await?;
     settings::apply(home, &api, &verified, &st.me).await?;
+    // A removal whose key change did not happen (the removing device stopped or failed):
+    // done here (security review I6).
+    if verified.epoch() > 0 && verified.epoch_stale() {
+        settings::rotate_after_remove(home, &api, &mut st).await?;
+        return Ok(());
+    }
     if verified.epoch() > 0 && !verified.epoch_stale() && !verified.unwrapped_members().is_empty() {
         if let Ok(Some(key)) = acctkey::current_key(&verified, &st.me, api.keys()) {
             let ready = api

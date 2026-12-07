@@ -53,7 +53,7 @@ fn file(m: &Member, kind: Kind) -> Option<SyncedFile> {
 
 fn known_version(f: Option<SyncedFile>) -> Option<u64> {
     match f {
-        Some(SyncedFile::Known { settings }) => Some(settings.version),
+        Some(SyncedFile::Known { settings, .. }) => Some(settings.version),
         _ => None,
     }
 }
@@ -167,11 +167,41 @@ async fn a_member_without_the_key_writes_unreadable() {
             &std::fs::read(dir.path().join("synced.json")).unwrap()
         )
         .unwrap(),
-        SyncedFile::Unreadable { version: 1 }
+        SyncedFile::Unreadable {
+            version: 1,
+            last: None
+        }
     ));
     assert_eq!(
         pegboard_core::sync::Synced::load(&pegboard_core::paths::paths_in(dir.path())),
-        pegboard_core::sync::Synced::Unreadable
+        pegboard_core::sync::Synced::Unreadable { last: None }
+    );
+    // Security review C1: settings it read before keep tightening while it has no key for
+    // the newer ones (another account's member could cause that on purpose).
+    let dir = tempfile::tempdir().unwrap();
+    let mut before = SyncedSettings::new(0);
+    before.policy.deny = vec![pegboard_protocol::ActionClass::Eval];
+    std::fs::write(
+        dir.path().join("synced.json"),
+        serde_json::to_vec(&SyncedFile::Known {
+            settings: before.clone(),
+            hash: None,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let got = settings::apply(dir.path(), &api, &v, stranger)
+        .await
+        .unwrap();
+    assert!(matches!(got, Pulled::NoKey { version: 1 }), "{got:?}");
+    let synced = pegboard_core::sync::Synced::load(&pegboard_core::paths::paths_in(dir.path()));
+    assert_eq!(
+        synced,
+        pegboard_core::sync::Synced::Unreadable { last: Some(before) }
+    );
+    assert_eq!(
+        pegboard_core::sync::synced_rules(&synced).deny,
+        vec![pegboard_protocol::ActionClass::Eval]
     );
 }
 
@@ -183,7 +213,10 @@ async fn server_cannot_read_change_or_roll_back_settings() {
     publish(&rig.a, sample(&relay), None).await.unwrap();
     assert_eq!(
         known_version(Some(match pull(&b).await {
-            Pulled::Known(s) => SyncedFile::Known { settings: s },
+            Pulled::Known(s) => SyncedFile::Known {
+                settings: s,
+                hash: None,
+            },
             x => panic!("{x:?}"),
         })),
         Some(1)
@@ -252,9 +285,26 @@ async fn server_cannot_read_change_or_roll_back_settings() {
     assert!(matches!(pull(&b).await, Pulled::Kept { version: 2, .. }));
     assert!(matches!(
         file(&b, Kind::Device),
-        Some(SyncedFile::Unreadable { version: 2 })
+        Some(SyncedFile::Unreadable { version: 2, .. })
+    ));
+    // Review I4: a file saying "no settings" while the log names some is no reading either.
+    let none = serde_json::to_vec(&SyncedFile::None).unwrap();
+    std::fs::write(synced_file(&b.home(), Kind::Device), &none).unwrap();
+    assert!(matches!(pull(&b).await, Pulled::Kept { version: 2, .. }));
+    assert!(matches!(
+        file(&b, Kind::Device),
+        Some(SyncedFile::Unreadable { version: 2, .. })
     ));
     *rig.s.app.hostile.blob_override.lock().unwrap() = None;
+    // Review I4: a server that fails the GET on a first reading: unreadable, not "none".
+    std::fs::remove_file(synced_file(&b.home(), Kind::Device)).unwrap();
+    *rig.s.app.hostile.blob_fail.lock().unwrap() = true;
+    assert!(matches!(pull(&b).await, Pulled::Kept { version: 2, .. }));
+    assert!(matches!(
+        file(&b, Kind::Device),
+        Some(SyncedFile::Unreadable { version: 2, .. })
+    ));
+    *rig.s.app.hostile.blob_fail.lock().unwrap() = false;
     match pull(&b).await {
         Pulled::Known(s) => assert_eq!(s.version, 2),
         x => panic!("{x:?}"),
