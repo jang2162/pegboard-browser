@@ -1947,10 +1947,10 @@ async fn visited_pages_are_text_with_copy() {
         false,
     )
     .await;
-    // No link but the left tabs' four fixed paths (U15: an address is text, never a link).
+    // No link but the left tabs' five fixed paths (U15: an address is text, never a link).
     assert_eq!(got["links"], 0, "{got}");
     assert_eq!(
-        got["nav"], "/ /recordings /confirmations /settings",
+        got["nav"], "/ /recordings /confirmations /settings /devices",
         "{got}"
     );
     assert_eq!(got["url"], format!("https://visited.test/{EVIL}"), "{got}");
@@ -2158,7 +2158,7 @@ async fn no_link_or_html_from_daemon_text_anywhere() {
     assert_eq!(
         got,
         json!({ "pwned": "undefined", "links": 0, "foreignImgs": 0,
-                "nav": "/ /recordings /confirmations /settings" })
+                "nav": "/ /recordings /confirmations /settings /devices" })
     );
 }
 

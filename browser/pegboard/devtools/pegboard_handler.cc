@@ -432,6 +432,16 @@ constexpr size_t kMaxDetails = 40;
 constexpr size_t kMaxLabelChars = 40;
 constexpr size_t kMaxValueChars = 1000;
 constexpr size_t kMaxSessionIdChars = 64;
+// Phase 5a (docs/plans/phase5-notes/ui-protocol-5a.md section 4): an account
+// change's sentence, a relay's name (60 characters and the daemon's "…"), and
+// a remote machine's profile directory name.
+constexpr size_t kMaxSummaryChars = 300;
+constexpr size_t kMaxRelayNameChars = 61;
+constexpr size_t kMaxRemoteProfileChars = 128;
+// Of the 16 open, at most this many are remote or account ones: the rest are
+// kept for this machine's own sessions (a busy relay or account cannot push
+// the local 3b confirmations out). And one remote one per relay at a time.
+constexpr size_t kMaxPersonConfirmations = 8;
 // A dialog closes on its own (without an answer) this long after it was asked
 // for, should the daemon never cancel it. Longer than the daemon's 60 s.
 constexpr base::TimeDelta kConfirmationSafetyTime = base::Seconds(75);
@@ -449,6 +459,28 @@ bool IsSessionId(std::string_view id) {
          std::ranges::all_of(id, [](char c) {
            return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-';
          });
+}
+
+// A relay's member id as the account's log writes it: "r_" and 16 of
+// [a-z2-7] (lowercase base32).
+bool IsRelayId(std::string_view id) {
+  return id.size() == 18 && id.starts_with("r_") &&
+         std::ranges::all_of(id.substr(2), [](char c) {
+           return (c >= 'a' && c <= 'z') || (c >= '2' && c <= '7');
+         });
+}
+
+// The normal window of a person's regular profile whose context is `context`
+// and whose session ID is `id`, unless it is closing.
+BrowserWindowInterface* PersonWindowWithId(const SessionID& id,
+                                           const std::string& context) {
+  for (BrowserWindowInterface* window : GetAllBrowserWindowInterfaces()) {
+    if (window->GetSessionID() == id && webui::IsPersonWindow(window) &&
+        window->GetProfile()->UniqueId() == context) {
+      return window;
+    }
+  }
+  return nullptr;
 }
 
 // The normal window of the agent profile whose context is `context` and
@@ -496,20 +528,35 @@ class Confirmations {
 
   bool Has(const std::string& id) const { return entries_.contains(id); }
   size_t size() const { return entries_.size(); }
+  // How many are on a person's window (remote or account).
+  size_t persons() const {
+    return std::ranges::count_if(
+        entries_, [](const auto& e) { return e.second->person; });
+  }
+  // Whether a remote confirmation of `relay` is open.
+  bool HasRelay(const std::string& relay) const {
+    return std::ranges::any_of(entries_, [&relay](const auto& e) {
+      return e.second->request.kind == ConfirmKind::kRemoteCommand &&
+             e.second->request.relay == relay;
+    });
+  }
 
-  // Shows `request` on `window` (an agent window of `profile`), or queues it
+  // Shows `request` on `window` (an agent window of `profile`, or a person's
+  // window when `person`: a remote or account confirmation), or queues it
   // behind the dialog up there. `tabs` are the session's tabs: one of them
   // closing, or leaving for another window, denies. False when it could not
   // be shown.
   bool Add(ConfirmRequest request,
            BrowserWindowInterface* window,
            Profile* profile,
-           const std::vector<tabs::TabInterface*>& tabs) {
+           const std::vector<tabs::TabInterface*>& tabs,
+           bool person) {
     const std::string id = request.confirm_id;
     auto entry = std::make_unique<Entry>();
     entry->seq = next_seq_++;
     entry->window = window->GetSessionID();
     entry->context = profile->UniqueId();
+    entry->person = person;
     entry->request = std::move(request);
     entry->safety.Start(FROM_HERE, kConfirmationSafetyTime,
                         base::BindOnce(&Confirmations::Expire,
@@ -538,6 +585,8 @@ class Confirmations {
     SessionID window = SessionID::InvalidValue();
     // The profile's browser context ID.
     std::string context;
+    // On a person's window (a remote or account confirmation), not an agent's.
+    bool person = false;
     ConfirmRequest request;
     std::unique_ptr<ConfirmDialog> dialog;
     base::OneShotTimer safety;
@@ -553,16 +602,8 @@ class Confirmations {
   bool ShowEntry(const std::string& id,
                  Entry* entry,
                  BrowserWindowInterface* window) {
-    ConfirmRequest copy;
-    copy.confirm_id = entry->request.confirm_id;
-    copy.session_id = entry->request.session_id;
-    copy.session_name = entry->request.session_name;
-    copy.profile_directory = entry->request.profile_directory;
-    copy.action_class = entry->request.action_class;
-    copy.details = entry->request.details;
-    copy.offer_allow_for_session = entry->request.offer_allow_for_session;
     entry->dialog = ConfirmDialog::Show(
-        window, std::move(copy),
+        window, entry->request.Clone(),
         base::BindOnce(&Confirmations::Done, weak_factory_.GetWeakPtr(), id));
     return entry->dialog != nullptr;
   }
@@ -582,7 +623,9 @@ class Confirmations {
       if (!next) {
         return;
       }
-      BrowserWindowInterface* w = AgentWindowWithId(window, next->context);
+      BrowserWindowInterface* w =
+          next->person ? PersonWindowWithId(window, next->context)
+                       : AgentWindowWithId(window, next->context);
       if (w && ShowEntry(next_id, next, w)) {
         return;
       }
@@ -1157,12 +1200,15 @@ Response PegboardHandler::Ungroup(int group_id) {
 
 Response PegboardHandler::RequestConfirmation(
     const std::string& confirm_id,
-    const std::string& browser_context_id,
+    std::optional<std::string> kind,
+    std::optional<std::string> browser_context_id,
     std::unique_ptr<protocol::Array<std::string>> target_ids,
-    const std::string& session_id,
-    const std::string& session_name,
-    const std::string& profile_directory,
-    const std::string& action_class,
+    std::optional<std::string> session_id,
+    std::optional<std::string> session_name,
+    std::optional<std::string> profile_directory,
+    std::optional<std::string> action_class,
+    std::optional<std::string> summary,
+    std::unique_ptr<protocol::Pegboard::RemoteHead> remote,
     std::unique_ptr<protocol::Array<protocol::Pegboard::ConfirmationDetail>>
         details,
     bool offer_allow_for_session) {
@@ -1183,11 +1229,71 @@ Response PegboardHandler::RequestConfirmation(
   if (confirmations_->size() >= kMaxConfirmations) {
     return Response::ServerError("too many confirmations open");
   }
-  if (action_class != "upload" && action_class != "state") {
-    return Response::ServerError("unknown actionClass: " + action_class);
+  // Which dialog, and the fields each kind must and must not have (fail
+  // closed: anything else is refused).
+  ConfirmKind which;
+  if (!kind || *kind == "command") {
+    which = remote ? ConfirmKind::kRemoteCommand : ConfirmKind::kCommand;
+  } else if (*kind == "account") {
+    which = ConfirmKind::kAccount;
+  } else {
+    return Response::ServerError("unknown kind");
   }
-  if (!IsSessionId(session_id)) {
+  const bool local = which == ConfirmKind::kCommand;
+  const bool account = which == ConfirmKind::kAccount;
+  if (local != (browser_context_id.has_value() && target_ids != nullptr)) {
+    return Response::ServerError(
+        local ? "browserContextId and targetIds are needed"
+              : "browserContextId and targetIds are not for this kind");
+  }
+  if (!local && (browser_context_id || target_ids)) {
+    return Response::ServerError(
+        "browserContextId and targetIds are not for this kind");
+  }
+  const bool has_session = session_id && session_name && profile_directory &&
+                           action_class;
+  const bool has_any_session =
+      session_id || session_name || profile_directory || action_class;
+  if (account ? has_any_session : !has_session) {
+    return Response::ServerError(
+        account ? "session fields are not for an account confirmation"
+                : "sessionId, sessionName, profileDirectory and actionClass "
+                  "are needed");
+  }
+  if (account != summary.has_value()) {
+    return Response::ServerError(account
+                                     ? "an account confirmation needs summary"
+                                     : "summary is for an account confirmation");
+  }
+  if (account && remote) {
+    return Response::ServerError("remote is not for an account confirmation");
+  }
+  if (account && offer_allow_for_session) {
+    return Response::ServerError(
+        "an account confirmation offers no allowForSession");
+  }
+  if (account && (summary->empty() || CharCount(*summary) > kMaxSummaryChars)) {
+    return Response::ServerError("summary is empty or too long");
+  }
+  if (!account && *action_class != "upload" && *action_class != "state") {
+    return Response::ServerError("unknown actionClass: " + *action_class);
+  }
+  if (!account && !IsSessionId(*session_id)) {
     return Response::ServerError("malformed sessionId");
+  }
+  if (which == ConfirmKind::kRemoteCommand) {
+    if (!IsRelayId(remote->GetRelay())) {
+      return Response::ServerError("malformed relay");
+    }
+    const std::string relay_name = remote->GetRelayName();
+    if (relay_name.empty() || CharCount(relay_name) > kMaxRelayNameChars) {
+      return Response::ServerError("relayName is empty or too long");
+    }
+    // Shown only (the remote machine's directory), never looked up here.
+    if (!IsAgentDirectoryName(*profile_directory) ||
+        CharCount(*profile_directory) > kMaxRemoteProfileChars) {
+      return Response::ServerError("profileDirectory is not an agent profile's");
+    }
   }
   if (details->size() > kMaxDetails) {
     return Response::ServerError("too many details");
@@ -1205,13 +1311,47 @@ Response PegboardHandler::RequestConfirmation(
     }
     request.details.emplace_back(std::move(label), std::move(value));
   }
-  Profile* profile = AgentProfileOf(browser_context_id);
-  if (!profile) {
-    return NotAgentContext(browser_context_id);
+  request.confirm_id = confirm_id;
+  request.kind = which;
+  request.offer_allow_for_session = offer_allow_for_session;
+  if (account) {
+    request.summary = *summary;
+  } else {
+    request.session_id = *session_id;
+    request.session_name = *session_name;
+    request.profile_directory = *profile_directory;
+    request.action_class = *action_class;
   }
-  if (profile_directory != DirectoryOf(profile)) {
+  if (!local) {
+    // A remote session's command or an account change: Pegboard's own
+    // dialog on a person's window (as openUi picks it), never an agent's.
+    if (confirmations_->persons() >= kMaxPersonConfirmations) {
+      return Response::ServerError("too many remote or account confirmations");
+    }
+    if (remote) {
+      request.relay = remote->GetRelay();
+      request.relay_name = remote->GetRelayName();
+      if (confirmations_->HasRelay(request.relay)) {
+        return Response::ServerError("a confirmation of this relay is open");
+      }
+    }
+    BrowserWindowInterface* window = webui::PersonWindow();
+    if (!window) {
+      return Response::ServerError("no window");
+    }
+    if (!confirmations_->Add(std::move(request), window, window->GetProfile(),
+                             {}, /*person=*/true)) {
+      return Response::ServerError("could not show the dialog");
+    }
+    return Response::Success();
+  }
+  Profile* profile = AgentProfileOf(*browser_context_id);
+  if (!profile) {
+    return NotAgentContext(*browser_context_id);
+  }
+  if (*profile_directory != DirectoryOf(profile)) {
     return Response::ServerError(
-        "profileDirectory is not the browser context's: " + profile_directory);
+        "profileDirectory is not the browser context's: " + *profile_directory);
   }
   // Every tab must be one of this agent profile's (fail closed: a tab that is
   // gone, a person's or another profile's refuses the whole request).
@@ -1219,8 +1359,8 @@ Response PegboardHandler::RequestConfirmation(
   for (const std::string& id : *target_ids) {
     tabs::TabInterface* tab = AgentTabOf(id);
     if (!tab || tab->GetBrowserWindowInterface()->GetProfile() != profile) {
-      return Response::ServerError("not a tab of " + profile_directory + ": " +
-                                   id);
+      return Response::ServerError("not a tab of " + *profile_directory +
+                                   ": " + id);
     }
     tabs.push_back(tab);
   }
@@ -1238,13 +1378,8 @@ Response PegboardHandler::RequestConfirmation(
   if (!window || !IsNormalWindow(window) || window->GetProfile() != profile) {
     return Response::ServerError("no window");
   }
-  request.confirm_id = confirm_id;
-  request.session_id = session_id;
-  request.session_name = session_name;
-  request.profile_directory = profile_directory;
-  request.action_class = action_class;
-  request.offer_allow_for_session = offer_allow_for_session;
-  if (!confirmations_->Add(std::move(request), window, profile, tabs)) {
+  if (!confirmations_->Add(std::move(request), window, profile, tabs,
+                           /*person=*/false)) {
     return Response::ServerError("could not show the dialog");
   }
   return Response::Success();

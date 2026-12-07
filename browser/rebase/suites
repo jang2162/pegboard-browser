@@ -9,3 +9,5 @@ fork-core | 7200 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} PEGBOA
 fork-cli | 3600 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} | -p pegboard-cli --test e2e_cli --no-fail-fast -- --ignored --test-threads=1
 # webui: chrome://pegboard with the test as the pipe owner (3-3; also part of fork-core).
 webui | 2400 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} | -p pegboard-core --test e2e_webui --no-fail-fast -- --ignored --test-threads=1
+# remote-ui: chrome://pegboard's phase 5a views and the dialog's remote and account kinds (also part of fork-core).
+remote-ui | 2400 | PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:{app} | -p pegboard-core --test e2e_remote_ui --no-fail-fast -- --ignored --test-threads=1

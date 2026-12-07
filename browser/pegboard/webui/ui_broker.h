@@ -88,9 +88,12 @@ public:
   void Request(int page, const std::string &method, const std::string &params,
                JsonCallback done);
   // Asks the owner for frame `name` of recording `recording_id` (forms
-  // checked by the caller) for `page` (the page that shows it: its limit).
-  void RequestFrame(int page, const std::string &recording_id,
-                    const std::string &name, FrameCallback done);
+  // checked by the caller) for `page` (the page that shows it: its limit), of
+  // the remote browser `browser` (a relay's member id), or of this machine
+  // when `browser` is empty.
+  void RequestFrame(int page, const std::string &browser,
+                    const std::string &recording_id, const std::string &name,
+                    FrameCallback done);
 
   // From the domain (the owner's own calls; the handler checked it is the
   // owner).

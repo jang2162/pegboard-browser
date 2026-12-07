@@ -42,6 +42,12 @@ enum class ConfirmAnswer { kApprove, kDeny, kAllowForSession };
 std::string_view AnswerName(ConfirmAnswer answer);
 std::optional<ConfirmAnswer> AnswerOf(std::string_view name);
 
+// What a dialog asks (pegboard_protocol.pdl requestConfirmation `kind`):
+// a command of this machine's agent session (3b), a command of a remote
+// session under its relay's name, or a change of the account (phase 5a,
+// docs/plans/phase5-notes/ui-protocol-5a.md section 4).
+enum class ConfirmKind { kCommand, kRemoteCommand, kAccount };
+
 // Pegboard.requestConfirmation's parameters (pegboard_protocol.pdl), as the
 // domain checked them. `details` in the daemon's order.
 struct ConfirmRequest {
@@ -50,12 +56,22 @@ struct ConfirmRequest {
   ConfirmRequest& operator=(ConfirmRequest&&);
   ~ConfirmRequest();
 
+  ConfirmRequest Clone() const;
+
   std::string confirm_id;
+  ConfirmKind kind = ConfirmKind::kCommand;
+  // Commands (kCommand, kRemoteCommand). For a remote one the profile
+  // directory is the remote machine's (shown only).
   std::string session_id;
   std::string session_name;
   std::string profile_directory;
   // "upload" or "state".
   std::string action_class;
+  // kRemoteCommand: the relay's member id and its name.
+  std::string relay;
+  std::string relay_name;
+  // kAccount: the change in one sentence.
+  std::string summary;
   // (label, value)
   std::vector<std::pair<std::string, std::string>> details;
   bool offer_allow_for_session = false;
@@ -68,7 +84,10 @@ struct ConfirmRequest {
 // one the Dock icon bounces once.
 //
 // Its buttons are 허용 (approve), 거부 (deny, the default button: Return and
-// Esc are 거부) and, when offered, 이 세션에서 계속 허용 (allowForSession).
+// Esc are 거부) and, when offered, 이 세션에서 계속 허용 (allowForSession). An
+// account change's are 승인 (approve) and 취소 (deny, the default button). A
+// remote session's command has the line "원격: <relay's name>" first, then
+// what a local one shows, with the remote machine's profile directory.
 // Every press is ignored while it is locked: for at least 1 s after it is
 // shown and until 500 ms have passed without a key or a click on it (so a
 // person clicking or typing on and on, at a spot a page made them click, does
@@ -146,6 +165,8 @@ class ConfirmDialog : public views::WidgetObserver,
   // the agent's window behind it).
   bool PaintsAsActive() const;
   void DestroyWidget();
+  // The test hooks' name of its kind: command, remote or account.
+  std::string_view KindName() const;
   void Log(std::optional<ConfirmAnswer> answer,
            std::string_view by,
            std::string_view why);

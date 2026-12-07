@@ -8,6 +8,8 @@
 #include <string>
 #include <string_view>
 
+class BrowserWindowInterface;
+
 namespace content {
 class WebContents;
 }  // namespace content
@@ -24,6 +26,16 @@ bool IsOpenablePath(std::string_view path);
 // of a loaded person's profile when none has a window. Never in an agent
 // profile's window (even when one is in front). The tab, or an error.
 content::WebContents* OpenPegboardUI(std::string_view path, std::string* error);
+
+// The most recently active normal window of a person's regular profile that
+// is not closing (where OpenPegboardUI opens the page, and where the phase 5a
+// remote and account confirmations show); nullptr when there is none. Never an
+// agent profile's window, even when one is in front.
+BrowserWindowInterface* PersonWindow();
+
+// Whether `window` is a normal window of a person's regular profile (the
+// profiles chrome://pegboard may exist in) that is not closing.
+bool IsPersonWindow(BrowserWindowInterface* window);
 
 // Whether `contents` is the tab of an agent profile's normal window (the
 // built-in page brings only such a tab forward: "에이전트 창 보기").

@@ -196,3 +196,17 @@ ul.domains li { display: flex; gap: 8px; align-items: center; }
 button:disabled { opacity: 0.5; cursor: default; }
 .card.confirm .sentence { font-weight: 600; }
 .card.confirm .left { color: var(--muted, inherit); }
+/* Phase 5a: remote browsers, devices, synced settings. */
+.card.confirm .remote-head { margin: 0 0 2px; font-weight: 700; color: var(--accent); }
+.remote-group h2 { margin-top: 20px; }
+.card.session.remote { border-left: 3px solid var(--accent); }
+.filters.browsers span { align-self: center; }
+fieldset.checks, fieldset.relay { border: 1px solid var(--line); border-radius: 4px; margin: 6px 0; padding: 4px 8px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+fieldset.relay { flex-direction: column; }
+label.check { display: inline-flex; gap: 4px; align-items: center; }
+section.sync { margin-top: 24px; padding-top: 8px; border-top: 2px solid var(--line); }
+table.members tr.gone { color: var(--muted); text-decoration: line-through; }
+table.grants td.levels ul.held { list-style: none; margin: 0; padding: 0; }
+table.grants td.levels select { margin: 2px 4px 2px 0; }
+.audit-lines { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
+p.error { color: var(--failed); }

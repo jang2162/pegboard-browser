@@ -10,7 +10,9 @@ action("resources") {
   inputs = [
     "resources/app.css",
     "resources/app.js",
+    "resources/devices.js",
     "resources/index.html",
+    "resources/remote.js",
     "resources/replay_view.js",
   ]
   outputs = [ "$target_gen_dir/resources.h" ]

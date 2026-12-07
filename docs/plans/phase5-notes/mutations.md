@@ -203,3 +203,50 @@
 | 원격 세션 이름을 이스케이프하지 않음 | 같은 시험 잡음 |
 
 시험 없이 남은 것: 브라우저의 활성화 소비(★)와 확인 창의 그리기·잠금은 C++ 쪽(다른 에이전트, `e2e_remote_ui`). `remote_recording_frames_never_touch_disk`는 `TMPDIR`과 홈을 새 디렉터리로 두고 그 아래만 비교한다(다른 경로에 직접 쓰는 변형은 잡지 못함; 데몬 코드는 원격 프레임에 경로를 받지 않는다). 계정 역할의 `recording` 스트림 다시 쓰기(`page.rs`)는 성능용이라 변형하지 않았다.
+
+## 작업 8 (브라우저) — 조정자가 돌릴 변형
+
+C++·JS라 이 에이전트는 빌드하지 못했다. 조정자가 주 트리에서 한 줄씩 바꿔 증분 빌드하고, 시험 기기에서 `remote-test.sh`로 표의 시험만 돌린 뒤 되돌린다(`e2e_remote_ui`, `e2e_webui`; 환경 `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<app>`). 경로는 `browser/pegboard/` 아래.
+
+| 파일·바꿀 줄 | 바꿈 | 기대되는 실패 시험 |
+|---|---|---|
+| `webui/pegboard_ui_methods.h` `{"account.grant", true}` | `false` | `remote_cards_and_device_buttons_are_dim_for_a_second`(needs_click 대신 데몬에 닿음), 데몬 `method_lists_match_including_phase5` |
+| 같은 파일, 나머지 새 ★ 6개(`remote.confirm.respond`, `account.ungrant/rename/remove`, `settings.sync.set`, `policy.local.set`) 하나씩 | `false` | 같은 시험(메서드마다 `needs_click` 단언) |
+| `webui/ui_handler.cc` `HandleRequest`의 `if (m->change) { … TakeClick() … }` | 블록 제거 | `remote_cards_and_device_buttons_are_dim_for_a_second`, 3-3 `changes_need_a_gesture` |
+| `webui/ui_handler.cc` `TakeClick`의 `if (!ConsumeActivation())` | 제거 | 같은 시험 |
+| `webui/ui_broker.cc` `TimeoutOf`의 다섯 메서드 → `kPersonTimeout` | 그 `if` 제거(15초) | `account_changes_wait_past_fifteen_seconds` |
+| 같은 함수 `method == "remote.recordings.get"` | 제거 | `account_changes_wait_past_fifteen_seconds`(둘째 단언) |
+| `webui/pegboard_ui.cc` `ParseFramePath`의 `!AllOf(relay.substr(2), IsBase32Lower)` | 제거 | `remote_frame_paths_are_checked` |
+| 같은 함수 `relay.substr(0, 2) != "r_"` | 제거 | `remote_frame_paths_are_checked`(`d_…`) |
+| 같은 함수 `rest[18] == '/'` → `rest.find('/') >= 18` 류로 길이 검사 느슨하게 | 바꿈 | `remote_frame_paths_are_checked`(17·19자) |
+| `webui/ui_broker.cc` `RequestFrame`의 `if (!browser.empty())` | `browser`를 넣지 않음 | `remote_recordings_play_in_the_page`, `remote_frame_paths_are_checked` |
+| `devtools/pegboard_handler.cc` `RequestConfirmation`의 `else { return …"unknown kind" }` | `which = ConfirmKind::kAccount` | `confirmation_kinds_are_checked` |
+| 같은 함수 `account ? has_any_session : !has_session` | `!account && !has_session` | `confirmation_kinds_are_checked`(account + sessionId) |
+| 같은 함수 `if (account != summary.has_value())` | 제거 | `confirmation_kinds_are_checked` |
+| 같은 함수 `CharCount(*summary) > kMaxSummaryChars` | 제거 | `confirmation_kinds_are_checked`(301자) |
+| 같은 함수 `if (account && offer_allow_for_session)` | 제거 | `confirmation_kinds_are_checked` |
+| 같은 함수 `!IsRelayId(remote->GetRelay())` | 제거 | `confirmation_kinds_are_checked`(대문자·짧은 relay) |
+| 같은 함수 `relay_name.empty() \|\| CharCount(relay_name) > kMaxRelayNameChars` | 제거 | `confirmation_kinds_are_checked`(62자·빈 이름) |
+| 같은 함수 `!IsAgentDirectoryName(*profile_directory)` | 제거 | `confirmation_kinds_are_checked`(`Default`) |
+| 같은 함수 첫 `if (local != (browser_context_id.has_value() && …))` 와 다음 `if (!local && …)` | 둘 다 제거 | `confirmation_kinds_are_checked`(원격·account에 context, context 없는 로컬 명령), 3b `domain_refuses_confirmations_for_human_contexts` |
+| 같은 함수 `confirmations_->persons() >= kMaxPersonConfirmations` | 제거 | `confirmation_kinds_are_checked`(9번째 account) |
+| 같은 함수 `confirmations_->HasRelay(request.relay)` | 제거 | `confirmation_kinds_are_checked`(같은 릴레이 둘째) |
+| 같은 함수 `webui::PersonWindow()` | `TabbedWindowOf(AgentProfileOf(…))` 류의 에이전트 창 | `remote_confirmation_shows_a_remote_header_and_answers`(`profile` `Default`) |
+| `ui/confirm_dialog.cc` `MakeContents`의 `원격: ` 줄 | 제거 | `remote_confirmation_shows_a_remote_header_and_answers` |
+| `ui/confirm_dialog.cc` `Open`의 원격 프로필(`request_.profile_directory`) | `profile_`(창의 프로필) | `remote_confirmation_shows_a_remote_header_and_answers` |
+| `ui/confirm_dialog.cc` `SetDefaultButton(kCancel)` | `kOk` | 3b `e2e_domain`의 기본 단추 시험, `remote_confirmation_shows_…`(`defaultButton`은 로그 값이라 못 잡음: 3b 시험이 잡는 것) |
+| `ui/confirm_dialog.cc` `if (request_.offer_allow_for_session && !account)`의 `&& !account` | 제거 | 잡는 시험 없음(도메인이 account의 `offerAllowForSession: true`를 먼저 거절: 위 줄의 변형이 잡힘) |
+| `resources/app.js` `confirmCard`의 `if (card.dataset.ready !== 'true') return;` | 제거 | `remote_cards_and_device_buttons_are_dim_for_a_second`(원격 카드) |
+| `resources/app.js` `tickConfirms`의 `now - e.since >= SETTLE_MS` | `true` | 같은 시험(원격 카드·기기 단추 둘 다) |
+| `resources/devices.js` `grantsTable`의 `if (!page.isSteady(cell)) return;`(권한 주기) | 제거, 그리고 `page.steady(cell, [give])` 제거 | 같은 시험(기기 단추) |
+| `resources/devices.js` `const manages = view.manages.includes(r.id)` | `true` | `devices_view_shows_the_verified_log_not_presence_names` |
+| `resources/devices.js` `memberRow`의 `if (!me)`(폐기 단추) | 제거 | 같은 시험 |
+| `resources/remote.js` `remoteSessionCard`의 `el('span', 'meta', …)` | `meta.innerHTML = …`(Trusted Types가 막음: 예외로 화면이 빔) | `remote_text_is_text_in_every_new_view` |
+| `resources/app.js` `confirmCard`의 `'원격: ' + plain(remote.relayName, 61)` | 제거 | `remote_confirmation_shows_…`, `remote_text_is_text_…` |
+| `resources/app.js` 기록 목록의 `if (RECORDING_ID.test(id))` | 제거 | `remote_recordings_play_in_the_page`(`../x`가 경로로) |
+| `resources/app.js` `renderSettings`의 `if (!remote.noAccount)` | 제거 | `settings_scopes_this_device_and_all_devices`(계정 없음) |
+| `resources/app.js` `VIEWS`의 `['devices', '기기']` | 제거 | `left_links_are_five_…`, `remote_text_is_text_…`, 3-3 `visited_pages_are_text_with_copy` |
+| `resources/app.js` `route`의 `state.view === 'remote' ? 'now'` | `state.view` | `left_links_are_five_…` |
+| `resources/app.js` `render`의 `if (!state.connected \|\| state.captured)` | `!state.connected`만 | `remote_views_hide_while_the_tab_is_captured`(`#app` 비지 않음; 읽기는 브라우저가 계속 막음) |
+
+시험 없이 남은 것: 응답 머리 `X-Content-Type-Options: nosniff`는 content의 `URLDataSource`가 붙이지 않고(`url_data_manager_backend.cc`가 CSP·X-Frame-Options·`Cache-Control: no-cache`·Content-Type·CORP만) 업스트림 패치 없이는 더할 곳이 없다(5a 증가 0줄). 프레임은 `image/jpeg`로만, 페이지 CSP `default-src 'none'`·`img-src 'self'`와 CORP `same-origin` 그대로.

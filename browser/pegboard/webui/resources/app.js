@@ -1,6 +1,7 @@
 // chrome://pegboard, the built-in Pegboard page (3-3 design 5.6): now (open sessions and
 // waiting confirmations), recordings (list, replay, visited pages), confirmations (waiting
-// and past decisions) and settings.
+// and past decisions), settings and, phase 5a, devices (devices.js) and the remote browsers
+// of the account (remote.js; docs/plans/phase5-notes/ui-protocol-5a.md).
 //
 // Everything shown comes from the daemon and goes in with textContent; nothing is parsed as
 // HTML (the page's Trusted Types allow no policy). A visited address is text with a copy
@@ -8,6 +9,8 @@
 // click only; the browser checks that a person's input came with it.
 import {addWebUiListener, sendWithPromise} from 'chrome://resources/js/cr.js';
 import ReplayView from '/replay_view.js';
+import {renderDevices} from '/devices.js';
+import {remoteGroups, renderRemoteSession, RELAY_ID, SESSION_ID} from '/remote.js';
 
 // ---- words ----
 
@@ -16,6 +19,7 @@ const VIEWS = [
   ['recordings', '기록'],
   ['confirmations', '확인'],
   ['settings', '설정'],
+  ['devices', '기기'],
 ];
 
 const CLASS_WORD = {
@@ -45,6 +49,19 @@ const ERROR_WORD = {
   too_soon: '화면이 막 바뀌었습니다. 잠시 뒤 다시 누르세요',
   being_captured: '이 탭이 캡처되는 동안에는 보이지 않습니다',
   page_gone: '페이지가 바뀌었습니다',
+  // Phase 5a (ui-protocol-5a.md section 2).
+  no_account: '이 기기는 Pegboard 계정에 없습니다',
+  not_allowed: '권한 없음',
+  denied: '바꾸지 않았습니다(확인 창에서 거절)',
+  no_dialog: 'Pegboard 확인 창을 열 수 없습니다',
+  offline: '릴레이가 꺼져 있습니다',
+  outdated: '옛 판 구성원이 있습니다. 그 릴레이·기기를 업데이트한 뒤 다시 하세요',
+  remote_failed: '원격에서 실패했습니다',
+};
+// A device's levels on a relay (the account's log).
+const LEVEL_WORD = {
+  use: '사용', manage: '관리', 'recording.read': '녹화 보기', 'screen.view': '화면 보기',
+  'screen.input': '화면 조작', confirm: '확인 답하기', 'credential.provide': '로그인 도움',
 };
 const SCREEN_WORD = {
   none: '화면 기록 없음', recorded: '화면 있음', capped: '화면 멈춤(용량)', pruned: '화면 지워짐',
@@ -108,6 +125,11 @@ function errorText(e) {
   return (ERROR_WORD[code] || '오류') + (code ? ' (' + code + ')' : '');
 }
 
+// errorText and the message (a remote one comes escaped and cut by the daemon), as text.
+function errorWithMessage(e) {
+  return errorText(e) + (e && e.message ? ' — ' + plain(e.message, 300) : '');
+}
+
 function request(method, params) {
   return sendWithPromise('request', method, JSON.stringify(params || {})).then((v) => {
     retryDelay = RETRY_FIRST;
@@ -153,6 +175,12 @@ const state = {
   connected: false,
   view: 'now',
   recordingId: null,
+  // The browser of the recordings view: 'local' (this machine) or a relay's member id.
+  browser: 'local',
+  // The remote session view's session.
+  sessionId: null,
+  // remote.browsers as last read: {noAccount} when this machine is in no account.
+  remote: null,
   overview: null,
   classDefaults: {},
   replay: null,
@@ -171,19 +199,36 @@ function say(text, isError) {
 
 // ---- routing ----
 
+const RECORDING_ID = /^r_[a-z2-7]{8}$/;
+
 function parsePath(pathname) {
   const parts = pathname.split('/').filter(Boolean);
-  if (parts[0] === 'recordings' && parts.length === 2 && /^r_[a-z2-7]{8}$/.test(parts[1])) {
-    return {view: 'recordings', recordingId: parts[1]};
+  const none = {browser: 'local', recordingId: null, sessionId: null};
+  if (parts[0] === 'recordings' && parts.length === 2 && RECORDING_ID.test(parts[1])) {
+    return {...none, view: 'recordings', recordingId: parts[1]};
   }
-  if (parts.length === 1 && ['recordings', 'confirmations', 'settings'].includes(parts[0])) {
-    return {view: parts[0], recordingId: null};
+  // A remote browser's recording: /recordings/<relay>/<recording>.
+  if (parts[0] === 'recordings' && parts.length === 3 && RELAY_ID.test(parts[1]) &&
+      RECORDING_ID.test(parts[2])) {
+    return {...none, view: 'recordings', browser: parts[1], recordingId: parts[2]};
   }
-  return {view: 'now', recordingId: null};
+  // A remote session (not a left link: "now" is the current one, 3a-9).
+  if (parts[0] === 'remote' && parts.length === 3 && RELAY_ID.test(parts[1]) &&
+      SESSION_ID.test(parts[2])) {
+    return {...none, view: 'remote', browser: parts[1], sessionId: parts[2]};
+  }
+  if (parts.length === 1 && ['recordings', 'confirmations', 'settings', 'devices'].includes(parts[0])) {
+    return {...none, view: parts[0]};
+  }
+  return {...none, view: 'now'};
 }
 
-function go(view, recordingId) {
-  const path = '/' + (view === 'now' ? '' : view) + (recordingId ? '/' + recordingId : '');
+// Goes to `view`; a recording of `browser` (a relay's id for a remote one); a remote
+// session with view 'remote'.
+function go(view, recordingId, browser, sessionId) {
+  let path = '/' + (view === 'now' ? '' : view);
+  if (view === 'remote') path += '/' + browser + '/' + sessionId;
+  else if (recordingId) path += (browser && browser !== 'local' ? '/' + browser : '') + '/' + recordingId;
   if (location.pathname !== path) history.pushState({}, '', path);
   route(true);
 }
@@ -201,6 +246,8 @@ function route(moveFocus) {
   const r = parsePath(location.pathname);
   state.view = r.view;
   state.recordingId = r.recordingId;
+  state.sessionId = r.sessionId;
+  if (r.recordingId || r.view === 'remote') state.browser = r.browser;
   if (state.replay) {
     state.replay.destroy();
     state.replay = null;
@@ -209,8 +256,11 @@ function route(moveFocus) {
     clearInterval(state.refresh);
     state.refresh = null;
   }
+  steadies.clear();
+  // A remote session's view belongs to "now".
+  const current = state.view === 'remote' ? 'now' : state.view;
   for (const b of document.querySelectorAll('#nav a')) {
-    if (b.dataset.view === state.view) b.setAttribute('aria-current', 'page');
+    if (b.dataset.view === current) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   }
   say('');
@@ -230,10 +280,28 @@ function render() {
   main.dataset.view = state.view;
   if (state.view === 'now') return renderNow(main);
   if (state.view === 'recordings') {
-    return state.recordingId ? renderRecording(main, state.recordingId) : renderRecordings(main);
+    return state.recordingId ? renderRecording(main, state.recordingId, state.browser) :
+                               renderRecordings(main);
   }
   if (state.view === 'confirmations') return renderConfirmations(main);
+  if (state.view === 'devices') return renderDevices(page, main);
+  if (state.view === 'remote') return renderRemoteSession(page, main, state.browser, state.sessionId);
   return renderSettings(main);
+}
+
+// The account's remote browsers (remote.browsers), read again for each view that shows them.
+// {noAccount: true} when this machine is in no account: the remote parts are hidden. Another
+// error leaves the remote parts empty and says why in `error`.
+async function loadRemote() {
+  try {
+    const r = await request('remote.browsers');
+    state.remote = {noAccount: false, me: r.me || null, browsers: r.browsers || []};
+  } catch (e) {
+    if (e && e.code === 'being_captured') throw e;
+    state.remote = {noAccount: !!(e && e.code === 'no_account'), browsers: [], error: e};
+  }
+  document.body.dataset.account = state.remote.noAccount ? 'none' : 'yes';
+  return state.remote;
 }
 
 // The policy that differs from the defaults, in words.
@@ -290,10 +358,35 @@ function secondsLeft(expiresAt) {
 // A card's buttons work only once the card has stayed where it is for SETTLE_MS: a card that
 // just came, or moved, under the pointer is not answered by a click meant for what was there
 // (the browser also refuses a change for a second after the page came forward). A card is
-// made once per confirmation and kept in place while it waits; new ones go last.
+// made once per confirmation and kept in place while it waits; new ones go last. Remote
+// confirmations (overview.remotePending) are cards of the same box, under "원격: <relay>".
 const SETTLE_MS = 1000;
-// confirmId -> {card, buttons, left, expiresAt, where, since}
+// 'l:' or 'r:' and confirmId -> {card, buttons, left, expiresAt, where, since}
 const cards = new Map();
+// Other parts whose change buttons hold still the same way (phase 5a, 3a-10: the devices
+// view's buttons, the settings' saves): card -> {card, buttons, where, since}. Emptied when
+// the view changes.
+const steadies = new Map();
+
+// The buttons of `card` work once it has held still for SETTLE_MS (too_soon until then: a
+// click does nothing). Their handlers check `isSteady(card)`.
+function steady(card, buttons) {
+  let e = steadies.get(card);
+  if (!e) {
+    e = {card, buttons: [], where: '', since: 0};
+    steadies.set(card, e);
+    card.dataset.ready = 'false';
+  }
+  for (const b of buttons) {
+    b.disabled = card.dataset.ready !== 'true';
+    e.buttons.push(b);
+  }
+  return card;
+}
+
+function isSteady(card) {
+  return card.dataset.ready === 'true';
+}
 // The one box the cards live in (the now and confirmations views place it).
 const confirmBox = el('div', 'confirms');
 
@@ -318,12 +411,18 @@ function confirmSentence(c) {
 }
 
 function confirmCard(c) {
+  const remote = c.remote && typeof c.remote === 'object' ? c.remote : null;
   const card = el('article', 'card confirm');
   card.dataset.confirm = String(c.confirmId);
-  card.setAttribute('aria-label', '기다리는 확인, 세션 ' + plain(c.sessionId, 64));
+  if (remote) card.dataset.remote = String(remote.relay);
+  card.setAttribute('aria-label', (remote ? '원격 ' + plain(remote.relayName, 61) + '의 ' : '') +
+                                      '기다리는 확인, 세션 ' + plain(c.sessionId, 64));
   card.dataset.ready = 'false';
-  // First what the daemon knows (the session's ID and profile), as the dialog does; the
-  // name an agent chose after, on its own line.
+  // A remote one says first which relay asks (the dialog's "원격: <name>" line).
+  if (remote) card.append(el('p', 'remote-head', '원격: ' + plain(remote.relayName, 61)));
+  // First what the daemon knows (the session's ID and profile, a remote machine's profile
+  // directory for a remote one), as the dialog does; the name an agent chose after, on its
+  // own line.
   const head = el('h3', 'card-head');
   const left = el('span', 'left', '');
   head.append(el('span', 'id', '세션 ' + plain(c.sessionId, 64)),
@@ -340,7 +439,8 @@ function confirmCard(c) {
   const entry = {card, buttons: [], left, expiresAt: c.expiresAt, where: '', since: 0};
   const answer = (a) => () => {
     if (card.dataset.ready !== 'true') return;
-    request('confirmations.respond', {confirmId: c.confirmId, answer: a})
+    request(remote ? 'remote.confirm.respond' : 'confirmations.respond',
+            {confirmId: c.confirmId, answer: a})
         .then(() => say('답했습니다'))
         .catch((e) => say(errorText(e), true));
   };
@@ -357,16 +457,18 @@ function confirmCard(c) {
 
 // Puts the waiting confirmations in the box: cards that still wait stay where they are,
 // gone ones go, new ones are added last.
-function fillConfirms(pending) {
-  const ids = new Set(pending.map((c) => String(c.confirmId)));
+function fillConfirms(pending, remotePending) {
+  const all = [...pending, ...(state.remote && state.remote.noAccount ? [] : remotePending || [])];
+  const keyOf = (c) => (c.remote ? 'r:' : 'l:') + String(c.confirmId);
+  const ids = new Set(all.map(keyOf));
   for (const [id, e] of cards) {
     if (!ids.has(id)) {
       e.card.remove();
       cards.delete(id);
     }
   }
-  for (const c of pending) {
-    const id = String(c.confirmId);
+  for (const c of all) {
+    const id = keyOf(c);
     let e = cards.get(id);
     if (!e) {
       e = confirmCard(c);
@@ -393,7 +495,12 @@ function placeAroundConfirms(main, before, after) {
 // SETTLE_MS; the time left counts down.
 function tickConfirms() {
   const now = performance.now();
-  for (const e of cards.values()) {
+  // A part read again replaced its old one: the old one's entry goes.
+  for (const [card, e] of steadies) {
+    if (card.isConnected) e.seen = true;
+    else if (e.seen) steadies.delete(card);
+  }
+  for (const e of [...cards.values(), ...steadies.values()]) {
     const r = e.card.getBoundingClientRect();
     const where = e.card.isConnected && document.visibilityState === 'visible' && r.width > 0 ?
         Math.round(r.left + scrollX) + ',' + Math.round(r.top + scrollY) + ',' + Math.round(r.width) :
@@ -404,7 +511,8 @@ function tickConfirms() {
     }
     const ready = where !== '' && now - e.since >= SETTLE_MS;
     e.card.dataset.ready = ready ? 'true' : 'false';
-    for (const b of e.buttons) b.disabled = !ready;
+    for (const b of e.buttons) b.disabled = !ready || b.dataset.off === 'true';
+    if (!e.left) continue;
     const left = secondsLeft(e.expiresAt);
     const text = left === null ? '' : left > 0 ? ' · ' + left + '초 남음' : ' · 시간 끝';
     if (e.left.textContent !== text) e.left.textContent = text;
@@ -418,7 +526,7 @@ async function loadOverview() {
   state.classDefaults = o.classDefaults || {};
   const status = o.status || {};
   $('status').textContent = '데몬 연결됨' + (status.version ? ' · ' + plain(status.version, 40) : '');
-  const pending = (o.pending || []).length;
+  const pending = (o.pending || []).length + (o.remotePending || []).length;
   const tab = document.querySelector('#nav a[data-view="confirmations"]');
   if (tab) tab.textContent = '확인' + (pending ? ' (' + pending + ')' : '');
   return o;
@@ -426,15 +534,21 @@ async function loadOverview() {
 
 async function renderNow(main) {
   try {
-    const o = await loadOverview();
+    const [o, remote] = await Promise.all([loadOverview(), loadRemote()]);
+    if (state.view !== 'now') return;
+    const groups = await remoteGroups(page, remote);
     if (state.view !== 'now') return;
     const sessions = o.sessions || [];
     const pending = o.pending || [];
+    const remotePending = remote.noAccount ? [] : o.remotePending || [];
     // Confirmations first: a session that comes or goes does not move them.
-    fillConfirms(pending);
+    fillConfirms(pending, remotePending);
     const after = [el('h2', null, '열린 세션 ' + sessions.length)];
     for (const s of sessions) after.push(sessionCard(s));
-    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + pending.length)], after);
+    // Then each relay's sessions this machine made (remote.js), under "원격".
+    after.push(...groups);
+    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + (pending.length + remotePending.length))],
+                        after);
   } catch (e) {
     failed(main, e);
   }
@@ -443,10 +557,45 @@ async function renderNow(main) {
 let recordingFilter = 'all';
 let recordingText = '';
 
+// The browsers whose recordings this machine may read: itself, and each relay where it holds
+// recording.read or manage (ui-protocol-5a.md remote.browsers).
+function recordingBrowsers(remote) {
+  const list = [['local', '이 기기']];
+  for (const b of remote.browsers || []) {
+    const levels = b.levels || [];
+    if (RELAY_ID.test(String(b.browser)) &&
+        (levels.includes('recording.read') || levels.includes('manage'))) {
+      list.push([String(b.browser), plain(b.name, 61)]);
+    }
+  }
+  return list;
+}
+
 async function renderRecordings(main) {
   try {
-    const r = await request('recordings.list', {filter: recordingFilter, limit: 100});
-    if (state.view !== 'recordings' || state.recordingId) return;
+    const remote = await loadRemote();
+    const browsers = remote.noAccount ? [['local', '이 기기']] : recordingBrowsers(remote);
+    if (!browsers.some(([b]) => b === state.browser)) state.browser = 'local';
+    const browser = state.browser;
+    const local = browser === 'local';
+    const r = local ? await request('recordings.list', {filter: recordingFilter, limit: 100}) :
+                      await request('remote.recordings.list', {browser, filter: recordingFilter, limit: 100});
+    if (state.view !== 'recordings' || state.recordingId || state.browser !== browser) return;
+    // "브라우저": this machine or a remote one (hidden without an account).
+    const pick = el('div', 'filters browsers');
+    pick.setAttribute('role', 'group');
+    pick.setAttribute('aria-label', '브라우저');
+    pick.append(el('span', 'muted', '브라우저 '));
+    for (const [b, word] of browsers) {
+      const x = button(word, () => {
+        state.browser = b;
+        render();
+      });
+      x.dataset.browser = b;
+      x.setAttribute('aria-pressed', b === browser ? 'true' : 'false');
+      pick.append(x);
+    }
+    pick.hidden = browsers.length < 2;
     const filters = el('div', 'filters');
     for (const [f, word] of [['all', '전체'], ['failed', '실패만'], ['kept', 'keep만']]) {
       const b = button(word, () => {
@@ -471,15 +620,19 @@ async function renderRecordings(main) {
         if (q && !hay.includes(q)) continue;
         const li = el('li', 'recording');
         li.dataset.recording = String(rec.recordingId);
+        li.dataset.browser = browser;
         li.tabIndex = 0;
-        const open = () => go('recordings', rec.recordingId);
+        const id = String(rec.recordingId);
+        const open = () => {
+          if (RECORDING_ID.test(id)) go('recordings', id, browser);
+        };
         li.addEventListener('click', open);
         li.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') open();
         });
         li.append(
             el('span', 'when', clock(rec.startedAt)),
-            el('span', 'id', String(rec.sessionId)),
+            el('span', 'id', plain(rec.sessionId, 64)),
             el('span', 'name', '«' + plain(rec.sessionName, 40) + '»'),
             el('span', 'counts',
                '명령 ' + rec.commands + ' · 실패 ' + rec.failed + ' · 거부 ' + rec.denied +
@@ -496,8 +649,9 @@ async function renderRecordings(main) {
       fill();
     });
     fill();
-    main.replaceChildren(el('h2', null, '기록'), filters, search, list,
-                         el('p', 'muted', '저장 공간 ' + bytes(r.totalBytes) + ' (keep ' + bytes(r.keptBytes) + ')'));
+    const where = local ? '' : ' (원격 ' + browsers.find(([b]) => b === browser)[1] + ', 원격에 남음)';
+    main.replaceChildren(el('h2', null, '기록'), pick, filters, search, list,
+                         el('p', 'muted', '저장 공간 ' + bytes(r.totalBytes) + ' (keep ' + bytes(r.keptBytes) + ')' + where));
   } catch (e) {
     failed(main, e);
   }
@@ -545,7 +699,10 @@ function visitsList(model, view) {
   return box;
 }
 
-async function renderRecording(main, id) {
+// One recording's replay; of a remote browser when `browser` is a relay's id (read only: no
+// keep or delete, frames by frame/<relay>/<recording>/<name>, kept in the daemon's memory).
+async function renderRecording(main, id, browser) {
+  const local = !browser || browser === 'local';
   const head = el('div', 'detail-head');
   const back = button('← 기록', () => go('recordings'));
   const keep = button('keep', () => {
@@ -583,7 +740,11 @@ async function renderRecording(main, id) {
         .catch((e) => say(errorText(e), true));
   }, 'danger');
   del.id = 'delete';
-  head.append(back, keep, del);
+  head.append(back);
+  if (local) head.append(keep, del);
+  else head.append(el('span', 'muted', '원격 녹화 (' + plain(browser, 18) + ') · 원격에 남고 이 기기에 저장하지 않습니다'));
+  const getModel = () => local ? request('recordings.get', {recordingId: id}) :
+                                 request('remote.recordings.get', {browser, recordingId: id});
   const root = el('div', 'replay-root');
   main.replaceChildren(head, root);
   let lastShape = '';
@@ -591,8 +752,8 @@ async function renderRecording(main, id) {
     let model = null;
     const view = ReplayView({
       root,
-      loadModel: () => request('recordings.get', {recordingId: id}).then((m) => (model = m)),
-      frameUrl: (name) => '/frame/' + id + '/' + name,
+      loadModel: () => getModel().then((m) => (model = m)),
+      frameUrl: (name) => '/frame/' + (local ? '' : browser + '/') + id + '/' + name,
       onModel: (m) => {
         const manifest = m.manifest || {};
         keep.dataset.keep = manifest.keep ? 'true' : 'false';
@@ -614,7 +775,7 @@ async function renderRecording(main, id) {
   // A running recording is read again every 2 s while the page is shown.
   state.refresh = setInterval(() => {
     if (document.visibilityState !== 'visible' || root.dataset.running !== 'true') return;
-    request('recordings.get', {recordingId: id}).then((m) => {
+    getModel().then((m) => {
       const shape = (m.actions || []).length + '/' + ((m.manifest || {}).endedAt || '');
       if (shape === lastShape || state.recordingId !== id) return;
       if (state.replay) state.replay.destroy();
@@ -625,9 +786,11 @@ async function renderRecording(main, id) {
 
 async function renderConfirmations(main) {
   try {
-    const [o, h] = await Promise.all([loadOverview(), request('confirmations.history')]);
+    const [o, h, remote] =
+        await Promise.all([loadOverview(), request('confirmations.history'), loadRemote()]);
     if (state.view !== 'confirmations') return;
-    fillConfirms(o.pending || []);
+    const remotePending = remote.noAccount ? [] : o.remotePending || [];
+    fillConfirms(o.pending || [], remotePending);
     const parts = [el('h2', null, '지난 결정')];
     const table = el('table', 'history');
     const head = el('tr');
@@ -654,7 +817,8 @@ async function renderConfirmations(main) {
       table.append(row);
     }
     parts.push(table);
-    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + (o.pending || []).length)], parts);
+    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + ((o.pending || []).length + remotePending.length))],
+                        parts);
   } catch (e) {
     failed(main, e);
   }
@@ -670,44 +834,249 @@ function numberField(label, value, step) {
   return [wrap, input];
 }
 
+// Checkboxes for the names `all` (words from `words`), `chosen` ticked; `value()` the
+// ticked names in `all`'s order.
+function checks(label, all, words, chosen) {
+  const box = el('fieldset', 'checks');
+  box.append(el('legend', null, label));
+  const inputs = [];
+  for (const name of all) {
+    const wrap = el('label', 'check');
+    const input = el('input');
+    input.type = 'checkbox';
+    input.checked = (chosen || []).includes(name);
+    input.dataset.name = name;
+    inputs.push(input);
+    wrap.append(input, el('span', null, words[name] || name));
+    box.append(wrap);
+  }
+  return {node: box, value: () => inputs.filter((i) => i.checked).map((i) => i.dataset.name)};
+}
+
+function flag(label, on) {
+  const wrap = el('label', 'check');
+  const input = el('input');
+  input.type = 'checkbox';
+  input.checked = !!on;
+  wrap.append(input, el('span', null, label));
+  return {node: wrap, value: () => input.checked};
+}
+
+// A list of domains with 빼기 and an add field (`what` names it for a screen reader).
+function domainList(initial, what, addWord) {
+  const domains = [...(initial || [])];
+  const list = el('ul', 'domains');
+  const fill = () => {
+    list.replaceChildren();
+    domains.forEach((d, i) => {
+      const li = el('li');
+      li.dataset.domain = d;
+      li.append(el('span', null, plain(d, 253)), button('빼기', () => {
+        domains.splice(i, 1);
+        fill();
+      }));
+      list.append(li);
+    });
+  };
+  fill();
+  const add = el('input');
+  add.type = 'text';
+  add.placeholder = 'bank.example';
+  add.setAttribute('aria-label', what);
+  const addButton = button(addWord, () => {
+    const d = add.value.trim().toLowerCase();
+    if (d && !domains.includes(d)) domains.push(d);
+    add.value = '';
+    fill();
+  });
+  return {nodes: [list, add, addButton], value: () => domains};
+}
+
+const ALL_CLASSES = Object.keys(CLASS_WORD);
+const CONFIRM_CLASSES = ['upload', 'state'];
+const EXTRAS = ['network', 'console'];
+const EXTRA_WORD = {network: '네트워크', console: '콘솔'};
+const POLICY_FLAGS = [
+  ['forceNoLocalhost', 'localhost 막기'],
+  ['forbidPrivateNetwork', '사설망 막기'],
+  ['forbidClipboard', '클립보드 막기'],
+  ['requireAllowDomain', '허용 도메인 없는 세션 막기'],
+];
+
+// The policy fields both scopes share (deny, neverSkipConfirm and the four switches).
+function policyFields(p, prefix) {
+  const deny = checks(prefix + '언제나 거부할 명령', ALL_CLASSES, CLASS_WORD, p.deny);
+  const never = checks(prefix + '--allow로도 묻기를 건너뛰지 않을 명령', CONFIRM_CLASSES, CLASS_WORD,
+                       p.neverSkipConfirm);
+  const flags = POLICY_FLAGS.map(([key, word]) => [key, flag(word, p[key])]);
+  return {
+    nodes: [deny.node, never.node, ...flags.map(([, f]) => f.node)],
+    value: () => {
+      const v = {deny: deny.value(), neverSkipConfirm: never.value()};
+      for (const [key, f] of flags) v[key] = f.value();
+      return v;
+    },
+  };
+}
+
+function saveError(e, what) {
+  if (e && e.code === 'conflict') {
+    say('다른 곳에서 ' + what + '이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
+    render();
+  } else if (e && e.code === 'denied') {
+    say('바꾸지 않았습니다(확인 창에서 취소)');
+  } else {
+    say('저장하지 못했습니다: ' + errorWithMessage(e), true);
+  }
+}
+
+// "이 기기": config.toml's [policy] (policy.local.*, S17). Saved at once, no dialog.
+function localPolicySection(lp) {
+  const box = el('section', 'local-policy');
+  box.append(el('h3', null, '이 기기의 정책'));
+  if (!lp || !lp.policy) {
+    box.append(el('p', 'muted', '이 기기의 정책을 읽지 못했습니다'));
+    return box;
+  }
+  const p = lp.policy;
+  const fields = policyFields(p, '');
+  const extras = checks('녹화에 남기지 않을 것', EXTRAS, EXTRA_WORD, p.forbidRecordExtras);
+  const save = button('이 기기 정책 저장', () => {
+    if (!isSteady(box)) return;
+    request('policy.local.set', {
+      policy: {...fields.value(), forbidRecordExtras: extras.value()},
+      expectedVersion: lp.version,
+    }).then(() => {
+      say('저장했습니다');
+      render();
+    }).catch((e) => saveError(e, '정책'));
+  });
+  save.id = 'save-local-policy';
+  box.append(...fields.nodes, extras.node, save,
+             el('p', 'muted', '조이는 바뀜은 열린 세션에 바로, 푸는 바뀜은 열린 세션이 모두 닫힌 뒤 적용됩니다.'));
+  steady(box, [save]);
+  return box;
+}
+
+// "모든 기기": the account's synced settings (settings.sync.*), signed after the native
+// dialog; hidden without an account.
+async function syncSection(remote) {
+  const box = el('section', 'sync');
+  box.dataset.scope = 'all';
+  box.append(el('h2', null, '모든 기기'),
+             el('p', 'muted', '계정의 모든 기기와 릴레이에 적용됩니다. 각 머신의 로컬 설정보다 넓어지지 않습니다. ' +
+                                   '저장하면 Pegboard 확인 창이 뜹니다.'));
+  let got;
+  try {
+    got = await request('settings.sync.get');
+  } catch (e) {
+    if (e && e.code === 'being_captured') throw e;
+    box.append(el('p', 'error', '모든 기기 설정을 읽지 못했습니다: ' + errorWithMessage(e)));
+    return box;
+  }
+  const current = got.settings || {};
+  const version = got.version == null ? null : got.version;
+  box.append(el('p', 'muted', version == null ? '아직 동기화 설정이 없습니다' : '지금 ' + version + '판'));
+  if (got.behind) {
+    box.append(el('p', 'error',
+                  '이 기기가 새 판(' + plain(got.behind.version, 20) + ')을 받지 못해 ' +
+                      clock(got.behind.since) + '부터 알던 설정을 쓰고 있습니다'));
+  }
+  const p = current.policy || {};
+  const rec = current.recording || {};
+  const fields = policyFields(p, '모든 기기: ');
+  const [daysField, days] = numberField('보존 일수(비우면 없음)', rec.maxAgeDays == null ? '' : rec.maxAgeDays, '1');
+  const domains = domainList(rec.screenOffDomains, '모든 기기: 더할 도메인', '도메인 더하기');
+  const extras = checks('모든 기기: 녹화에 남기지 않을 것', EXTRAS, EXTRA_WORD, rec.forbidRecordExtras);
+  // Each relay: the relays of the account and any the settings name.
+  const relays = current.relays || {};
+  const ids = [...new Set([...(remote.browsers || []).map((b) => String(b.browser)), ...Object.keys(relays)])]
+                  .filter((id) => RELAY_ID.test(id));
+  const nameOf = (id) => {
+    const b = (remote.browsers || []).find((x) => String(x.browser) === id);
+    return b ? plain(b.name, 61) : id;
+  };
+  const relayFields = ids.map((id) => {
+    const r = relays[id] || {};
+    const part = el('fieldset', 'relay');
+    part.dataset.relay = id;
+    part.append(el('legend', null, '릴레이 ' + nameOf(id)));
+    const profiles = el('input');
+    profiles.type = 'text';
+    profiles.value = Array.isArray(r.profiles) ? r.profiles.join(', ') : '';
+    profiles.setAttribute('aria-label', nameOf(id) + ': 쓸 수 있는 pegboard 프로필(쉼표, 비우면 상한 그대로)');
+    const pw = el('label', 'field');
+    pw.append(el('span', null, 'pegboard 프로필'), profiles);
+    const [maxField, max] = numberField('세션 수 상한(비우면 없음)', r.maxSessions == null ? '' : r.maxSessions, '1');
+    const deny = checks(nameOf(id) + ': 거부할 명령', ALL_CLASSES, CLASS_WORD, r.deny);
+    part.append(pw, maxField, deny.node);
+    return {
+      id,
+      node: part,
+      value: () => {
+        const list = profiles.value.split(',').map((x) => x.trim()).filter(Boolean);
+        return {
+          profiles: list.length ? list : null,
+          deny: deny.value(),
+          maxSessions: max.value === '' ? null : Number(max.value),
+        };
+      },
+    };
+  });
+  const save = button('모든 기기에 저장', () => {
+    if (!isSteady(box)) return;
+    const out = {};
+    for (const r of relayFields) out[r.id] = r.value();
+    say('Pegboard 확인 창에서 승인하세요');
+    request('settings.sync.set', {
+      settings: {
+        policy: fields.value(),
+        recording: {
+          maxAgeDays: days.value === '' ? null : Number(days.value),
+          screenOffDomains: domains.value(),
+          forbidRecordExtras: extras.value(),
+        },
+        relays: out,
+      },
+      basedOn: version,
+    }).then((r) => {
+      say('저장했습니다' + (r && r.version != null ? ' (' + r.version + '판)' : ''));
+      render();
+    }).catch((e) => saveError(e, '모든 기기 설정'));
+  });
+  save.id = 'save-sync';
+  box.append(el('h3', null, '정책'), ...fields.nodes, el('h3', null, '녹화'), daysField,
+             el('h3', null, '화면을 기록하지 않는 도메인'), ...domains.nodes, extras.node);
+  if (relayFields.length) box.append(el('h3', null, '릴레이'), ...relayFields.map((r) => r.node));
+  box.append(save);
+  // The save holds still a second after it shows (3a-10).
+  steady(box, [save]);
+  return box;
+}
+
 async function renderSettings(main) {
   try {
-    const [s, o] = await Promise.all([request('settings.get'), loadOverview()]);
+    const [s, o, lp, remote] = await Promise.all([
+      request('settings.get'), loadOverview(),
+      request('policy.local.get').catch((e) => {
+        if (e && e.code === 'being_captured') throw e;
+        return null;
+      }),
+      loadRemote(),
+    ]);
     if (state.view !== 'settings') return;
     const rec = s.recording || {};
+    // "이 기기": this machine's config.toml (3-3 recording settings and [policy]).
     const form = el('section', 'settings');
-    form.append(el('h2', null, '녹화'));
+    form.dataset.scope = 'device';
+    form.append(el('h2', null, '이 기기'), el('h3', null, '녹화'));
     const [daysField, days] = numberField('보존 일수', rec.maxAgeDays, '1');
     const [totalField, total] = numberField('전체 GB', rec.maxTotalGb, '0.1');
     const [eachField, each] = numberField('녹화 하나 GB', rec.maxPerRecordingGb, '0.1');
     form.append(daysField, totalField, eachField);
     form.append(el('h3', null, '화면을 기록하지 않는 도메인'));
-    const domains = [...(rec.screenOffDomains || [])];
-    const list = el('ul', 'domains');
-    const fill = () => {
-      list.replaceChildren();
-      domains.forEach((d, i) => {
-        const li = el('li');
-        li.dataset.domain = d;
-        li.append(el('span', null, plain(d, 253)), button('빼기', () => {
-          domains.splice(i, 1);
-          fill();
-        }));
-        list.append(li);
-      });
-    };
-    fill();
-    const add = el('input');
-    add.type = 'text';
-    add.placeholder = 'bank.example';
-    add.setAttribute('aria-label', '더할 도메인');
-    const addButton = button('더하기', () => {
-      const d = add.value.trim().toLowerCase();
-      if (d && !domains.includes(d)) domains.push(d);
-      add.value = '';
-      fill();
-    });
-    form.append(list, add, addButton);
+    const domains = domainList(rec.screenOffDomains, '더할 도메인', '더하기');
+    form.append(...domains.nodes);
     form.append(el('p', 'muted', '도메인을 더하거나 보존 일수·용량을 줄이면 바로 적용됩니다. ' +
                                    '도메인을 빼면 그 탭이 다음 페이지로 갈 때부터, 녹화 하나 GB는 다음 녹화부터 적용됩니다.'));
     if (s.fileMatches === false) {
@@ -719,7 +1088,7 @@ async function renderSettings(main) {
           maxAgeDays: Number(days.value),
           maxTotalGb: Number(total.value),
           maxPerRecordingGb: Number(each.value),
-          screenOffDomains: domains,
+          screenOffDomains: domains.value(),
         },
         expectedVersion: s.version,
       }).then(() => {
@@ -736,34 +1105,38 @@ async function renderSettings(main) {
     });
     save.id = 'save';
     form.append(save);
+    form.append(localPolicySection(lp));
 
     const storage = el('section', 'storage');
     const st = o.storage || {};
-    storage.append(el('h2', null, '저장 공간'),
+    storage.append(el('h3', null, '저장 공간'),
                    el('p', null, '전체 ' + bytes(st.totalBytes) + ' · keep ' + bytes(st.keptBytes)),
                    el('p', 'muted', '지금 정리하려면 터미널에서 pegboard recording prune'));
 
     const policy = el('section', 'policy');
-    policy.append(el('h2', null, '기본 정책 (읽기 전용)'));
+    policy.append(el('h3', null, '기본 정책 (읽기 전용)'));
     const table = el('table');
     for (const [c, v] of Object.entries(s.classDefaults || {})) {
       const row = el('tr');
       row.append(el('td', null, CLASS_WORD[c] || c), el('td', null, VERDICT_WORD[v] || v));
       table.append(row);
     }
-    policy.append(table, el('p', 'muted', '정책은 세션을 만들 때(CLI, MCP 옵션) 정해집니다.'));
+    policy.append(table, el('p', 'muted', '세션마다의 정책은 세션을 만들 때(CLI, MCP 옵션) 정해집니다.'));
 
     const daemon = el('section', 'daemon');
     const status = s.status || {};
-    daemon.append(el('h2', null, '데몬'),
+    daemon.append(el('h3', null, '데몬'),
                   el('p', null, '판 ' + plain(status.version || '-', 40) + ' · 브라우저 ' +
                                     plain(status.chromeVersion || '-', 60) + ' · 세션 ' + (status.sessions || 0)));
-    main.replaceChildren(form, storage, policy, daemon);
+    const parts = [form, storage, policy, daemon];
+    // "모든 기기" only with an account (ui-protocol-5a.md section 2).
+    if (!remote.noAccount) parts.push(await syncSection(remote));
+    if (state.view !== 'settings') return;
+    main.replaceChildren(...parts);
   } catch (e) {
     failed(main, e);
   }
 }
-
 // ---- start ----
 
 function setConnected(connected) {
@@ -808,10 +1181,23 @@ function build() {
 
 // What a change notice makes the current view read again.
 const TOPICS_OF = {
-  now: ['sessions', 'confirmations'],
-  recordings: ['recordings'],
-  confirmations: ['confirmations', 'recordings'],
-  settings: ['settings'],
+  now: ['sessions', 'confirmations', 'devices'],
+  recordings: ['recordings', 'devices'],
+  confirmations: ['confirmations', 'recordings', 'devices'],
+  settings: ['settings', 'devices'],
+  devices: ['devices'],
+  remote: ['sessions', 'devices'],
+};
+
+// What devices.js and remote.js use of this page.
+const page = {
+  el, button, plain, clock, bytes, request, say, errorText, errorWithMessage, failed, go,
+  steady, isSteady, loadRemote, sessionPolicyLine: policyLine, CLASS_WORD, LEVEL_WORD, state,
+  // A view's own timer (devices: read again every 30 s while shown); stopped on leaving.
+  every(ms, fn) {
+    if (state.refresh) clearInterval(state.refresh);
+    state.refresh = setInterval(fn, ms);
+  },
 };
 
 build();
