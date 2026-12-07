@@ -15,3 +15,15 @@
 | 신용 없는 채널의 `open`이 신용 레코드를 `Ok(None)`으로 넘김 | `credit_header_is_refused_outside_the_screen_channel` 잡음 |
 
 처음에는 신용 거부가 두 겹(`open_inner`의 갈래와 `open`의 대응)이라 한쪽을 꺼도 살아남았다. 안쪽 갈래를 지우고 `open` 한 곳에만 두었다.
+
+## 작업 3 (계정 키, 봉인한 설정)
+
+| 변형 | 잡은 시험 |
+|---|---|
+| 설정 연관 데이터에서 판(`version`) 뺌 | `sealed_settings_are_bound_to_account_epoch_and_version` 잡음 |
+| 설정 연관 데이터에서 세대 뺌 | `sealed_settings_are_bound_to_account_epoch_and_version` 잡음 |
+| HPKE `info`에서 구성원 뺌 | `wrap_is_bound_to_account_epoch_and_member` 잡음 |
+| HPKE `info`에서 세대 뺌 | `removed_member_cannot_open_the_next_epoch` 잡음 |
+| `unwrap`의 "내 몫인가" 검사 뺌 | `wrap_unwrap_roundtrip_for_the_named_member_only` 잡음 |
+
+의존성: `hpke =0.15.2`(MSRV 1.87, 기능 `alloc`·`x25519`·`chacha`·`getrandom`), `chacha20poly1305 0.11`. 설계 8절의 묶음(X25519·HKDF-SHA256·ChaCha20-Poly1305, base)과 같다. `hpke`는 유료 감사가 없다(README). RFC 9180 A.2.1 벡터로 묶음을 확인한다. 구성원의 X25519 키는 Noise 정적 키와 같은 키다(설계 S6가 그렇게 정함). HPKE의 `info`와 Noise의 프롤로그가 달라 서로 섞이지 않는다.

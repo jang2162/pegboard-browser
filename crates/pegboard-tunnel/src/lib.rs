@@ -3,8 +3,10 @@
 //! the tunnel frames. The server, the client and the relay all verify with this same code.
 //!
 //! Cryptography is assembled, never written here (plan, Global Constraints): Noise is `snow`,
-//! the PAKE is `spake2`, signatures are `ed25519-dalek`, hashes and KDFs are `sha2` and `hkdf`.
+//! the PAKE is `spake2`, signatures are `ed25519-dalek`, hashes and KDFs are `sha2` and `hkdf`,
+//! the account key wrap is `hpke` and the settings blob `chacha20poly1305` (XChaCha).
 
+pub mod acctkey;
 pub mod channel;
 pub mod frame;
 pub mod id;
