@@ -428,3 +428,14 @@ async fn ssh_browser_runs_relay_stdio_with_the_relays_filter() {
     assert_eq!(code, 0);
     assert!(!fake.methods().iter().any(|m| m.starts_with("confirm.")));
 }
+
+/// S4, S9: `--level all` never gives screen input or providing credentials.
+#[tokio::test(flavor = "multi_thread")]
+async fn grant_level_all_is_refused() {
+    let rig = CliRig::new().await;
+    let (code, _, err) = rig
+        .run(&["relay", "grant", "office-mac", "laptop", "--level", "all"])
+        .await;
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("only for ungrant"), "{err}");
+}

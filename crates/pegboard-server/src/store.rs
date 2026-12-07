@@ -17,7 +17,7 @@ pub const SCHEMA: i64 = 2;
 
 /// Schema 2 (phase 5): the log rules each member reports it runs (design S3).
 const SCHEMA_V2: &str = "
-CREATE TABLE features(
+CREATE TABLE IF NOT EXISTS features(
   account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   member TEXT NOT NULL,
   log_features INTEGER NOT NULL,
@@ -145,8 +145,10 @@ impl Store {
             conn.execute_batch(SCHEMA_V2)?;
             conn.pragma_update(None, "user_version", SCHEMA)?;
         } else if v == 1 {
-            conn.execute_batch(SCHEMA_V2)?;
-            conn.pragma_update(None, "user_version", SCHEMA)?;
+            // In one transaction with the version, so a stop halfway leaves schema 1.
+            conn.execute_batch(&format!(
+                "BEGIN; {SCHEMA_V2} PRAGMA user_version = {SCHEMA}; COMMIT;"
+            ))?;
         } else if v > SCHEMA {
             return Err(rusqlite::Error::InvalidParameterName(format!(
                 "the store's schema {v} is newer than this server ({SCHEMA})"
@@ -500,17 +502,19 @@ impl Store {
         Ok(())
     }
 
-    /// What each member of `account` last reported: (member, log features).
-    pub fn features(&self, account: i64) -> Result<Vec<(MemberId, u32)>> {
+    /// What each member of `account` last reported: (member, log features, reported at).
+    pub fn features(&self, account: i64) -> Result<Vec<(MemberId, u32, i64)>> {
         let mut st = self.conn.prepare(
-            "SELECT member, log_features FROM features WHERE account = ?1 ORDER BY member",
+            "SELECT member, log_features, reported_at FROM features WHERE account = ?1 ORDER BY member",
         )?;
-        let rows = st.query_map([account], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        let rows = st.query_map([account], |r| {
+            Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+        })?;
         let mut out = Vec::new();
         for row in rows {
-            let (m, f) = row?;
+            let (m, f, at) = row?;
             if let Some(m) = MemberId::parse(&m) {
-                out.push((m, f));
+                out.push((m, f, at));
             }
         }
         Ok(out)

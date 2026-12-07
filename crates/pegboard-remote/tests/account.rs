@@ -548,7 +548,17 @@ async fn phase5_grant_waits_for_a_member_on_phase4() {
         pegboard_protocol::RpcError::from(e).code,
         pegboard_protocol::codes::MEMBER_OUTDATED
     );
-    // A phase 4 level is not held up.
+    // Phase 4 entries are not held up: giving use, taking manage back.
+    account::grant(
+        &a.home(),
+        &a.store,
+        "office-mac",
+        me,
+        vec![Level::Use],
+        true,
+    )
+    .await
+    .unwrap();
     account::grant(
         &a.home(),
         &a.store,
@@ -572,8 +582,25 @@ async fn phase5_grant_waits_for_a_member_on_phase4() {
     .unwrap();
     let mut st = a.state(Kind::Device).unwrap();
     let api = account::api_for(&a.home(), &a.store, &st).unwrap();
-    let (v, _) = account::sync_log(&a.home(), &api, &mut st).await.unwrap();
+    let (v, _, entries) = account::sync_log_entries(&a.home(), &api, &mut st)
+        .await
+        .unwrap();
     assert!(v.levels(&rst.me, &st.me).is_empty());
+    // "all" came as two entries: use first (a phase 4 member applies it), then the rest.
+    let ops: Vec<_> = entries[entries.len() - 2..]
+        .iter()
+        .map(|e| pegboard_tunnel::log::Entry::parse(&e.entry).unwrap().op)
+        .collect();
+    match (&ops[0], &ops[1]) {
+        (
+            pegboard_tunnel::log::Op::Ungrant { levels: a, .. },
+            pegboard_tunnel::log::Op::Ungrant { levels: b, .. },
+        ) => {
+            assert_eq!(a, &vec![Level::Use]);
+            assert!(b.iter().all(|l| l.is_phase5()) && !b.is_empty(), "{b:?}");
+        }
+        x => panic!("{x:?}"),
+    }
     // Once the relay reports phase 5 rules, the gate lets the entry through (the log then
     // refuses it: this device gave its manage away above).
     rapi.report_features().await.unwrap();
@@ -588,4 +615,94 @@ async fn phase5_grant_waits_for_a_member_on_phase4() {
     .await
     .unwrap_err();
     assert!(matches!(e, pegboard_remote::RemoteError::Log(_)), "{e:?}");
+}
+
+/// The defaults wait at most the time given; while a member reports phase 4 they fail
+/// (`approve` then says `defaults: false`).
+#[tokio::test]
+async fn phase5_defaults_give_up_after_the_wait() {
+    let s = TestServer::start().await;
+    let a = first_device(&s, "me").await;
+    let r = Member::new();
+    let (joined, _) = pair(&s, &a, &r, Kind::Relay, "office-mac", &mut Ui::new(true)).await;
+    let rst = joined.unwrap();
+    let rapi = account::api_for(&r.home(), &r.store, &rst).unwrap();
+    rapi.call(
+        "POST",
+        "/v1/features",
+        Some(serde_json::json!({ "logFeatures": 1 })),
+    )
+    .await
+    .unwrap();
+    let mut st = a.state(Kind::Device).unwrap();
+    let api = account::api_for(&a.home(), &a.store, &st).unwrap();
+    let t = std::time::Instant::now();
+    let e = account::grant_phase5_defaults(
+        &a.home(),
+        &api,
+        &mut st,
+        &rst.me,
+        std::time::Duration::from_millis(600),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(e, pegboard_remote::RemoteError::OldMember(_)),
+        "{e:?}"
+    );
+    assert!(t.elapsed() >= std::time::Duration::from_millis(600));
+}
+
+/// What the server says about members' rules only decides availability: a server that
+/// hides the list or answers 404 holds phase 5 entries back.
+#[tokio::test]
+async fn a_server_that_hides_features_holds_phase5_entries_back() {
+    let s = TestServer::start().await;
+    let a = first_device(&s, "me").await;
+    let r = Member::new();
+    pair(&s, &a, &r, Kind::Relay, "office-mac", &mut Ui::new(true))
+        .await
+        .0
+        .unwrap();
+    let me = a.state(Kind::Device).unwrap().me.to_string();
+    for lie in [Ok(serde_json::json!([])), Err(404)] {
+        *s.app.hostile.features_lie.lock().unwrap() = Some(lie);
+        let e = account::grant(
+            &a.home(),
+            &a.store,
+            "office-mac",
+            &me,
+            vec![Level::ScreenInput],
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(e, pegboard_remote::RemoteError::OldMember(_)),
+            "{e:?}"
+        );
+    }
+    // Malformed: an error, not a pass.
+    *s.app.hostile.features_lie.lock().unwrap() = Some(Ok(serde_json::json!([{ "member": 1 }])));
+    assert!(account::grant(
+        &a.home(),
+        &a.store,
+        "office-mac",
+        &me,
+        vec![Level::ScreenInput],
+        true,
+    )
+    .await
+    .is_err());
+    *s.app.hostile.features_lie.lock().unwrap() = None;
+    account::grant(
+        &a.home(),
+        &a.store,
+        "office-mac",
+        &me,
+        vec![Level::ScreenInput],
+        true,
+    )
+    .await
+    .unwrap();
 }

@@ -30,6 +30,8 @@ pub struct Hostile {
     pub fail_upgrade: Mutex<bool>,
     /// Extra presence rows: (relay, version).
     pub presence_lie: Mutex<Vec<(MemberId, String)>>,
+    /// `GET /v1/features` answers this instead: `Err(status)` or a body.
+    pub features_lie: Mutex<Option<Result<serde_json::Value, u16>>>,
 }
 
 impl Hostile {

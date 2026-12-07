@@ -680,6 +680,23 @@ async fn features_are_reported_by_each_member_about_itself() {
     let mut want = vec![(a.root_id().to_string(), 2), (r_id.to_string(), 1)];
     want.sort();
     assert_eq!(got, want);
+    // A report older than a week counts as phase 4.
+    s.app.clock.advance(8 * 24 * 3600);
+    let at = api.login(&a.root, Kind::Device).await;
+    let (_, v) = api.get("/v1/features", Some(&at)).await;
+    assert!(
+        v.as_array().unwrap().iter().all(|r| r["logFeatures"] == 1),
+        "{v}"
+    );
+    let (st, _) = api
+        .post(
+            "/v1/features",
+            Some(&at),
+            serde_json::json!({ "logFeatures": 2 }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    a.token = at;
     // A removed member drops out.
     let (st, _) = a
         .add(
@@ -694,6 +711,7 @@ async fn features_are_reported_by_each_member_about_itself() {
     assert_eq!(st, 200);
     let (_, v) = api.get("/v1/features", Some(&a.token)).await;
     assert_eq!(v.as_array().unwrap().len(), 1);
+    assert_eq!(v[0]["logFeatures"], 2);
 }
 
 #[test]

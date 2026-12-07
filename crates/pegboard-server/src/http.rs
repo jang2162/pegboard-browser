@@ -310,7 +310,7 @@ async fn log_post(
         .map_err(ApiError::internal)?
         .ok_or_else(ApiError::not_found)?;
     let mut next = st.clone();
-    if let Err(err) = next.apply(&e) {
+    if let Err(err) = st.check_new(&parsed.op).and_then(|_| next.apply(&e)) {
         let (status, event) = match err {
             LogError::Seq { .. } | LogError::Prev { .. } => (
                 ApiError::conflict("the log has moved on; fetch it and sign again"),
@@ -388,10 +388,28 @@ async fn features_post(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+/// A report older than this counts as phase 4: a member that went back to an older version
+/// stops reporting (members report again at least daily).
+pub const FEATURES_FRESH_SECS: i64 = 7 * 24 * 3600;
+
 async fn features_get(
     State(app): State<Arc<App>>,
     who: Authed,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    #[cfg(feature = "hostile-test")]
+    if let Some(lie) = app.hostile.features_lie.lock().unwrap().clone() {
+        return Ok(match lie {
+            Ok(v) => Json(v).into_response(),
+            Err(st) => ApiError {
+                status: axum::http::StatusCode::from_u16(st).unwrap(),
+                code: "not_found",
+                message: "no".into(),
+                extra: None,
+            }
+            .into_response(),
+        });
+    }
     let st = app
         .state(who.account)
         .map_err(ApiError::internal)?
@@ -402,12 +420,16 @@ async fn features_get(
         .unwrap()
         .features(who.account)
         .map_err(ApiError::internal)?;
+    let now = app.clock.unix();
     let out: Vec<_> = rows
         .into_iter()
-        .filter(|(m, _)| st.alive(m))
-        .map(|(m, f)| serde_json::json!({ "member": m, "logFeatures": f }))
+        .filter(|(m, _, _)| st.alive(m))
+        .map(|(m, f, at)| {
+            let f = if now - at > FEATURES_FRESH_SECS { 1 } else { f };
+            serde_json::json!({ "member": m, "logFeatures": f })
+        })
         .collect();
-    Ok(Json(serde_json::Value::Array(out)))
+    Ok(Json(serde_json::Value::Array(out)).into_response())
 }
 
 async fn presence(

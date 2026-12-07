@@ -54,3 +54,10 @@
 | 설정 AEAD 키로 하위 키 대신 계정 키 자체를 씀 | `the_settings_key_is_derived_not_the_account_key` 잡음 |
 | 길이 접두를 뺌 | **살아남음(같은 동작)**: 넣는 칸이 모두 고정 길이다(용도 문자열, 계정 ID, 4바이트 세대, 8바이트 판, 구성원 ID). 접두는 칸이 가변이 될 때를 위한 방어로 둔다 |
 | `wrap`의 `keys_usable` 검사를 끔 | **살아남음(같은 동작)**: 낮은 차수 키는 `hpke`가 스스로 거부하고 그것도 `BadKey`가 된다. 두 겹으로 둔다 |
+
+## 6329eae 재검증 고침
+
+| 변형 | 잡은 시험 |
+|---|---|
+| 판 보고가 실패해도 성공으로 표시 | `the_rules_report_is_retried_until_it_succeeds` 잡음 |
+| 일주일 지난 features 행도 그대로 줌 | `features_are_reported_by_each_member_about_itself` 잡음 |

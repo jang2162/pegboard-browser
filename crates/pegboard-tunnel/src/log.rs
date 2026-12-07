@@ -824,12 +824,10 @@ impl State {
         match &parsed.op {
             Op::Root { .. } => return Err(not_allowed(seq, "a second root")),
             Op::DeviceAdd { member } => {
-                next.check_room(seq)?;
                 next.check_new_member(seq, member, Kind::Device)?;
                 next.insert(member, Some(&by), seq);
             }
             Op::RelayAdd { member } => {
-                next.check_room(seq)?;
                 next.check_new_member(seq, member, Kind::Relay)?;
                 next.insert(member, Some(&by), seq);
                 next.grants.insert(
@@ -895,6 +893,11 @@ impl State {
                 next.members.get_mut(id).expect("alive").name = name.clone();
             }
             Op::KeyEpoch { epoch, wraps } => {
+                // An older log may have more members than phase 5 allows (the cap is only
+                // checked on new entries); its epoch would not fit in an entry.
+                if next.members.values().filter(|m| m.alive).count() > MAX_MEMBERS {
+                    return Err(not_allowed(seq, "too many members for an account key"));
+                }
                 if *epoch != next.epoch + 1 {
                     return Err(not_allowed(seq, "a key epoch follows the current one"));
                 }
@@ -982,10 +985,15 @@ impl State {
         Ok(())
     }
 
-    fn check_room(&self, seq: u64) -> Result<(), LogError> {
-        if self.members.values().filter(|m| m.alive).count() >= MAX_MEMBERS {
+    /// Rules only for an entry about to be added (by a client before it signs, by the server
+    /// before it takes it), not for one read again: an older log stays readable. Now: at
+    /// most [`MAX_MEMBERS`] alive members.
+    pub fn check_new(&self, op: &Op) -> Result<(), LogError> {
+        if matches!(op, Op::DeviceAdd { .. } | Op::RelayAdd { .. })
+            && self.members.values().filter(|m| m.alive).count() >= MAX_MEMBERS
+        {
             return Err(not_allowed(
-                seq,
+                self.head.seq + 1,
                 "the account has as many members as it may",
             ));
         }
@@ -1060,10 +1068,9 @@ impl State {
     }
 }
 
-/// Verifies a whole log from the pinned root key.
 /// The log rules a member runs: 1 is phase 4, 2 adds phase 5's ops and levels (design S3).
-/// A member reports it to the server (`/v1/presence` `logFeatures`); a member that reports
-/// nothing is taken to be on 1.
+/// A member reports it to the server (`/v1/features` `logFeatures`); a member that reports
+/// nothing (or not for a week) is taken to be on 1.
 pub const LOG_FEATURES: u32 = 2;
 
 /// What a member last reported to the server about the log rules it runs.
@@ -1079,7 +1086,7 @@ pub struct Presence {
 pub struct StaleMember(pub MemberId);
 
 /// Whether a device may sign a phase 5 entry now: every alive member reports
-/// [`LOG_FEATURES`] or more (design S3). A convenience check only: the server's presence is
+/// [`LOG_FEATURES`] or more (design S3). A convenience check only: what `/v1/features` says is
 /// not trusted for safety, since a phase 4 member that gets a phase 5 entry anyway fails
 /// closed on it.
 pub fn can_sign_phase5(state: &State, presence: &[Presence]) -> Result<(), StaleMember> {
@@ -1097,6 +1104,7 @@ pub fn can_sign_phase5(state: &State, presence: &[Presence]) -> Result<(), Stale
     Ok(())
 }
 
+/// Verifies a whole log from the pinned root key.
 pub fn replay(root_ed25519: &[u8; 32], entries: &[SignedEntry]) -> Result<State, LogError> {
     let (first, rest) = entries.split_first().ok_or(LogError::Empty)?;
     if entries.len() > MAX_ENTRIES {
@@ -1229,6 +1237,7 @@ mod tests {
         }
 
         fn add(&mut self, by: &MemberKeys, op: Op) -> Result<(), LogError> {
+            self.st.check_new(&op)?;
             let e = build(Some(&self.st), by, op, now());
             self.try_append(e)
         }
@@ -2422,6 +2431,43 @@ mod tests {
         )
         .unwrap();
         f.add(&d3, settings(1, 1)).unwrap();
+    }
+
+    /// Review of 6329eae, 3: a phase 4 log with more than the cap stays readable (and a
+    /// member can still be removed); only a key epoch is refused until it is back under.
+    #[test]
+    fn an_older_log_over_the_member_cap_still_reads() {
+        let mut f = Fixture::new();
+        let d1k = f.d1.seed().pipe();
+        for i in 3..=MAX_MEMBERS {
+            // As a phase 4 member would: without the new-entry check.
+            let op = Op::RelayAdd {
+                member: member(Kind::Relay, &format!("relay-{i}"), &MemberKeys::generate()),
+            };
+            let e = build(Some(&f.st), &d1k, op, now());
+            f.try_append(e).unwrap();
+        }
+        assert_eq!(f.st.members().filter(|m| m.alive).count(), MAX_MEMBERS + 1);
+        replay(&f.d1.public().ed25519, &f.log).unwrap();
+        let st = f.st.clone();
+        let wraps: Vec<Wrap> = st
+            .members()
+            .filter(|m| m.alive)
+            .map(|m| wrap(&m.id, 1))
+            .collect();
+        let e = build(Some(&st), &d1k, Op::KeyEpoch { epoch: 1, wraps }, now());
+        assert!(matches!(f.try_append(e), Err(LogError::NotAllowed { .. })));
+        let (_, d2, _) = f.ids();
+        f.add(
+            &d1k,
+            Op::Remove {
+                id: d2,
+                reason: "gone".into(),
+            },
+        )
+        .unwrap();
+        let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 1)).unwrap();
     }
 
     #[test]

@@ -57,7 +57,7 @@ pub enum LevelArg {
     CredentialProvide,
     /// recording-read, screen-view and confirm (what approving a relay gives).
     Defaults,
-    /// Every level (for ungrant: every level the device holds).
+    /// Every level the device holds (ungrant only).
     All,
 }
 
@@ -413,6 +413,14 @@ pub fn relay_admin(paths: &Paths, cmd: RelayAdminCmd) -> Result<(), RpcError> {
             device,
             level,
         } => {
+            // Screen input and providing credentials are only ever given by name (S4, S9).
+            if matches!(level, LevelArg::All) {
+                return Err(RpcError {
+                    code: codes::INVALID_PARAMS.into(),
+                    message: "--level all is only for ungrant; name the level to give".into(),
+                    data: None,
+                });
+            }
             let (r, d) = block_on(account::grant(
                 &paths.home,
                 &*store,

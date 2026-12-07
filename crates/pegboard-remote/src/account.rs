@@ -311,6 +311,7 @@ pub async fn append_entries(
                 )));
             }
         }
+        verified.check_new(&op)?;
         let e = log::build(Some(&verified), api.keys(), op, now());
         // Checked here first: a refusal says why, without a round trip.
         verified.clone().apply(&e)?;
@@ -805,15 +806,18 @@ pub async fn grant(
                 levels: levels.clone(),
             }
         } else {
-            // Only the levels it holds: an ungrant never names a level it need not (so taking
-            // back use or manage stays an entry a phase 4 member reads).
+            // Only the levels it holds, phase 4 ones first in an entry of their own: taking
+            // back use or manage stays an entry a phase 4 member reads; the phase 5 ones
+            // follow in a second entry (below).
             let held = v.levels(&r2, &d2);
             let take: Vec<Level> = levels
                 .iter()
                 .copied()
                 .filter(|l| held.contains(l))
                 .collect();
-            if take.is_empty() {
+            let old: Vec<Level> = take.iter().copied().filter(|l| !l.is_phase5()).collect();
+            let levels = if old.is_empty() { take } else { old };
+            if levels.is_empty() {
                 return Err(RemoteError::Usage(
                     "that device holds none of those levels on that relay".into(),
                 ));
@@ -821,11 +825,30 @@ pub async fn grant(
             Op::Ungrant {
                 relay: r2.clone(),
                 device: d2.clone(),
-                levels: take,
+                levels,
             }
         })
     })
     .await?;
+    let (after, entries) = match after.levels(&r, &d) {
+        held if !give && levels.iter().any(|l| l.is_phase5() && held.contains(l)) => {
+            let take: Vec<Level> = levels
+                .iter()
+                .copied()
+                .filter(|l| l.is_phase5() && held.contains(l))
+                .collect();
+            let (r2, d2) = (r.clone(), d.clone());
+            append_entries(home, &api, &mut st, |_| {
+                Ok(Op::Ungrant {
+                    relay: r2.clone(),
+                    device: d2.clone(),
+                    levels: take.clone(),
+                })
+            })
+            .await?
+        }
+        _ => (after, entries),
+    };
     if !give {
         tell_relays(&api, &st, &after, &entries).await;
     }

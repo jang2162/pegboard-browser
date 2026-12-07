@@ -87,7 +87,6 @@ impl Channel {
         self.required().iter().all(|l| levels.contains(l))
     }
 
-    /// Whether flow-control credit records belong on this channel (only the screen's).
     /// The levels the relay names in its accept on this channel: on `core` only the ones a
     /// phase 4 device can read (use, manage), so that a newer relay never sends an old
     /// device a value it refuses (review of task 2, I3); on a phase 5 channel only the ones
@@ -102,6 +101,7 @@ impl Channel {
             .collect()
     }
 
+    /// Whether flow-control credit records belong on this channel (only the screen's).
     pub fn has_credit(self) -> bool {
         self == Channel::Screen
     }
