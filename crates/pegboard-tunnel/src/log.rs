@@ -547,6 +547,9 @@ pub struct State {
     /// The current account key epoch (0: none yet) and its wraps by member.
     epoch: u32,
     wraps: BTreeMap<MemberId, Wrap>,
+    /// Every wrap the log ever gave, by epoch (a member reads an older epoch's settings
+    /// with it; review of task 3, I1).
+    history: BTreeMap<u32, BTreeMap<MemberId, Wrap>>,
     /// A member that held the current epoch's key was removed since: no `settings.set` until
     /// a new epoch (phase 5 design S6).
     epoch_stale: bool,
@@ -644,6 +647,7 @@ impl State {
             len: 0,
             epoch: 0,
             wraps: BTreeMap::new(),
+            history: BTreeMap::new(),
             epoch_stale: false,
             settings: None,
         }
@@ -657,6 +661,11 @@ impl State {
     /// The current epoch's key wrapped for `member`, if it has one.
     pub fn wrap_for(&self, member: &MemberId) -> Option<&Wrap> {
         self.wraps.get(member)
+    }
+
+    /// The wrap of `epoch`'s key the log gave `member`, if any (also for past epochs).
+    pub fn wrap_at(&self, epoch: u32, member: &MemberId) -> Option<&Wrap> {
+        self.history.get(&epoch)?.get(member)
     }
 
     /// Whether a member removed since the current epoch began held its key.
@@ -909,6 +918,7 @@ impl State {
                     ));
                 }
                 next.epoch = *epoch;
+                next.history.insert(*epoch, seen.clone());
                 next.wraps = seen;
                 next.epoch_stale = false;
             }
@@ -929,6 +939,10 @@ impl State {
                     return Err(not_allowed(seq, "that member has this epoch's key"));
                 }
                 next.wraps.insert(wrap.member.clone(), wrap.clone());
+                next.history
+                    .entry(*epoch)
+                    .or_default()
+                    .insert(wrap.member.clone(), wrap.clone());
             }
             Op::SettingsSet { settings } => {
                 if next.epoch == 0 || settings.epoch != next.epoch {
@@ -1036,6 +1050,7 @@ impl State {
             len: 1,
             epoch: 0,
             wraps: BTreeMap::new(),
+            history: BTreeMap::new(),
             epoch_stale: false,
             settings: None,
         };
@@ -2435,7 +2450,7 @@ mod tests {
         // A real epoch for all of them signs and applies (fits in MAX_ENTRY).
         let st = f.st.clone();
         let key = crate::acctkey::AccountKey::generate(1);
-        let wraps = crate::acctkey::wrap_all(&key, &st);
+        let wraps = crate::acctkey::wrap_all(&key, &st).unwrap();
         assert_eq!(wraps.len(), MAX_MEMBERS);
         let e = build(Some(&st), &d1k, Op::KeyEpoch { epoch: 1, wraps }, now());
         assert!(e.entry.len() <= MAX_ENTRY, "{}", e.entry.len());

@@ -1,15 +1,17 @@
 //! The account key (phase 5 design S5, S6): a random 32-byte key per epoch, wrapped for each
 //! member with HPKE (RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256,
-//! ChaCha20-Poly1305) and carried in the log; and the synced settings blob sealed with it
-//! (XChaCha20-Poly1305, a random 24-byte nonce).
+//! ChaCha20-Poly1305) and carried in the log; and the synced settings blob sealed with a key
+//! derived from it (HKDF-SHA256, purpose "pegboard-settings-v1"; XChaCha20-Poly1305, a random
+//! 24-byte nonce, the plaintext padded to whole KiB).
 //!
-//! Assembled from `hpke` and `chacha20poly1305`, never written here. Every wrap is bound to
-//! the account, the epoch and the member it is for (HPKE `info`); every blob to the account,
-//! the epoch and the settings version (associated data), so the server can neither move one
-//! between accounts or members nor pass an old blob off as a newer version.
+//! Assembled from `hpke`, `hkdf` and `chacha20poly1305`, never written here. Every wrap is
+//! bound to the account, the epoch and the member it is for (HPKE `info`); every blob to the
+//! account, the epoch and the settings version (associated data), and checked against the
+//! `settings.set` entry (size and hash) before it is decrypted, so the server can neither
+//! move one between accounts or members nor pass an old blob off as a newer version.
 
-use crate::keys::MemberKeys;
-use crate::log::{State, Wrap, WRAP_CT};
+use crate::keys::{keys_usable, MemberKeys, PublicKeys};
+use crate::log::{SettingsRef, State, Wrap, MAX_SETTINGS, WRAP_CT};
 use crate::{AccountId, MemberId};
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
@@ -24,6 +26,11 @@ const WRAP_PURPOSE: &[u8] = b"pegboard-acct-key-v1";
 const SETTINGS_PURPOSE: &[u8] = b"pegboard-settings-v1";
 const NONCE: usize = 24;
 const TAG: usize = 16;
+/// The plaintext is padded to a multiple of this, so the blob's size says little about how
+/// many domains the settings list.
+const PAD: usize = 1024;
+/// The largest plaintext that seals into at most [`MAX_SETTINGS`] bytes.
+pub const MAX_PLAIN: usize = (MAX_SETTINGS as usize - NONCE - TAG) / PAD * PAD;
 
 type Kem = X25519HkdfSha256;
 
@@ -33,10 +40,14 @@ pub enum Error {
     NotMine,
     #[error("the wrapped key does not open")]
     Unwrap,
+    #[error("that member's key cannot receive a wrapped key")]
+    BadKey,
     #[error("the settings blob does not open")]
     Open,
-    #[error("the settings blob is malformed")]
-    Malformed,
+    #[error("the settings blob is not the one the log names")]
+    NotLogged,
+    #[error("the settings are too large")]
+    TooBig,
 }
 
 /// One epoch's account key. Its bytes never print.
@@ -55,6 +66,21 @@ impl AccountKey {
 
     pub fn epoch(&self) -> u32 {
         self.epoch
+    }
+
+    /// The key for one purpose (review of task 3: the account key itself is never an AEAD
+    /// key, so phase 6 can derive others).
+    fn subkey(&self, purpose: &[u8]) -> Zeroizing<[u8; 32]> {
+        let mut out = Zeroizing::new([0u8; 32]);
+        hkdf::Hkdf::<sha2::Sha256>::new(None, &self.key[..])
+            .expand(purpose, &mut out[..])
+            .expect("32 bytes is a valid HKDF-SHA256 length");
+        out
+    }
+
+    fn settings_cipher(&self) -> XChaCha20Poly1305 {
+        XChaCha20Poly1305::new_from_slice(&self.subkey(SETTINGS_PURPOSE)[..])
+            .expect("a 32-byte key")
     }
 }
 
@@ -88,10 +114,18 @@ fn settings_aad(account: &AccountId, epoch: u32, version: u64) -> Vec<u8> {
     aad
 }
 
-/// Wraps `key` for the member `to` whose X25519 public key is `to_x25519`.
-pub fn wrap(key: &AccountKey, account: &AccountId, to: &MemberId, to_x25519: &[u8; 32]) -> Wrap {
-    let pk = <Kem as hpke::Kem>::PublicKey::from_bytes(to_x25519)
-        .expect("an X25519 public key is any 32 bytes");
+/// Wraps `key` for the member `to` whose public keys are `to_keys`.
+pub fn wrap(
+    key: &AccountKey,
+    account: &AccountId,
+    to: &MemberId,
+    to_keys: &PublicKeys,
+) -> Result<Wrap, Error> {
+    if !keys_usable(to_keys) {
+        return Err(Error::BadKey);
+    }
+    let pk =
+        <Kem as hpke::Kem>::PublicKey::from_bytes(&to_keys.x25519).map_err(|_| Error::BadKey)?;
     let info = wrap_info(account, key.epoch, to);
     let (enc, ct) = hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, Kem>(
         &OpModeS::Base,
@@ -100,14 +134,16 @@ pub fn wrap(key: &AccountKey, account: &AccountId, to: &MemberId, to_x25519: &[u
         &key.key[..],
         &[],
     )
-    .expect("sealing to a valid key does not fail");
+    .map_err(|_| Error::BadKey)?;
     let enc: [u8; 32] = enc.to_bytes().into();
-    debug_assert_eq!(ct.len(), WRAP_CT);
-    Wrap {
+    if ct.len() != WRAP_CT {
+        return Err(Error::BadKey);
+    }
+    Ok(Wrap {
         member: to.clone(),
         enc,
         ct,
-    }
+    })
 }
 
 /// Opens a wrap of the `epoch` key meant for `me`.
@@ -147,17 +183,31 @@ pub fn unwrap(
     Ok(AccountKey { epoch, key })
 }
 
-/// Seals the settings `plain` as `version` with `key`: nonce ‖ ciphertext.
-pub fn seal_settings(key: &AccountKey, account: &AccountId, version: u64, plain: &[u8]) -> Vec<u8> {
-    let cipher = XChaCha20Poly1305::new(&(*key.key).into());
+/// Seals the settings `plain` as `version` with `key`: nonce ‖ ciphertext. The
+/// `settings.set` entry names the result's size and SHA-256 ([`settings_ref`]).
+pub fn seal_settings(
+    key: &AccountKey,
+    account: &AccountId,
+    version: u64,
+    plain: &[u8],
+) -> Result<Vec<u8>, Error> {
+    // Zero bytes pad the plaintext to whole KiB; the settings are JSON, which never ends in
+    // a zero byte, so opening strips them.
+    if plain.len() > MAX_PLAIN || plain.last() == Some(&0) {
+        return Err(Error::TooBig);
+    }
+    let padded_len = plain.len().div_ceil(PAD).max(1) * PAD;
+    let mut padded = Zeroizing::new(vec![0u8; padded_len]);
+    padded[..plain.len()].copy_from_slice(plain);
     let mut nonce = [0u8; NONCE];
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce);
     let aad = settings_aad(account, key.epoch, version);
-    let ct = cipher
+    let ct = key
+        .settings_cipher()
         .encrypt(
             &XNonce::from(nonce),
             Payload {
-                msg: plain,
+                msg: &padded,
                 aad: &aad,
             },
         )
@@ -165,27 +215,50 @@ pub fn seal_settings(key: &AccountKey, account: &AccountId, version: u64, plain:
     let mut out = Vec::with_capacity(NONCE + ct.len());
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&ct);
-    out
+    Ok(out)
 }
 
-/// Opens a blob sealed as `version` with `key`.
+/// What a `settings.set` entry names for `blob`.
+pub fn settings_ref(epoch: u32, version: u64, blob: &[u8]) -> SettingsRef {
+    SettingsRef {
+        epoch,
+        version,
+        hash: crate::sha256(blob),
+        size: blob.len() as u32,
+    }
+}
+
+/// Opens the blob the log's `settings.set` names as `r`. The blob must be that one (size and
+/// SHA-256) before anything is decrypted; the caller also checks the plaintext's own version
+/// against `r.version`.
 pub fn open_settings(
     key: &AccountKey,
     account: &AccountId,
-    version: u64,
+    r: &SettingsRef,
     blob: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
-    if blob.len() < NONCE + TAG {
-        return Err(Error::Malformed);
+    if r.epoch != key.epoch
+        || r.size as usize != blob.len()
+        || blob.len() > MAX_SETTINGS as usize
+        || blob.len() < NONCE + TAG
+        || !bool::from(subtle::ConstantTimeEq::ct_eq(
+            &crate::sha256(blob)[..],
+            &r.hash[..],
+        ))
+    {
+        return Err(Error::NotLogged);
     }
     let (nonce, ct) = blob.split_at(NONCE);
     let nonce: [u8; NONCE] = nonce.try_into().expect("split at NONCE");
-    let cipher = XChaCha20Poly1305::new(&(*key.key).into());
-    let aad = settings_aad(account, key.epoch, version);
-    cipher
+    let aad = settings_aad(account, key.epoch, r.version);
+    let mut plain = key
+        .settings_cipher()
         .decrypt(&XNonce::from(nonce), Payload { msg: ct, aad: &aad })
         .map(Zeroizing::new)
-        .map_err(|_| Error::Open)
+        .map_err(|_| Error::Open)?;
+    let end = plain.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+    plain.truncate(end);
+    Ok(plain)
 }
 
 /// The current epoch's key for `me` from a verified log: `None` before the first epoch or
@@ -198,19 +271,30 @@ pub fn current_key(
     if state.epoch() == 0 {
         return Ok(None);
     }
-    match state.wrap_for(me) {
+    key_for(state, state.epoch(), me, my)
+}
+
+/// `epoch`'s key for `me`, from the wrap the log gave it then (a member that held an older
+/// epoch reads settings sealed with it). `None` when the log never gave `me` that epoch.
+pub fn key_for(
+    state: &State,
+    epoch: u32,
+    me: &MemberId,
+    my: &MemberKeys,
+) -> Result<Option<AccountKey>, Error> {
+    match state.wrap_at(epoch, me) {
         None => Ok(None),
-        Some(w) => unwrap(w, &state.account, state.epoch(), me, my).map(Some),
+        Some(w) => unwrap(w, &state.account, epoch, me, my).map(Some),
     }
 }
 
-/// The current epoch's key wrapped for every alive member of `state`: the body of a new
-/// `key.epoch` (the next epoch number is `key.epoch()`).
-pub fn wrap_all(key: &AccountKey, state: &State) -> Vec<Wrap> {
+/// `key` wrapped for every alive member of `state`: the body of a new `key.epoch` (the next
+/// epoch number is `key.epoch()`).
+pub fn wrap_all(key: &AccountKey, state: &State) -> Result<Vec<Wrap>, Error> {
     state
         .members()
         .filter(|m| m.alive)
-        .map(|m| wrap(key, &state.account, &m.id, &m.keys.x25519))
+        .map(|m| wrap(key, &state.account, &m.id, &m.keys))
         .collect()
 }
 
@@ -232,7 +316,7 @@ mod tests {
         let (a, b) = (MemberKeys::generate(), MemberKeys::generate());
         let (aid, bid) = (member(&a), member(&b));
         let key = AccountKey::generate(1);
-        let w = wrap(&key, &account(), &aid, &a.public().x25519);
+        let w = wrap(&key, &account(), &aid, &a.public()).unwrap();
         assert_eq!(w.ct.len(), WRAP_CT);
         let got = unwrap(&w, &account(), 1, &aid, &a).unwrap();
         assert_eq!(*got.key, *key.key);
@@ -253,7 +337,7 @@ mod tests {
         let a = MemberKeys::generate();
         let aid = member(&a);
         let key = AccountKey::generate(2);
-        let w = wrap(&key, &account(), &aid, &a.public().x25519);
+        let w = wrap(&key, &account(), &aid, &a.public()).unwrap();
         let other = AccountId::of_root(&[4; 32]);
         assert!(unwrap(&w, &other, 2, &aid, &a).is_err());
         assert!(unwrap(&w, &account(), 3, &aid, &a).is_err());
@@ -271,47 +355,149 @@ mod tests {
         assert!(unwrap(&bad, &account(), 2, &aid, &a).is_err());
     }
 
+    fn sealed(key: &AccountKey, version: u64, plain: &[u8]) -> (SettingsRef, Vec<u8>) {
+        let blob = seal_settings(key, &account(), version, plain).unwrap();
+        (settings_ref(key.epoch(), version, &blob), blob)
+    }
+
     #[test]
     fn sealed_settings_are_bound_to_account_epoch_and_version() {
         let key = AccountKey::generate(1);
-        let blob = seal_settings(&key, &account(), 5, b"{\"v\":1}");
+        let (r, blob) = sealed(&key, 5, b"{\"v\":1}");
         assert_eq!(
-            &*open_settings(&key, &account(), 5, &blob).unwrap(),
+            &*open_settings(&key, &account(), &r, &blob).unwrap(),
             b"{\"v\":1}"
         );
-        assert!(open_settings(&key, &account(), 4, &blob).is_err());
-        assert!(open_settings(&key, &account(), 6, &blob).is_err());
+        // The entry names another version: the hash still matches, the AAD does not.
+        for v in [4, 6] {
+            let r2 = SettingsRef { version: v, ..r };
+            assert_eq!(
+                open_settings(&key, &account(), &r2, &blob).unwrap_err(),
+                Error::Open
+            );
+        }
         let other = AccountId::of_root(&[4; 32]);
-        assert!(open_settings(&key, &other, 5, &blob).is_err());
-        // The same key bytes named as another epoch.
+        assert!(open_settings(&key, &other, &r, &blob).is_err());
+        // The same key bytes named as another epoch (and an entry that says so).
         let relabeled = AccountKey {
             epoch: 2,
             key: key.key.clone(),
         };
-        assert!(open_settings(&relabeled, &account(), 5, &blob).is_err());
+        let r2 = SettingsRef { epoch: 2, ..r };
+        assert_eq!(
+            open_settings(&relabeled, &account(), &r2, &blob).unwrap_err(),
+            Error::Open
+        );
+        // The entry's epoch is not the key's.
+        assert_eq!(
+            open_settings(&relabeled, &account(), &r, &blob).unwrap_err(),
+            Error::NotLogged
+        );
         // Another key.
-        assert!(open_settings(&AccountKey::generate(1), &account(), 5, &blob).is_err());
+        assert!(open_settings(&AccountKey::generate(1), &account(), &r, &blob).is_err());
         // Two seals of the same thing differ (random nonce).
-        assert_ne!(blob, seal_settings(&key, &account(), 5, b"{\"v\":1}"));
+        assert_ne!(blob, sealed(&key, 5, b"{\"v\":1}").1);
+    }
+
+    #[test]
+    fn blob_must_be_the_one_the_log_names() {
+        let key = AccountKey::generate(1);
+        let (r, blob) = sealed(&key, 1, b"{}");
+        let (_, other) = sealed(&key, 1, b"{}");
+        // A valid blob of the same key and version, but not the logged one.
+        assert_eq!(
+            open_settings(&key, &account(), &r, &other).unwrap_err(),
+            Error::NotLogged
+        );
+        let r2 = SettingsRef {
+            size: r.size + 1,
+            ..r
+        };
+        assert_eq!(
+            open_settings(&key, &account(), &r2, &blob).unwrap_err(),
+            Error::NotLogged
+        );
     }
 
     #[test]
     fn tampered_blob_fails_to_open() {
         let key = AccountKey::generate(1);
-        let blob = seal_settings(&key, &account(), 1, b"settings");
+        let (r, blob) = sealed(&key, 1, b"settings");
         for i in [0, NONCE, blob.len() - 1] {
             let mut b = blob.clone();
             b[i] ^= 0x80;
+            // Caught by the hash; with an entry that names the tampered blob, by the AEAD.
             assert_eq!(
-                open_settings(&key, &account(), 1, &b).unwrap_err(),
+                open_settings(&key, &account(), &r, &b).unwrap_err(),
+                Error::NotLogged
+            );
+            let rb = settings_ref(1, 1, &b);
+            assert_eq!(
+                open_settings(&key, &account(), &rb, &b).unwrap_err(),
                 Error::Open
             );
         }
+        let short = &blob[..NONCE + TAG - 1];
         assert_eq!(
-            open_settings(&key, &account(), 1, &blob[..NONCE + TAG - 1]).unwrap_err(),
-            Error::Malformed
+            open_settings(&key, &account(), &settings_ref(1, 1, short), short).unwrap_err(),
+            Error::NotLogged
         );
-        assert!(open_settings(&key, &account(), 1, &blob[..blob.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn settings_are_padded_to_whole_kib() {
+        let key = AccountKey::generate(1);
+        let (_, a) = sealed(&key, 1, b"{}");
+        let (_, b) = sealed(&key, 1, &[b'x'; 900]);
+        assert_eq!(a.len(), b.len());
+        assert_eq!(a.len(), NONCE + PAD + TAG);
+        let (r, c) = sealed(&key, 1, &[b'x'; 1025]);
+        assert_eq!(c.len(), NONCE + 2 * PAD + TAG);
+        assert_eq!(open_settings(&key, &account(), &r, &c).unwrap().len(), 1025);
+        // Largest, and one too large.
+        let (r, big) = sealed(&key, 1, &vec![b'y'; MAX_PLAIN]);
+        assert!(big.len() <= MAX_SETTINGS as usize);
+        assert_eq!(
+            open_settings(&key, &account(), &r, &big).unwrap().len(),
+            MAX_PLAIN
+        );
+        assert_eq!(
+            seal_settings(&key, &account(), 1, &vec![b'y'; MAX_PLAIN + 1]).unwrap_err(),
+            Error::TooBig
+        );
+        assert_eq!(
+            seal_settings(&key, &account(), 1, b"x\0").unwrap_err(),
+            Error::TooBig
+        );
+    }
+
+    #[test]
+    fn a_low_order_key_is_refused_not_a_panic() {
+        let a = MemberKeys::generate();
+        let mut pk = a.public();
+        pk.x25519 = [0; 32];
+        assert_eq!(
+            wrap(&AccountKey::generate(1), &account(), &member(&a), &pk).unwrap_err(),
+            Error::BadKey
+        );
+    }
+
+    #[test]
+    fn the_settings_key_is_derived_not_the_account_key() {
+        let key = AccountKey::generate(1);
+        assert_ne!(*key.subkey(SETTINGS_PURPOSE), *key.key);
+        assert_ne!(*key.subkey(SETTINGS_PURPOSE), *key.subkey(b"other"));
+        // A blob does not open with the account key itself as the AEAD key.
+        let (r, blob) = sealed(&key, 1, b"{}");
+        let raw = XChaCha20Poly1305::new_from_slice(&key.key[..]).unwrap();
+        let (nonce, ct) = blob.split_at(NONCE);
+        let aad = settings_aad(&account(), 1, r.version);
+        assert!(raw
+            .decrypt(
+                &XNonce::from(<[u8; NONCE]>::try_from(nonce).unwrap()),
+                Payload { msg: ct, aad: &aad }
+            )
+            .is_err());
     }
 
     #[test]

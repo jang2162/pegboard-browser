@@ -26,7 +26,7 @@
 | HPKE `info`에서 세대 뺌 | `removed_member_cannot_open_the_next_epoch` 잡음 |
 | `unwrap`의 "내 몫인가" 검사 뺌 | `wrap_unwrap_roundtrip_for_the_named_member_only` 잡음 |
 
-의존성: `hpke =0.15.2`(MSRV 1.87, 기능 `alloc`·`x25519`·`chacha`·`getrandom`), `chacha20poly1305 0.11`. 설계 8절의 묶음(X25519·HKDF-SHA256·ChaCha20-Poly1305, base)과 같다. `hpke`는 유료 감사가 없다(README). RFC 9180 A.2.1 벡터로 묶음을 확인한다. 구성원의 X25519 키는 Noise 정적 키와 같은 키다(설계 S6가 그렇게 정함). HPKE의 `info`와 Noise의 프롤로그가 달라 서로 섞이지 않는다.
+의존성: `hpke =0.15.2`(MSRV 1.87, 기능 `alloc`·`x25519`·`chacha`·`getrandom`), `chacha20poly1305 0.11`. 설계 8절의 묶음(X25519·HKDF-SHA256·ChaCha20-Poly1305, base)과 같다. `hpke`는 유료 감사가 없다(README). RFC 9180 A.2.1 벡터로 묶음을 확인한다. 구성원의 X25519 키는 Noise 정적 키와 같은 키다(설계 S6가 그렇게 정함). 두 쓰임이 섞이지 않는 근거는 키 유도가 다르다는 것이다: Noise `IK`는 BLAKE2s 기반 HKDF와 Noise 프로토콜 이름을, HPKE는 HKDF-SHA256과 `HPKE-v1`·`suite_id` 라벨, `eae_prk`, `kem_context`(enc ‖ 받는 쪽 공개 키)를 쓴다. (처음 적은 "`info`와 프롤로그가 다르다"는 근거가 아니었다. 작업 3 검토로 고침.) 시드에서 HPKE 전용 X25519 키를 따로 유도하는 것은 열린 항목(설계 12절)이다.
 
 ## 작업 2 검토 고침
 
@@ -41,3 +41,16 @@
 | 구성원 상한을 1000으로 | `members_are_capped_so_a_key_epoch_fits_in_an_entry` 잡음 |
 | `append`의 판 관문을 끔 | `phase5_grant_waits_for_a_member_on_phase4` 잡음 |
 | 판 관문이 `ungrant`도 막음 | 같은 시험 잡음 |
+
+## 작업 3 검토 고침
+
+| 변형 | 잡은 시험 |
+|---|---|
+| HPKE `info`에서 계정 뺌 | `wrap_is_bound_to_account_epoch_and_member` 잡음 |
+| 설정 연관 데이터에서 계정 뺌 | `sealed_settings_are_bound_to_account_epoch_and_version` 잡음 |
+| `open_settings`의 SHA-256 대조를 끔 | `blob_must_be_the_one_the_log_names` 잡음 |
+| `open_settings`의 크기 대조를 끔 | 같은 시험 잡음 |
+| `open_settings`의 세대 대조를 끔 | `sealed_settings_are_bound_to_account_epoch_and_version` 잡음 |
+| 설정 AEAD 키로 하위 키 대신 계정 키 자체를 씀 | `the_settings_key_is_derived_not_the_account_key` 잡음 |
+| 길이 접두를 뺌 | **살아남음(같은 동작)**: 넣는 칸이 모두 고정 길이다(용도 문자열, 계정 ID, 4바이트 세대, 8바이트 판, 구성원 ID). 접두는 칸이 가변이 될 때를 위한 방어로 둔다 |
+| `wrap`의 `keys_usable` 검사를 끔 | **살아남음(같은 동작)**: 낮은 차수 키는 `hpke`가 스스로 거부하고 그것도 `BadKey`가 된다. 두 겹으로 둔다 |
