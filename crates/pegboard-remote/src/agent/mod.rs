@@ -3,28 +3,64 @@
 //! to members that joined without it and changes the key after a removal that did not. It is started only when the home has a
 //! `remote.json`; the CLI keeps doing the same itself on remote commands.
 //!
-//! The confirmation streams to relays (design 6.7) join this agent in a later task.
+//! It also keeps one `confirm` stream to each relay where this device holds `confirm`
+//! (design S13, 6.2; `streams.rs`), and opens the other channels' streams when asked
+//! (`open`). Nothing here is reached from the core API socket or MCP (S8): the built-in page's
+//! channel (phase 5 task 8) is its only caller.
+
+mod streams;
+
+pub use streams::{AgentStream, ConfirmLink, RemoteConfirm, MAX_AGENT_STREAMS};
 
 use crate::account::{api_for, sync_log};
 use crate::keystore::KeyStore;
 use crate::settings;
 use crate::state;
-use pegboard_tunnel::{acctkey, Kind};
+use pegboard_protocol::{ConfirmAnswer, RpcError};
+use pegboard_tunnel::channel::Channel;
+use pegboard_tunnel::log::State;
+use pegboard_tunnel::{acctkey, Kind, MemberId};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::broadcast;
 
 /// How often the agent reads the log when all is well.
 pub const PERIOD: Duration = Duration::from_secs(60);
 /// The longest wait after failures (doubling from `PERIOD`).
 pub const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 
+/// The agent's timings.
+#[derive(Clone, Debug)]
+pub struct AgentOpts {
+    /// How often the log is read when all is well (`PERIOD`).
+    pub period: Duration,
+    /// A confirm stream's first wait after it broke or failed to open; doubling, with up to
+    /// half again as jitter (phase 4's relay backoff).
+    pub backoff_min: Duration,
+    /// Its longest wait.
+    pub backoff_max: Duration,
+}
+
+impl Default for AgentOpts {
+    fn default() -> Self {
+        AgentOpts {
+            period: PERIOD,
+            backoff_min: Duration::from_secs(1),
+            backoff_max: Duration::from_secs(60),
+        }
+    }
+}
+
 pub struct AccountAgent {
     task: tokio::task::JoinHandle<()>,
+    inner: Arc<streams::Inner>,
 }
 
 impl Drop for AccountAgent {
     fn drop(&mut self) {
         self.task.abort();
+        self.inner.stop_links();
     }
 }
 
@@ -37,11 +73,21 @@ pub fn backoff(period: Duration, failures: u32) -> Duration {
 
 /// One round: the log, the settings, the newcomers' keys. Errors are the round's.
 pub async fn round(home: &std::path::Path, store: &dyn KeyStore) -> Result<(), crate::RemoteError> {
+    round_seen(home, store, &mut None).await
+}
+
+/// `round`, telling the verified log through `seen` as soon as it is read.
+async fn round_seen(
+    home: &std::path::Path,
+    store: &dyn KeyStore,
+    seen: &mut Option<State>,
+) -> Result<(), crate::RemoteError> {
     let Some(mut st) = state::load(home, Kind::Device)? else {
         return Ok(());
     };
     let api = api_for(home, store, &st)?;
     let (verified, _) = sync_log(home, &api, &mut st).await?;
+    *seen = Some(verified.clone());
     settings::apply(home, &api, &verified, &st.me).await?;
     // A removal whose key change did not happen (the removing device stopped or failed):
     // done here (security review I6).
@@ -73,23 +119,81 @@ impl AccountAgent {
         store: Box<dyn KeyStore>,
         period: Duration,
     ) -> Option<AccountAgent> {
+        Self::start_with(
+            home,
+            store,
+            AgentOpts {
+                period,
+                ..AgentOpts::default()
+            },
+        )
+    }
+
+    /// [`AccountAgent::start`] with all its timings.
+    pub fn start_with(
+        home: PathBuf,
+        store: Box<dyn KeyStore>,
+        opts: AgentOpts,
+    ) -> Option<AccountAgent> {
         if !matches!(state::load(&home, Kind::Device), Ok(Some(_))) {
             return None;
         }
-        let task = tokio::spawn(async move {
-            let mut failures = 0u32;
-            loop {
-                match round(&home, &*store).await {
-                    Ok(()) => failures = 0,
-                    Err(e) => {
-                        failures = failures.saturating_add(1);
-                        eprintln!("pegboard: account: {e}");
+        let inner = streams::Inner::new(home, store, opts);
+        let task = {
+            let inner = inner.clone();
+            tokio::spawn(async move {
+                let mut failures = 0u32;
+                loop {
+                    let mut seen = None;
+                    match round_seen(&inner.home, &*inner.store, &mut seen).await {
+                        Ok(()) => failures = 0,
+                        Err(e) => {
+                            failures = failures.saturating_add(1);
+                            eprintln!("pegboard: account: {e}");
+                        }
                     }
+                    if let Some(verified) = seen {
+                        inner.keep_links(&verified);
+                    }
+                    tokio::time::sleep(backoff(inner.opts.period, failures)).await;
                 }
-                tokio::time::sleep(backoff(period, failures)).await;
-            }
-        });
-        Some(AccountAgent { task })
+            })
+        };
+        Some(AccountAgent { task, inner })
+    }
+
+    /// Opens a stream to `relay` on `ch` (not `confirm`: the agent keeps that one itself),
+    /// within this device's stream limits, after reading the log again (a relay kept behind
+    /// is brought what it lacks, as the CLI does).
+    pub async fn open(&self, relay: &MemberId, ch: Channel) -> Result<AgentStream, RpcError> {
+        self.inner.open(relay, ch).await
+    }
+
+    /// The confirmations of this device's remote sessions as they come and go, from every
+    /// relay's confirm stream.
+    pub fn confirm_events(&self) -> broadcast::Receiver<RemoteConfirm> {
+        self.inner.events.subscribe()
+    }
+
+    /// Answers a confirmation that came from `relay`, through its confirm stream (the relay
+    /// passes it on as `remote:<this device>`).
+    pub async fn respond_confirm(
+        &self,
+        relay: &MemberId,
+        confirm_id: &str,
+        answer: ConfirmAnswer,
+    ) -> Result<(), RpcError> {
+        self.inner.respond(relay, confirm_id, answer).await
+    }
+
+    /// The confirm streams: which relays, whether each is connected, its failures in a row.
+    pub fn confirm_links(&self) -> Vec<ConfirmLink> {
+        self.inner.links()
+    }
+
+    /// The streams this agent holds now (confirm streams included).
+    pub fn streams_open(&self) -> usize {
+        self.inner.streams_open()
     }
 }
 

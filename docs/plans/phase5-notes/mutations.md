@@ -143,3 +143,41 @@
 | `tighten_open`이 `requireAllowDomain`을 무시 | `open_sessions_without_a_domain_reach_no_site_once_one_is_required` 잡음 |
 
 시험 없이 남은 것: 금지된 열린 세션 닫기의 주기 재시도(I-2)와 만들어지는 중인 세션의 닫기(I-3)는 데몬과 브라우저가 필요하다(시험 기기 e2e). 서버 상태 캐시를 저장 잠금 안에서 채우는 것(I-4)은 경합을 결정적으로 재현하는 시험이 없다.
+
+## 작업 6
+
+릴레이 새 채널과 계정 역할의 스트림(작업 5 나머지). 시험은 `crates/pegboard-remote/tests/{relay_channels.rs,agent.rs}`, 종단 간 세션은 `pegboard-tunnel` 단위 시험.
+
+| 변형 | 잡은 시험 |
+|---|---|
+| 열 때의 채널 수준 검사 제거(`run.rs` `!ch.allowed(&levels)`) | `each_channel_refuses_a_device_without_its_level` 잡음 |
+| 녹화 목록의 출처 거르기 제거 | `recordings_are_filtered_to_the_devices_sessions_unless_manage` 잡음 |
+| 녹화 하나(`recording.model`·`frame`)의 출처 검사 제거 | 같은 시험 잡음 |
+| 녹화 목록의 합계를 보이는 것으로 다시 세지 않음 | 같은 시험 잡음 |
+| 확인 알림의 출처 거르기 제거 | `confirmations_go_only_to_the_origin_device` 잡음 |
+| `confirm.list`의 출처 거르기 제거 | 같은 시험 잡음 |
+| `confirm.respond`가 이 스트림에 보낸 확인만 받는 검사 제거 | 같은 시험 잡음 |
+| `confirm.gone`을 보낸 확인에만 보내는 검사 제거 | 같은 시험 잡음(시험에 "d1의 답 뒤 d2는 아무것도 못 들음"을 더함) |
+| 데몬에 보내는 `by: remote:<기기>`를 뺌 | `remote_confirm_answer_is_recorded_as_remote_by` 잡음 |
+| `ungrant` 때 그 채널의 열린 스트림 닫기 제거(`close_revoked`를 4단계의 `use` 검사로) | `ungrant_closes_open_streams_of_that_channel_within_10s` 잡음 |
+| 안쪽 채널 대신 바깥 이름(서버 프레임은 언제나 `core`: `let ch = Channel::Core`) | `relay_judges_the_channel_inside_the_handshake`(relay.rs, `use`만 가진 기기로 바꿈) 잡음 |
+| 세션의 신용 채널 묶음 제거(`open_with_credit`) | `credit_records_only_on_screen_and_capped`, 단위 `credit_is_bound_to_the_sessions_channel` 잡음 |
+| `seal_credit`의 채널 검사 제거 | 단위 `credit_is_bound_to_the_sessions_channel` 잡음 |
+| 신용 상한 제거(`saturating_add().min(64)` → `+=`) | `credit_records_only_on_screen_and_capped` 잡음(넘침 패닉으로 스트림이 답하지 않음) |
+| 채널 허용목록 제거(`channels::handle`) | `channel_methods_outside_their_list_answer_unknown_method` 잡음(`recording.delete` 등이 데몬에 닿음) |
+| `confirm` 채널의 허용목록 검사 제거 | **살아남음(같은 동작)**: 확인 채널의 `match`가 목록 밖 이름을 `unknown_method`로 답한다 |
+| `admin`의 `manage` 검사(`admin::decide`) 제거 | **살아남음(같은 동작)**: 채널을 열 때와 요청마다 `Channel::Admin`의 요구 수준(`manage`)이 먼저 거른다 |
+| `Channel::Admin`의 요구 수준을 비움(`pegboard-tunnel`) | `admin_needs_manage_and_audit_tail_has_no_secrets`, `each_channel_refuses_…` 잡음 |
+| 열 때의 `allow_login_help` 검사 제거 | `allow_login_help_false_refuses_the_credential_channel` 잡음 |
+| `credential::decide`의 `allow_login_help` 검사 제거 | **살아남음(같은 동작)**: 채널이 열리지 않는다(`relay.toml`은 시작 때만 읽음) |
+| 주장 대기 중 새 채널 스트림을 엶(열 때의 `stale` 검사 제거) | `new_channels_are_not_served_while_a_claim_waits` 잡음 |
+| 요청·알림마다의 `stale` 검사 제거(`still_allowed`) | **살아남음(같은 동작)**: 주장이 생기는 순간 `enforce`가 처리 중인 스트림을 모두 닫는다 |
+| `screen`·`credential`의 세션 출처 검사 제거 | `screen_and_credential_refuse_another_devices_session` 잡음 |
+| `screen.input`의 `screen.input` 수준 검사 제거 | 처음엔 **살아남음**(아직 처리하지 않아 어느 쪽이든 `unknown_method`) → 수준 없이 남의·없는 세션에도 `unknown_method`(세션 검사보다 먼저)인지 보는 줄을 더해 잡음 |
+| 계정 역할: 릴레이마다 링크 하나 검사 제거 | `agent_keeps_one_confirm_stream_per_relay_with_the_level` 잡음 |
+| 계정 역할: `confirm` 수준 없는 릴레이에도 링크 | 같은 시험 잡음 |
+| 계정 역할: 다시 붙기 기다림을 0으로 | 처음엔 **살아남음**(100 ms 하한, 느슨한 상한) → 하한 300 ms와 "실패마다 300 ms 이상" 상한으로 고쳐 잡음 |
+| 계정 역할: 스트림 한도(12, screen 2, credential 1) 제거 | `agent_stream_counts_stay_under_the_device_limit` 잡음 |
+| 새 스트림 전에 가져온 기록을 릴레이에 주지 않음(`open_after_sync`의 `entries`를 `None`) | `agent_brings_a_withheld_log_like_the_cli` 잡음 |
+
+시험 없이 남은 것: `confirm_on_relay_screen = false`의 적용(데몬이 `relay.toml`을 읽어야 함, 작업 8 이후). 데몬의 구독 한도(8)를 넘을 때 확인 스트림이 `busy`로 닫히는 것.
