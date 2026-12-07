@@ -11,3 +11,5 @@ __pycache__/
 /.env.*
 !/.env.example
 /compose.override.yaml
+# A deployment's own values kept beside the checkout (never committed).
+/deploy/
