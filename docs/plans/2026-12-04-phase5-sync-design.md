@@ -1,9 +1,9 @@
 # 5단계 설계: 설정 동기화와 원격 편의
 
 - 작성일: 2026-12-04
-- 상태: **설계 초안**, 구현 전. 아래 "결정"은 작성자가 정한 것이고 사용자가 고칠 수 있다. 사용자가 정해야 하는 것은 9절에 따로 모았다(질문마다 제안이 있고, 답이 없으면 제안대로 간다). 구현하며 처음 제안과 달라지는 곳은 3a~4처럼 그 자리에 "처음 제안은 …"으로 적는다.
-- 기반: [roadmap.md 5단계](../roadmap.md#5단계-설정-동기화와-원격-편의) 할 일 1~6, [architecture.md](../architecture.md) 결정 4(원격은 명령 단위), 10절(Pegboard 설정 동기화 "서버 정책은 조이기만", 비밀번호와 확장 프로그램), 11절(녹화 데이터 접근 통제, 남는 위험), [4단계 설계](./2026-12-04-phase4-relay-design.md)(브랜치 `phase4-relay`: 종단 간 채널 K1·K2, 계정 기록 K3, 수준 K4, 상한 K9, 허용목록 K10, 출처 K11, 5단계 자리 6.13), [3-3 설계](./2026-12-04-phase3-3-builtin-ui-design.md)(브랜치 `phase3-3-builtin-ui`: `chrome://pegboard`, 화면 통로 U4·U5, 활성화 U9, 프레임 U7, 설정 U19, 확인 U20), [3b 설계](./2026-11-25-phase3b-browser-ui-design.md)(확인 창), [2b 설계](./2026-11-17-phase2b-recording-design.md)(녹화, 화면 끄기, 사람 개입), [2a 설계](./2026-11-13-phase2a-mcp-and-policy-design.md)(정책, 동작 분류)
-- 조사 기준: `main` `9c0df61`, `phase4-relay` `c59d2a4`, `phase3-3-builtin-ui` `bfee288`. 둘 다 아직 `main`에 병합되지 않았다. 이 단계는 둘이 병합된 뒤에 시작한다(S1).
+- 상태: **설계 확정(2026-12-07), 5a 구현 중.** 9절의 질문에 사용자가 따로 답하지 않아 모두 제안대로 확정했다. 4단계와 3-3이 `main`에 병합된 뒤(`50c2193`) 그 위로 다시 얹고 병합된 코드에 맞춰 고쳤다(3a절). 구현하며 처음 제안과 달라지는 곳은 3a~4처럼 그 자리에 "처음 제안은 …"으로 적는다.
+- 기반: [roadmap.md 5단계](../roadmap.md#5단계-설정-동기화와-원격-편의) 할 일 1~6, [architecture.md](../architecture.md) 결정 4(원격은 명령 단위), 10절(Pegboard 설정 동기화 "서버 정책은 조이기만", 비밀번호와 확장 프로그램), 11절(녹화 데이터 접근 통제, 남는 위험), [4단계 설계](./2026-12-04-phase4-relay-design.md)(종단 간 채널 K1·K2, 계정 기록 K3, 수준 K4, 상한 K9, 허용목록 K10, 출처 K11, 5단계 자리 6.13), [3-3 설계](./2026-12-04-phase3-3-builtin-ui-design.md)(`chrome://pegboard`, 화면 통로 U4·U5, 활성화 U9, 프레임 U7, 설정 U19, 확인 U20), [3b 설계](./2026-11-25-phase3b-browser-ui-design.md)(확인 창), [2b 설계](./2026-11-17-phase2b-recording-design.md)(녹화, 화면 끄기, 사람 개입), [2a 설계](./2026-11-13-phase2a-mcp-and-policy-design.md)(정책, 동작 분류)
+- 조사 기준: 처음 `main` `9c0df61`, `phase4-relay` `c59d2a4`, `phase3-3-builtin-ui` `bfee288`. 고친 기준: `main` `50c2193`(4단계와 3-3 병합 뒤).
 
 ## 용어
 
@@ -93,6 +93,26 @@
 - 비밀번호 관리 확장의 금고를 다른 확장이나 브라우저가 프로그램으로 꺼낼 공개 API는 없다. `chrome.passwordsPrivate`는 내장 비밀번호 관리자 화면 전용이다([_api_features.json](https://chromium.googlesource.com/chromium/src/+/main/chrome/common/extensions/api/_api_features.json)). Bitwarden은 탭 주소를 저장된 URI와 맞춰(기본 "기본 도메인") 콘텐츠 스크립트로 페이지 DOM에 채운다. "페이지 로드 시 자동 채우기"는 기본 꺼짐이고 위험 경고가 붙어 있다([URI 매칭](https://bitwarden.com/help/uri-match-detection/), [자동 채우기](https://bitwarden.com/help/auto-fill-browser/)). Bitwarden의 패스키 제공은 페이지에 넣은 스크립트가 `navigator.credentials.get/create`를 바꿔 끼우고, 사람이 거절하면 원래 구현으로 넘긴다([Bitwarden 문서](https://contributing.bitwarden.com/architecture/deep-dives/passkeys/implementations/provider/browser-extension)).
 - 알려진 공격: DOM 기반 확장 클릭재킹(2025)은 페이지가 확장의 채우기 UI를 숨겨 클릭 한 번에 비밀번호·TOTP를 빼냈다(11개 중 10개 제품). 연구자는 별도 팝업 창이 가장 안전하다고 권한다([원문](https://marektoth.com/blog/dom-based-extension-clickjacking/)). AutoSpill(2023)은 웹 내용을 품은 로컬 앱으로 자동 채우기가 새는 문제다([TechCrunch](https://techcrunch.com/2023/12/06/your-mobile-password-manager-might-be-exposing-your-credentials/)). 원격 화면을 품은 `chrome://pegboard`가 같은 꼴이 되지 않아야 한다.
 - 보는 기기의 패스키 출처 [미확인]: 보안 키(USB·NFC), 휴대폰(하이브리드), Bitwarden 패스키는 될 것으로 본다. iCloud 키체인 패스키는 브라우저 앱에 Apple의 별도 권한(entitlement)이 필요한 것으로 알아 Pegboard에서는 안 될 것으로 본다. 작업 1에서 잰다.
+
+## 3a. 병합된 코드에 맞춘 것 (2026-12-07)
+
+4단계 설계 13절과 3-3 설계 9a절의 "만든 그대로"가 이 설계에 주는 영향. 아래가 앞 절과 다르면 아래가 맞다.
+
+**4단계**
+1. **주장(claims)과 닫힌 쪽 실패.** 서버가 기록 꼬리를 숨기면 `use`를 가진 기기가 종단 간 채널 안에서 빠진 항목을 가져오고(`relay.log`), 릴레이는 그것을 기기별 주장으로 따로 둔다. 주장이 기다리는 동안이나 사슬이 어긋난 동안 릴레이는 아무 스트림도 처리하지 않는다. 5단계의 새 채널도 같다: `confirm`·`recording`·`screen`·`credential`·`admin` 스트림 모두 그동안 처리되지 않는다. 로컬 데몬의 계정 역할(S2)은 CLI와 같은 코드(`client::RemoteCore`의 가져오기)로 `log_withheld`에 답한다.
+2. **가져온 사슬의 5단계 항목.** 가져온 사슬은 수준을 줄이기만 한다(정본과 사슬들의 교집합). 새 수준에도 같은 규칙을 쓴다. `settings.set`, `key.epoch`, `key.wrap`은 **정본 기록에서만** 읽는다(가져온 사슬의 것은 무시). 그래서 서버가 조이는 `settings.set`을 숨기면 그 머신은 옛 설정을 쓴다(꼬리 숨기기의 남는 위험, 11절).
+3. **키 삭제 조건.** 릴레이는 자기 제거가 기록으로 증명될 때만 키를 지운다(13절). 계정 키는 디스크에 따로 두지 않는다: 필요할 때 검증한 기록의 감싼 것을 자기 X25519 키로 풀어 메모리에만 둔다. 그러니 지울 것도 없다.
+4. **허용목록.** 원격이 부를 수 있는 소켓 메서드는 `relay::filter::ALLOWED`의 11개다. 5단계는 `core` 목록을 바꾸지 않고(5c의 `assist.request`만 더함), 새 채널마다 따로 목록을 둔다(6.3).
+5. **예약 이름.** 4단계 코드는 `log::RESERVED_LEVELS`(4개)와 `channel::RESERVED_CHANNELS`를 거부한다. 5단계는 그 이름을 `Level`·`Channel` 열거로 옮기고, 예약 목록에 없던 `screen.input`과 `admin` 채널을 새로 더한다. 4단계 판 구성원에게는 어느 쪽이든 "모르는 값"이라 닫힌 쪽으로 실패한다(S3 그대로).
+6. **배포(K25).** 지원하는 서버 배포는 서버 머신의 `git clone` + `.env` + `docker compose up -d --build` 하나다. 동기화 덩어리 표와 끝점(S5)은 같은 SQLite와 같은 이미지에 들어가고, `scripts/compose-e2e.sh`에 동기화 설정 왕복을 더한다. 실제 서버 배포는 하지 않는다(시험은 로컬 compose와 루프백 하네스).
+7. **시험 기기 묶음.** 4단계는 `relay` 대신 `phase4-remote`를 썼다. 이 설계와 계획의 `relay` 묶음은 `phase4-remote`를 뜻한다.
+
+**3-3**
+8. **프로필 이름은 브라우저 프로필 디렉터리**(`PegboardAgent`, `PegboardAgent-<이름>`). 원격 확인 카드, 원격 세션 줄, 원격 녹화 목록도 원격 머신의 디렉터리 이름을 쓴다(확인 창과 같은 글). 릴레이 상한의 `profiles = ["default"]`는 pegboard 프로필 이름이라 다른 말이다. 화면은 둘을 섞지 않는다.
+9. **왼쪽 탭은 고정 경로의 링크**이고 지금 것에 `aria-current="page"`. 5단계는 링크 하나(`/devices` "기기")를 더해 다섯이 된다. 원격 화면 보기(`/remote/<브라우저>/<세션>`)는 왼쪽 링크가 아니고 "지금"이 `aria-current`다. 3-3의 "링크 수" 시험은 다섯으로 바꾼다.
+10. **클릭 보호 1초.** 새로 뜨거나 올라온 카드의 단추는 약 1초 흐리고 그동안의 답은 `too_soon`. 원격 확인 카드, 기기 화면의 바꾸기 단추, "모든 기기" 설정 저장도 같은 장치를 쓴다. S22의 확인 창 1초와 같은 값이다.
+11. **캡처 중 숨김.** 탭이 캡처·공유되는 동안 화면은 띠만 보인다. 원격 화면 보기와 기기 화면도 같다(전체 화면·창 공유는 알아채지 못하는 3-3의 한계 M-3 그대로).
+12. **데몬 재시작 때 다시 읽기**(2초부터 15초까지). 원격 화면도 같은 규칙으로 다시 붙는다.
 
 ## 4. 위협 모델
 
@@ -534,9 +554,9 @@ sequenceDiagram
 | 확인 창 | 1초 뒤 활성, 기본 포커스 취소 |
 | 패치 증가 | 10줄 이하 |
 
-## 9. 사용자에게 물을 것
+## 9. 사용자에게 물은 것
 
-답이 없으면 제안대로 간다. 게시(canary)만은 답 없이 하지 않는다.
+**확정 (2026-12-07)**: 사용자가 따로 답하지 않아 아래 제안대로 확정했다. 게시(canary)만은 그때 따로 승인받는다.
 
 1. **동기화 설정을 암호화할까** — 제안: 한다(계정 키, 약 +2일, 6단계가 이어 씀). 안 하면 서명한 평문을 기록에 두고 서버가 도메인 목록을 본다.
 2. **관리 화면을 어디에** — 제안: `chrome://pegboard`의 "기기" 화면만. 서버 웹 화면은 만들지 않는다(로드맵의 "웹"을 바꾼다).
@@ -555,7 +575,7 @@ sequenceDiagram
 
 1. 2절 목표 1~6이 시험 기기와 개발 기기에서 실제로 된다. 사람 확인 목록(실제 Bitwarden, 보안 키, 휴대폰 포함) 통과.
 2. 2절 실패 조건마다 자동 시험이나 검토가 있고, 보안 판정 줄마다 변형 확인이 하나 이상 있다.
-3. `cargo test --workspace`, `clippy -D warnings`, `fmt --check`, 기존 시험 기기 묶음(`fork-core`, `fork-cli`, `relay`)과 새 묶음 `remote-ui`, `login-help` 통과.
+3. `cargo test --workspace`, `clippy -D warnings`, `fmt --check`, 기존 시험 기기 묶음(`fork-core`, `fork-cli`, `phase4-remote`)과 새 묶음 `remote-ui`, `login-help` 통과.
 4. 보안 검토(계획의 표시한 작업)와 처음 보는 검토자의 전체 검토(4절만 들고) 지적을 고치고 재검토까지.
 5. 관문 G1~G7의 결과를 spike-findings에 적었다. 패치 예산(`budget.sh`) 안.
 6. 5a·5b·5c를 사용자 승인으로 canary로 냈다.
