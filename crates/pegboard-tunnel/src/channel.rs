@@ -7,7 +7,7 @@
 //! After the handshake every application message (a core API JSON-RPC line on the `core`
 //! channel) is cut into records: one Noise transport message each, the plain text starting
 //! with one header byte (`0x00` last piece, `0x01` more pieces follow, `0x10` a flow-control
-//! credit reserved for phase 5 and refused now). A message is at most 16 MiB.
+//! credit, only on the `screen` channel). A message is at most 16 MiB.
 //!
 //! Sans-I/O; any error is final for the session.
 
@@ -179,11 +179,13 @@ pub struct PeerStatic(pub [u8; 32]);
 pub struct Initiator {
     hs: Box<snow::HandshakeState>,
     relay_x25519: [u8; 32],
+    channel: Channel,
 }
 
 /// The relay's side between reading the first message and answering.
 pub struct Responder {
     hs: Box<snow::HandshakeState>,
+    channel: Channel,
 }
 
 fn builder() -> snow::Builder<'static> {
@@ -213,6 +215,7 @@ pub fn initiate(
         Initiator {
             hs: Box::new(hs),
             relay_x25519: *relay_x25519,
+            channel: open.channel,
         },
         out,
     )
@@ -249,7 +252,10 @@ pub fn respond(
         .and_then(|k| k.try_into().ok())
         .ok_or(ChannelError::Handshake)?;
     Ok((
-        Responder { hs: Box::new(hs) },
+        Responder {
+            hs: Box::new(hs),
+            channel,
+        },
         PeerStatic(peer),
         OpenPayload {
             v: raw.v,
@@ -275,7 +281,7 @@ impl Responder {
             .hs
             .into_transport_mode()
             .expect("the handshake is done");
-        (Session::new(t), out)
+        (Session::new(t, self.channel), out)
     }
 }
 
@@ -306,22 +312,31 @@ impl Initiator {
             .hs
             .into_transport_mode()
             .map_err(|_| ChannelError::Handshake)?;
-        Ok((Session::new(t), a))
+        Ok((Session::new(t, self.channel), a))
     }
 }
 
 /// An open end-to-end session: seals application messages into records and opens them.
+/// It is bound to the channel named inside its handshake: credit records belong to the
+/// screen's alone (phase 5 design 6.3).
 pub struct Session {
     t: Option<Box<snow::TransportState>>,
     partial: Vec<u8>,
+    channel: Channel,
 }
 
 impl Session {
-    fn new(t: snow::TransportState) -> Session {
+    fn new(t: snow::TransportState, channel: Channel) -> Session {
         Session {
             t: Some(Box::new(t)),
             partial: Vec::new(),
+            channel,
         }
+    }
+
+    /// The channel named inside the handshake.
+    pub fn channel(&self) -> Channel {
+        self.channel
     }
 
     fn transport(&mut self) -> Result<&mut snow::TransportState, ChannelError> {
@@ -371,14 +386,21 @@ impl Session {
         Ok(out)
     }
 
-    /// Seals a flow-control credit record (only on a channel with credit, see `Channel`).
+    /// Seals a flow-control credit record; only on a channel with credit (`Channel`).
     pub fn seal_credit(&mut self, n: u32) -> Result<Vec<u8>, ChannelError> {
+        if !self.channel.has_credit() {
+            return Err(ChannelError::Credit);
+        }
         self.record(HEAD_CREDIT, &n.to_be_bytes())
     }
 
-    /// Opens one record on a channel with flow control: a message, a piece, or credit.
+    /// Opens one record: a message, a piece, or credit. A credit record on a channel
+    /// without flow control ends the session (as `open`).
     pub fn open_with_credit(&mut self, record: &[u8]) -> Result<Opened, ChannelError> {
-        self.open_inner(record)
+        match self.open_inner(record)? {
+            Opened::Credit(_) if !self.channel.has_credit() => self.fail(ChannelError::Credit),
+            o => Ok(o),
+        }
     }
 
     /// Opens one record; returns the whole message with its last piece. A credit record is an
@@ -465,10 +487,16 @@ mod tests {
     }
 
     fn connect(dev: &MemberKeys, relay: &MemberKeys) -> (Session, Session) {
-        let (init, m1) = initiate(dev, &relay.public().x25519, &open_payload(dev));
+        connect_on(dev, relay, Channel::Core)
+    }
+
+    fn connect_on(dev: &MemberKeys, relay: &MemberKeys, ch: Channel) -> (Session, Session) {
+        let mut p = open_payload(dev);
+        p.channel = ch;
+        let (init, m1) = initiate(dev, &relay.public().x25519, &p);
         let (resp, peer, open) = respond(relay, &m1).unwrap();
         assert_eq!(peer, PeerStatic(dev.public().x25519));
-        assert_eq!(open, open_payload(dev));
+        assert_eq!(open, p);
         let (rs, m2) = resp.accept(&accept_payload(relay));
         let (ds, acc) = init.finish(&m2).unwrap();
         assert_eq!(acc, accept_payload(relay));
@@ -695,7 +723,8 @@ mod tests {
     #[test]
     fn credit_opens_on_a_credit_channel_and_never_splits_a_message() {
         let (dev, relay) = (MemberKeys::generate(), MemberKeys::generate());
-        let (mut d, mut r) = connect(&dev, &relay);
+        let (mut d, mut r) = connect_on(&dev, &relay, Channel::Screen);
+        assert_eq!(r.channel(), Channel::Screen);
         let rec = d.seal_credit(3).unwrap();
         assert_eq!(r.open_with_credit(&rec), Ok(Opened::Credit(3)));
         let recs = d.seal(b"frame").unwrap();
@@ -709,9 +738,34 @@ mod tests {
         let rec = d.seal_credit(1).unwrap();
         assert_eq!(r.open_with_credit(&rec), Err(ChannelError::Malformed));
         // A credit record whose body is not four bytes is malformed.
-        let (mut d, mut r) = connect(&dev, &relay);
+        let (mut d, mut r) = connect_on(&dev, &relay, Channel::Screen);
         let rec = d.raw_record(HEAD_CREDIT, &[1, 2]);
         assert_eq!(r.open_with_credit(&rec), Err(ChannelError::Malformed));
+        // The largest credit opens as it is (the relay caps what it adds up).
+        let (mut d, mut r) = connect_on(&dev, &relay, Channel::Screen);
+        let rec = d.seal_credit(u32::MAX).unwrap();
+        assert_eq!(r.open_with_credit(&rec), Ok(Opened::Credit(u32::MAX)));
+    }
+
+    /// The session is bound to the channel inside its handshake: credit only on `screen`,
+    /// whichever way the record is opened (phase 5 task 6).
+    #[test]
+    fn credit_is_bound_to_the_sessions_channel() {
+        let (dev, relay) = (MemberKeys::generate(), MemberKeys::generate());
+        for ch in Channel::ALL.into_iter().filter(|c| *c != Channel::Screen) {
+            let (mut d, mut r) = connect_on(&dev, &relay, ch);
+            assert_eq!(r.channel(), ch);
+            assert_eq!(d.seal_credit(1), Err(ChannelError::Credit), "{ch:?}");
+            let rec = d.raw_record(HEAD_CREDIT, &[0, 0, 0, 1]);
+            assert_eq!(
+                r.open_with_credit(&rec),
+                Err(ChannelError::Credit),
+                "{ch:?}"
+            );
+            // The session is spent after that.
+            let rec = d.seal(b"x").unwrap().remove(0);
+            assert_eq!(r.open_with_credit(&rec), Err(ChannelError::Spent), "{ch:?}");
+        }
     }
 
     #[test]

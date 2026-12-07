@@ -45,6 +45,13 @@ pub struct Caps {
     pub allow_quit: bool,
     /// Whether a remote session may ask not to expire when idle.
     pub allow_no_expire: bool,
+    /// Whether devices holding `credential.provide` (and `screen.view`) may open the
+    /// `credential` channel for login help (phase 5 design 9, question 5: on with the level,
+    /// this machine may turn it off).
+    pub allow_login_help: bool,
+    /// Whether a remote session's confirmation also shows on this machine's screen besides
+    /// the device that made the session (phase 5 S13).
+    pub confirm_on_relay_screen: bool,
 }
 
 impl Default for Caps {
@@ -61,6 +68,8 @@ impl Default for Caps {
             require_allow_domain: false,
             allow_quit: true,
             allow_no_expire: false,
+            allow_login_help: true,
+            confirm_on_relay_screen: true,
         }
     }
 }

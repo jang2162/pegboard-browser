@@ -107,6 +107,20 @@ impl Stream {
         relay: &MemberId,
         version: &str,
     ) -> Result<Stream, RpcError> {
+        Self::open_channel(api, verified, head, entries, relay, version, Channel::Core).await
+    }
+
+    /// [`Stream::open_with`] on `channel` (phase 5 design 6.3): the relay judges the channel
+    /// named inside the handshake by this device's levels in its verified log.
+    pub async fn open_channel(
+        api: &ServerApi,
+        verified: &State,
+        head: Head,
+        entries: Option<&[SignedEntry]>,
+        relay: &MemberId,
+        version: &str,
+        channel: Channel,
+    ) -> Result<Stream, RpcError> {
         let member = verified
             .member(relay)
             .filter(|m| m.alive && m.kind == Kind::Relay)
@@ -120,7 +134,7 @@ impl Stream {
         let mut ws = api.tunnel_client(relay).await.map_err(RpcError::from)?;
         let open = OpenPayload {
             v: 1,
-            channel: Channel::Core,
+            channel,
             device: api.me.clone(),
             head,
             client: version.to_owned(),
@@ -245,6 +259,71 @@ impl Stream {
             (_, Some(e)) => Err(e),
             (Some(v), None) => Ok(v),
             (None, None) => Ok(Value::Null),
+        }
+    }
+
+    /// The channel this stream was opened on.
+    pub fn channel(&self) -> Channel {
+        self.session.channel()
+    }
+
+    /// Sends a request without waiting for its answer (a channel whose relay also sends
+    /// notices: read them with [`Stream::next_message`]). Its id.
+    pub async fn send_request(&mut self, method: &str, params: Value) -> Result<u64, RpcError> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let req = Request {
+            jsonrpc: "2.0".into(),
+            id,
+            method: method.into(),
+            params,
+        };
+        let line =
+            serde_json::to_vec(&req).map_err(|e| rpc(codes::INVALID_PARAMS, e.to_string()))?;
+        let records = self
+            .session
+            .seal(&line)
+            .map_err(|_| rpc(codes::INVALID_PARAMS, "the request is over 16 MiB"))?;
+        for r in records {
+            send(&mut self.ws, ClientFrame::Data(r))
+                .await
+                .map_err(|_| disconnected())?;
+        }
+        Ok(id)
+    }
+
+    /// Sends flow-control credit (only on the `screen` channel).
+    pub async fn send_credit(&mut self, n: u32) -> Result<(), RpcError> {
+        let r = self
+            .session
+            .seal_credit(n)
+            .map_err(|_| rpc(codes::INVALID_PARAMS, "no flow control on this channel"))?;
+        send(&mut self.ws, ClientFrame::Data(r)).await
+    }
+
+    /// The next whole message from the relay (an answer or a notice), as JSON. Cancel-safe
+    /// between records. A closed stream is `relay_disconnected` (or its reason's error).
+    pub async fn next_message(&mut self) -> Result<Value, RpcError> {
+        loop {
+            match recv(&mut self.ws).await {
+                Some(ClientFrame::Data(b)) => match self.session.open(&b) {
+                    Ok(Some(msg)) => {
+                        return serde_json::from_slice(&msg).map_err(|_| disconnected())
+                    }
+                    Ok(None) => continue,
+                    Err(_) => return Err(disconnected()),
+                },
+                Some(ClientFrame::Ping) => {
+                    let _ = send(&mut self.ws, ClientFrame::Pong).await;
+                }
+                Some(ClientFrame::Pong) => {}
+                Some(ClientFrame::Close { reason })
+                    if reason == "log_withheld" || reason == "log_fork" =>
+                {
+                    return Err(close_reason(&reason))
+                }
+                Some(ClientFrame::Close { .. }) | None => return Err(disconnected()),
+            }
         }
     }
 
@@ -442,6 +521,32 @@ impl RemoteCore {
     }
 }
 
+/// What the CLI, the MCP server and the daemon's account role do before each new stream:
+/// the log again (access taken away since is seen), then the stream on `channel`, bringing a
+/// relay kept behind the entries it lacks (`log_withheld`, design 3a-1). The verified log.
+pub async fn open_after_sync(
+    home: &std::path::Path,
+    api: &ServerApi,
+    st: &mut crate::state::RemoteState,
+    relay: &MemberId,
+    channel: Channel,
+) -> Result<(Stream, State), RpcError> {
+    let (verified, _, entries) = crate::account::sync_log_entries(home, api, st)
+        .await
+        .map_err(RpcError::from)?;
+    let s = Stream::open_channel(
+        api,
+        &verified,
+        st.head,
+        Some(&entries),
+        relay,
+        pegboard_core::version(),
+        channel,
+    )
+    .await?;
+    Ok((s, verified))
+}
+
 /// A relay by name (case-insensitive) or ID, from the verified log only (never the
 /// server's presence).
 pub fn resolve_relay(verified: &State, spec: &str) -> Result<MemberId, RpcError> {
@@ -472,28 +577,17 @@ impl CoreLink for RemoteCore {
             if let Some((old, _)) = self.stream.take() {
                 self.rt().block_on(old.close());
             }
-            // The log again before each new stream: access taken away since is seen, and a
-            // relay kept behind is brought what it lacks.
-            let rt = self.rt.as_ref().expect("a runtime until dropped");
-            let (verified, _, entries) = rt
-                .block_on(crate::account::sync_log_entries(
-                    &self.home,
-                    &self.api,
-                    &mut self.st,
-                ))
-                .map_err(RpcError::from)?;
-            self.verified = verified;
             // `self.relay` stays the ID resolved at connect: a relay given the same name
             // later is not this one (Stream::open refuses a relay no longer in the log).
-            let head = self.st.head;
-            let s = rt.block_on(Stream::open_with(
+            let rt = self.rt.as_ref().expect("a runtime until dropped");
+            let (s, verified) = rt.block_on(open_after_sync(
+                &self.home,
                 &self.api,
-                &self.verified,
-                head,
-                Some(&entries),
+                &mut self.st,
                 &self.relay,
-                pegboard_core::version(),
+                Channel::Core,
             ))?;
+            self.verified = verified;
             self.stream = Some((s, std::time::Instant::now()));
         }
         let (mut s, _) = self.stream.take().expect("opened above");

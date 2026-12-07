@@ -142,14 +142,15 @@ async fn relay_judges_the_channel_inside_the_handshake() {
     use pegboard_tunnel::channel::{self, Channel, OpenPayload};
     use pegboard_tunnel::frame::ClientFrame;
     let rig = Rig::new().await;
-    let st = rig.a.state(Kind::Device).unwrap();
-    let api = account::api_for(&rig.a.home(), &rig.a.store, &st).unwrap();
+    // A device with `use` alone: the server's frame says `core` (it always does), the
+    // handshake names another channel, and that one is judged (phase 5 task 6).
+    let d = rig.device("laptop-2", true).await;
+    let st = d.state(Kind::Device).unwrap();
+    let api = account::api_for(&d.home(), &d.store, &st).unwrap();
     let mut st2 = st.clone();
-    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st2)
-        .await
-        .unwrap();
+    let (v, _) = account::sync_log(&d.home(), &api, &mut st2).await.unwrap();
     let relay_x = v.member(&rig.relay_id).unwrap().keys.x25519;
-    let keys = rig.a.store.load(Kind::Device, &rig.s.url).unwrap().unwrap();
+    let keys = d.store.load(Kind::Device, &rig.s.url).unwrap().unwrap();
     for inner in [
         Channel::Screen,
         Channel::Recording,

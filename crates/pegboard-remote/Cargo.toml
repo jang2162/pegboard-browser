@@ -40,3 +40,4 @@ tempfile.workspace = true
 pegboard-testkit = { path = "../pegboard-testkit" }
 pegboard-server = { path = "../pegboard-server", features = ["hostile-test"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
+snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom", "use-sha2"] }

@@ -1580,6 +1580,7 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
+ "snow",
  "tempfile",
  "thiserror",
  "time",

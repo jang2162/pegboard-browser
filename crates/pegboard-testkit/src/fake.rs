@@ -3,6 +3,7 @@
 
 use async_trait::async_trait;
 use pegboard_core::api::{serve_with, Handler, ServeOptions};
+use pegboard_core::confirm::{confirm_method, ConfirmBroker, ConfirmSubscription};
 use pegboard_core::paths::Paths;
 use pegboard_protocol::{codes, Request, Response, RpcError};
 use serde_json::{json, Value};
@@ -11,12 +12,37 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// A daemon that keeps sessions in memory and remembers every request.
-#[derive(Default)]
 pub struct Fake {
     /// When set, command.exec waits this long first.
     pub exec_delay: Mutex<Option<Duration>>,
     pub seen: Mutex<Vec<(String, Value)>>,
     pub sessions: Mutex<HashMap<String, Value>>,
+    /// Recordings (`recording.list` summaries), one per session created and those added.
+    pub recordings: Mutex<Vec<Value>>,
+    /// A real confirmation broker: `confirm.subscribe`, `confirm.list`, `confirm.respond`.
+    pub confirm: Arc<ConfirmBroker>,
+}
+
+impl Default for Fake {
+    fn default() -> Self {
+        Fake {
+            exec_delay: Mutex::new(None),
+            seen: Mutex::new(Vec::new()),
+            sessions: Mutex::new(HashMap::new()),
+            recordings: Mutex::new(Vec::new()),
+            confirm: ConfirmBroker::new(Duration::from_secs(60)),
+        }
+    }
+}
+
+/// A recording summary as `recording.list` gives it.
+pub fn recording_summary(recording_id: &str, session_id: &str) -> Value {
+    json!({
+        "recordingId": recording_id, "sessionId": session_id, "sessionName": "x",
+        "profile": "default", "startedAt": "2026-12-04T00:00:00Z", "endedAt": null,
+        "running": false, "keep": false, "screen": "recorded", "screenBytes": 100,
+        "totalBytes": 1000, "commands": 1, "failed": 0, "denied": 0, "human": 0,
+    })
 }
 
 fn err(code: &str, m: String) -> Response {
@@ -78,6 +104,10 @@ impl Handler for Fake {
                 }
                 let mut stored = info.clone();
                 stored["token"] = json!(format!("tok{}", n));
+                self.recordings
+                    .lock()
+                    .unwrap()
+                    .push(recording_summary(&format!("r_{}", &id[2..]), &id));
                 self.sessions
                     .lock()
                     .unwrap()
@@ -131,10 +161,57 @@ impl Handler for Fake {
                     _ => err(codes::SESSION_NOT_FOUND, format!("no session {sid}")),
                 }
             }
+            "recording.list" => {
+                let list = self.recordings.lock().unwrap().clone();
+                let total: u64 = list.iter().filter_map(|r| r["totalBytes"].as_u64()).sum();
+                ok(json!({ "recordings": list, "totalBytes": total, "keptBytes": 0 }))
+            }
+            "recording.model" | "recording.frame" | "recording.get" | "recording.keep"
+            | "recording.delete" => {
+                let id = p["recordingId"].as_str().unwrap_or("");
+                let known = self
+                    .recordings
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["recordingId"] == id);
+                match (known, req.method.as_str()) {
+                    (false, "recording.frame") => {
+                        err(codes::FILE_NOT_FOUND, "no such frame".into())
+                    }
+                    (false, _) => err(codes::RECORDING_NOT_FOUND, "no such recording".into()),
+                    (true, "recording.frame") => {
+                        ok(json!({ "name": p["name"], "bytes": 4, "data": "UE5HIQ==" }))
+                    }
+                    (true, "recording.model") => {
+                        ok(json!({ "recordingId": id, "actions": [], "frames": [] }))
+                    }
+                    (true, _) => ok(json!({})),
+                }
+            }
+            "confirm.list" | "confirm.respond" => {
+                match confirm_method(&self.confirm, &req.method, p).unwrap() {
+                    Ok(v) => ok(v),
+                    Err(e) => Response {
+                        jsonrpc: "2.0".into(),
+                        id: 0,
+                        result: None,
+                        error: Some(e),
+                    },
+                }
+            }
             other => err(codes::UNKNOWN_METHOD, format!("unknown method {other:?}")),
         };
         r.id = req.id;
         r
+    }
+
+    fn confirm_subscription(&self) -> Result<ConfirmSubscription, RpcError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(("confirm.subscribe".into(), json!({})));
+        self.confirm.subscribe()
     }
 }
 

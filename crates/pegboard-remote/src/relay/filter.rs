@@ -58,7 +58,8 @@ impl Peer {
         }
     }
 
-    fn owns(&self, info: &SessionInfo) -> bool {
+    /// Whether `info` is a session this device made through this relay.
+    pub fn owns(&self, info: &SessionInfo) -> bool {
         info.origin
             .as_ref()
             .is_some_and(|o| o.via == self.via && o.device == self.device)
@@ -72,6 +73,11 @@ pub trait DaemonLink: Send + Sync {
     fn browser_start(&self) -> Result<bool, RpcError>;
     /// Whether the browser is the Pegboard fork (stopping it quits the app).
     fn is_fork(&self) -> bool;
+    /// `confirm.subscribe` on a connection of its own, its answer read: the daemon's
+    /// confirmation notices follow on it, one JSON line each, until it is dropped.
+    fn confirm_subscribe(&self) -> Result<std::os::unix::net::UnixStream, RpcError> {
+        Err(unknown_method("confirm.subscribe"))
+    }
 }
 
 /// The daemon of this pegboard home: a new connection for every request (design K18).
@@ -91,6 +97,38 @@ impl DaemonLink for LocalDaemon {
     fn is_fork(&self) -> bool {
         pegboard_core::settings::BrowserSettings::load(&self.paths)
             .is_ok_and(|s| s.kind == pegboard_core::settings::BrowserKind::Fork)
+    }
+
+    fn confirm_subscribe(&self) -> Result<std::os::unix::net::UnixStream, RpcError> {
+        use std::io::{Read, Write};
+        let io = |e: std::io::Error| RpcError {
+            code: codes::NOT_RUNNING.into(),
+            message: format!("the daemon's confirmations cannot be read: {}", e.kind()),
+            data: None,
+        };
+        let mut s = std::os::unix::net::UnixStream::connect(&self.paths.socket).map_err(io)?;
+        s.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .map_err(io)?;
+        s.write_all(
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"confirm.subscribe\",\"params\":{}}\n",
+        )
+        .map_err(io)?;
+        // The answer line, a byte at a time: the notices after it stay on the socket.
+        let mut line = Vec::new();
+        let mut b = [0u8; 1];
+        while b[0] != b'\n' {
+            if s.read(&mut b).map_err(io)? == 0 || line.len() > 64 * 1024 {
+                return Err(io(std::io::ErrorKind::UnexpectedEof.into()));
+            }
+            line.push(b[0]);
+        }
+        let r: Response = serde_json::from_slice(&line)
+            .map_err(|_| io(std::io::ErrorKind::InvalidData.into()))?;
+        if let Some(e) = r.error {
+            return Err(e);
+        }
+        s.set_read_timeout(None).map_err(io)?;
+        Ok(s)
     }
 }
 

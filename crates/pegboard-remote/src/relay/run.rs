@@ -8,8 +8,12 @@
 
 use super::audit::Audit;
 use super::caps::Caps;
+use super::channels::{self, Ctx};
 use super::claims::{Canon, Claims, Events, Status};
+use super::confirm::{Confirms, Feed};
 use super::filter::{self, DaemonLink, Peer};
+use super::recording::Origins;
+use super::screen::Credit;
 use crate::account;
 use crate::error::RemoteError;
 use crate::keystore::KeyStore;
@@ -17,7 +21,7 @@ use crate::server_api::ServerApi;
 use crate::state::{self, RemoteState};
 use futures_util::{SinkExt, StreamExt};
 use pegboard_protocol::Request;
-use pegboard_tunnel::channel::{self, AcceptPayload, Channel};
+use pegboard_tunnel::channel::{self, AcceptPayload, Channel, Opened, Session};
 use pegboard_tunnel::frame::{Notice, RelayFrame};
 use pegboard_tunnel::log::{self, Level, SignedEntry, State};
 use pegboard_tunnel::{Kind, MemberId};
@@ -76,6 +80,8 @@ struct LogView {
 
 struct StreamHandle {
     device: MemberId,
+    /// The channel named inside the handshake, once it is read.
+    channel: Option<Channel>,
     tx: mpsc::UnboundedSender<Vec<u8>>,
 }
 
@@ -88,6 +94,8 @@ struct Shared {
     api: ServerApi,
     caps: Caps,
     audit: Arc<Audit>,
+    /// Which device made which remote session (the `recording` channel's origin check).
+    origins: Arc<Origins>,
     /// Heads devices showed beyond the canonical log, and the entries they brought
     /// (`claims`), with a revision.
     claims: Mutex<(u64, Claims)>,
@@ -298,10 +306,12 @@ impl Shared {
         self.log.lock().unwrap().state.levels(&self.me(), device)
     }
 
-    /// Closes the streams of devices that lost `use` (or were removed).
+    /// Closes the streams of devices that lost the levels of their stream's channel (or
+    /// were removed): `use` for `core`, `confirm` for `confirm`, and so on.
     /// Streams being served are judged by the canonical log less what brought chains took
     /// away; the others (in their handshake, or bringing entries) by the canonical log, so a
-    /// forged chain cannot cut off the device that comes to dispute it.
+    /// forged chain cannot cut off the device that comes to dispute it. A stream whose
+    /// handshake was not read yet needs some level on this relay.
     fn close_revoked(&self) {
         let serving = self.serving.lock().unwrap().clone();
         let revoked: Vec<(u32, MemberId)> = self
@@ -315,7 +325,10 @@ impl Shared {
                 } else {
                     self.canonical_levels(&h.device)
                 };
-                !lv.contains(&Level::Use)
+                match h.channel {
+                    Some(ch) => !ch.allowed(&lv),
+                    None => lv.is_empty(),
+                }
             })
             .map(|(id, h)| (*id, h.device.clone()))
             .collect();
@@ -434,6 +447,7 @@ pub async fn run(
         api,
         caps,
         audit: Arc::new(Audit::new(&home)),
+        origins: Arc::new(Origins::load(&home)),
         claims: Mutex::new((0, claims)),
         serving: Mutex::new(HashSet::new()),
         link,
@@ -666,10 +680,11 @@ fn open_stream(shared: &Arc<Shared>, id: u32, device: MemberId, channel: &str) {
         return refuse("busy", "restarting");
     }
     // The quick check by the canonical log: a device a brought chain silenced may still
-    // come to make its claim (the handshake's checks decide).
-    if channel != Channel::Core.as_str() || !shared.canonical_levels(&device).contains(&Level::Use)
-    {
-        return refuse("not_allowed", "no use on this relay");
+    // come to make its claim (the handshake's checks decide). The channel the server names
+    // is not believed (the server may change it): the one inside the handshake is judged.
+    let _ = channel;
+    if shared.canonical_levels(&device).is_empty() {
+        return refuse("not_allowed", "no level on this relay");
     }
     if shared.streams.lock().unwrap().len() >= MAX_STREAMS {
         return refuse("busy", "too many streams");
@@ -679,6 +694,7 @@ fn open_stream(shared: &Arc<Shared>, id: u32, device: MemberId, channel: &str) {
         id,
         StreamHandle {
             device: device.clone(),
+            channel: None,
             tx,
         },
     );
@@ -744,12 +760,10 @@ async fn stream_task(
         );
     }
     // The channel is the one inside the end-to-end handshake, not the server's frame (which
-    // the server could change). Until the phase 5 channels are served (task 6) only `core`.
-    if open.channel != Channel::Core {
-        return refuse(
-            "not_allowed",
-            format!("channel {} is not served", open.channel.as_str()),
-        );
+    // the server could change; design 3a-13).
+    let ch = open.channel;
+    if let Some(h) = shared.streams.lock().unwrap().get_mut(&id) {
+        h.channel = Some(ch);
     }
     // Heads (design 11). A head the relay knows (the canonical log's, or a complete brought
     // chain's) must have the same hash. One beyond: fetch; if the server does not give it, a
@@ -786,8 +800,10 @@ async fn stream_task(
                 "log.withheld",
                 serde_json::json!({ "device": device, "theirs": open.head.seq }),
             );
-            // Only a device that may use this relay (in the canonical log) can make it wait.
-            if !shared.canonical_levels(&device).contains(&Level::Use) {
+            // Only a device that may use this relay (in the canonical log) can make it wait,
+            // and only on a channel its levels open.
+            let canon = shared.canonical_levels(&device);
+            if !canon.contains(&Level::Use) || !ch.allowed(&canon) {
                 return refuse("not_allowed", "no use on this relay".into());
             }
             let (d, h) = (device.clone(), open.head);
@@ -806,8 +822,15 @@ async fn stream_task(
     } else {
         shared.levels_of(&device)
     };
-    if !levels.contains(&Level::Use) {
-        return refuse("not_allowed", "no use on this relay".into());
+    if !ch.allowed(&levels) {
+        return refuse(
+            "not_allowed",
+            format!("no level for the {} channel on this relay", ch.as_str()),
+        );
+    }
+    // This machine may turn login help off (relay.toml, design 9 question 5).
+    if ch == Channel::Credential && !shared.caps.allow_login_help {
+        return refuse("not_allowed", "login help is off on this relay".into());
     }
     let name = shared.name_of(&device);
     // The head this relay takes the device's to be: a device behind it brings the rest.
@@ -830,100 +853,316 @@ async fn stream_task(
     if !catch_up {
         shared.serving.lock().unwrap().insert(id);
     }
-    let mut opened = false;
-    loop {
-        let msg = loop {
-            match tokio::time::timeout(shared.opts.stream_idle, rx.recv()).await {
-                Err(_) => return "idle".into(),
-                Ok(None) => return "closed".into(),
-                Ok(Some(rec)) => match session.open(&rec) {
-                    Ok(Some(m)) => break m,
-                    Ok(None) => continue,
-                    Err(_) => return "bad_record".into(),
-                },
-            }
+    let mut credit = Credit::default();
+    // The stream that made a claim brings the entries for it first; nothing else is served
+    // on it until the claim is complete (any channel: design 3a-1).
+    while catch_up {
+        let msg = match recv_message(
+            &mut session,
+            &mut rx,
+            Some(shared.opts.stream_idle),
+            &mut credit,
+        )
+        .await
+        {
+            Ok(m) => m,
+            Err(why) => return why,
         };
-        // Only now is the device known to hold the session's keys (a replayed first message
-        // gets this far without them).
-        if !opened {
-            opened = true;
-            shared.audit.event(
-                "stream.open",
-                serde_json::json!({ "device": device, "deviceName": name }),
-            );
-        }
         let Ok(req) = serde_json::from_slice::<Request>(&msg) else {
             return "bad_request".into();
         };
-        let resp = if req.method == LOG_METHOD {
-            // Only on the stream that made the claim (review N1).
-            if !catch_up {
-                return "bad_request".into();
-            }
-            let Ok(entries) =
-                serde_json::from_value::<Vec<SignedEntry>>(req.params["entries"].clone())
-            else {
-                return "bad_request".into();
-            };
-            if let Err(why) = shared.bring_entries(&device, &entries) {
-                shared.audit.event(
-                    "log.reject",
-                    serde_json::json!({ "device": device, "why": why }),
-                );
-                return "log_withheld".into();
-            }
-            let (status, top) = match shared.claims.lock().unwrap().1.of(&device) {
-                Some(c) => (c.status, c.top()),
-                None => (Status::Complete, open.head.seq),
-            };
-            match status {
-                Status::Disputed => return "log_fork".into(),
-                Status::Complete => {
-                    catch_up = false;
-                    shared.serving.lock().unwrap().insert(id);
-                }
-                Status::Pending => {}
-            }
-            pegboard_protocol::Response {
-                jsonrpc: "2.0".into(),
-                id: req.id,
-                result: Some(serde_json::json!({ "seq": top })),
-                error: None,
-            }
-        } else {
-            if catch_up || shared.stale() {
-                // Before the claimed entries came, or while any claim waits: nothing served.
-                return "log_withheld".into();
-            }
-            // Levels may have changed since the stream opened.
-            let levels = shared.levels_of(&device);
-            if !levels.contains(&Level::Use) {
-                return "revoked".into();
-            }
-            let peer = Peer::relay(&device, &name, levels);
-            let (link, caps, audit) = (
-                shared.link.clone(),
-                super::caps::effective(&shared.caps, &shared.home, shared.me().as_str()),
-                shared.audit.clone(),
+        if req.method != LOG_METHOD {
+            // Before the claimed entries came: nothing served.
+            return "log_withheld".into();
+        }
+        let Ok(entries) = serde_json::from_value::<Vec<SignedEntry>>(req.params["entries"].clone())
+        else {
+            return "bad_request".into();
+        };
+        if let Err(why) = shared.bring_entries(&device, &entries) {
+            shared.audit.event(
+                "log.reject",
+                serde_json::json!({ "device": device, "why": why }),
             );
-            match tokio::task::spawn_blocking(move || {
-                filter::handle(&*link, &peer, &caps, &audit, &req)
+            return "log_withheld".into();
+        }
+        let (status, top) = match shared.claims.lock().unwrap().1.of(&device) {
+            Some(c) => (c.status, c.top()),
+            None => (Status::Complete, open.head.seq),
+        };
+        match status {
+            Status::Disputed => return "log_fork".into(),
+            Status::Complete => {
+                catch_up = false;
+                shared.serving.lock().unwrap().insert(id);
+            }
+            Status::Pending => {}
+        }
+        let resp = channels::reply(req.id, Ok(serde_json::json!({ "seq": top })));
+        if let Err(why) = send_response(shared, id, &mut session, &resp) {
+            return why;
+        }
+    }
+    let first = match recv_message(
+        &mut session,
+        &mut rx,
+        Some(shared.opts.stream_idle),
+        &mut credit,
+    )
+    .await
+    {
+        Ok(m) => m,
+        Err(why) => return why,
+    };
+    // Only now is the device known to hold the session's keys (a replayed first message
+    // gets this far without them).
+    shared.audit.event(
+        "stream.open",
+        serde_json::json!({ "device": device, "deviceName": name }),
+    );
+    shared.audit.event(
+        "channel.open",
+        serde_json::json!({ "device": device, "deviceName": name, "channel": ch.as_str() }),
+    );
+    let stream = Served {
+        shared,
+        id,
+        device: &device,
+        name: &name,
+        ch,
+    };
+    if ch == Channel::Confirm {
+        stream.confirm(session, rx, first).await
+    } else {
+        stream.requests(session, rx, first, credit).await
+    }
+}
+
+/// The next whole message of a stream; credit records (only the `screen` session takes
+/// them) are added up. `Err`: why the stream ends.
+async fn recv_message(
+    session: &mut Session,
+    rx: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+    idle: Option<Duration>,
+    credit: &mut Credit,
+) -> Result<Vec<u8>, String> {
+    loop {
+        let rec = match idle {
+            Some(t) => match tokio::time::timeout(t, rx.recv()).await {
+                Err(_) => return Err("idle".into()),
+                Ok(r) => r,
+            },
+            None => rx.recv().await,
+        };
+        let Some(rec) = rec else {
+            return Err("closed".into());
+        };
+        match session.open_with_credit(&rec) {
+            Ok(Opened::Message(m)) => return Ok(m),
+            Ok(Opened::Partial) => continue,
+            Ok(Opened::Credit(n)) => credit.add(n),
+            Err(_) => return Err("bad_record".into()),
+        }
+    }
+}
+
+/// Seals one message to the device.
+fn send_json(
+    shared: &Shared,
+    id: u32,
+    session: &mut Session,
+    v: &impl serde::Serialize,
+) -> Result<(), String> {
+    let line = serde_json::to_vec(v).expect("a message serialises");
+    let Ok(records) = session.seal(&line) else {
+        return Err("too_big".into());
+    };
+    for r in records {
+        shared.send(RelayFrame::Data {
+            stream: id,
+            bytes: r,
+        });
+    }
+    Ok(())
+}
+
+fn send_response(
+    shared: &Shared,
+    id: u32,
+    session: &mut Session,
+    resp: &pegboard_protocol::Response,
+) -> Result<(), String> {
+    send_json(shared, id, session, resp)
+}
+
+/// A stream past its checks, being served on its channel.
+struct Served<'a> {
+    shared: &'a Arc<Shared>,
+    id: u32,
+    device: &'a MemberId,
+    name: &'a str,
+    ch: Channel,
+}
+
+impl Served<'_> {
+    /// Before anything is served: the relay is not waiting for a claim, and the device still
+    /// holds the channel's levels. Its levels, or why the stream ends.
+    fn still_allowed(&self) -> Result<Vec<Level>, String> {
+        if self.shared.stale() {
+            // While any claim waits: nothing served.
+            return Err("log_withheld".into());
+        }
+        let levels = self.shared.levels_of(self.device);
+        if !self.ch.allowed(&levels) {
+            return Err("revoked".into());
+        }
+        Ok(levels)
+    }
+
+    fn ctx(&self, levels: Vec<Level>) -> Ctx {
+        let shared = self.shared;
+        let me = shared.me();
+        let caps = super::caps::effective(&shared.caps, &shared.home, me.as_str());
+        let status = if self.ch == Channel::Admin {
+            serde_json::json!({
+                "relay": me,
+                "name": shared.name_of(&me),
+                "version": shared.version,
+                "head": shared.log.lock().unwrap().state.head.seq,
+                "waitingForLog": shared.stale(),
+                "streams": shared.streams.lock().unwrap().len(),
+                "allowLoginHelp": caps.allow_login_help,
+                "confirmOnRelayScreen": caps.confirm_on_relay_screen,
+            })
+        } else {
+            serde_json::Value::Null
+        };
+        Ctx {
+            link: shared.link.clone(),
+            peer: Peer::relay(self.device, self.name, levels),
+            caps,
+            audit: shared.audit.clone(),
+            origins: shared.origins.clone(),
+            status,
+        }
+    }
+
+    /// A request-and-answer channel: `core` (phase 4's filter), `recording`, `admin`,
+    /// `screen`, `credential`.
+    async fn requests(
+        &self,
+        mut session: Session,
+        mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+        first: Vec<u8>,
+        mut credit: Credit,
+    ) -> String {
+        let mut msg = first;
+        loop {
+            let Ok(req) = serde_json::from_slice::<Request>(&msg) else {
+                return "bad_request".into();
+            };
+            if req.method == LOG_METHOD {
+                // Only on the stream that made the claim (review N1).
+                return "bad_request".into();
+            }
+            let levels = match self.still_allowed() {
+                Ok(l) => l,
+                Err(why) => return why,
+            };
+            let ctx = self.ctx(levels);
+            let ch = self.ch;
+            let resp = match tokio::task::spawn_blocking(move || {
+                let r = if ch == Channel::Core {
+                    filter::handle(&*ctx.link, &ctx.peer, &ctx.caps, &ctx.audit, &req)
+                } else {
+                    channels::handle(ch, &ctx, &req)
+                };
+                // The relay stamped this device as the session's origin: kept, for the
+                // `recording` channel's check after the session is gone.
+                if ch == Channel::Core && req.method == "session.create" {
+                    if let Some(sid) = r.result.as_ref().and_then(|v| v["id"].as_str()) {
+                        ctx.origins.record(sid, &ctx.peer.device);
+                    }
+                }
+                r
             })
             .await
             {
                 Ok(r) => r,
                 Err(_) => return "internal".into(),
+            };
+            if let Err(why) = send_response(self.shared, self.id, &mut session, &resp) {
+                return why;
             }
+            msg = match recv_message(
+                &mut session,
+                &mut rx,
+                Some(self.shared.opts.stream_idle),
+                &mut credit,
+            )
+            .await
+            {
+                Ok(m) => m,
+                Err(why) => return why,
+            };
+        }
+    }
+
+    /// The `confirm` channel: long-lived (no idle limit), the daemon's notices passed on as
+    /// they come, the device's requests answered.
+    async fn confirm(
+        &self,
+        mut session: Session,
+        mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+        first: Vec<u8>,
+    ) -> String {
+        let levels = match self.still_allowed() {
+            Ok(l) => l,
+            Err(why) => return why,
         };
-        let line = serde_json::to_vec(&resp).expect("a response serialises");
-        let Ok(records) = session.seal(&line) else {
-            return "too_big".into();
+        let mut confirms = Confirms::new(self.ctx(levels));
+        // Subscribed before the first request is answered, so a `confirm.list` misses none.
+        let mut feed = match Feed::open(self.shared.link.clone()).await {
+            Ok(f) => f,
+            Err(_) => return "busy".into(),
         };
-        for r in records {
-            shared.send(RelayFrame::Data {
-                stream: id,
-                bytes: r,
-            });
+        let mut credit = Credit::default();
+        let mut next = Some(first);
+        loop {
+            if let Some(msg) = next.take() {
+                let Ok(req) = serde_json::from_slice::<Request>(&msg) else {
+                    return "bad_request".into();
+                };
+                if req.method == LOG_METHOD {
+                    return "bad_request".into();
+                }
+                match self.still_allowed() {
+                    Ok(l) => confirms.ctx.peer.levels = l,
+                    Err(why) => return why,
+                }
+                let resp = confirms.request(&req).await;
+                if let Err(why) = send_response(self.shared, self.id, &mut session, &resp) {
+                    return why;
+                }
+            }
+            tokio::select! {
+                m = recv_message(&mut session, &mut rx, None, &mut credit) => match m {
+                    Ok(m) => next = Some(m),
+                    Err(why) => return why,
+                },
+                n = feed.next() => {
+                    let Some(n) = n else { return "daemon_gone".into() };
+                    match self.still_allowed() {
+                        Ok(l) => confirms.ctx.peer.levels = l,
+                        Err(why) => return why,
+                    }
+                    if let Some(out) = confirms.notice(&n).await {
+                        if let Err(why) = send_json(self.shared, self.id, &mut session, &out) {
+                            return why;
+                        }
+                    }
+                }
+            }
         }
     }
 }
