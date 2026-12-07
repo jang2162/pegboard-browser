@@ -78,6 +78,16 @@ pub fn require(home: &Path, kind: Kind) -> Result<RemoteState, RemoteError> {
 }
 
 pub fn save(home: &Path, st: &RemoteState) -> Result<(), RemoteError> {
+    // The daemon's account role and a CLI command share the file: a head older than the
+    // one on disk (of the same account) is never written over it.
+    if let Ok(Some(on_disk)) = load(home, st.kind()) {
+        if on_disk.account == st.account && on_disk.head.seq > st.head.seq {
+            let mut keep = st.clone();
+            keep.head = on_disk.head;
+            let bytes = serde_json::to_vec_pretty(&keep).expect("state serialises");
+            return write_private(&state_path(home, st.kind()), &bytes);
+        }
+    }
     let bytes = serde_json::to_vec_pretty(st).expect("state serialises");
     write_private(&state_path(home, st.kind()), &bytes)
 }

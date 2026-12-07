@@ -1898,6 +1898,32 @@ mod tests {
         assert!(dispatch.contains("codes::UNKNOWN_METHOD"));
     }
 
+    /// Phase 5 (S2, S38): what a viewing device does with remote browsers and the account
+    /// is the page's alone; the socket's dispatch names none of it, and no remote or account
+    /// code is reachable from it.
+    #[test]
+    fn socket_offers_no_viewer_methods() {
+        let src = include_str!("service.rs");
+        let start = src.find("    async fn dispatch(").unwrap();
+        let end = start + src[start..].find("\n    fn status(").unwrap();
+        let dispatch = &src[start..end];
+        for prefix in [
+            "\"remote.",
+            "\"account.",
+            "\"assist.viewer.",
+            "\"settings.sync.",
+            "\"policy.local.",
+        ] {
+            assert!(
+                !dispatch.contains(prefix),
+                "{prefix} in the socket's dispatch"
+            );
+        }
+        for word in ["pegboard_remote", "acctkey", "KeyStore", "sync::publish"] {
+            assert!(!dispatch.contains(word), "{word} in the socket's dispatch");
+        }
+    }
+
     #[test]
     fn oversized_argv_is_refused() {
         let words = |n: usize, len: usize| vec!["a".repeat(len); n];

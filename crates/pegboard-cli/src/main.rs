@@ -1553,6 +1553,12 @@ fn daemon_main(paths: &Paths, cdp_pipe: bool) -> Result<(), RpcError> {
             None => DaemonStart::Launch(launch_config()?),
         };
         let daemon = Daemon::start(paths.clone(), how).await?;
+        // The account role (phase 5 S2): settings read, newcomers given the account key.
+        let _account = pegboard_remote::agent::AccountAgent::start(
+            paths.home.clone(),
+            pegboard_remote::keystore::default_store(),
+            agent_period(),
+        );
         if cdp_pipe {
             close_pipe_write_on_usr1()?;
         }
@@ -1589,6 +1595,16 @@ fn daemon_main(paths: &Paths, cdp_pipe: bool) -> Result<(), RpcError> {
     });
     let _ = std::fs::remove_file(&pid_file);
     result.map_err(|e: anyhow::Error| error(codes::INTERNAL, format!("{e:#}")))
+}
+
+/// How often the account role reads the log: a minute (a test may set
+/// `PEGBOARD_TEST_AGENT_MS`).
+fn agent_period() -> Duration {
+    pegboard_core::testenv::var("PEGBOARD_TEST_AGENT_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| (10..=600_000).contains(ms))
+        .map(Duration::from_millis)
+        .unwrap_or(pegboard_remote::agent::PERIOD)
 }
 
 /// Test-only (`PEGBOARD_TEST_PIPE_CLOSE_ON_USR1=1` with test hooks): on SIGUSR1 the hosted
