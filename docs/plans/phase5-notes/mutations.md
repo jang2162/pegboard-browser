@@ -61,3 +61,27 @@
 |---|---|
 | 판 보고가 실패해도 성공으로 표시 | `the_rules_report_is_retried_until_it_succeeds` 잡음 |
 | 일주일 지난 features 행도 그대로 줌 | `features_are_reported_by_each_member_about_itself` 잡음 |
+
+## 작업 4: 설정 동기화 (fb3105a, f60db8d)
+
+| 변형 | 잡은 시험 |
+|---|---|
+| `tighten`의 `deny`를 교집합으로 | `tighten_is_never_wider_than_local/_synced`, `per_field_directions_match_the_design_table` 잡음 |
+| `maxAgeDays`를 max로 | `per_field_directions_match_the_design_table` 잡음 |
+| `check_session`이 `deny` 분류의 `--allow`를 거절 대신 조용히 뺌 | 처음엔 **살아남음** → 시험 보강 뒤 `request_wider_than_effective_is_refused_with_sync_cap` 잡음 |
+| 열린 세션에서 `forbidRecordExtras` 빼기 제거 | 처음엔 **살아남음** → `open_sessions_lose_record_extras_the_rules_forbid` 추가로 잡음 |
+| 가드의 `policy_of`가 조임을 무시 | `tightening_applies_to_open_sessions_and_loosening_waits`(e2e, 순정 Chrome) 잡음 |
+| 서버 PUT의 크기·해시 대조 제거 | `blob_put_requires_the_logged_hash` 잡음 |
+| `remove` 뒤 세대 교체 호출 제거 | `remove_rotates_the_epoch_and_reseals` 잡음 |
+| 승인 뒤 `key.wrap` 호출 제거 | `settings_from_one_device_apply_on_the_other_and_the_relay` 잡음 |
+| `publish`의 `based_on` 대조 제거 | `concurrent_edits_get_409_and_rebase` 잡음 |
+| 릴레이 `effective`가 동기화 caps 무시 | `settings_from_one_device_apply_on_the_other_and_the_relay` 잡음 |
+| 처음 읽기 실패 때 unreadable을 쓰지 않음 | 처음엔 **살아남음** → `server_cannot_read_change_or_roll_back_settings`에 단계 추가로 잡음 |
+
+## 작업 5 일부: 계정 역할 (4b87515)
+
+| 변형 | 잡은 시험 |
+|---|---|
+| `state::save`의 옛 머리 가드 제거 | `agent_and_cli_share_remote_json_without_losing_the_head` 잡음 |
+| 에이전트 한 바퀴에서 `settings::apply` 제거 | `agent_keeps_this_devices_settings_read` 잡음 |
+| 소켓 디스패치에 `account.grant` 추가 | `socket_offers_no_viewer_methods` 잡음 |
