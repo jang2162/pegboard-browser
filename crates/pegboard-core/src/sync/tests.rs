@@ -289,6 +289,7 @@ fn synced_file_reads_fail_closed() {
     let f = SyncedFile::Known {
         settings: s.clone(),
         hash: None,
+        behind: None,
     };
     std::fs::write(&p, serde_json::to_vec(&f).unwrap()).unwrap();
     assert_eq!(Synced::load_from(&p), Synced::Known(s));
@@ -315,6 +316,7 @@ fn the_device_and_relay_files_both_only_tighten() {
         let f = SyncedFile::Known {
             settings: s.clone(),
             hash: None,
+            behind: None,
         };
         std::fs::write(dir.path().join(name), serde_json::to_vec(&f).unwrap()).unwrap();
     };
@@ -352,18 +354,17 @@ fn the_device_and_relay_files_both_only_tighten() {
     assert_eq!(r.profiles, Some(vec!["work".to_string()]));
     assert_eq!(r.deny, vec![ActionClass::Upload]);
     assert_eq!(r.max_sessions, Some(4));
-    // Either file unreadable: no new session, and the other file still tightens (security
-    // review C1).
+    // The relay file unreadable: the device's settings still tighten, and only the relay's
+    // caps stop sessions (security review I-5); the device file unreadable: no new session
+    // here, and the relay's settings still tighten (C1).
     std::fs::write(dir.path().join(SYNCED_RELAY_FILE), b"{").unwrap();
-    assert_eq!(
-        Synced::load(&paths),
-        Synced::Unreadable {
-            last: Some(a.clone())
-        }
-    );
+    assert_eq!(Synced::load(&paths), Synced::Known(a.clone()));
+    write(SYNCED_RELAY_FILE, &b);
+    std::fs::write(dir.path().join(SYNCED_FILE), b"{").unwrap();
     let r = synced_rules(&Synced::load(&paths));
     assert!(r.unreadable);
-    assert_eq!(r.deny, vec![ActionClass::Eval]);
+    assert!(r.forbid_clipboard);
+    write(SYNCED_FILE, &a);
     std::fs::remove_file(dir.path().join(SYNCED_RELAY_FILE)).unwrap();
     assert_eq!(Synced::load(&paths), Synced::Known(a));
 }
@@ -427,11 +428,11 @@ fn a_broken_config_keeps_the_last_policy_and_new_settings_still_tighten() {
     std::fs::write(&paths.config, "[policy]\ndeny = [\"eval\"]\n").unwrap();
     let mut r = RulesReader::default();
     let base = RecordingConfig::default();
-    let (rules, _) = r.read(&paths, None, &base, false).unwrap();
+    let (rules, _) = r.read(&paths, None, &base, false, false).unwrap();
     assert_eq!(rules.deny, vec![ActionClass::Eval]);
     assert!(!rules.unreadable);
     assert!(
-        r.read(&paths, None, &base, false).is_none(),
+        r.read(&paths, None, &base, false, false).is_none(),
         "nothing changed"
     );
     std::fs::write(&paths.config, "[policy\n").unwrap();
@@ -443,20 +444,21 @@ fn a_broken_config_keeps_the_last_policy_and_new_settings_still_tighten() {
         serde_json::to_vec(&SyncedFile::Known {
             settings: s,
             hash: None,
+            behind: None,
         })
         .unwrap(),
     )
     .unwrap();
-    let (rules, rec) = r.read(&paths, None, &base, false).unwrap();
+    let (rules, rec) = r.read(&paths, None, &base, false, false).unwrap();
     assert_eq!(rules.deny, vec![ActionClass::Eval]);
     assert!(rules.forbid_clipboard);
     assert!(rec.screen_off_domains.contains(&"bank.example".to_string()));
     // Same length, other content: read again.
     std::fs::write(&paths.config, "[policx\n").unwrap();
-    assert!(r.read(&paths, None, &base, false).is_some());
+    assert!(r.read(&paths, None, &base, false, false).is_some());
     // The synced file stops reading: what was known keeps tightening.
     std::fs::write(synced_path(&paths), b"{").unwrap();
-    let (rules, rec) = r.read(&paths, None, &base, false).unwrap();
+    let (rules, rec) = r.read(&paths, None, &base, false, false).unwrap();
     assert!(rules.unreadable);
     assert!(rules.forbid_clipboard);
     assert!(rec.screen_off_domains.contains(&"bank.example".to_string()));
@@ -466,7 +468,7 @@ fn a_broken_config_keeps_the_last_policy_and_new_settings_still_tighten() {
     std::fs::create_dir_all(paths2.config.parent().unwrap()).unwrap();
     std::fs::write(&paths2.config, "[policy\n").unwrap();
     let (rules, _) = RulesReader::default()
-        .read(&paths2, None, &base, true)
+        .read(&paths2, None, &base, true, false)
         .unwrap();
     assert!(rules.unreadable);
 }
@@ -567,4 +569,93 @@ proptest! {
         }
         prop_assert_eq!(out.max_total_gb, local.max_total_gb);
     }
+}
+
+/// Security review I-1: the device file breaking while the relay file reads keeps what the
+/// device file said (deny, screen-off domains), not only the relay's.
+#[test]
+fn one_file_breaking_keeps_what_it_said_beside_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::paths::paths_in(dir.path());
+    let known = |s: &SyncedSettings| {
+        serde_json::to_vec(&SyncedFile::Known {
+            settings: s.clone(),
+            hash: None,
+            behind: None,
+        })
+        .unwrap()
+    };
+    let mut d = SyncedSettings::new(1);
+    d.policy.deny = vec![ActionClass::Eval];
+    d.recording.screen_off_domains = vec!["bank.example".into()];
+    d.recording.max_age_days = Some(5);
+    let mut r = SyncedSettings::new(1);
+    r.policy.forbid_clipboard = true;
+    std::fs::write(synced_path(&paths), known(&d)).unwrap();
+    std::fs::write(synced_relay_path(&paths), known(&r)).unwrap();
+    let mut reader = RulesReader::default();
+    let base = RecordingConfig::default();
+    reader.read(&paths, None, &base, true, false).unwrap();
+    std::fs::write(synced_path(&paths), b"{").unwrap();
+    let (rules, rec) = reader.read(&paths, None, &base, false, false).unwrap();
+    assert!(rules.unreadable);
+    assert_eq!(rules.deny, vec![ActionClass::Eval]);
+    assert!(rules.forbid_clipboard);
+    assert!(rec.screen_off_domains.contains(&"bank.example".to_string()));
+    assert_eq!(rec.max_age_days, 5);
+    // The relay file breaking instead: new local sessions go on; both still tighten.
+    std::fs::write(synced_path(&paths), known(&d)).unwrap();
+    std::fs::write(synced_relay_path(&paths), b"{").unwrap();
+    let (rules, _) = reader.read(&paths, None, &base, false, false).unwrap();
+    assert!(!rules.unreadable);
+    assert!(rules.forbid_clipboard);
+    assert_eq!(rules.deny, vec![ActionClass::Eval]);
+}
+
+#[test]
+fn open_sessions_without_a_domain_reach_no_site_once_one_is_required() {
+    let r = Rules {
+        require_allow_domain: true,
+        ..Rules::default()
+    };
+    let open = tighten_open(&SessionPolicy::default(), &r);
+    assert_eq!(open.allow_domains, vec![NO_SITE.to_string()]);
+    let with = SessionPolicy {
+        allow_domains: vec!["a.example".into()],
+        ..SessionPolicy::default()
+    };
+    assert_eq!(tighten_open(&with, &r).allow_domains, with.allow_domains);
+}
+
+/// Review m-1: a loosening of the synced recording settings waits while sessions are open.
+#[test]
+fn synced_recording_loosens_only_when_no_session_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::paths::paths_in(dir.path());
+    let write = |s: &SyncedSettings| {
+        std::fs::write(
+            synced_path(&paths),
+            serde_json::to_vec(&SyncedFile::Known {
+                settings: s.clone(),
+                hash: None,
+                behind: None,
+            })
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let mut strict = SyncedSettings::new(1);
+    strict.recording.screen_off_domains = vec!["bank.example".into()];
+    write(&strict);
+    let mut r = RulesReader::default();
+    let base = RecordingConfig::default();
+    let (_, rec) = r.read(&paths, None, &base, true, true).unwrap();
+    assert!(rec.screen_off_domains.contains(&"bank.example".to_string()));
+    write(&SyncedSettings::new(2));
+    let (_, rec) = r.read(&paths, None, &base, false, true).unwrap();
+    assert!(rec.screen_off_domains.contains(&"bank.example".to_string()));
+    assert!(r.loosening_waits);
+    let (_, rec) = r.read(&paths, None, &base, true, false).unwrap();
+    assert!(rec.screen_off_domains.is_empty());
+    assert!(!r.loosening_waits);
 }

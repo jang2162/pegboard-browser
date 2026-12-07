@@ -221,6 +221,7 @@ async fn bootstrap(
     if !s.bootstrap(account, &e, &st).map_err(ApiError::internal)? {
         return Err(ApiError::conflict("the account has a log already"));
     }
+    app.set_state(account, st.clone());
     drop(s);
     app.audit(
         Some(account),
@@ -230,7 +231,6 @@ async fn bootstrap(
         serde_json::json!({}),
     );
     let id = st.account.clone();
-    app.set_state(account, st);
     Ok(Json(serde_json::json!({ "account": id })))
 }
 

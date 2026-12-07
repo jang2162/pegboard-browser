@@ -104,3 +104,36 @@ async fn agent_changes_the_key_after_a_removal_that_did_not() {
     let r = v.settings().unwrap();
     assert_eq!((r.epoch, r.version), (2, 2));
 }
+
+/// Review m-6: settings left sealed with an older epoch than the log's are sealed again by
+/// a member holding the key.
+#[tokio::test]
+async fn agent_seals_settings_again_after_a_key_change_that_did_not() {
+    let rig = Rig::new().await;
+    let mut st = rig.a.state(Kind::Device).unwrap();
+    let api = account::api_for(&rig.a.home(), &rig.a.store, &st).unwrap();
+    settings::publish(&rig.a.home(), &api, &mut st, SyncedSettings::new(0), None)
+        .await
+        .unwrap();
+    let key = pegboard_tunnel::acctkey::AccountKey::generate(2);
+    account::append_entries(&rig.a.home(), &api, &mut st, |s| {
+        Ok(pegboard_tunnel::log::Op::KeyEpoch {
+            epoch: 2,
+            wraps: pegboard_tunnel::acctkey::wrap_all(&key, s).unwrap(),
+        })
+    })
+    .await
+    .unwrap();
+    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st)
+        .await
+        .unwrap();
+    assert_eq!((v.epoch(), v.settings().unwrap().epoch), (2, 1));
+    pegboard_remote::agent::round(&rig.a.home(), &rig.a.store)
+        .await
+        .unwrap();
+    let (v, _) = account::sync_log(&rig.a.home(), &api, &mut st)
+        .await
+        .unwrap();
+    let r = v.settings().unwrap();
+    assert_eq!((r.epoch, r.version), (2, 2));
+}

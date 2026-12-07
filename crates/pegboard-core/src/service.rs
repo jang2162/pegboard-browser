@@ -661,6 +661,8 @@ impl Daemon {
                 tokio::time::sleep(every).await;
                 let Some(d) = weak.upgrade() else { return };
                 d.refresh_sync(None, false);
+                // Again every round: a close that failed is tried again (review I-2).
+                d.end_sessions_the_rules_forbid();
             }
         });
         // Sessions nobody has used for the idle period are closed like `session close` does.
@@ -723,7 +725,9 @@ impl Daemon {
     /// unshielded; security review I3), and one without `--allow-domain` once the rules
     /// require it. Tightening takes effect at once (design 6.4.4).
     fn end_sessions_the_rules_forbid(&self) {
-        let rules = self.sessions.rules().get();
+        // The rules as they are now: a session made after a loosening may ask for what
+        // they allow again.
+        let rules = self.sessions.rules().for_new();
         let ids: Vec<SessionId> = self
             .sessions
             .list()
@@ -1167,6 +1171,8 @@ impl Daemon {
             return Err(rpc_error(codes::NOT_RUNNING, "pegboard is shutting down"));
         }
         self.changed(&[Topic::Sessions, Topic::Recordings]);
+        // Rules that tightened while it was being made reach it too (review I-3).
+        self.end_sessions_the_rules_forbid();
         Ok(SessionInfo {
             token: Some(token),
             ..info
@@ -1740,7 +1746,11 @@ impl Daemon {
         // rules over newer ones (security review I2).
         let mut memo = self.sync_memo.lock().unwrap();
         let in_force = (*self.recording.get()).clone();
-        let Some((rules, new)) = memo.read(&self.paths, local_recording, &in_force, force) else {
+        let open = !self.sessions.list().is_empty();
+        // A loosening that waited for the open sessions: now that none is open.
+        let force = force || (memo.loosening_waits && !open);
+        let Some((rules, new)) = memo.read(&self.paths, local_recording, &in_force, force, open)
+        else {
             return;
         };
         let forbid = (rules.forbid_clipboard, rules.require_allow_domain);

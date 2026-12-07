@@ -12,7 +12,7 @@ use crate::account::{append_entries, sync_log, sync_log_entries};
 use crate::error::RemoteError;
 use crate::server_api::ServerApi;
 use crate::state::{self, RemoteState};
-use pegboard_core::sync::{SyncedFile, SyncedSettings, SYNCED_FILE, SYNCED_RELAY_FILE};
+use pegboard_core::sync::{Behind, SyncedFile, SyncedSettings, SYNCED_FILE, SYNCED_RELAY_FILE};
 use pegboard_tunnel::acctkey::{self, AccountKey};
 use pegboard_tunnel::log::{Op, State};
 use pegboard_tunnel::{Kind, MemberId};
@@ -99,10 +99,24 @@ pub async fn apply(
         return Ok(Pulled::None);
     };
     let before = read_file(&path);
+    // A file that is there but does not parse is never overwritten with "unreadable": the
+    // daemon keeps what it knew from it in memory, and that would forget it for good
+    // (security review I-1). Settings read now replace it.
+    let corrupt = before.is_none() && path.exists();
     let hash = pegboard_tunnel::b64(&r.hash);
-    if let Some(SyncedFile::Known { settings, hash: h }) = &before {
+    if let Some(SyncedFile::Known {
+        settings, hash: h, ..
+    }) = &before
+    {
         if settings.version == r.version && h.as_deref() == Some(hash.as_str()) {
             return Ok(Pulled::Known(settings.clone()));
+        }
+        // Never back to an older version (a log whose tail is hidden; review m-5).
+        if settings.version > r.version {
+            return Ok(Pulled::Kept {
+                version: r.version,
+                why: "the log shows an older version than this member read".into(),
+            });
         }
     }
     // What this member read before keeps tightening while the newer settings cannot be
@@ -119,15 +133,43 @@ pub async fn apply(
     let key = match acctkey::key_for(verified, r.epoch, me, api.keys()) {
         Ok(Some(k)) => k,
         Ok(None) | Err(_) => {
-            write_file(&path, &unreadable)?;
+            if !corrupt {
+                write_file(&path, &unreadable)?;
+            }
             return Ok(Pulled::NoKey { version: r.version });
         }
     };
     let kept = |why: String| -> Result<Pulled, RemoteError> {
-        // Settings read before stay in force; nothing read before (no file, or a file that
-        // says there are none while the log names some) is unreadable: no new session.
-        if !matches!(before, Some(SyncedFile::Known { .. })) {
-            write_file(&path, &unreadable)?;
+        match &before {
+            // Settings read before stay in force; the file says since when a newer version
+            // is not read (review m-4).
+            Some(SyncedFile::Known {
+                settings,
+                hash,
+                behind,
+            }) => {
+                if behind.as_ref().map(|b| b.version) != Some(r.version) {
+                    let since = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    write_file(
+                        &path,
+                        &SyncedFile::Known {
+                            settings: settings.clone(),
+                            hash: hash.clone(),
+                            behind: Some(Behind {
+                                version: r.version,
+                                since,
+                            }),
+                        },
+                    )?;
+                }
+            }
+            // Nothing read before (no file, or a file that says there are none while the
+            // log names some) is unreadable: no new session.
+            _ if !corrupt => write_file(&path, &unreadable)?,
+            _ => {}
         }
         Ok(Pulled::Kept {
             version: r.version,
@@ -170,6 +212,7 @@ pub async fn apply(
         &SyncedFile::Known {
             settings: settings.clone(),
             hash: Some(hash),
+            behind: None,
         },
     )?;
     Ok(Pulled::Known(settings))
@@ -391,6 +434,35 @@ pub async fn rotate_after_remove(
     };
     let _ = ensure_key(home, api, st).await?;
     if let Some(s) = readable {
+        let v = s.version;
+        publish(home, api, st, s, Some(v)).await?;
+    }
+    Ok(())
+}
+
+/// Settings still sealed with an older epoch than the log's (the device that changed the
+/// key stopped before sealing them again): a member holding both keys seals them again, so
+/// members that joined since can read them (security review m-6). Nothing to do otherwise.
+pub async fn reseal_old_epoch(
+    home: &Path,
+    api: &ServerApi,
+    st: &mut RemoteState,
+) -> Result<(), RemoteError> {
+    let (verified, _) = sync_log(home, api, st).await?;
+    let Some(r) = verified.settings().copied() else {
+        return Ok(());
+    };
+    if st.kind() != Kind::Device
+        || verified.epoch_stale()
+        || r.epoch >= verified.epoch()
+        || !matches!(
+            acctkey::current_key(&verified, &st.me, api.keys()),
+            Ok(Some(_))
+        )
+    {
+        return Ok(());
+    }
+    if let Some(s) = current(home, api, st).await? {
         let v = s.version;
         publish(home, api, st, s, Some(v)).await?;
     }

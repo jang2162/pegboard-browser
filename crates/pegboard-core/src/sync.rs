@@ -28,6 +28,8 @@ use crate::recording::config::RecordingConfig;
 pub const SYNCED_FILE: &str = "synced.json";
 /// The file the remote side writes as a relay.
 pub const SYNCED_RELAY_FILE: &str = "synced-relay.json";
+/// The only allowed domain of an open session that lacks one when the rules require it.
+pub const NO_SITE: &str = "no-site.invalid";
 /// Most entries in one list (domains, classes, profiles, relays).
 pub const MAX_LIST: usize = 500;
 
@@ -190,6 +192,10 @@ pub enum SyncedFile {
         settings: SyncedSettings,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hash: Option<String>,
+        /// The log names a newer version this member could not have yet (the server
+        /// withholds the blob, or it did not open): shown as a warning once it lasts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behind: Option<Behind>,
     },
     Unreadable {
         version: u64,
@@ -198,18 +204,31 @@ pub enum SyncedFile {
     },
 }
 
+/// A newer version the log names, and since when (Unix seconds) it is not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Behind {
+    pub version: u64,
+    pub since: u64,
+}
+
 impl Synced {
-    /// Reads both files and keeps the narrower of each field (`merge`). A file that does not
-    /// read is `Unreadable` (with nothing known from it).
+    /// Reads both files (`combine`).
     pub fn load(paths: &Paths) -> Synced {
-        Synced::load_from(&synced_path(paths)).merge(Synced::load_from(&synced_relay_path(paths)))
+        Synced::combine(
+            Synced::load_from(&synced_path(paths)),
+            Synced::load_from(&synced_relay_path(paths)),
+        )
     }
 
-    /// The two together, each field the narrower (design 6.4.2's directions). Either side
-    /// unreadable makes the whole unreadable, but what either side knows still tightens.
-    pub fn merge(self, other: Synced) -> Synced {
-        let unreadable = self.is_unreadable() || other.is_unreadable();
-        let known = match (self.into_tightening(), other.into_tightening()) {
+    /// This machine's settings as a device of one account and as a relay of another: each
+    /// field the narrower of the two. Only the device's own settings being unreadable stops
+    /// new sessions here: the relay's stop only remote sessions (the relay's caps), so one
+    /// account cannot stop all of the machine (security review I-5). What either knows
+    /// always tightens.
+    pub fn combine(device: Synced, relay: Synced) -> Synced {
+        let unreadable = device.is_unreadable();
+        let known = match (device.into_tightening(), relay.into_tightening()) {
             (None, x) | (x, None) => x,
             (Some(a), Some(b)) => Some(merge_settings(a, b)),
         };
@@ -232,9 +251,15 @@ impl Synced {
     }
 
     pub fn load_from(path: &Path) -> Synced {
-        let bytes = match std::fs::read(path) {
+        Synced::from_read(std::fs::read(path).map_err(|e| e.kind()))
+    }
+
+    /// A file's form from what reading it gave. A file that is not there is `None`; one that
+    /// does not read is `Unreadable` with nothing known from it.
+    pub fn from_read(read: Result<Vec<u8>, std::io::ErrorKind>) -> Synced {
+        let bytes = match read {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Synced::None,
+            Err(std::io::ErrorKind::NotFound) => return Synced::None,
             Err(_) => return Synced::Unreadable { last: None },
         };
         match serde_json::from_slice::<SyncedFile>(&bytes) {
@@ -564,6 +589,11 @@ pub fn tighten_open(policy: &SessionPolicy, rules: &Rules) -> SessionPolicy {
     if rules.forbid_private_network {
         p.allow_private_network = false;
     }
+    // A session without `--allow-domain` once the rules require one: no site at all until
+    // it closes (the daemon closes it; review m-2). The name is reserved and never resolves.
+    if rules.require_allow_domain && p.allow_domains.is_empty() {
+        p.allow_domains = vec![NO_SITE.to_string()];
+    }
     // What the recorder keeps of an open session was fixed when it started; the copy here
     // keeps `policy()` honest about what the rules allow from now on.
     p.record.retain(|x| !rules.forbid_record_extras.contains(x));
@@ -573,25 +603,41 @@ pub fn tighten_open(policy: &SessionPolicy, rules: &Rules) -> SessionPolicy {
 /// A file's bytes (or none), to notice any change (the files are small: `config.toml` and
 /// the synced files, 64 KiB or less).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FileStamp(Option<Vec<u8>>);
+struct FileStamp(Result<Vec<u8>, std::io::ErrorKind>);
 
 impl FileStamp {
     fn of(path: &Path) -> FileStamp {
-        FileStamp(std::fs::read(path).ok())
+        FileStamp(std::fs::read(path).map_err(|e| e.kind()))
     }
 }
 
 /// What the daemon last read of the machine's rules (`config.toml`'s `[policy]` and
 /// `[recording]`, the synced files), so that a file that stops reading keeps what it said:
 /// a broken `config.toml` keeps the last `[policy]` that read, and new synced settings
-/// still tighten it (security review I1); a synced file that stops reading keeps tightening
-/// with what was known (C1).
+/// still tighten it (security review I1); each synced file that stops reading keeps
+/// tightening with what was known from it (C1, I-1).
 #[derive(Default)]
 pub struct RulesReader {
     seen: Option<(FileStamp, FileStamp, FileStamp)>,
     local: Option<LocalPolicy>,
     local_recording: Option<RecordingConfig>,
-    synced: Synced,
+    device: Synced,
+    relay: Synced,
+    /// The strictest synced settings seen while sessions were open (their recording part
+    /// tightens what is recorded): loosening waits until none is open (review m-1).
+    open_synced: Option<SyncedSettings>,
+    /// A loosening of the synced recording settings waits for the open sessions to end.
+    pub loosening_waits: bool,
+}
+
+/// A synced file read again: when it does not read at all, what was known from it before.
+fn keep_known(now: Synced, before: &mut Synced) -> Synced {
+    let now = match now {
+        Synced::Unreadable { last: None } => std::mem::take(before).unreadable(),
+        x => x,
+    };
+    *before = now.clone();
+    now
 }
 
 impl RulesReader {
@@ -599,12 +645,14 @@ impl RulesReader {
     /// (and not `force`, and no `saved` recording settings). `saved`: recording settings
     /// just saved (instead of the file's); `in_force`: those in force now (the base when
     /// `[recording]` never read).
+    /// `sessions_open`: whether any session is open now.
     pub fn read(
         &mut self,
         paths: &Paths,
         saved: Option<RecordingConfig>,
         in_force: &RecordingConfig,
         force: bool,
+        sessions_open: bool,
     ) -> Option<(Rules, RecordingConfig)> {
         let stamps = (
             FileStamp::of(&paths.config),
@@ -614,13 +662,22 @@ impl RulesReader {
         if !force && saved.is_none() && self.seen.as_ref() == Some(&stamps) {
             return None;
         }
-        self.seen = Some(stamps);
-        let mut synced = Synced::load(paths);
-        if let Synced::Unreadable { last: None } = synced {
-            synced = std::mem::take(&mut self.synced).unreadable();
-        }
-        self.synced = synced.clone();
-        match LocalPolicy::load(paths) {
+        let device = keep_known(Synced::from_read(stamps.1 .0.clone()), &mut self.device);
+        let relay = keep_known(Synced::from_read(stamps.2 .0.clone()), &mut self.relay);
+        let synced = Synced::combine(device, relay);
+        let file = paths.config.display();
+        // The bytes just read, once (review m-3).
+        let text = match &stamps.0 .0 {
+            Ok(b) => Ok(Some(String::from_utf8_lossy(b).into_owned())),
+            Err(std::io::ErrorKind::NotFound) => Ok(None),
+            Err(e) => Err(format!("{file}: {e}")),
+        };
+        let local = match &text {
+            Ok(Some(t)) => LocalPolicy::parse(t).map_err(|e| format!("{file}: {e}")),
+            Ok(None) => Ok(LocalPolicy::default()),
+            Err(e) => Err(e.clone()),
+        };
+        match local {
             Ok(local) => self.local = Some(local),
             Err(e) => eprintln!("pegboard: {e}; the last [policy] that read stays"),
         }
@@ -632,15 +689,31 @@ impl RulesReader {
                 ..synced_rules(&synced)
             },
         };
-        match saved
-            .map(Ok)
-            .unwrap_or_else(|| RecordingConfig::load(paths))
-        {
+        let recording = match (saved, &text) {
+            (Some(r), _) => Ok(r),
+            (None, Ok(Some(t))) => RecordingConfig::parse(t).map_err(|e| format!("{file}: {e}")),
+            (None, Ok(None)) => Ok(RecordingConfig::default()),
+            (None, Err(e)) => Err(e.clone()),
+        };
+        match recording {
             Ok(r) => self.local_recording = Some(r),
             Err(e) => eprintln!("pegboard: {e}; the last recording settings that read stay"),
         }
+        self.seen = Some(stamps);
+        let now = synced.tightening().cloned();
+        let recorded = match (sessions_open, self.open_synced.take(), now.clone()) {
+            (true, Some(a), Some(b)) => Some(merge_settings(a, b)),
+            (true, Some(a), None) => Some(a),
+            (_, _, x) => x,
+        };
+        self.loosening_waits = recorded != now;
+        self.open_synced = recorded.clone();
         let local = self.local_recording.as_ref().unwrap_or(in_force);
-        Some((rules, tighten_recording(local, &synced)))
+        let recording = match recorded {
+            Some(s) => tighten_recording(local, &Synced::Known(s)),
+            None => local.clone(),
+        };
+        Some((rules, recording))
     }
 }
 

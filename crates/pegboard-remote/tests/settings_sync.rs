@@ -186,6 +186,7 @@ async fn a_member_without_the_key_writes_unreadable() {
         serde_json::to_vec(&SyncedFile::Known {
             settings: before.clone(),
             hash: None,
+            behind: None,
         })
         .unwrap(),
     )
@@ -216,6 +217,7 @@ async fn server_cannot_read_change_or_roll_back_settings() {
             Pulled::Known(s) => SyncedFile::Known {
                 settings: s,
                 hash: None,
+                behind: None,
             },
             x => panic!("{x:?}"),
         })),
@@ -390,4 +392,52 @@ async fn settings_never_log_their_content() {
     assert!(!rig.audit().contains(SECRET_DOMAIN));
     assert!(!rig.s.logs().contains(SECRET_DOMAIN));
     assert!(!rig.s.dump().contains(SECRET_DOMAIN));
+}
+
+/// Review I-1, m-4, m-5: a file that does not parse is not overwritten with "unreadable"
+/// (the daemon keeps what it knew from it); settings kept while a newer version cannot be
+/// had say so; a log showing an older version never takes a member back.
+#[tokio::test]
+async fn kept_settings_say_they_are_behind_and_never_go_back() {
+    let rig = Rig::new().await;
+    let b = rig.device("phone", false).await;
+    let relay = rig.relay_id.to_string();
+    publish(&rig.a, sample(&relay), None).await.unwrap();
+    assert!(matches!(pull(&b).await, Pulled::Known(_)));
+    let mut s2 = sample(&relay);
+    s2.policy.require_allow_domain = true;
+    publish(&rig.a, s2, Some(1)).await.unwrap();
+    // The server withholds v2: b keeps v1 and the file says v2 is not read yet.
+    *rig.s.app.hostile.blob_fail.lock().unwrap() = true;
+    assert!(matches!(pull(&b).await, Pulled::Kept { version: 2, .. }));
+    match file(&b, Kind::Device) {
+        Some(SyncedFile::Known {
+            settings,
+            behind: Some(behind),
+            ..
+        }) => assert_eq!((settings.version, behind.version), (1, 2)),
+        x => panic!("{x:?}"),
+    }
+    // A broken file is left as it is while nothing can be read.
+    let path = synced_file(&b.home(), Kind::Device);
+    std::fs::write(&path, b"{").unwrap();
+    assert!(matches!(pull(&b).await, Pulled::Kept { version: 2, .. }));
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+    *rig.s.app.hostile.blob_fail.lock().unwrap() = false;
+    assert!(matches!(pull(&b).await, Pulled::Known(s) if s.version == 2));
+    // A file ahead of the log (its tail hidden): not taken back.
+    let mut ahead = sample(&relay);
+    ahead.version = 9;
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&SyncedFile::Known {
+            settings: ahead,
+            hash: None,
+            behind: None,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(pull(&b).await, Pulled::Kept { version: 2, .. }));
+    assert_eq!(known_version(file(&b, Kind::Device)), Some(9));
 }

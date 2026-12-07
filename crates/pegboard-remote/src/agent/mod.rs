@@ -49,6 +49,7 @@ pub async fn round(home: &std::path::Path, store: &dyn KeyStore) -> Result<(), c
         settings::rotate_after_remove(home, &api, &mut st).await?;
         return Ok(());
     }
+    settings::reseal_old_epoch(home, &api, &mut st).await?;
     if verified.epoch() > 0 && !verified.epoch_stale() && !verified.unwrapped_members().is_empty() {
         if let Ok(Some(key)) = acctkey::current_key(&verified, &st.me, api.keys()) {
             let ready = api

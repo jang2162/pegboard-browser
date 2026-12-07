@@ -160,12 +160,13 @@ impl App {
         if let Some(s) = self.states.lock().unwrap().get(&account) {
             return Ok(Some(s.clone()));
         }
-        let entries = self
-            .store
-            .lock()
-            .unwrap()
-            .log(account, None)
-            .map_err(|e| e.to_string())?;
+        // Read, replayed and cached under the store lock, which appends hold while they
+        // cache theirs: an older replay never replaces a newer state (security review I-4).
+        let store = self.store.lock().unwrap();
+        if let Some(s) = self.states.lock().unwrap().get(&account) {
+            return Ok(Some(s.clone()));
+        }
+        let entries = store.log(account, None).map_err(|e| e.to_string())?;
         let Some(first) = entries.first() else {
             return Ok(None);
         };
@@ -177,6 +178,7 @@ impl App {
             e.to_string()
         })?;
         self.states.lock().unwrap().insert(account, st.clone());
+        drop(store);
         Ok(Some(st))
     }
 
