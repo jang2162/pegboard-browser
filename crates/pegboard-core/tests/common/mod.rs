@@ -999,6 +999,10 @@ impl Shared {
 
 extern "C" fn shutdown_at_exit() {
     if let Some(s) = SHARED.get() {
+        // The agent-browser daemons of this home's sessions first: a session a test opened
+        // without a `Harness` (or one whose test failed) still has its daemon, and nothing
+        // else stops it once the home is gone.
+        s.runner.cleanup_leftovers();
         rt().block_on(s.browser.close());
         remove_leftovers(&s.env);
     }
@@ -1034,13 +1038,22 @@ fn remove_leftovers(env: &Env) {
     let _ = std::fs::remove_dir_all(&env.paths.home);
 }
 
-/// A detached process that, once this test binary is gone (even killed), kills the browser by
-/// its user data directory and removes the temp home, as the exit hook would have.
+/// A detached process that, once this test binary is gone (even killed), stops the
+/// agent-browser daemons of the home's sessions (by their pid files, only when the pid is an
+/// agent-browser), kills the browser by its user data directory and removes the temp home, as
+/// the exit hook would have.
 fn guard_leftovers(env: &Env) {
     let _ = std::process::Command::new("sh")
         .arg("-c")
         .arg(
             r#"while kill -0 "$1" 2>/dev/null; do sleep 1; done
+for d in "$2"/sessions/s_*; do
+  [ -d "$d" ] || continue
+  pid=$(cat "$4/peg-${d##*/}.pid" 2>/dev/null) || continue
+  case "$(ps -p "$pid" -o comm= 2>/dev/null)" in
+    */agent-browser) kill -KILL "$pid" 2>/dev/null ;;
+  esac
+done
 pat="--user-data-dir=$3"
 pkill -f -- "$pat"
 i=0; while pgrep -f -- "$pat" >/dev/null && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i+1)); done
@@ -1051,6 +1064,7 @@ rm -rf -- "$2""#,
         .arg(std::process::id().to_string())
         .arg(&env.paths.home)
         .arg(&env.paths.chrome_udd)
+        .arg(&env.paths.ab_socket_dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
