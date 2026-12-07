@@ -1271,8 +1271,13 @@ fn remote_origin_prefixes_the_tab_group_title_and_files_get_needs_the_token() {
         )
         .unwrap();
     assert_eq!(again.origin, info.origin);
-    let title = tab_group_title(home, &again.targets, info.tab_group_id);
-    assert_eq!(title.as_deref(), Some("[원격] 원격 시험"));
+    // Read from the browser through the bridge's worker: the stock browser only (the fork
+    // has no DevToolsActivePort to attach to; session_title's unit test covers the text).
+    let fork = std::env::var("PEGBOARD_TEST_BROWSER").is_ok_and(|b| b.starts_with("fork:"));
+    if !fork {
+        let title = tab_group_title(home, &again.targets, info.tab_group_id);
+        assert_eq!(title.as_deref(), Some("[원격] 원격 시험"));
+    }
     // files.get: the right token, a wrong one, and a name outside.
     std::fs::write(paths.session_files(&info.id).join("shot.png"), b"PNG!").unwrap();
     let mut c = pegboard_core::api::Client::connect(&paths).unwrap();

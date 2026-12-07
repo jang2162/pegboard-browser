@@ -550,6 +550,23 @@ fn parse_handle(text: &str) -> target::Handle {
     }
 }
 
+/// The id alone, for `session info` and `session close` (see `target::handle_or_id`).
+fn parse_handle_or_id(text: &str) -> target::Handle {
+    match target::handle_or_id(text) {
+        Ok(h) => h,
+        Err(e) => usage(&e.message),
+    }
+}
+
+/// A handle's token, or null for the id alone (as before remote sessions).
+fn token_or_null(h: &target::Handle) -> Value {
+    if h.token.is_empty() {
+        Value::Null
+    } else {
+        Value::String(h.token.clone())
+    }
+}
+
 /// The core API for `at` and, when the command names a session, that session's handle.
 fn core_at(
     paths: &Paths,
@@ -1090,10 +1107,10 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
             }
         }
         SessionCmd::Info { id, at } => {
-            let h = parse_handle(&id);
+            let h = parse_handle_or_id(&id);
             let s: SessionInfo = core_at(paths, &at, Some(&h))?.call(
                 "session.info",
-                json!({ "sessionId": h.id, "token": h.token }),
+                json!({ "sessionId": h.id, "token": token_or_null(&h) }),
             )?;
             if json {
                 print_json(&s);
@@ -1106,10 +1123,10 @@ fn session(paths: &Paths, command: SessionCmd, json: bool) -> Result<(), RpcErro
             }
         }
         SessionCmd::Close { id, keep_tabs, at } => {
-            let h = parse_handle(&id);
+            let h = parse_handle_or_id(&id);
             let s: SessionInfo = core_at(paths, &at, Some(&h))?.call(
                 "session.close",
-                json!({ "sessionId": h.id, "keepTabs": keep_tabs, "token": h.token }),
+                json!({ "sessionId": h.id, "keepTabs": keep_tabs, "token": token_or_null(&h) }),
             )?;
             if json {
                 print_json(&s);

@@ -52,9 +52,32 @@ impl Core {
     }
 }
 
-/// A session handle from the command line, or a usage error.
+/// A session handle from the command line, or a usage error. A malformed id is named as such
+/// (the id is checked before it names a file or a socket).
 pub fn handle(text: &str) -> Result<Handle, RpcError> {
-    client::parse_handle(text).map_err(usage_error)
+    client::parse_handle(text).map_err(|e| {
+        let id = text.split(['.', '@']).next().unwrap_or("");
+        match pegboard_protocol::SessionId::parse(id) {
+            None => usage_error(format!("{id:?} is not a session id")),
+            Some(_) => usage_error(e),
+        }
+    })
+}
+
+/// `session info` and `session close` also take the id alone (a local session): it goes to the
+/// daemon with no token, which refuses it as no such session.
+pub fn handle_or_id(text: &str) -> Result<Handle, RpcError> {
+    if !text.contains(['.', '@']) {
+        return match pegboard_protocol::SessionId::parse(text) {
+            Some(id) => Ok(Handle {
+                id,
+                token: String::new(),
+                at: None,
+            }),
+            None => Err(usage_error(format!("{text:?} is not a session id"))),
+        };
+    }
+    handle(text)
 }
 
 /// The core API for `--browser` (and a session handle's `@…`, which must agree with it).
