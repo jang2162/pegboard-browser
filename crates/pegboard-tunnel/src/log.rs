@@ -23,41 +23,101 @@ pub const MAX_NAME: usize = 40;
 const MAX_REASON: usize = 200;
 const MAX_OS: usize = 40;
 
-/// A permission a device holds on a relay (design K4). Phase 5's levels are reserved: they
-/// parse to an error so that a v1 member never accepts them.
+/// A permission a device holds on a relay (design K4, phase 5 design S4). A member on an
+/// older version does not know phase 5's levels and fails closed on an entry that names one
+/// (phase 5 design S3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum Level {
+    #[serde(rename = "use")]
     Use,
+    #[serde(rename = "manage")]
     Manage,
+    #[serde(rename = "recording.read")]
+    RecordingRead,
+    #[serde(rename = "screen.view")]
+    ScreenView,
+    #[serde(rename = "screen.input")]
+    ScreenInput,
+    #[serde(rename = "confirm")]
+    Confirm,
+    #[serde(rename = "credential.provide")]
+    CredentialProvide,
 }
 
-/// Levels phase 5 will add; refused in v1.
-pub const RESERVED_LEVELS: [&str; 4] = [
-    "confirm",
-    "recording.read",
-    "screen.view",
-    "credential.provide",
-];
-
 impl Level {
+    pub const ALL: [Level; 7] = [
+        Level::Use,
+        Level::Manage,
+        Level::RecordingRead,
+        Level::ScreenView,
+        Level::ScreenInput,
+        Level::Confirm,
+        Level::CredentialProvide,
+    ];
+
     pub fn parse(s: &str) -> Result<Level, LogError> {
-        match s {
-            "use" => Ok(Level::Use),
-            "manage" => Ok(Level::Manage),
-            r if RESERVED_LEVELS.contains(&r) => Err(LogError::Malformed(format!(
-                "level {r:?} is reserved for a later version"
-            ))),
-            _ => Err(LogError::Malformed("unknown level".into())),
-        }
+        Level::ALL
+            .into_iter()
+            .find(|l| l.as_str() == s)
+            .ok_or_else(|| LogError::Malformed("unknown level".into()))
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Level::Use => "use",
             Level::Manage => "manage",
+            Level::RecordingRead => "recording.read",
+            Level::ScreenView => "screen.view",
+            Level::ScreenInput => "screen.input",
+            Level::Confirm => "confirm",
+            Level::CredentialProvide => "credential.provide",
         }
     }
+
+    /// Levels only phase 5 knows: a device signs an entry naming one only when every member
+    /// runs phase 5 (design S3).
+    pub fn is_phase5(self) -> bool {
+        !matches!(self, Level::Use | Level::Manage)
+    }
+}
+
+/// What the device that signs `relay.add` gets on that relay (phase 5 design S4): screen
+/// input and providing credentials are always granted on their own.
+pub const RELAY_ADD_LEVELS: [Level; 5] = [
+    Level::Use,
+    Level::Manage,
+    Level::RecordingRead,
+    Level::ScreenView,
+    Level::Confirm,
+];
+
+/// The most bytes of a sealed settings blob (phase 5 design S5).
+pub const MAX_SETTINGS: u32 = 64 * 1024;
+
+/// An account key wrapped for one member (phase 5 design S6): the HPKE encapsulated key and
+/// the sealed 32-byte key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wrap {
+    pub member: MemberId,
+    #[serde(with = "crate::keys::b64_32")]
+    pub enc: [u8; 32],
+    #[serde(with = "b64_vec")]
+    pub ct: Vec<u8>,
+}
+
+/// The length of a wrapped key's ciphertext: 32 key bytes and a 16-byte tag.
+pub const WRAP_CT: usize = 48;
+
+/// What a `settings.set` entry binds: the blob the server keeps (phase 5 design S5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsRef {
+    pub epoch: u32,
+    pub version: u64,
+    #[serde(with = "crate::keys::b64_32")]
+    pub hash: [u8; 32],
+    pub size: u32,
 }
 
 /// A member as an entry introduces it.
@@ -124,6 +184,20 @@ pub enum Op {
         id: MemberId,
         name: String,
     },
+    /// A new account key epoch, wrapped for every alive member (phase 5 design S6).
+    KeyEpoch {
+        epoch: u32,
+        wraps: Vec<Wrap>,
+    },
+    /// The current epoch's key, wrapped for one member that has none yet.
+    KeyWrap {
+        epoch: u32,
+        wrap: Wrap,
+    },
+    /// The synced settings now in force: the sealed blob's hash (phase 5 design S5).
+    SettingsSet {
+        settings: SettingsRef,
+    },
 }
 
 impl Op {
@@ -136,6 +210,20 @@ impl Op {
             Op::Ungrant { .. } => "ungrant",
             Op::Remove { .. } => "remove",
             Op::Rename { .. } => "rename",
+            Op::KeyEpoch { .. } => "key.epoch",
+            Op::KeyWrap { .. } => "key.wrap",
+            Op::SettingsSet { .. } => "settings.set",
+        }
+    }
+
+    /// Whether only phase 5 members know this op or a level it names (design S3).
+    pub fn is_phase5(&self) -> bool {
+        match self {
+            Op::KeyEpoch { .. } | Op::KeyWrap { .. } | Op::SettingsSet { .. } => true,
+            Op::Grant { levels, .. } | Op::Ungrant { levels, .. } => {
+                levels.iter().any(|l| l.is_phase5())
+            }
+            _ => false,
         }
     }
 }
@@ -168,6 +256,14 @@ struct Body {
     reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wraps: Option<Vec<Wrap>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wrap: Option<Wrap>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings: Option<SettingsRef>,
 }
 
 /// A parsed entry.
@@ -215,19 +311,42 @@ impl Entry {
             out.dedup();
             Ok(out)
         };
-        // Which optional fields each op carries: (member, relay+device+levels, id, reason, name).
+        // Which optional fields each op carries: (member, relay+device+levels, id, reason, name,
+        // epoch, wraps, wrap, settings).
         let has = (
             b.member.is_some(),
             b.relay.is_some() || b.device.is_some() || b.levels.is_some(),
             b.id.is_some(),
             b.reason.is_some(),
             b.name.is_some(),
+            (b.epoch.is_some(), b.wraps.is_some(), b.wrap.is_some()),
+            b.settings.is_some(),
         );
+        const NO: (bool, bool, bool) = (false, false, false);
         let want = match b.op.as_str() {
-            "root" | "device.add" | "relay.add" => (true, false, false, false, false),
-            "grant" | "ungrant" => (false, true, false, false, false),
-            "remove" => (false, false, true, true, false),
-            "rename" => (false, false, true, false, true),
+            "root" | "device.add" | "relay.add" => (true, false, false, false, false, NO, false),
+            "grant" | "ungrant" => (false, true, false, false, false, NO, false),
+            "remove" => (false, false, true, true, false, NO, false),
+            "rename" => (false, false, true, false, true, NO, false),
+            "key.epoch" => (
+                false,
+                false,
+                false,
+                false,
+                false,
+                (true, true, false),
+                false,
+            ),
+            "key.wrap" => (
+                false,
+                false,
+                false,
+                false,
+                false,
+                (true, false, true),
+                false,
+            ),
+            "settings.set" => (false, false, false, false, false, NO, true),
             _ => return Err(malformed("unknown op")),
         };
         if has != want {
@@ -265,6 +384,17 @@ impl Entry {
                 id: b.id.unwrap(),
                 reason: b.reason.unwrap(),
             },
+            "key.epoch" => Op::KeyEpoch {
+                epoch: b.epoch.unwrap(),
+                wraps: b.wraps.unwrap(),
+            },
+            "key.wrap" => Op::KeyWrap {
+                epoch: b.epoch.unwrap(),
+                wrap: b.wrap.unwrap(),
+            },
+            "settings.set" => Op::SettingsSet {
+                settings: b.settings.unwrap(),
+            },
             _ => Op::Rename {
                 id: b.id.unwrap(),
                 name: b.name.unwrap(),
@@ -299,6 +429,10 @@ impl Entry {
             id: None,
             reason: None,
             name: None,
+            epoch: None,
+            wraps: None,
+            wrap: None,
+            settings: None,
         };
         match &self.op {
             Op::Root { member } | Op::DeviceAdd { member } | Op::RelayAdd { member } => {
@@ -326,6 +460,15 @@ impl Entry {
                 b.id = Some(id.clone());
                 b.name = Some(name.clone());
             }
+            Op::KeyEpoch { epoch, wraps } => {
+                b.epoch = Some(*epoch);
+                b.wraps = Some(wraps.clone());
+            }
+            Op::KeyWrap { epoch, wrap } => {
+                b.epoch = Some(*epoch);
+                b.wrap = Some(wrap.clone());
+            }
+            Op::SettingsSet { settings } => b.settings = Some(*settings),
         }
         serde_json::to_vec(&b).expect("an entry serialises")
     }
@@ -396,6 +539,13 @@ pub struct State {
     members: BTreeMap<MemberId, Member>,
     grants: BTreeMap<(MemberId, MemberId), BTreeSet<Level>>,
     len: usize,
+    /// The current account key epoch (0: none yet) and its wraps by member.
+    epoch: u32,
+    wraps: BTreeMap<MemberId, Wrap>,
+    /// A member that held the current epoch's key was removed since: no `settings.set` until
+    /// a new epoch (phase 5 design S6).
+    epoch_stale: bool,
+    settings: Option<SettingsRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -487,7 +637,40 @@ impl State {
             members: BTreeMap::new(),
             grants: BTreeMap::new(),
             len: 0,
+            epoch: 0,
+            wraps: BTreeMap::new(),
+            epoch_stale: false,
+            settings: None,
         }
+    }
+
+    /// The current account key epoch (0 before the first `key.epoch`).
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    /// The current epoch's key wrapped for `member`, if it has one.
+    pub fn wrap_for(&self, member: &MemberId) -> Option<&Wrap> {
+        self.wraps.get(member)
+    }
+
+    /// Whether a member removed since the current epoch began held its key.
+    pub fn epoch_stale(&self) -> bool {
+        self.epoch_stale
+    }
+
+    /// The synced settings now in force (the last `settings.set`).
+    pub fn settings(&self) -> Option<&SettingsRef> {
+        self.settings.as_ref()
+    }
+
+    /// The alive members (devices and relays) that have no wrap of the current epoch.
+    pub fn unwrapped_members(&self) -> Vec<MemberId> {
+        self.members
+            .values()
+            .filter(|m| m.alive && !self.wraps.contains_key(&m.id))
+            .map(|m| m.id.clone())
+            .collect()
     }
 
     pub fn member(&self, id: &MemberId) -> Option<&Member> {
@@ -635,7 +818,7 @@ impl State {
                 next.insert(member, Some(&by), seq);
                 next.grants.insert(
                     (member.id.clone(), by.clone()),
-                    [Level::Use, Level::Manage].into_iter().collect(),
+                    RELAY_ADD_LEVELS.into_iter().collect(),
                 );
             }
             Op::Grant {
@@ -681,6 +864,9 @@ impl State {
                     .ok_or_else(|| not_allowed(seq, "no such member"))?;
                 m.alive = false;
                 next.grants.retain(|(r, d), _| r != id && d != id);
+                if next.wraps.remove(id).is_some() {
+                    next.epoch_stale = true;
+                }
             }
             Op::Rename { id, name } => {
                 check_name(name).map_err(LogError::Malformed)?;
@@ -692,6 +878,65 @@ impl State {
                 }
                 next.members.get_mut(id).expect("alive").name = name.clone();
             }
+            Op::KeyEpoch { epoch, wraps } => {
+                if *epoch != next.epoch + 1 {
+                    return Err(not_allowed(seq, "a key epoch follows the current one"));
+                }
+                let mut seen = BTreeMap::new();
+                for w in wraps {
+                    next.check_wrap(seq, w)?;
+                    if seen.insert(w.member.clone(), w.clone()).is_some() {
+                        return Err(not_allowed(seq, "a member wrapped twice"));
+                    }
+                }
+                let alive: BTreeSet<&MemberId> = next
+                    .members
+                    .values()
+                    .filter(|m| m.alive)
+                    .map(|m| &m.id)
+                    .collect();
+                if alive != seen.keys().collect::<BTreeSet<_>>() {
+                    return Err(not_allowed(
+                        seq,
+                        "a key epoch wraps every alive member and no one else",
+                    ));
+                }
+                next.epoch = *epoch;
+                next.wraps = seen;
+                next.epoch_stale = false;
+            }
+            Op::KeyWrap { epoch, wrap } => {
+                if next.epoch == 0 || *epoch != next.epoch {
+                    return Err(not_allowed(seq, "a key wrap is for the current epoch"));
+                }
+                next.check_wrap(seq, wrap)?;
+                if next.wraps.contains_key(&wrap.member) {
+                    return Err(not_allowed(seq, "that member has this epoch's key"));
+                }
+                next.wraps.insert(wrap.member.clone(), wrap.clone());
+            }
+            Op::SettingsSet { settings } => {
+                if next.epoch == 0 || settings.epoch != next.epoch {
+                    return Err(not_allowed(
+                        seq,
+                        "settings are sealed with the current epoch",
+                    ));
+                }
+                if next.epoch_stale {
+                    return Err(not_allowed(
+                        seq,
+                        "a removed member knows this epoch: start a new one first",
+                    ));
+                }
+                let last = next.settings.map(|s| s.version).unwrap_or(0);
+                if settings.version != last + 1 {
+                    return Err(not_allowed(seq, "settings versions increase by one"));
+                }
+                if settings.size == 0 || settings.size > MAX_SETTINGS {
+                    return Err(malformed("bad settings size"));
+                }
+                next.settings = Some(*settings);
+            }
         }
         next.head = Head {
             seq,
@@ -699,6 +944,19 @@ impl State {
         };
         next.len += 1;
         *self = next;
+        Ok(())
+    }
+
+    fn check_wrap(&self, seq: u64, w: &Wrap) -> Result<(), LogError> {
+        if w.ct.len() != WRAP_CT {
+            return Err(malformed("bad wrapped key"));
+        }
+        if !self.alive(&w.member) {
+            return Err(not_allowed(
+                seq,
+                "a key is wrapped only for an alive member",
+            ));
+        }
         Ok(())
     }
 
@@ -745,6 +1003,10 @@ impl State {
             members: BTreeMap::new(),
             grants: BTreeMap::new(),
             len: 1,
+            epoch: 0,
+            wraps: BTreeMap::new(),
+            epoch_stale: false,
+            settings: None,
         };
         st.check_new_member(0, member, Kind::Device)?;
         st.insert(member, None, 0);
@@ -753,6 +1015,42 @@ impl State {
 }
 
 /// Verifies a whole log from the pinned root key.
+/// The log rules a member runs: 1 is phase 4, 2 adds phase 5's ops and levels (design S3).
+/// A member reports it to the server (`/v1/presence` `logFeatures`); a member that reports
+/// nothing is taken to be on 1.
+pub const LOG_FEATURES: u32 = 2;
+
+/// What a member last reported to the server about the log rules it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Presence {
+    pub member: MemberId,
+    pub log_features: u32,
+}
+
+/// An alive member that would refuse a phase 5 entry.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("member {0} runs an older version of the log rules")]
+pub struct StaleMember(pub MemberId);
+
+/// Whether a device may sign a phase 5 entry now: every alive member reports
+/// [`LOG_FEATURES`] or more (design S3). A convenience check only: the server's presence is
+/// not trusted for safety, since a phase 4 member that gets a phase 5 entry anyway fails
+/// closed on it.
+pub fn can_sign_phase5(state: &State, presence: &[Presence]) -> Result<(), StaleMember> {
+    for m in state.members().filter(|m| m.alive) {
+        let f = presence
+            .iter()
+            .filter(|p| p.member == m.id)
+            .map(|p| p.log_features)
+            .max()
+            .unwrap_or(1);
+        if f < LOG_FEATURES {
+            return Err(StaleMember(m.id.clone()));
+        }
+    }
+    Ok(())
+}
+
 pub fn replay(root_ed25519: &[u8; 32], entries: &[SignedEntry]) -> Result<State, LogError> {
     let (first, rest) = entries.split_first().ok_or(LogError::Empty)?;
     if entries.len() > MAX_ENTRIES {
@@ -1220,10 +1518,20 @@ mod tests {
     }
 
     #[test]
-    fn relay_add_gives_its_signer_use_and_manage() {
+    fn relay_add_gives_signer_the_default_phase5_levels() {
         let f = Fixture::new();
         let (d1, d2, r1) = f.ids();
-        assert_eq!(f.st.levels(&r1, &d1), vec![Level::Use, Level::Manage]);
+        assert_eq!(f.st.levels(&r1, &d1), RELAY_ADD_LEVELS.to_vec());
+        assert_eq!(
+            RELAY_ADD_LEVELS.to_vec(),
+            vec![
+                Level::Use,
+                Level::Manage,
+                Level::RecordingRead,
+                Level::ScreenView,
+                Level::Confirm
+            ]
+        );
         assert!(f.st.levels(&r1, &d2).is_empty());
     }
 
@@ -1273,7 +1581,15 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(f.st.levels(&r1, &d1), vec![Level::Manage]);
+        assert_eq!(
+            f.st.levels(&r1, &d1),
+            vec![
+                Level::Manage,
+                Level::RecordingRead,
+                Level::ScreenView,
+                Level::Confirm
+            ]
+        );
     }
 
     #[test]
@@ -1377,11 +1693,12 @@ mod tests {
         let cases: Vec<Edit> = vec![
             Box::new(|b| b["op"] = serde_json::json!("policy.set")),
             Box::new(|b| b["op"] = serde_json::json!("Grant")),
-            Box::new(|b| b["levels"] = serde_json::json!(["confirm"])),
-            Box::new(|b| b["levels"] = serde_json::json!(["use", "screen.view"])),
-            Box::new(|b| b["levels"] = serde_json::json!(["recording.read"])),
-            Box::new(|b| b["levels"] = serde_json::json!(["credential.provide"])),
             Box::new(|b| b["levels"] = serde_json::json!(["admin"])),
+            Box::new(|b| b["levels"] = serde_json::json!(["Use"])),
+            Box::new(|b| b["levels"] = serde_json::json!(["use", "recording"])),
+            Box::new(|b| b["levels"] = serde_json::json!(["screen"])),
+            Box::new(|b| b["op"] = serde_json::json!("key.rotate")),
+            Box::new(|b| b["epoch"] = serde_json::json!(1)),
             Box::new(|b| b["levels"] = serde_json::json!([])),
             Box::new(|b| b["extra"] = serde_json::json!(1)),
             Box::new(|b| b["name"] = serde_json::json!("x")),
@@ -1394,7 +1711,13 @@ mod tests {
             let err = f.try_append(resign(&*edit)).unwrap_err();
             assert!(matches!(err, LogError::Malformed(_)), "{err:?}");
         }
-        assert!(Level::parse("confirm").is_err());
+        for l in Level::ALL {
+            assert_eq!(Level::parse(l.as_str()), Ok(l));
+            assert_eq!(
+                serde_json::to_value(l).unwrap(),
+                serde_json::json!(l.as_str())
+            );
+        }
         f.try_append(good).unwrap();
     }
 
@@ -1691,6 +2014,414 @@ mod tests {
                 }
                 prop_assert!(replay(&f.d1.public().ed25519, &log).is_err());
             }
+        }
+    }
+
+    fn wrap(m: &MemberId, b: u8) -> Wrap {
+        Wrap {
+            member: m.clone(),
+            enc: [b; 32],
+            ct: vec![b; WRAP_CT],
+        }
+    }
+
+    fn epoch_for(st: &State, epoch: u32) -> Op {
+        Op::KeyEpoch {
+            epoch,
+            wraps: st
+                .members()
+                .filter(|m| m.alive)
+                .map(|m| wrap(&m.id, epoch as u8))
+                .collect(),
+        }
+    }
+
+    fn settings(epoch: u32, version: u64) -> Op {
+        Op::SettingsSet {
+            settings: SettingsRef {
+                epoch,
+                version,
+                hash: [7; 32],
+                size: 100,
+            },
+        }
+    }
+
+    #[test]
+    fn input_and_credential_levels_need_an_explicit_grant() {
+        let mut f = Fixture::new();
+        let (d1, d2, r1) = f.ids();
+        let lv = f.st.levels(&r1, &d1);
+        assert!(!lv.contains(&Level::ScreenInput));
+        assert!(!lv.contains(&Level::CredentialProvide));
+        let d1k = f.d1.seed().pipe();
+        f.add(
+            &d1k,
+            Op::Grant {
+                relay: r1.clone(),
+                device: d2.clone(),
+                levels: vec![Level::ScreenView, Level::CredentialProvide],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            f.st.levels(&r1, &d2),
+            vec![Level::ScreenView, Level::CredentialProvide]
+        );
+        // Granting a phase 5 level still needs manage.
+        let d2k = f.d2.seed().pipe();
+        assert!(matches!(
+            f.add(
+                &d2k,
+                Op::Grant {
+                    relay: r1.clone(),
+                    device: d2.clone(),
+                    levels: vec![Level::ScreenInput],
+                },
+            ),
+            Err(LogError::NotAllowed { .. })
+        ));
+    }
+
+    #[test]
+    fn relay_cannot_sign_settings_or_key_entries() {
+        let mut f = Fixture::new();
+        let r1k = f.r1.seed().pipe();
+        let st = f.st.clone();
+        for op in [epoch_for(&st, 1), settings(1, 1)] {
+            // Signed by the relay's key, claiming to be a device of that key or the relay.
+            let e = build(Some(&f.st), &r1k, op.clone(), now());
+            assert!(matches!(f.try_append(e), Err(LogError::NotAllowed { .. })));
+            let mut body: serde_json::Value =
+                serde_json::from_slice(&build(Some(&f.st), &r1k, op, now()).entry).unwrap();
+            body["by"] = serde_json::json!(f.ids().2.to_string());
+            let bytes = serde_json::to_vec(&body).unwrap();
+            let sig = r1k.sign(LOG_PURPOSE, &bytes);
+            assert!(matches!(
+                f.try_append(SignedEntry { entry: bytes, sig }),
+                Err(LogError::NotAllowed { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn key_epoch_numbers_increase_by_one() {
+        let mut f = Fixture::new();
+        let d1k = f.d1.seed().pipe();
+        let st = f.st.clone();
+        assert!(f.add(&d1k, epoch_for(&st, 2)).is_err());
+        assert!(f.add(&d1k, epoch_for(&st, 0)).is_err());
+        f.add(&d1k, epoch_for(&st, 1)).unwrap();
+        assert_eq!(f.st.epoch(), 1);
+        let st = f.st.clone();
+        assert!(f.add(&d1k, epoch_for(&st, 1)).is_err());
+        f.add(&d1k, epoch_for(&st, 2)).unwrap();
+        assert_eq!(f.st.epoch(), 2);
+    }
+
+    #[test]
+    fn key_epoch_must_wrap_every_live_member_and_no_removed_one() {
+        let mut f = Fixture::new();
+        let (d1, d2, r1) = f.ids();
+        let d1k = f.d1.seed().pipe();
+        let all = vec![wrap(&d1, 1), wrap(&d2, 1), wrap(&r1, 1)];
+        // Missing one, twice one, a stranger, a short ciphertext.
+        let stranger = MemberId::of(Kind::Device, &MemberKeys::generate().public().ed25519);
+        let mut short = all.clone();
+        short[2].ct.pop();
+        for wraps in [
+            all[..2].to_vec(),
+            [all.clone(), vec![wrap(&d1, 2)]].concat(),
+            [all.clone(), vec![wrap(&stranger, 1)]].concat(),
+            short,
+        ] {
+            assert!(f.add(&d1k, Op::KeyEpoch { epoch: 1, wraps }).is_err());
+        }
+        f.add(
+            &d1k,
+            Op::KeyEpoch {
+                epoch: 1,
+                wraps: all.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(f.st.wrap_for(&r1), Some(&all[2]));
+        // After removing d2, a new epoch that still wraps d2 is refused.
+        f.add(
+            &d1k,
+            Op::Remove {
+                id: d2.clone(),
+                reason: "lost".into(),
+            },
+        )
+        .unwrap();
+        assert!(f.st.epoch_stale());
+        assert!(f
+            .add(
+                &d1k,
+                Op::KeyEpoch {
+                    epoch: 2,
+                    wraps: all.clone()
+                }
+            )
+            .is_err());
+        f.add(
+            &d1k,
+            Op::KeyEpoch {
+                epoch: 2,
+                wraps: vec![wrap(&d1, 2), wrap(&r1, 2)],
+            },
+        )
+        .unwrap();
+        assert!(!f.st.epoch_stale());
+        assert_eq!(f.st.wrap_for(&d2), None);
+    }
+
+    #[test]
+    fn key_wrap_gives_the_current_epoch_to_a_newcomer_once() {
+        let mut f = Fixture::new();
+        let d1k = f.d1.seed().pipe();
+        let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 1)).unwrap();
+        let d3 = MemberKeys::generate();
+        f.add(
+            &d1k,
+            Op::DeviceAdd {
+                member: member(Kind::Device, "laptop-3", &d3),
+            },
+        )
+        .unwrap();
+        let d3id = id(Kind::Device, &d3);
+        assert_eq!(f.st.unwrapped_members(), vec![d3id.clone()]);
+        assert!(f
+            .add(
+                &d1k,
+                Op::KeyWrap {
+                    epoch: 2,
+                    wrap: wrap(&d3id, 1)
+                }
+            )
+            .is_err());
+        f.add(
+            &d1k,
+            Op::KeyWrap {
+                epoch: 1,
+                wrap: wrap(&d3id, 1),
+            },
+        )
+        .unwrap();
+        assert!(f.st.unwrapped_members().is_empty());
+        assert!(f
+            .add(
+                &d1k,
+                Op::KeyWrap {
+                    epoch: 1,
+                    wrap: wrap(&d3id, 9)
+                }
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn settings_set_must_name_the_latest_epoch_and_the_next_version() {
+        let mut f = Fixture::new();
+        let d1k = f.d1.seed().pipe();
+        // No epoch yet.
+        assert!(f.add(&d1k, settings(0, 1)).is_err());
+        assert!(f.add(&d1k, settings(1, 1)).is_err());
+        let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 1)).unwrap();
+        assert!(f.add(&d1k, settings(1, 2)).is_err());
+        f.add(&d1k, settings(1, 1)).unwrap();
+        assert_eq!(f.st.settings().map(|s| s.version), Some(1));
+        let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 2)).unwrap();
+        assert!(f.add(&d1k, settings(1, 2)).is_err());
+        assert!(f.add(&d1k, settings(2, 1)).is_err());
+        f.add(&d1k, settings(2, 2)).unwrap();
+        // Size bounds.
+        let mut big = settings(2, 3);
+        if let Op::SettingsSet { settings } = &mut big {
+            settings.size = MAX_SETTINGS + 1;
+        }
+        assert!(f.add(&d1k, big).is_err());
+    }
+
+    #[test]
+    fn settings_need_a_new_epoch_after_a_removal() {
+        let mut f = Fixture::new();
+        let (_, d2, _) = f.ids();
+        let d1k = f.d1.seed().pipe();
+        let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 1)).unwrap();
+        f.add(
+            &d1k,
+            Op::Remove {
+                id: d2,
+                reason: "lost".into(),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            f.add(&d1k, settings(1, 1)),
+            Err(LogError::NotAllowed { .. })
+        ));
+        let st = f.st.clone();
+        f.add(&d1k, epoch_for(&st, 2)).unwrap();
+        f.add(&d1k, settings(2, 1)).unwrap();
+    }
+
+    #[test]
+    fn removed_device_cannot_sign_settings_later() {
+        let mut f = Fixture::new();
+        let (_, d2, _) = f.ids();
+        let d1k = f.d1.seed().pipe();
+        let d2k = f.d2.seed().pipe();
+        f.add(
+            &d1k,
+            Op::Remove {
+                id: d2,
+                reason: "lost".into(),
+            },
+        )
+        .unwrap();
+        let st = f.st.clone();
+        assert!(matches!(
+            f.add(&d2k, epoch_for(&st, 1)),
+            Err(LogError::NotAllowed { .. })
+        ));
+    }
+
+    #[test]
+    fn phase5_ops_and_levels_are_marked_for_the_version_gate() {
+        let (d, r) = (
+            MemberId::of(Kind::Device, &[1; 32]),
+            MemberId::of(Kind::Relay, &[2; 32]),
+        );
+        let grant = |levels: Vec<Level>| Op::Grant {
+            relay: r.clone(),
+            device: d.clone(),
+            levels,
+        };
+        assert!(!grant(vec![Level::Use, Level::Manage]).is_phase5());
+        assert!(grant(vec![Level::Use, Level::ScreenView]).is_phase5());
+        assert!(settings(1, 1).is_phase5());
+        assert!(Op::KeyWrap {
+            epoch: 1,
+            wrap: wrap(&d, 1)
+        }
+        .is_phase5());
+        assert!(!Op::Rename {
+            id: d.clone(),
+            name: "x".into()
+        }
+        .is_phase5());
+        // relay.add itself stays a phase 4 op: a phase 4 member reads it, and only reads the
+        // levels it implies (use, manage); the phase 5 ones it does not know it cannot use.
+        assert!(!Op::RelayAdd {
+            member: NewMember::new(Kind::Relay, "r", "macos", MemberKeys::generate().public())
+        }
+        .is_phase5());
+    }
+
+    #[test]
+    fn a_full_epoch_for_twenty_members_fits_in_an_entry() {
+        let d1 = MemberKeys::generate();
+        let root = build(
+            None,
+            &d1,
+            Op::Root {
+                member: member(Kind::Device, "laptop", &d1),
+            },
+            now(),
+        );
+        let st = replay(&d1.public().ed25519, std::slice::from_ref(&root)).unwrap();
+        let wraps: Vec<Wrap> = (0..20u8)
+            .map(|i| wrap(&MemberId::of(Kind::Device, &[i; 32]), i))
+            .collect();
+        let e = build(Some(&st), &d1, Op::KeyEpoch { epoch: 1, wraps }, now());
+        assert!(e.entry.len() <= MAX_ENTRY, "{}", e.entry.len());
+    }
+
+    #[test]
+    fn device_refuses_to_sign_while_a_member_is_on_phase4() {
+        let f = Fixture::new();
+        let (d1, d2, r1) = f.ids();
+        let p = |m: &MemberId, f: u32| Presence {
+            member: m.clone(),
+            log_features: f,
+        };
+        assert_eq!(
+            can_sign_phase5(&f.st, &[p(&d1, 2), p(&d2, 2), p(&r1, 2)]),
+            Ok(())
+        );
+        assert_eq!(
+            can_sign_phase5(&f.st, &[p(&d1, 2), p(&d2, 2), p(&r1, 1)]),
+            Err(StaleMember(r1.clone()))
+        );
+        // A member that reports nothing counts as phase 4.
+        assert_eq!(
+            can_sign_phase5(&f.st, &[p(&d1, 2), p(&r1, 2)]),
+            Err(StaleMember(d2.clone()))
+        );
+        // A removed member does not hold the account back.
+        let mut f = f;
+        let d1k = f.d1.seed().pipe();
+        f.add(
+            &d1k,
+            Op::Remove {
+                id: d2.clone(),
+                reason: "old".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(can_sign_phase5(&f.st, &[p(&d1, 2), p(&r1, 3)]), Ok(()));
+    }
+
+    /// The phase 4 verifier's rule, kept as data: the ops and levels it knew. A phase 5 entry
+    /// names something outside them, so a phase 4 member fails closed on it (design S3).
+    #[test]
+    fn phase4_verifier_fails_closed_on_phase5_entries() {
+        const PHASE4_OPS: [&str; 7] = [
+            "root",
+            "device.add",
+            "relay.add",
+            "grant",
+            "ungrant",
+            "remove",
+            "rename",
+        ];
+        const PHASE4_LEVELS: [&str; 2] = ["use", "manage"];
+        let f = Fixture::new();
+        let (d1, d2, r1) = f.ids();
+        let d1k = f.d1.seed().pipe();
+        let ops = [
+            epoch_for(&f.st, 1),
+            Op::KeyWrap {
+                epoch: 1,
+                wrap: wrap(&d1, 1),
+            },
+            settings(1, 1),
+            Op::Grant {
+                relay: r1.clone(),
+                device: d2.clone(),
+                levels: vec![Level::Use, Level::Confirm],
+            },
+        ];
+        for op in ops {
+            assert!(op.is_phase5());
+            let e = build(Some(&f.st), &d1k, op, now());
+            let body: serde_json::Value = serde_json::from_slice(&e.entry).unwrap();
+            let op_known = PHASE4_OPS.contains(&body["op"].as_str().unwrap());
+            let levels_known = body["levels"].as_array().is_none_or(|ls| {
+                ls.iter()
+                    .all(|l| PHASE4_LEVELS.contains(&l.as_str().unwrap()))
+            });
+            assert!(!(op_known && levels_known), "{body}");
+        }
+        // Every op phase 4 did not know is marked phase 5.
+        for l in Level::ALL {
+            assert_eq!(l.is_phase5(), !PHASE4_LEVELS.contains(&l.as_str()), "{l:?}");
         }
     }
 }

@@ -221,6 +221,18 @@ pub fn describe(st: &State, entries: &[SignedEntry], after: Option<u64>) -> Vec<
                     id,
                     shown(n, 40)
                 ),
+                Op::KeyEpoch { epoch, .. } => {
+                    format!("a new account key (epoch {epoch}) by {by}")
+                }
+                Op::KeyWrap { wrap, .. } => {
+                    format!(
+                        "the account key was given to {} by {by}",
+                        name(&wrap.member)
+                    )
+                }
+                Op::SettingsSet { settings } => {
+                    format!("synced settings version {} by {by}", settings.version)
+                }
             }
         })
         .collect()

@@ -30,28 +30,78 @@ const HEAD_MORE: u8 = 0x01;
 const HEAD_CREDIT: u8 = 0x10;
 const MAX_HANDSHAKE_PAYLOAD: usize = 4096;
 
-/// The channels a stream can carry. Phase 5's are reserved and refused now.
+/// The channels a stream can carry (phase 5 design 6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Channel {
     Core,
+    Recording,
+    Screen,
+    Confirm,
+    Credential,
+    Admin,
 }
 
-/// Channel names phase 5 will use.
-pub const RESERVED_CHANNELS: [&str; 4] = ["recording", "screen", "confirm", "credential"];
-
 impl Channel {
+    pub const ALL: [Channel; 6] = [
+        Channel::Core,
+        Channel::Recording,
+        Channel::Screen,
+        Channel::Confirm,
+        Channel::Credential,
+        Channel::Admin,
+    ];
+
     pub fn parse(s: &str) -> Result<Channel, ChannelError> {
-        match s {
-            "core" => Ok(Channel::Core),
-            r if RESERVED_CHANNELS.contains(&r) => Err(ChannelError::Reserved),
-            _ => Err(ChannelError::Malformed),
-        }
+        Channel::ALL
+            .into_iter()
+            .find(|c| c.as_str() == s)
+            .ok_or(ChannelError::Malformed)
     }
 
     pub fn as_str(self) -> &'static str {
-        "core"
+        match self {
+            Channel::Core => "core",
+            Channel::Recording => "recording",
+            Channel::Screen => "screen",
+            Channel::Confirm => "confirm",
+            Channel::Credential => "credential",
+            Channel::Admin => "admin",
+        }
     }
+
+    /// The levels a device must hold on the relay to open this channel (all of them).
+    pub fn required(self) -> &'static [Level] {
+        match self {
+            Channel::Core => &[Level::Use],
+            Channel::Recording => &[Level::RecordingRead],
+            Channel::Screen => &[Level::ScreenView],
+            Channel::Confirm => &[Level::Confirm],
+            Channel::Credential => &[Level::CredentialProvide, Level::ScreenView],
+            Channel::Admin => &[Level::Manage],
+        }
+    }
+
+    /// Whether `levels` allow this channel.
+    pub fn allowed(self, levels: &[Level]) -> bool {
+        self.required().iter().all(|l| levels.contains(l))
+    }
+
+    /// Whether flow-control credit records belong on this channel (only the screen's).
+    pub fn has_credit(self) -> bool {
+        self == Channel::Screen
+    }
+}
+
+/// What a record opened into.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Opened {
+    /// A whole application message.
+    Message(Vec<u8>),
+    /// A piece of a longer message; more records follow.
+    Partial,
+    /// Flow-control credit: the peer will take this many more messages.
+    Credit(u32),
 }
 
 /// The first handshake message's payload. It is encrypted, but a relay key that leaks later
@@ -97,13 +147,11 @@ pub enum ChannelError {
     WrongRelay,
     #[error("a malformed end-to-end message")]
     Malformed,
-    #[error("that channel is reserved for a later version")]
-    Reserved,
     #[error("an end-to-end record failed to decrypt")]
     Decrypt,
     #[error("a message is over 16 MiB")]
     TooBig,
-    #[error("flow-control records are not supported in this version")]
+    #[error("a flow-control record on a channel without flow control")]
     Credit,
     #[error("this end-to-end session already failed")]
     Spent,
@@ -309,8 +357,27 @@ impl Session {
         Ok(out)
     }
 
-    /// Opens one record; returns the whole message with its last piece.
+    /// Seals a flow-control credit record (only on a channel with credit, see `Channel`).
+    pub fn seal_credit(&mut self, n: u32) -> Result<Vec<u8>, ChannelError> {
+        self.record(HEAD_CREDIT, &n.to_be_bytes())
+    }
+
+    /// Opens one record on a channel with flow control: a message, a piece, or credit.
+    pub fn open_with_credit(&mut self, record: &[u8]) -> Result<Opened, ChannelError> {
+        self.open_inner(record)
+    }
+
+    /// Opens one record; returns the whole message with its last piece. A credit record is an
+    /// error here (the channel has no flow control).
     pub fn open(&mut self, record: &[u8]) -> Result<Option<Vec<u8>>, ChannelError> {
+        match self.open_inner(record)? {
+            Opened::Message(m) => Ok(Some(m)),
+            Opened::Partial => Ok(None),
+            Opened::Credit(_) => self.fail(ChannelError::Credit),
+        }
+    }
+
+    fn open_inner(&mut self, record: &[u8]) -> Result<Opened, ChannelError> {
         if record.len() > MAX_RECORD || record.len() <= TAG {
             return self.fail(ChannelError::Malformed);
         }
@@ -323,7 +390,16 @@ impl Session {
         let (head, piece) = (plain[0], &plain[1..n]);
         match head {
             HEAD_LAST | HEAD_MORE => {}
-            HEAD_CREDIT => return self.fail(ChannelError::Credit),
+            HEAD_CREDIT => {
+                // Credit never splits a message.
+                if !self.partial.is_empty() {
+                    return self.fail(ChannelError::Malformed);
+                }
+                let Ok(b) = <[u8; 4]>::try_from(piece) else {
+                    return self.fail(ChannelError::Malformed);
+                };
+                return Ok(Opened::Credit(u32::from_be_bytes(b)));
+            }
             _ => return self.fail(ChannelError::Malformed),
         }
         if self.partial.len() + piece.len() > MAX_MESSAGE {
@@ -331,9 +407,9 @@ impl Session {
         }
         self.partial.extend_from_slice(piece);
         if head == HEAD_LAST {
-            Ok(Some(std::mem::take(&mut self.partial)))
+            Ok(Opened::Message(std::mem::take(&mut self.partial)))
         } else {
-            Ok(None)
+            Ok(Opened::Partial)
         }
     }
 
@@ -531,7 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn credit_record_is_refused_in_v1() {
+    fn credit_header_is_refused_outside_the_screen_channel() {
         let (dev, relay) = (MemberKeys::generate(), MemberKeys::generate());
         let (mut d, mut r) = connect(&dev, &relay);
         let rec = d.raw_record(HEAD_CREDIT, &[0, 0, 1, 0]);
@@ -542,15 +618,13 @@ mod tests {
     }
 
     #[test]
-    fn reserved_channels_are_refused_in_v1() {
+    fn unknown_channel_names_are_refused() {
         let (dev, relay) = (MemberKeys::generate(), MemberKeys::generate());
         for (name, want) in [
-            ("recording", ChannelError::Reserved),
-            ("screen", ChannelError::Reserved),
-            ("confirm", ChannelError::Reserved),
-            ("credential", ChannelError::Reserved),
             ("Core", ChannelError::Malformed),
             ("shell", ChannelError::Malformed),
+            ("screen.input", ChannelError::Malformed),
+            ("", ChannelError::Malformed),
         ] {
             let mut v = serde_json::to_value(open_payload(&dev)).unwrap();
             v["channel"] = serde_json::json!(name);
@@ -570,5 +644,59 @@ mod tests {
             assert_eq!(respond(&relay, &m1).err(), Some(want), "{name}");
         }
         assert_eq!(Channel::parse("core"), Ok(Channel::Core));
+    }
+
+    #[test]
+    fn phase5_channels_parse_and_round_trip() {
+        for c in Channel::ALL {
+            assert_eq!(Channel::parse(c.as_str()), Ok(c));
+            let v = serde_json::to_value(c).unwrap();
+            assert_eq!(v, serde_json::json!(c.as_str()));
+        }
+    }
+
+    #[test]
+    fn channel_requires_its_levels() {
+        use Level::*;
+        assert!(Channel::Core.allowed(&[Use]));
+        assert!(!Channel::Core.allowed(&[Manage, ScreenView]));
+        assert!(Channel::Recording.allowed(&[RecordingRead]));
+        assert!(!Channel::Recording.allowed(&[Use, Manage]));
+        assert!(Channel::Screen.allowed(&[ScreenView]));
+        assert!(!Channel::Screen.allowed(&[ScreenInput]));
+        assert!(Channel::Confirm.allowed(&[Confirm]));
+        assert!(!Channel::Confirm.allowed(&[Use]));
+        // Login help needs both: providing credentials and seeing the screen.
+        assert!(Channel::Credential.allowed(&[CredentialProvide, ScreenView]));
+        assert!(!Channel::Credential.allowed(&[CredentialProvide]));
+        assert!(!Channel::Credential.allowed(&[ScreenView]));
+        assert!(Channel::Admin.allowed(&[Manage]));
+        assert!(!Channel::Admin.allowed(&[Use]));
+        // No channel opens with no level.
+        for c in Channel::ALL {
+            assert!(!c.allowed(&[]), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn credit_opens_on_a_credit_channel_and_never_splits_a_message() {
+        let (dev, relay) = (MemberKeys::generate(), MemberKeys::generate());
+        let (mut d, mut r) = connect(&dev, &relay);
+        let rec = d.seal_credit(3).unwrap();
+        assert_eq!(r.open_with_credit(&rec), Ok(Opened::Credit(3)));
+        let recs = d.seal(b"frame").unwrap();
+        assert_eq!(
+            r.open_with_credit(&recs[0]),
+            Ok(Opened::Message(b"frame".to_vec()))
+        );
+        // A credit record between the pieces of one message is malformed.
+        let more = d.raw_record(HEAD_MORE, b"half");
+        assert_eq!(r.open_with_credit(&more), Ok(Opened::Partial));
+        let rec = d.seal_credit(1).unwrap();
+        assert_eq!(r.open_with_credit(&rec), Err(ChannelError::Malformed));
+        // A credit record whose body is not four bytes is malformed.
+        let (mut d, mut r) = connect(&dev, &relay);
+        let rec = d.raw_record(HEAD_CREDIT, &[1, 2]);
+        assert_eq!(r.open_with_credit(&rec), Err(ChannelError::Malformed));
     }
 }

@@ -316,7 +316,10 @@ async fn browser_list_shows_log_members_and_server_presence() {
     assert_eq!(rows[0]["name"], "local");
     assert_eq!(rows[1]["name"], "office-mac");
     assert_eq!(rows[1]["state"], "online");
-    assert_eq!(rows[1]["access"], serde_json::json!(["use", "manage"]));
+    assert_eq!(
+        rows[1]["access"],
+        serde_json::json!(["use", "manage", "recording.read", "screen.view", "confirm"])
+    );
     assert_eq!(rows[1]["version"], pegboard_core::version());
     let (code, out, err) = rig.run(&["browser", "list", "--details"]).await;
     assert_eq!(code, 0, "{err}");

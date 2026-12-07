@@ -624,6 +624,70 @@ mod tests {
         assert_eq!(c.levels(&f.st, &r, &aid), f.st.levels(&r, &aid));
     }
 
+    /// Phase 5: brought chains only reduce phase 5 levels too, and settings come from the
+    /// canonical log alone (the overlay's are never read).
+    #[test]
+    fn brought_chains_only_reduce_phase5_levels_and_settings_come_from_the_canonical_log() {
+        use pegboard_tunnel::log::{SettingsRef, Wrap, WRAP_CT};
+        let f = Fx::new();
+        let (aid, did, r) = (f.aid(), f.did(), f.r.clone());
+        assert!(f.st.levels(&r, &aid).contains(&Level::ScreenView));
+        let wraps =
+            f.st.members()
+                .filter(|m| m.alive)
+                .map(|m| Wrap {
+                    member: m.id.clone(),
+                    enc: [1; 32],
+                    ct: vec![1; WRAP_CT],
+                })
+                .collect();
+        let mut st = f.st.clone();
+        let mut chain = Vec::new();
+        for op in [
+            Op::Grant {
+                relay: r.clone(),
+                device: did.clone(),
+                levels: vec![Level::ScreenView, Level::CredentialProvide],
+            },
+            Op::Ungrant {
+                relay: r.clone(),
+                device: aid.clone(),
+                levels: vec![Level::ScreenView],
+            },
+            Op::KeyEpoch { epoch: 1, wraps },
+            Op::SettingsSet {
+                settings: SettingsRef {
+                    epoch: 1,
+                    version: 1,
+                    hash: [9; 32],
+                    size: 10,
+                },
+            },
+        ] {
+            let e = build(Some(&st), &f.a, op, now());
+            st.apply(&e).unwrap();
+            chain.push(e);
+        }
+        let mut c = Claims::default();
+        c.claim(&f.canon(), &aid, Fx::head_of(chain.last().unwrap()));
+        c.bring(&f.canon(), &aid, &chain).unwrap();
+        assert!(!c.stale());
+        assert_eq!(c.levels(&f.st, &r, &did), vec![Level::Use]);
+        let a = c.levels(&f.st, &r, &aid);
+        assert!(!a.contains(&Level::ScreenView));
+        assert!(a.contains(&Level::Confirm));
+        // The overlay has the settings; the canonical state the relay serves from does not.
+        assert!(c
+            .of(&aid)
+            .unwrap()
+            .overlay
+            .as_ref()
+            .unwrap()
+            .settings()
+            .is_some());
+        assert!(f.st.settings().is_none());
+    }
+
     /// N3: a lower claim neither replaces another device's claim nor releases it; a lower
     /// claim by the same device changes nothing; release needs the same hash.
     #[test]

@@ -68,7 +68,10 @@ async fn session_create_and_exec_through_the_relay() {
         .await
         .unwrap();
     assert_eq!(out["output"]["data"], "ran");
-    assert_eq!(c.accept.levels, vec![Level::Use, Level::Manage]);
+    assert_eq!(
+        c.accept.levels,
+        pegboard_tunnel::log::RELAY_ADD_LEVELS.to_vec()
+    );
 }
 
 #[tokio::test]
