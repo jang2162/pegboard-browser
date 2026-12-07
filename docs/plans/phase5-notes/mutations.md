@@ -128,3 +128,18 @@
 | `frame_recorded`가 색인에 없는 파일도 받음 | 같은 시험 잡음 |
 | `is_device_id`가 `d_` 뒤를 보지 않음 | `confirm_respond_accepts_remote_by_and_logs_it`(와 `confirmation_types_are_camel_case`) 잡음 |
 | `confirm.respond`가 `remote:` 말고 다른 `by`(`browser`, `ui`, `session`, `api`)도 받음 | `confirm_respond_accepts_remote_by_and_logs_it` 잡음 |
+
+## 작업 4 재검증 고침 (I-1~I-5, m-1~m-6, 8e5f2c8)
+
+| 변형 | 잡은 시험 |
+|---|---|
+| 파일별 기억(`keep_known`)이 깨진 파일의 알던 설정을 버림 | `one_file_breaking_keeps_what_it_said_beside_the_other`, `a_broken_config_keeps_the_last_policy_and_new_settings_still_tighten` 잡음 |
+| 릴레이 파일의 "읽을 수 없음"이 이 머신의 새 세션도 막음 | `the_device_and_relay_files_both_only_tighten`, `one_file_breaking_…` 잡음 |
+| `apply`가 깨진 파일을 "읽을 수 없음(last 없음)"으로 덮어씀 | `kept_settings_say_they_are_behind_and_never_go_back` 잡음 |
+| `apply`가 더 옛 판으로 되돌림 | 같은 시험 잡음 |
+| 숨겨진 새 판을 파일에 적지 않음(`behind`) | 같은 시험 잡음 |
+| 계정 역할이 옛 세대로 봉인된 설정을 다시 봉인하지 않음 | `agent_seals_settings_again_after_a_key_change_that_did_not` 잡음 |
+| 동기화 녹화 설정이 열린 세션 동안에도 곧바로 풀림 | `synced_recording_loosens_only_when_no_session_is_open` 잡음 |
+| `tighten_open`이 `requireAllowDomain`을 무시 | `open_sessions_without_a_domain_reach_no_site_once_one_is_required` 잡음 |
+
+시험 없이 남은 것: 금지된 열린 세션 닫기의 주기 재시도(I-2)와 만들어지는 중인 세션의 닫기(I-3)는 데몬과 브라우저가 필요하다(시험 기기 e2e). 서버 상태 캐시를 저장 잠금 안에서 채우는 것(I-4)은 경합을 결정적으로 재현하는 시험이 없다.
