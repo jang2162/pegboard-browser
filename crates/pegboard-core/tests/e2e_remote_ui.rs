@@ -742,6 +742,8 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
         .unwrap();
     let shown = log.wait("confirm_shown", &id, 5).await;
     assert_eq!(shown["dialogKind"], "remote");
+    // 거부 is drawn as the default (as a local dialog's).
+    assert_eq!(shown["defaultButtonStyle"], "prominent", "{shown}");
     // On the person's window, not an agent's.
     assert_eq!(shown["profile"], "Default");
     let done = log.wait("confirm", &id, 10).await;
@@ -804,6 +806,9 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     assert_eq!(done["buttons"], json!(["승인", "취소"]));
     assert_eq!(done["defaultButton"], "취소");
     assert_eq!(done["dialogKind"], "account");
+    // 취소 is drawn as the default.
+    let shown = log.wait("confirm_shown", &id, 5).await;
+    assert_eq!(shown["defaultButtonStyle"], "prominent", "{shown}");
 }
 
 /// requestConfirmation's kinds and their fields (ui-protocol-5a.md section 4): every breach
