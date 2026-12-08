@@ -1082,10 +1082,24 @@ async fn settings_scopes_this_device_and_all_devices() {
     assert_eq!(sent[0]["settings"]["policy"]["deny"], json!(["eval"]));
     assert_eq!(sent[0]["settings"]["relays"][OFFICE]["maxSessions"], 2);
     assert_eq!(sent[0]["settings"].get("version"), None);
-    // This device's policy.
-    wait_for(&c, &s, "section.local-policy[data-ready=\"true\"]").await;
-    click(&c, &s, "#save-local-policy").await;
-    let sent = d.wait_asked("policy.local.set").await;
+    // This device's policy. (The sync save draws the view again: a click on the part that was
+    // there, or on a still dim button, sends nothing; click again once the new part is still.)
+    let mut sent = Vec::new();
+    for _ in 0..10 {
+        wait_for(&c, &s, "section.local-policy[data-ready=\"true\"]").await;
+        click(&c, &s, "#save-local-policy").await;
+        for _ in 0..10 {
+            sent = d.asked("policy.local.set");
+            if !sent.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if !sent.is_empty() {
+            break;
+        }
+    }
+    assert!(!sent.is_empty(), "policy.local.set was not asked");
     assert_eq!(sent[0]["expectedVersion"], "142-0123456789abcdef");
     assert_eq!(sent[0]["policy"]["forbidPrivateNetwork"], true);
     assert_eq!(sent[0]["policy"]["forbidRecordExtras"], json!(["network"]));
