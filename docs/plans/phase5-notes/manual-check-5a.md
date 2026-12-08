@@ -22,7 +22,7 @@
 
 ### 규칙
 
-- **시험 기기 접속은 `browser/scripts/remote-test.sh` 경유만.** 에이전트나 다른 자동 도구는 시험 기기에 ssh로 직접 들어가지 않는다. 파일(이 저장소의 추적 파일 전부)과 `<앱>`은 개발 기기에서 `browser/scripts/remote-test.sh <앱> remote-ui` 한 바퀴로 옮긴다(시험 기기의 `~/<PEGBOARD_TEST_DIR>/`와 `~/<PEGBOARD_TEST_DIR>/target/remote-test/<실행 ID>/Pegboard.app`). 이 묶음이 통과하는 것도 확인 전 조건이다. 시험 기기의 명령은 **사람이** 그 기기의 GUI 세션 터미널에서 친다.
+- **시험 기기 접속은 `browser/scripts/remote-test.sh` 경유만.** 에이전트나 다른 자동 도구는 시험 기기에 ssh로 직접 들어가지 않는다. 파일(이 저장소의 추적 파일 전부)과 `<앱>`은 개발 기기에서 `PEGBOARD_REMOTE_KEEP_APP=1 browser/scripts/remote-test.sh <앱> remote-ui` 한 바퀴로 옮긴다(`PEGBOARD_REMOTE_KEEP_APP=1`이 없으면 바퀴가 끝날 때 앱 사본을 지운다. 출력의 `kept on the test machine:` 줄이 그 경로)(시험 기기의 `~/<PEGBOARD_TEST_DIR>/`와 `~/<PEGBOARD_TEST_DIR>/target/remote-test/<실행 ID>/Pegboard.app`). 이 묶음이 통과하는 것도 확인 전 조건이다. 시험 기기의 명령은 **사람이** 그 기기의 GUI 세션 터미널에서 친다.
 - 사람의 실제 Pegboard·Chrome 프로필, pegboard 데이터, 실제 서버는 쓰지 않는다. `<도구>`가 언제나 `<작업>/udd`, `<작업>/home`, 로컬 서버(compose 프로젝트 `pegboard-manual5a`, 포트 19443·19081·19080)를 쓴다. 키체인 항목("Pegboard Device Key", "Pegboard Relay Key")은 계정 이름이 `<서버 주소>`라 사람의 실제 서버 항목과 섞이지 않는다.
 - 시작 전에 두 기기 모두 다른 Pegboard, Chrome for Testing, `cargo test`가 돌고 있지 않은지 본다(`pgrep -fl 'Pegboard.app/Contents/MacOS/Pegboard|Chrome for Testing|cargo test'`가 비어야 한다). 개발 기기의 사람 Pegboard도 확인하는 동안 끈다.
 - 개발 기기에 Docker(compose v2)가 있어야 한다. 디스크가 모자라면 `PEGBOARD_E2E_TMPFS_DATA=1`을 앞에 붙여 `server-up`(서버 데이터를 tmpfs에, 서버를 다시 띄우면 계정이 사라진다).

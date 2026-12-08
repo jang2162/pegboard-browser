@@ -171,6 +171,11 @@ test_runs_through_the_gui_terminal() {
   # Neither copy can hang the run: every rsync has a time limit.
   [ "$(wc -l < "$T/rsync-timeout" | tr -d ' ')" = 2 ] && [ "$(sort -u "$T/rsync-timeout")" = "--timeout=300" ] ||
     fail "rsync without --timeout: $(cat "$T/rsync-timeout" 2> /dev/null)"
+  # The app copy stays when asked to keep it.
+  PEGBOARD_REMOTE_KEEP_APP=1 rt fork-cli
+  [ "$(ls -d "$T"/rhome/work/pegboard/target/remote-test/*/Pegboard.app | wc -l | tr -d ' ')" = 1 ] ||
+    fail "PEGBOARD_REMOTE_KEEP_APP=1 did not keep the app"
+  grep -q "^kept on the test machine: .*/Pegboard.app$" "$T/out" || fail "$(cat "$T/out")"
   # Only the suites asked for.
   : > "$T/cargo.log"
   rt fork-cli
