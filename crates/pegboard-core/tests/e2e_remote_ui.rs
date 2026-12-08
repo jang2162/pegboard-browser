@@ -716,7 +716,16 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     );
     assert!(d.asked("confirmations.respond").is_empty());
 
-    // The native dialog of a remote command.
+    // The native dialog of a remote command. An agent window of the profile it names is
+    // open, and the most recent: the dialog still goes to the person's window.
+    owner
+        .send(
+            "Pegboard.openProfileWindow",
+            json!({ "profileDirectory": "PegboardAgent-work" }),
+            None,
+        )
+        .await
+        .unwrap();
     let id = "4b".repeat(16);
     owner
         .send(
