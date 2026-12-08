@@ -1411,6 +1411,8 @@ async fn deny_is_drawn_as_the_default_button() {
     assert_eq!(reason(&r), "denied");
     let shown = the_dialogs(&log, "confirm_shown").await;
     assert_eq!(shown["defaultButtonStyle"], "prominent", "{shown}");
+    // Return never presses 허용.
+    assert_eq!(shown["approveIsDefault"], false, "{shown}");
     // On macOS views never makes a cancel button the default (Return): 거부 is drawn as the
     // default but only Esc and a click press it; Return presses nothing.
     println!(

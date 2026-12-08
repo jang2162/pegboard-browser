@@ -533,6 +533,10 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
                 *button_look::Describe(*deny).FindString("style"));
       shown.Set("defaultButtonIsDefault", deny->GetIsDefault());
     }
+    // Return must never press the approve button.
+    if (views::MdTextButton* approve = delegate_->GetOkButton()) {
+      shown.Set("approveIsDefault", approve->GetIsDefault());
+    }
     shown.Set("buttonsLookLocked", ButtonsLook());
     shown.Set("paintsAsActive", PaintsAsActive());
     test_hooks::LogDialog(shown);
