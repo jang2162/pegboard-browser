@@ -1341,7 +1341,9 @@ fn an_unattributed_running_download_is_cancelled() {
 // ---- Phase 5: the machine's rules reach open sessions ----
 
 /// Tightened rules apply to a session that is already open (the guard asks them on every
-/// request); loosened again, the session gets back what it was created with and no more.
+/// request); loosened again, the open session keeps them (design 3a-24: open sessions are
+/// judged by the strictest rules seen while they are open) and only a session made after
+/// they all closed gets the looser rules.
 #[test]
 #[ignore]
 fn tightening_applies_to_open_sessions_and_loosening_waits() {
@@ -1378,6 +1380,13 @@ fn tightening_applies_to_open_sessions_and_loosening_waits() {
         assert!(e.is_ok(), "clipboard is not forbidden here: {e:?}");
 
         rules.set((*before).clone());
+        assert!(h.manager.policy(&info.id).unwrap().no_localhost);
+        assert_eq!(c.evaluate(&session, &probe).await.unwrap(), "FAIL");
+        h.close_session(&info.id).await;
+        // Every session closed: the next one is judged by the looser rules.
+        let (info, ep) = h.create("/counter").await;
+        let c = common::client(&ep).await;
+        let session = c.attach(&info.targets[0]).await.unwrap();
         assert!(!h.manager.policy(&info.id).unwrap().no_localhost);
         assert_eq!(c.evaluate(&session, &probe).await.unwrap(), "OK");
         h.close_session(&info.id).await;
