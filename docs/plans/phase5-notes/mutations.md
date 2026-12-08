@@ -404,3 +404,21 @@ C++·JS라 이 에이전트는 빌드하지 못했다. 조정자가 주 트리�
 | 답한 원격 확인 기억 제거 | `a_resync_does_not_bring_back_what_was_answered` 잡음 |
 
 시험 없이 남은 것: 넘친 확인을 데몬이 `deny`하지 않는 것은 위 상한 시험이 "사람의 답만 갔다"(`responds` 6)로 고정한다. 브라우저가 같은 `confirmId`의 두 번째 창을 받는지는 브라우저 쪽 일이다.
+
+### 작업 8 (브라우저) 변형 결과 — 시험 기기, 2026-12-07 (일부)
+
+빌드 9c6df40, 변형마다 증분 빌드 하나, `e2e_remote_ui` 전체(필요하면 `e2e_webui`의 그 시험도). 49개 중 16번째에서 멈췄다: 시험 기기 SSH가 "호스트 키가 바뀜"으로 거절됐고(그 직후 이름 풀이도 실패) 규칙대로 거기서 멈췄다. m16~m49는 아직 안 돌았다.
+
+| # | 변형 | 결과 |
+|---|---|---|
+| m01~m07 | 새 ★ 7개를 하나씩 `false`(`account.grant`, `remote.confirm.respond`, `account.ungrant/rename/remove`, `settings.sync.set`, `policy.local.set`) | 모두 잡힘: `remote_cards_and_device_buttons_are_dim_for_a_second` |
+| m08 | `HandleRequest`의 `TakeClick` 블록 제거 | 잡힘: 같은 시험, 3-3 `changes_need_a_gesture` |
+| m09 | `TakeClick`의 `ConsumeActivation` 제거 | 잡힘: 같은 두 시험 |
+| m10 | `TimeoutOf`의 다섯 메서드 90초 `if` 제거 | 컴파일 안 됨(`kPersonTimeout` 안 쓰임, `-Werror`). 다음 바퀴에 상수를 15초로 바꾸는 꼴로 |
+| m11 | `remote.recordings.get` 30초 제거 | 잡힘: `account_changes_wait_past_fifteen_seconds` |
+| m12 | 릴레이 칸의 base32 검사 제거 | 잡힘: `remote_frame_paths_are_checked` |
+| m13 | 릴레이 칸의 `r_` 검사 제거 | 잡힘: 같은 시험 |
+| m14 | 릴레이 칸 길이 17~19 허용 | 잡힘: 같은 시험 |
+| m15 | 프레임 요청에 `browser` 칸 안 넣음 | 잡힘: 같은 시험, `remote_recordings_play_in_the_page` |
+
+흔들림: `settings_scopes_this_device_and_all_devices`가 상관없는 변형 세 번(m05, m08, m11)에서 함께 실패했다. 변형 없는 바퀴(9c6df40)에서는 통과했으니 시간에 따라 흔들리는 것으로 보인다. 다음 바퀴에서 따로 여러 번 돌려 볼 것.
