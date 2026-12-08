@@ -422,3 +422,23 @@ C++·JS라 이 에이전트는 빌드하지 못했다. 조정자가 주 트리�
 | m15 | 프레임 요청에 `browser` 칸 안 넣음 | 잡힘: 같은 시험, `remote_recordings_play_in_the_page` |
 
 흔들림: `settings_scopes_this_device_and_all_devices`가 상관없는 변형 세 번(m05, m08, m11)에서 함께 실패했다. 변형 없는 바퀴(9c6df40)에서는 통과했으니 시간에 따라 흔들리는 것으로 보인다. 다음 바퀴에서 따로 여러 번 돌려 볼 것.
+
+### 작업 8 (브라우저) 변형 결과 — 둘째 바퀴 (2026-12-08, 일부)
+
+표는 브라우저 검토 고침으로 늘어 모두 83개(+ 컴파일되는 꼴로 다시 쓴 `b` 8개). 시험 기기 SSH가 다시 "호스트 키가 바뀜"으로 거절돼(VPN이 빠져 이름이 공용 DNS로 풀림) m37에서 멈췄다. m37~m75와 `b` 대부분은 아직 안 돌았다.
+
+| # | 결과 |
+|---|---|
+| m10 (90초 상수를 15초로, 첫 바퀴의 컴파일 실패를 다시) | 잡힘: `account_changes_wait_past_fifteen_seconds` |
+| m16, m18, m20, m23, m24, m26 (확인 요청 칸 검사) | 잡힘: `confirmation_kinds_are_checked` |
+| m17, m19, m21, m22, m25, m28 | 컴파일 안 됨(`-Werror` 안 쓰이는 것). `false &&` 꼴 `m17b`…`m28b`로 다시(미실행) |
+| m27 (원격 창을 에이전트 창에) | 잡힘: 네 시험 |
+| m27b (에이전트 창이 있으면 그쪽, 없으면 사람 창) | 처음 살아남음 → 시험이 원격 창 전에 에이전트 창을 열게 고침(`remote_confirmation_shows_a_remote_header_and_answers`) → 잡힘 |
+| m29 (원격 머리 줄) | 잡힘: `remote_confirmation_shows_a_remote_header_and_answers` |
+| m30 (확인 창 기본 단추를 승인으로) | 살아남음 두 번: 로그의 `defaultButton`은 고정 글자, 거부 단추의 prominent 모양은 따로 지정돼 바뀌지 않는다. 시험 훅 로그에 `approveIsDefault`를 더하고 3b·원격·계정 시험이 거짓을 단언(재실행 전) |
+| m31 (카드 클릭의 ready 검사 제거) | 살아남음, 동치로 본다: 준비 전 단추는 `disabled`라 클릭이 처리기에 닿지 않는다(이중 방어의 둘째 줄) |
+| m32, m33 (1초 흐림) | 잡힘: `a_button_that_moves_in_a_still_part_waits_again` 외 |
+| m34, m35 (기기 화면의 manage·자기 기기) | 잡힘: `devices_view_shows_the_verified_log_not_presence_names` |
+| m36 (원격 묶음의 innerHTML) | 잡힘: 세 시험 |
+
+흔들림 원인(`settings_scopes_this_device_and_all_devices`): 동기화 저장이 성공하면 `render()`로 화면을 다시 그리는데, 시험이 옛 부분의 `data-ready`를 보고 사라질 단추를 눌렀다. 시험이 다시 그려진 뒤 다시 누르게 고쳤다(반복 실행은 아직).
