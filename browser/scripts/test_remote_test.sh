@@ -160,6 +160,10 @@ test_runs_through_the_gui_terminal() {
   grep -q "PEGBOARD_TEST_APP=$T/rhome/work/pegboard/target/remote-test/[0-9-]*/Pegboard.app PEGBOARD_TEST_BROWSER=fork:$T/rhome/work/pegboard/target/remote-test/[0-9-]*/Pegboard.app PEGBOARD_TEST_HOOKS=1 | test -p pegboard-core --no-fail-fast -- --ignored --test-threads=1$" "$T/cargo.log" ||
     fail "$(cat "$T/cargo.log")"
   [ -d "$T/rhome/work/pegboard/browser/rebase" ] || fail "the repository was not copied"
+  # The run's app copy is gone afterwards (the disk of the test machine), its logs stay.
+  ! ls -d "$T"/rhome/work/pegboard/target/remote-test/*/Pegboard.app > /dev/null 2>&1 ||
+    fail "the app copy was left on the test machine"
+  ls "$T"/rhome/work/pegboard/target/remote-test/*/*.log > /dev/null 2>&1 || fail "the run's logs went too"
   [ -f "$T/rhome/work/pegboard/Cargo.lock" ] || fail "no Cargo.lock"
   [ "$(sort -u "$T/ssh-hosts")" = "tester@test.invalid" ] || fail "host"
   # rsync's connections are as strict as ssh's.

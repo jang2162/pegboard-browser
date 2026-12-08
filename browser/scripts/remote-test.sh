@@ -15,6 +15,7 @@
 #      timedOut}}) and summary.txt
 #   5. stops the agent-browser processes that appeared during the run (and only those) and
 #      puts plain text on the clipboard again (the clipboard tests leave rich content)
+#   6. removes the run's copy of the app on the test machine (its logs stay)
 # Exit code: 0 every suite passed, 1 failures or a time limit, 3 preflight, 2 usage or setup.
 #
 # Settings (environment or target/dev.env): PEGBOARD_TEST_HOST, the SSH target (user@host; its
@@ -205,6 +206,11 @@ done
 SH
     printf '%s\t%s\t%s\n' "$name" "$(($(date +%s) - start))" "$timed_out" >> "$results"
   done 3<<< "$all"
+  # The app copy (hundreds of MB a run) goes; the run's logs and pid files stay.
+  remote "$rdir" << 'SH' || true
+# op: drop-app
+rm -rf -- "$HOME/$1/Pegboard.app"
+SH
 
   python3 -I - "$out" << 'PY' || rc=$?
 import json, os, re, sys
