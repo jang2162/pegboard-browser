@@ -442,3 +442,31 @@ C++·JS라 이 에이전트는 빌드하지 못했다. 조정자가 주 트리�
 | m36 (원격 묶음의 innerHTML) | 잡힘: 세 시험 |
 
 흔들림 원인(`settings_scopes_this_device_and_all_devices`): 동기화 저장이 성공하면 `render()`로 화면을 다시 그리는데, 시험이 옛 부분의 `data-ready`를 보고 사라질 단추를 눌렀다. 시험이 다시 그려진 뒤 다시 누르게 고쳤다(반복 실행은 아직).
+
+### 작업 8 (브라우저) 변형 결과 — 셋째 바퀴, 끝 (2026-12-08)
+
+시험 기기(VPN이 빠질 때마다 이름이 VPN 주소로 다시 풀릴 때까지 기다렸다 이어서), 검사 사본 07b4d80(시험 보강 c583862·5b02828·620d732·c772197 포함). 둘째 바퀴까지와 합쳐 **표의 모든 줄이 실행됐다.**
+
+| # | 잡은 시험 |
+|---|---|
+| m30 (기본 단추를 승인으로) 재확인 | `approveIsDefault` 단언으로 잡힘: `remote_confirmation_shows_a_remote_header_and_answers` |
+| m37, m71~m74 (원격 머리·릴레이 이름 정리) | `a_relay_name_cannot_pose_as_the_remote_head` 외 |
+| m38 | `remote_recordings_play_in_the_page` |
+| m39, m75 (계정 없을 때 "모든 기기", 나눠 저장 안내) | `settings_scopes_this_device_and_all_devices` |
+| m40 | 세 시험 + 3-3 `visited_pages_are_text_with_copy` |
+| m41 | `left_links_are_five_with_devices_and_remote_view_marks_now` |
+| m42 | `remote_views_hide_while_the_tab_is_captured` |
+| m43~m45 (로컬 카드 먼저, 원격 읽기 차례) | `local_cards_come_first_and_remote_reads_take_turns` |
+| m46, m48, m47b (창 몫) | `person_dialogs_leave_room_for_local_ones` |
+| m49~m52, m10b (90초·30초) | `account_changes_wait_past_fifteen_seconds` |
+| m53~m65 (1초 흐림, 편집 중 보류, 폐기 5초) | `every_change_button_is_dim_after_a_render`, `a_button_that_moves_in_a_still_part_waits_again` |
+| m66, m67 (위험 수준) | `dangerous_levels_say_what_they_give` |
+| m68, m69, m70c (원격 창 제목·머리) | `remote_confirmation_shows_a_remote_header_and_answers` |
+| m17b, m19b, m21c, m22b, m25b (확인 요청 칸·몫) | `confirmation_kinds_are_checked`(m25b는 `person_dialogs_leave_room_for_local_ones`도) |
+| m28c (원격 머리 줄 없음) | 두 시험 |
+
+컴파일 안 됨: m47, m70(안 쓰이는 상수), m21b, m28b, m70b(`false &&`가 닿지 않는 코드 오류) → 같은 뜻의 다른 꼴(`b`: 상수 대신 조건, `c`: 실행 때만 거짓인 `base::TimeTicks::Now().is_null()`)로 다시 돌려 모두 잡혔다.
+
+**합계**: 표의 줄이 모두 잡히거나 동치다. 살아남은 것은 m31 하나(카드 클릭의 `ready` 검사 제거: 준비 전 단추는 `disabled`라 클릭이 처리기에 닿지 않는 이중 방어의 둘째 줄, 동치로 본다). 처음 살아남은 m27b·m30은 시험을 보강해 잡았다.
+
+**흔들림**: `settings_scopes_this_device_and_all_devices`는 620d732로 고친 뒤 따로 5번 모두 통과했고, 변형 바퀴에서 이 시험이 실패한 것은 설정 화면을 바꾸는 변형(m39, m64, m65, m75)뿐이었다.
