@@ -205,7 +205,8 @@ async fn next_request(events: &mut broadcast::Receiver<CdpEvent>, secs: u64) -> 
 type Answerer = dyn Fn(&str, &Value) -> Result<Value, (String, String)> + Send + Sync;
 
 /// The test as the daemon: answers each request with `answer` (frames with the test JPEG;
-/// `("__silent__", _)` not at all, `("__after__", secs)` after that many seconds) and keeps
+/// `("__silent__", _)` not at all, `("__after__", secs)` after that many seconds, with
+/// `"secs:code"` that error then) and keeps
 /// what was asked.
 struct FakeDaemon {
     asked: Arc<Mutex<Vec<(String, Value)>>>,
@@ -232,19 +233,22 @@ impl FakeDaemon {
                     match answer(&method, &params) {
                         Ok(v) => json!({ "requestId": r["requestId"], "result": v.to_string() }),
                         Err((code, _)) if code == "__silent__" => continue,
-                        Err((code, secs)) if code == "__after__" => {
+                        Err((code, after)) if code == "__after__" => {
                             let owner = owner.clone();
                             let id = r["requestId"].clone();
+                            let (secs, error) = match after.split_once(':') {
+                                Some((secs, code)) => (secs.to_string(), Some(code.to_string())),
+                                None => (after, None),
+                            };
                             let secs: u64 = secs.parse().unwrap();
                             tokio::spawn(async move {
                                 tokio::time::sleep(Duration::from_secs(secs)).await;
-                                let _ = owner
-                                    .send(
-                                        "Pegboard.uiRespond",
-                                        json!({ "requestId": id, "result": "{}" }),
-                                        None,
-                                    )
-                                    .await;
+                                let reply = match error {
+                                    Some(code) => json!({ "requestId": id, "error": code,
+                                                          "message": "late" }),
+                                    None => json!({ "requestId": id, "result": "{}" }),
+                                };
+                                let _ = owner.send("Pegboard.uiRespond", reply, None).await;
                             });
                             continue;
                         }
@@ -645,6 +649,71 @@ async fn manage_without_recording_read_offers_no_recordings() {
     assert!(texts(&c, &s, &format!("button[data-browser=\"{OFFICE}\"]"))
         .await
         .is_empty());
+}
+
+/// The view shown is the address's (5a manual check 8, 13): going to a view whose reads are
+/// slow does not leave the last view up meanwhile, and a view left before its read failed
+/// does not write its error over the one shown now.
+#[tokio::test]
+#[ignore]
+async fn the_view_shown_is_the_addresses() {
+    let mode = Arc::new(Mutex::new(""));
+    let m = mode.clone();
+    let base = account_daemon("n", Arc::default());
+    let answer: Arc<Answerer> = Arc::new(move |method: &str, p: &Value| {
+        if method == "account.members" {
+            match *m.lock().unwrap() {
+                "silent" => return Err(("__silent__".into(), String::new())),
+                "late_error" => return Err(("__after__".into(), "1:remote_failed".into())),
+                _ => {}
+            }
+        }
+        base(method, p)
+    });
+    let Some((_f, c, s, _d, _o)) = page_at("confirmations", answer).await else {
+        return;
+    };
+    let heads = "[...document.querySelectorAll('#app h2')].map(h => h.textContent).join('|')";
+    until(
+        &c,
+        &s,
+        &format!("({heads}).startsWith('기다리는 확인') || null"),
+    )
+    .await;
+    // Slow: the confirmations view is not left up under /devices.
+    *mode.lock().unwrap() = "silent";
+    visit(&c, &s, "/devices").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let shown = eval(&c, &s, heads, false).await;
+    assert!(
+        !shown.as_str().unwrap().contains("기다리는 확인"),
+        "{shown}"
+    );
+    // Late failure: left for /confirmations, its error does not come over it.
+    *mode.lock().unwrap() = "late_error";
+    visit(&c, &s, "/settings").await;
+    visit(&c, &s, "/devices").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    visit(&c, &s, "/confirmations").await;
+    until(
+        &c,
+        &s,
+        &format!("({heads}).startsWith('기다리는 확인') || null"),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    let got = eval(
+        &c,
+        &s,
+        &format!("({{ heads: {heads}, errors: [...document.querySelectorAll('#app p.error')].map(p => p.textContent) }})"),
+        false,
+    )
+    .await;
+    assert_eq!(got["errors"], json!([]), "{got}");
+    assert!(
+        got["heads"].as_str().unwrap().starts_with("기다리는 확인"),
+        "{got}"
+    );
 }
 
 /// Frame paths: the local form stays; a relay field is "r_" and 16 of [a-z2-7]; anything else

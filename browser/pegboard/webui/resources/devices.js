@@ -284,12 +284,14 @@ function renderAgain(page) {
 /** The devices view. */
 export async function renderDevices(page, main) {
   const {el, plain} = page;
+  const seq = page.routeSeq;
   try {
     let view;
     try {
       view = await page.request('account.members');
     } catch (e) {
       if (e && e.code === 'no_account') {
+        if (page.state.view !== 'devices') return;
         main.replaceChildren(el('h2', null, '기기'),
                              el('p', 'muted', '이 기기는 Pegboard 계정에 없습니다. 터미널에서 pegboard login 뒤 ' +
                                                   'Pegboard를 다시 띄우면 보입니다.'));
@@ -342,6 +344,6 @@ export async function renderDevices(page, main) {
       }
     });
   } catch (e) {
-    page.failed(main, e);
+    page.failed(main, e, seq);
   }
 }

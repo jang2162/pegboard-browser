@@ -234,7 +234,10 @@ function retryLater(e) {
 }
 
 // A view that could not be read: says why, and reads again later when that may help.
-function failed(main, e) {
+// `seq` is the routeSeq its render started under: a view left since (the person went
+// elsewhere) does not write its error over the one shown now (5a manual check 13).
+function failed(main, e, seq) {
+  if (seq !== routeSeq) return;
   main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
   retryLater(e);
 }
@@ -315,7 +318,18 @@ function focusView() {
   target.focus({preventScroll: false});
 }
 
+// Counts the routes: a render that failed after the person went elsewhere does not show its
+// error (failed). The path last routed: a new one does not leave the last view up while it
+// is read (a slow remote read kept it for 30 s, 5a manual check 8).
+let routeSeq = 0;
+let routedPath = null;
+
 function route(moveFocus) {
+  routeSeq++;
+  if (location.pathname !== routedPath) {
+    routedPath = location.pathname;
+    $('app').replaceChildren(el('p', 'muted', '읽는 중…'));
+  }
   const r = parsePath(location.pathname);
   state.view = r.view;
   state.recordingId = r.recordingId;
@@ -722,6 +736,7 @@ function fillRemoteSlot() {
 }
 
 async function renderNow(main) {
+  const seq = routeSeq;
   try {
     const o = await loadOverview();
     if (state.view !== 'now') return;
@@ -734,7 +749,7 @@ async function renderNow(main) {
     after.push(remoteSlot);
     placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + waiting)], after);
   } catch (e) {
-    failed(main, e);
+    failed(main, e, seq);
     return;
   }
   // Then the remote part, which may be slow or fail without touching the rest.
@@ -759,6 +774,7 @@ function recordingBrowsers(remote) {
 }
 
 async function renderRecordings(main) {
+  const seq = routeSeq;
   try {
     const remote = await loadRemote();
     const browsers = remote.noAccount ? [['local', '이 기기']] : recordingBrowsers(remote);
@@ -841,7 +857,7 @@ async function renderRecordings(main) {
     main.replaceChildren(el('h2', null, '기록'), pick, filters, search, list,
                          el('p', 'muted', '저장 공간 ' + bytes(r.totalBytes) + ' (keep ' + bytes(r.keptBytes) + ')' + where));
   } catch (e) {
-    failed(main, e);
+    failed(main, e, seq);
   }
 }
 
@@ -973,6 +989,7 @@ async function renderRecording(main, id, browser) {
 }
 
 async function renderConfirmations(main) {
+  const seq = routeSeq;
   let table;
   try {
     // The waiting cards first (the overview has the remote ones too), then the history: a
@@ -987,7 +1004,7 @@ async function renderConfirmations(main) {
     placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + waiting)],
                         [el('h2', null, '지난 결정'), table]);
   } catch (e) {
-    failed(main, e);
+    failed(main, e, seq);
     return;
   }
   const line = (text) => {
@@ -1264,6 +1281,7 @@ async function syncSection(remote) {
 }
 
 async function renderSettings(main) {
+  const seq = routeSeq;
   try {
     const [s, o, lp, remote] = await Promise.all([
       request('settings.get'), loadOverview(),
@@ -1343,7 +1361,7 @@ async function renderSettings(main) {
     if (state.view !== 'settings') return;
     main.replaceChildren(...parts);
   } catch (e) {
-    failed(main, e);
+    failed(main, e, seq);
   }
 }
 // ---- start ----
@@ -1404,6 +1422,10 @@ const page = {
   go, steady, isSteady, loadRemote, sessionPolicyLine: policyLine, word, renderUnlessEditing,
   CLASS_WORD, LEVEL_WORD, LEVEL_DANGER, state,
   // A view's own timer (devices: read again every 30 s while shown); stopped on leaving.
+  // The current route's number (failed takes the one a render started under).
+  get routeSeq() {
+    return routeSeq;
+  },
   every(ms, fn) {
     if (state.refresh) clearInterval(state.refresh);
     state.refresh = setInterval(fn, ms);

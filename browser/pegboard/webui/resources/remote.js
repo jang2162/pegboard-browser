@@ -94,6 +94,7 @@ export async function remoteGroups(page, remote) {
 /** The view of one remote session (/remote/<relay>/<session>). */
 export async function renderRemoteSession(page, main, relay, sessionId) {
   const {el, button, plain} = page;
+  const seq = page.routeSeq;
   try {
     const remote = await page.loadRemote();
     if (page.state.view !== 'remote') return;
@@ -114,6 +115,6 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
     main.replaceChildren(back, head, el('p', 'muted', presenceLine(page, b)),
                          s ? remoteSessionCard(page, b, s) : el('p', 'muted', '이 세션은 끝났거나 없습니다'));
   } catch (e) {
-    page.failed(main, e);
+    page.failed(main, e, seq);
   }
 }
