@@ -156,6 +156,9 @@ class ConfirmDialog : public views::WidgetObserver,
   void Ignored(std::string_view why);
   void StopTimers();
   void Finish(ConfirmAnswer answer, std::string_view by, std::string_view why);
+  // Its window closed or is being destroyed (Deny, or for a remote one no
+  // answer).
+  void WindowGone();
   void RunDone(ConfirmAnswer answer);
   void Unlock();
   void SampleFocus();

@@ -222,7 +222,7 @@ case "$what" in
     echo "$role" > "$work/role"
     open -n -a "$app" --env PEGBOARD_HOME="$work/home" --args \
       --user-data-dir="$work/udd" --use-mock-keychain --no-first-run --no-default-browser-check \
-      --disable-features=MacAppCodeSignClone
+      --disable-features=MacAppCodeSignClone --force-renderer-accessibility --enable-logging --v=0
     for _ in $(seq 1 60); do
       if P session list > /dev/null 2>&1; then
         echo "started ($role): browser on $work/udd, daemon on $work/home, site http://127.0.0.1:$port/"

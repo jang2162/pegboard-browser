@@ -629,8 +629,14 @@ class Confirmations {
       if (w && ShowEntry(next_id, next, w)) {
         return;
       }
+      // A remote one is answered only by a person or the remote's own time
+      // limit: its window gone, it is dropped without an answer.
+      const bool remote =
+          next->request.kind == ConfirmKind::kRemoteCommand;
       entries_.erase(next_id);
-      answered_.Run(next_id, ConfirmAnswer::kDeny);
+      if (!remote) {
+        answered_.Run(next_id, ConfirmAnswer::kDeny);
+      }
     }
   }
 

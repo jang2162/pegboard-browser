@@ -813,6 +813,70 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     assert_eq!(shown["approveIsDefault"], false, "{shown}");
 }
 
+/// A remote command's dialog whose window closes (the browser quitting, the person closing
+/// the window) answers nothing: the remote's own time limit does, and a deny sent from here
+/// would be taken there as a person's (5a manual check). It is logged closed, not pressed.
+#[tokio::test]
+#[ignore]
+async fn remote_dialog_whose_window_closes_answers_nothing() {
+    let log = common::DialogLog::new();
+    let Some(f) = Fork::start(&[], Some((&log, "*=none"))).await else {
+        return;
+    };
+    let (owner, _events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let mut answers = owner.events();
+    tab_in(&owner, &ctx, "about:blank").await;
+    let id = "4d".repeat(16);
+    owner
+        .send(
+            "Pegboard.requestConfirmation",
+            json!({ "confirmId": id, "kind": "command",
+                    "remote": { "relay": HOME, "relayName": "home-mac" },
+                    "sessionId": "s_abcdefgh", "sessionName": "shopping",
+                    "profileDirectory": "PegboardAgent-work", "actionClass": "state",
+                    "details": [{ "label": "쿠키", "value": "a" }],
+                    "offerAllowForSession": false }),
+            None,
+        )
+        .await
+        .unwrap();
+    log.wait("confirm_shown", &id, 5).await;
+    // Every page of the person's profile: its windows close.
+    let targets = owner
+        .send("Target.getTargets", json!({}), None)
+        .await
+        .unwrap();
+    let pages: Vec<Value> = targets["targetInfos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["type"] == "page" && t["browserContextId"] == ctx.as_str())
+        .map(|t| t["targetId"].clone())
+        .collect();
+    assert!(!pages.is_empty());
+    for page in pages {
+        owner
+            .send("Target.closeTarget", json!({ "targetId": page }), None)
+            .await
+            .unwrap();
+    }
+    let done = log.wait("confirm", &id, 5).await;
+    assert_eq!(
+        (&done["pressed"], &done["closed"]),
+        (&Value::Null, &json!("window_closed")),
+        "{done}"
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while let Ok(Ok(e)) = tokio::time::timeout_at(deadline, answers.recv()).await {
+        assert!(
+            !(e.method == "Pegboard.confirmationAnswered" && e.params["confirmId"] == id),
+            "answered: {}",
+            e.params
+        );
+    }
+}
+
 /// requestConfirmation's kinds and their fields (ui-protocol-5a.md section 4): every breach
 /// is refused (-32000) and shows nothing; at most 8 remote or account dialogs (the rest kept
 /// for local ones), one remote per relay.

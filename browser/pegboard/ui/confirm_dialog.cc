@@ -673,6 +673,28 @@ void ConfirmDialog::Deny(std::string_view why) {
   Finish(ConfirmAnswer::kDeny, "", why);
 }
 
+void ConfirmDialog::WindowGone() {
+  // A remote confirmation is answered by a person here, or by the remote's own
+  // time limit and screen: its window going (the browser quitting) answers
+  // nothing, or the remote would take the deny as a person's. Others are
+  // denied (a command of this machine's).
+  if (request_.kind != ConfirmKind::kRemoteCommand) {
+    Deny("window_closed");
+    return;
+  }
+  if (state_ != State::kOpen) {
+    return;
+  }
+  Log(std::nullopt, "", "window_closed");
+  state_ = State::kClosed;
+  StopTimers();
+  done_.Reset();
+  // As after an answer: not from inside the widget's own close.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ConfirmDialog::DestroyWidget,
+                                weak_factory_.GetWeakPtr()));
+}
+
 void ConfirmDialog::Finish(ConfirmAnswer answer,
                            std::string_view by,
                            std::string_view why) {
@@ -725,11 +747,11 @@ void ConfirmDialog::DestroyWidget() {
 
 void ConfirmDialog::OnWidgetClosing(views::Widget* widget) {
   // Its window closing closes it.
-  Deny("window_closed");
+  WindowGone();
 }
 
 void ConfirmDialog::OnWidgetDestroying(views::Widget* widget) {
-  Deny("window_closed");
+  WindowGone();
   if (lock_input_handler_) {
     widget->GetRootView()->RemovePreTargetHandler(lock_input_handler_.get());
     lock_input_handler_.reset();
