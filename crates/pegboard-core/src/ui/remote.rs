@@ -129,7 +129,8 @@ pub fn handles(method: &str) -> bool {
 pub enum RemoteChannel {
     /// `use`: the remote daemon's own methods (`session.list`).
     Core,
-    /// `recording.read` (or `manage`): `recording.list`, `recording.model`, `recording.frame`.
+    /// `recording.read` (`manage` widens what it shows): `recording.list`, `recording.model`,
+    /// `recording.frame`.
     Recording,
     /// `manage`: `relay.audit.tail`, `relay.status`.
     Admin,
@@ -1076,8 +1077,8 @@ impl RemotePage {
     }
 
     /// The verified log read just now: the frames of a relay this device may not read the
-    /// recordings of any more (no `recording.read` or `manage`, or the relay is gone) are
-    /// forgotten.
+    /// recordings of any more (no `recording.read`, or the relay is gone) are forgotten.
+    /// `manage` alone does not open the recording channel (design S10).
     fn observe(&self, view: &AccountView) {
         *self.inner.observed_at.lock().unwrap() = Some(Instant::now());
         let mut frames = self.inner.frames.lock().unwrap();
@@ -1088,7 +1089,7 @@ impl RemotePage {
             let reads = view
                 .levels(&relay, &view.me)
                 .iter()
-                .any(|l| l == "recording.read" || l == "manage");
+                .any(|l| l == "recording.read");
             if !alive || !reads {
                 frames.forget(&relay);
             }

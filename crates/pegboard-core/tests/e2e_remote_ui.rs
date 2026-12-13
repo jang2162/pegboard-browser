@@ -617,6 +617,36 @@ async fn remote_recordings_play_in_the_page() {
     );
 }
 
+/// The recording channel needs recording.read; manage only widens what it shows (design
+/// S10). A relay this device manages without recording.read is not offered in the recordings
+/// view, and its session cards have no "녹화 보기" (5a manual check 12).
+#[tokio::test]
+#[ignore]
+async fn manage_without_recording_read_offers_no_recordings() {
+    let base = account_daemon("n", Arc::default());
+    let answer: Arc<Answerer> = Arc::new(move |method: &str, p: &Value| {
+        if method == "remote.browsers" {
+            let mut v = base(method, p)?;
+            v["browsers"][0]["levels"] = json!(["use", "manage"]);
+            v["browsers"][1]["levels"] = json!(["use", "recording.read"]);
+            return Ok(v);
+        }
+        base(method, p)
+    });
+    let Some((_f, c, s, _d, _o)) = page_at("", answer).await else {
+        return;
+    };
+    let card = format!(".remote-group[data-remote=\"{OFFICE}\"] [data-session=\"s_abcdefgh\"]");
+    wait_for(&c, &s, &card).await;
+    let buttons = texts(&c, &s, &format!("{card} button")).await;
+    assert!(!buttons.iter().any(|b| b == "녹화 보기"), "{buttons:?}");
+    visit(&c, &s, "/recordings").await;
+    wait_for(&c, &s, &format!("button[data-browser=\"{HOME}\"]")).await;
+    assert!(texts(&c, &s, &format!("button[data-browser=\"{OFFICE}\"]"))
+        .await
+        .is_empty());
+}
+
 /// Frame paths: the local form stays; a relay field is "r_" and 16 of [a-z2-7]; anything else
 /// is refused by the browser (no request reaches the owner).
 #[tokio::test]

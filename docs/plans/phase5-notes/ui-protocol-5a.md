@@ -58,7 +58,7 @@
     "confirm": "connected"}]}
 ```
 - `online`, `version`: 서버가 말한 것(못 물으면 `null`). 그렇게 표시한다("서버가 본 상태").
-- `levels`: 이 기기가 그 릴레이에 가진 것. 기록 화면의 브라우저 선택은 `recording.read`(또는 `manage`)가 있는 것만, 지금 화면의 원격 묶음은 `use`가 있는 것만.
+- `levels`: 이 기기가 그 릴레이에 가진 것. 기록 화면의 브라우저 선택은 `recording.read`가 있는 것만(`manage`는 보이는 범위만 넓힌다, S10), 지금 화면의 원격 묶음은 `use`가 있는 것만.
 - `confirm`: 확인 스트림 `connected` · `connecting` · `off`(수준 없음).
 
 ### `remote.sessions {browser}`
@@ -71,7 +71,7 @@
 ```
 
 ### `remote.recordings.list {browser, filter?, cursor?, limit?}`
-3-3 `recordings.list`와 같은 인자(`filter` `all`·`failed`·`kept`, 기본 `all`; `limit` 1~100, 기본 50)와 같은 답 꼴(`recordings`, `total`, `next`, `totalBytes`, `keptBytes`). 원격의 `recording` 채널(`recording.read` 또는 `manage`, S10). keep·삭제는 없다(하지 않는 것). `recordingId`가 녹화 ID 꼴(`r_`+8자)이 아닌 줄은 빠진다(`total`에도 세지 않음).
+3-3 `recordings.list`와 같은 인자(`filter` `all`·`failed`·`kept`, 기본 `all`; `limit` 1~100, 기본 50)와 같은 답 꼴(`recordings`, `total`, `next`, `totalBytes`, `keptBytes`). 원격의 `recording` 채널(`recording.read`, S10. `manage`가 있으면 그 머신의 모든 녹화). keep·삭제는 없다(하지 않는 것). `recordingId`가 녹화 ID 꼴(`r_`+8자)이 아닌 줄은 빠진다(`total`에도 세지 않음).
 
 ### `remote.recordings.get {browser, recordingId}`
 재생 모델. `recordings.get`과 같은 함수가 원격에서 만든 것(작업 7 `recording.model`)이라 꼴이 같다. 데몬은 이것을 `ReplayModel`의 꼴로 읽는다: 모르는 칸이 있거나, `manifest.recordingId`가 요청과 다르거나, `tabs`가 타깃 ID 꼴이 아니거나, `views`·`tabInfo`의 개수·범위가 맞지 않으면 `remote_failed`. 배열 하나가 200 000개(탭 1000개)를 넘으면 `too_large`. `manifest.sessionName`·`profile`은 로컬처럼 이스케이프(원격이 이미 이스케이프한 것은 그대로), 녹화가 만들지 않는 꼴의 프레임 이름은 빠진다(동작의 `frameBefore`·`frameAfter`는 없음, 사건의 것은 `null`, 보기의 화면은 `{"kind": "missing"}`). `tabInfo[].label`은 이름처럼 이스케이프(300자), `opener`는 64자, 주소 칸(`tabInfo[].firstUrl`, `actions[].url`, `views[].tabs.*.url`·`afterUrl`·화면의 `url`, `visits[].url`, `network[].url`)은 4096자를 넘으면 잘려 `…`로 끝난다. 16 MiB 넘으면 `too_large`. 프레임 주소는 5절.
@@ -202,7 +202,7 @@
 - 원격(새로): `chrome://pegboard/frame/<릴레이 ID>/<녹화 ID>/<타깃>/<숫자>.jpg` → **같은 메서드** `recordings.frame {recordingId, name, browser}`. 첫 칸이 `r_` + 소문자 base32 16자(18자)면 원격, `r_` + 8자(10자)면 로컬. 새 메서드는 없다(목록 그대로).
 - C++ 할 일: `ParseFramePath`가 선택적 첫 칸을 받아 `browser`를 돌려주고, `UiBroker::RequestFrame`이 `browser`가 있을 때만 params에 넣는다. 원격 프레임도 `recordings.frame`으로 가므로 시간 한도는 15초.
 - 머리: 데이터 소스가 이미 `AllowCaching() == false`(응답 `Cache-Control: no-cache`, 3-3 9a와 같음; `chrome://` 응답은 HTTP 캐시에 들어가지 않는다). 캡처 중이거나 이 페이지가 아니면 404(그대로). 새 머리는 없다.
-- 데몬은 원격 프레임을 **메모리에만** 둔다: 최근 64 MiB(가장 오래 안 쓴 것부터 버림), 한 장 8 MiB 이하. 보는 기기의 디스크에 쓰지 않는다(시험 `remote_recording_frames_never_touch_disk`). JPEG(`FF D8 FF`로 시작)가 아니면 `remote_failed`. 릴레이가 `not_allowed`·`no_account`로 답하거나, 다시 읽은 기록에서 이 기기가 그 릴레이의 `recording.read`·`manage`를 잃었거나 릴레이가 폐기되면 그 릴레이의 기억한 프레임을 버린다(로그아웃이면 모두). 기억한 프레임을 내줄 때도 기록을 마지막으로 읽은 지 30초가 지났으면 먼저 다시 읽는다.
+- 데몬은 원격 프레임을 **메모리에만** 둔다: 최근 64 MiB(가장 오래 안 쓴 것부터 버림), 한 장 8 MiB 이하. 보는 기기의 디스크에 쓰지 않는다(시험 `remote_recording_frames_never_touch_disk`). JPEG(`FF D8 FF`로 시작)가 아니면 `remote_failed`. 릴레이가 `not_allowed`·`no_account`로 답하거나, 다시 읽은 기록에서 이 기기가 그 릴레이의 `recording.read`를 잃었거나 릴레이가 폐기되면 그 릴레이의 기억한 프레임을 버린다(로그아웃이면 모두). 기억한 프레임을 내줄 때도 기록을 마지막으로 읽은 지 30초가 지났으면 먼저 다시 읽는다.
 - 페이지: 원격 녹화의 재생 보기는 `replay_view.js`에 프레임 주소 함수만 다르게 준다(`frame/${browser}/${id}/${name}`).
 
 ## 6. 알림 토픽

@@ -40,7 +40,7 @@ function remoteSessionCard(page, b, s) {
   const levels = b.levels || [];
   const recording = String(s.recordingId || '');
   if (/^r_[a-z2-7]{8}$/.test(recording) &&
-      (levels.includes('recording.read') || levels.includes('manage'))) {
+      levels.includes('recording.read')) {
     actions.append(button('녹화 보기', () => page.go('recordings', recording, relay)));
   }
   if (SESSION_ID.test(String(s.id))) {

@@ -1381,6 +1381,19 @@ async fn kept_frames_go_with_the_level_and_are_jpeg() {
     assert_eq!(png.page.cached_frame_bytes(), 0);
 }
 
+/// manage alone does not keep frames: the recording channel needs recording.read (design
+/// S10, manage only widens what it shows).
+#[tokio::test]
+async fn kept_frames_go_when_only_manage_is_left() {
+    let r = rig_with(None, frame_answer(1000));
+    let name = format!("{TARGET}/000001.jpg");
+    r.page.frame(OFFICE, REC, &name).await.unwrap();
+    assert_eq!(r.page.cached_frame_bytes(), 1000);
+    r.backend.view.lock().unwrap().grants[0].levels = vec!["use".into(), "manage".into()];
+    json_of(r.page.call("remote.browsers", json!({})).await).await;
+    assert_eq!(r.page.cached_frame_bytes(), 0);
+}
+
 /// The relay's model and audit are taken as types: a field the daemon does not write is
 /// refused, the audit keeps its own fields as text, a list entry the page could not name is
 /// left out.

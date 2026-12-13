@@ -745,13 +745,13 @@ let recordingFilter = 'all';
 let recordingText = '';
 
 // The browsers whose recordings this machine may read: itself, and each relay where it holds
-// recording.read or manage (ui-protocol-5a.md remote.browsers).
+// recording.read (manage only widens what it shows; ui-protocol-5a.md remote.browsers).
 function recordingBrowsers(remote) {
   const list = [['local', '이 기기']];
   for (const b of remote.browsers || []) {
     const levels = b.levels || [];
     if (RELAY_ID.test(String(b.browser)) &&
-        (levels.includes('recording.read') || levels.includes('manage'))) {
+        levels.includes('recording.read')) {
       list.push([String(b.browser), plain(b.name, 61)]);
     }
   }
