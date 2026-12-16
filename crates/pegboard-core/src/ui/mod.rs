@@ -12,6 +12,9 @@
 
 pub mod history;
 pub mod methods;
+pub mod policy;
+pub mod remote;
+pub mod remote_model;
 pub mod settings;
 
 use std::collections::BTreeSet;
@@ -247,15 +250,27 @@ pub enum Topic {
     Confirmations,
     Recordings,
     Settings,
+    /// The account's members, their levels and the relays' state (phase 5 `/devices`).
+    Devices,
 }
 
 impl Topic {
+    /// Every topic (the browser keeps the same list, `kUiTopics`).
+    pub const ALL: [Topic; 5] = [
+        Topic::Sessions,
+        Topic::Confirmations,
+        Topic::Recordings,
+        Topic::Settings,
+        Topic::Devices,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Topic::Sessions => "sessions",
             Topic::Confirmations => "confirmations",
             Topic::Recordings => "recordings",
             Topic::Settings => "settings",
+            Topic::Devices => "devices",
         }
     }
 }
@@ -322,15 +337,10 @@ impl UiNotifier {
 /// link). A name the writer does not make, or a missing frame: `not_found`; one over
 /// `MAX_FRAME_BYTES`: `too_large`.
 pub fn read_frame(paths: &Paths, recording_id: &str, name: &str) -> Result<Vec<u8>, UiError> {
-    let not_found = || UiError::not_found("no such frame");
-    if !crate::recording::screen::valid_frame_name(name) {
-        return Err(not_found());
-    }
-    let (target, file) = name.split_once('/').ok_or_else(not_found)?;
-    crate::recording::replay::read_frame(paths, recording_id, target, file, MAX_FRAME_BYTES as u64)
+    crate::recording::replay::read_named_frame(paths, recording_id, name, MAX_FRAME_BYTES as u64)
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::FileTooLarge => UiError::new("too_large", "the frame is too large"),
-            _ => not_found(),
+            _ => UiError::not_found("no such frame"),
         })
 }
 

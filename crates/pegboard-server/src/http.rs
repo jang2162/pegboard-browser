@@ -135,6 +135,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bootstrap", post(bootstrap))
         .route("/v1/log", get(log_get).post(log_post))
         .route("/v1/presence", get(presence))
+        .route("/v1/features", get(features_get).post(features_post))
+        .route(
+            "/v1/blobs/settings",
+            get(crate::blobs::settings_get)
+                .put(crate::blobs::settings_put)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::blobs::MAX_BLOB_BODY,
+                )),
+        )
         .route("/v1/pair", post(crate::pair::open))
         .route("/v1/pair/{channel}", get(crate::pair::socket))
         .route("/v1/tunnel/relay", get(crate::tunnel::relay_socket))
@@ -212,6 +221,7 @@ async fn bootstrap(
     if !s.bootstrap(account, &e, &st).map_err(ApiError::internal)? {
         return Err(ApiError::conflict("the account has a log already"));
     }
+    app.set_state(account, st.clone());
     drop(s);
     app.audit(
         Some(account),
@@ -221,7 +231,6 @@ async fn bootstrap(
         serde_json::json!({}),
     );
     let id = st.account.clone();
-    app.set_state(account, st);
     Ok(Json(serde_json::json!({ "account": id })))
 }
 
@@ -309,7 +318,7 @@ async fn log_post(
         .map_err(ApiError::internal)?
         .ok_or_else(ApiError::not_found)?;
     let mut next = st.clone();
-    if let Err(err) = next.apply(&e) {
+    if let Err(err) = st.check_new(&parsed.op).and_then(|_| next.apply(&e)) {
         let (status, event) = match err {
             LogError::Seq { .. } | LogError::Prev { .. } => (
                 ApiError::conflict("the log has moved on; fetch it and sign again"),
@@ -336,9 +345,11 @@ async fn log_post(
         }
         s.append(who.account, &e, &next)
             .map_err(|_| ApiError::conflict("the log has moved on; fetch it and sign again"))?;
+        // Under the store lock, so a blob put (which checks the cached state under the same
+        // lock) never sees the log ahead of the cache.
+        app.set_state(who.account, next.clone());
     }
     let seq = next.head.seq;
-    app.set_state(who.account, next);
     app.audit(
         Some(who.account),
         Some(&who.member),
@@ -361,6 +372,74 @@ fn rfc3339(ts: i64) -> String {
                 .ok()
         })
         .unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct FeaturesReq {
+    log_features: u32,
+}
+
+/// A member says which log rules it runs (phase 5 design S3). Only about itself; only a
+/// convenience for the version gate (a member on old rules still fails closed).
+async fn features_post(
+    State(app): State<Arc<App>>,
+    who: Authed,
+    Json(req): Json<FeaturesReq>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if req.log_features == 0 || req.log_features > 1000 {
+        return Err(ApiError::bad_request("logFeatures is out of range"));
+    }
+    app.store
+        .lock()
+        .unwrap()
+        .features_set(who.account, &who.member, req.log_features, app.clock.unix())
+        .map_err(ApiError::internal)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// A report older than this counts as phase 4: a member that went back to an older version
+/// stops reporting (members report again at least daily).
+pub const FEATURES_FRESH_SECS: i64 = 7 * 24 * 3600;
+
+async fn features_get(
+    State(app): State<Arc<App>>,
+    who: Authed,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    #[cfg(feature = "hostile-test")]
+    if let Some(lie) = app.hostile.features_lie.lock().unwrap().clone() {
+        return Ok(match lie {
+            Ok(v) => Json(v).into_response(),
+            Err(st) => ApiError {
+                status: axum::http::StatusCode::from_u16(st).unwrap(),
+                code: "not_found",
+                message: "no".into(),
+                extra: None,
+            }
+            .into_response(),
+        });
+    }
+    let st = app
+        .state(who.account)
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)?;
+    let rows = app
+        .store
+        .lock()
+        .unwrap()
+        .features(who.account)
+        .map_err(ApiError::internal)?;
+    let now = app.clock.unix();
+    let out: Vec<_> = rows
+        .into_iter()
+        .filter(|(m, _, _)| st.alive(m))
+        .map(|(m, f, at)| {
+            let f = if now - at > FEATURES_FRESH_SECS { 1 } else { f };
+            serde_json::json!({ "member": m, "logFeatures": f })
+        })
+        .collect();
+    Ok(Json(serde_json::Value::Array(out)).into_response())
 }
 
 async fn presence(

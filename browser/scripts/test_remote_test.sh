@@ -160,6 +160,10 @@ test_runs_through_the_gui_terminal() {
   grep -q "PEGBOARD_TEST_APP=$T/rhome/work/pegboard/target/remote-test/[0-9-]*/Pegboard.app PEGBOARD_TEST_BROWSER=fork:$T/rhome/work/pegboard/target/remote-test/[0-9-]*/Pegboard.app PEGBOARD_TEST_HOOKS=1 | test -p pegboard-core --no-fail-fast -- --ignored --test-threads=1$" "$T/cargo.log" ||
     fail "$(cat "$T/cargo.log")"
   [ -d "$T/rhome/work/pegboard/browser/rebase" ] || fail "the repository was not copied"
+  # The run's app copy is gone afterwards (the disk of the test machine), its logs stay.
+  ! ls -d "$T"/rhome/work/pegboard/target/remote-test/*/Pegboard.app > /dev/null 2>&1 ||
+    fail "the app copy was left on the test machine"
+  ls "$T"/rhome/work/pegboard/target/remote-test/*/*.log > /dev/null 2>&1 || fail "the run's logs went too"
   [ -f "$T/rhome/work/pegboard/Cargo.lock" ] || fail "no Cargo.lock"
   [ "$(sort -u "$T/ssh-hosts")" = "tester@test.invalid" ] || fail "host"
   # rsync's connections are as strict as ssh's.
@@ -167,6 +171,11 @@ test_runs_through_the_gui_terminal() {
   # Neither copy can hang the run: every rsync has a time limit.
   [ "$(wc -l < "$T/rsync-timeout" | tr -d ' ')" = 2 ] && [ "$(sort -u "$T/rsync-timeout")" = "--timeout=300" ] ||
     fail "rsync without --timeout: $(cat "$T/rsync-timeout" 2> /dev/null)"
+  # The app copy stays when asked to keep it.
+  PEGBOARD_REMOTE_KEEP_APP=1 rt fork-cli
+  [ "$(ls -d "$T"/rhome/work/pegboard/target/remote-test/*/Pegboard.app | wc -l | tr -d ' ')" = 1 ] ||
+    fail "PEGBOARD_REMOTE_KEEP_APP=1 did not keep the app"
+  grep -q "^kept on the test machine: .*/Pegboard.app$" "$T/out" || fail "$(cat "$T/out")"
   # Only the suites asked for.
   : > "$T/cargo.log"
   rt fork-cli
@@ -180,7 +189,7 @@ test_parses_test_result_lines() {
   rt
   [ "$RC" = 0 ] || fail "rc $RC: $(cat "$T/out")"
   [ "$(summary '[(n, s["passed"], s["failed"], s["ignored"], s["timedOut"]) for n, s in d.items()]')" = \
-    "[('fork-core', 20, 0, 1, False), ('fork-cli', 20, 0, 0, False), ('webui', 20, 0, 1, False)]" ] ||
+    "[('fork-core', 20, 0, 1, False), ('fork-cli', 20, 0, 0, False), ('webui', 20, 0, 1, False), ('remote-ui', 20, 0, 1, False), ('gates5', 20, 0, 1, False)]" ] ||
     fail "$(summary 'd')"
   grep -q "fork-core: 20 passed, 0 failed, 1 ignored" "$T/repo/target/rebase/156.0.8078.129/test/summary.txt" || fail "txt"
   [ -s "$T/repo/target/rebase/156.0.8078.129/test/fork-core.log" ] || fail "no log"

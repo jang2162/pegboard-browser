@@ -36,4 +36,11 @@
 | `rusqlite`(`bundled`) | 0.37 | MIT(SQLite는 퍼블릭 도메인) | 서버 저장소 | |
 | `rcgen` | 0.14 | MIT OR Apache-2.0 | 시험 CA(시험에서만) | |
 
+## 5단계의 Rust 크레이트 (계정 키, 동기화 설정)
+
+| 크레이트 | 판 | 라이선스 | 쓰는 곳 | 감사·주의 |
+|---|---|---|---|---|
+| `hpke` | =0.15.2 | MIT OR Apache-2.0 | 계정 키를 구성원마다 감싸기(RFC 9180 base, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305). 기능은 `alloc`, `x25519`, `chacha`, `getrandom`만(ML-KEM, NIST 곡선 끔) | 크레이트 README: 유료 감사는 없고, Cloudflare가 0.8을 내부 검토했다. 판을 `=`로 고정하고 RFC 9180 A.2.1 시험 벡터를 시험에 둔다. 안에서 `x25519-dalek` 3, `curve25519-dalek` 5, `hkdf` 0.13, `sha2` 0.11을 쓴다(4단계 판과 두 벌). MSRV 1.87 |
+| `chacha20poly1305` | 0.11 | Apache-2.0 OR MIT | 동기화 설정 덩어리(XChaCha20-Poly1305, 무작위 24바이트 논스) | RustCrypto. 크레이트 README: NCC Group 감사 한 번, 큰 발견 없음(옛 판) |
+
 계획은 "MIT/Apache-2.0만"이라 했지만 dalek 계열(`curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`)과 `subtle`은 BSD-3-Clause다. `snow`와 `spake2`가 이미 `curve25519-dalek`에 기대므로 피할 길이 없고, BSD-3-Clause는 고지만 남기면 되는 허용형이라 받아들였다.

@@ -59,9 +59,12 @@ impl Handler for Stub {
         }
     }
 
-    fn confirm_subscription(&self) -> Result<ConfirmSubscription, pegboard_protocol::RpcError> {
+    fn confirm_subscription(
+        &self,
+        scope: pegboard_core::confirm::ConfirmScope,
+    ) -> Result<ConfirmSubscription, pegboard_protocol::RpcError> {
         match &self.broker {
-            Some(b) => b.subscribe(),
+            Some(b) => b.subscribe_to(scope),
             None => Err(pegboard_protocol::RpcError {
                 code: codes::UNKNOWN_METHOD.into(),
                 message: "unknown method".into(),
@@ -551,5 +554,74 @@ async fn subscriptions_over_the_cap_are_refused() {
     // The refused connection is an ordinary one: other methods still work.
     let list = rpc(&paths, "confirm.list", json!({})).await.unwrap();
     assert_eq!(list, json!({ "pending": [] }));
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subscribe_takes_an_origin_scope() {
+    const D1: &str = "d_aaaaaaaaaaaaaaaa";
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = paths_in(tmp.path());
+    let broker = ConfirmBroker::new(CONFIRM_TIMEOUT);
+    broker.set_origin_lookup(Arc::new(|s: &SessionId| {
+        (s.0 == "s_aaaaaaaa").then(|| D1.to_string())
+    }));
+    let stub = Stub {
+        broker: Some(broker.clone()),
+        ..Stub::default()
+    };
+    let server = started(&paths, stub, ServeOptions::default()).await;
+    // Not a device's ID, or an unknown field: refused, and no subscriber.
+    for bad in [
+        json!({ "origin": "ssh" }),
+        json!({ "origin": "r_aaaaaaaaaaaaaaaa" }),
+        json!({ "origin": D1, "x": 1 }),
+        json!({ "origin": 7 }),
+    ] {
+        let e = rpc(&paths, "confirm.subscribe", bad.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, codes::INVALID_PARAMS, "{bad}");
+    }
+    assert!(!broker.has_responder(&SessionId("s_aaaaaaaa".into()), false));
+    // Scoped to D1: a responder for D1's session only.
+    let stream = tokio::net::UnixStream::connect(&paths.socket)
+        .await
+        .unwrap();
+    let mut conn = AsyncBufReader::new(stream);
+    let req = json!({ "jsonrpc": "2.0", "id": 1, "method": "confirm.subscribe",
+        "params": { "origin": D1 } });
+    conn.get_mut()
+        .write_all(format!("{req}\n").as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(next_line(&mut conn).await["result"], json!({}));
+    assert!(broker.has_responder(&SessionId("s_aaaaaaaa".into()), false));
+    assert!(!broker.has_responder(&SessionId("s_bbbbbbbb".into()), false));
+    let d = broker.ask(ask_state("s_bbbbbbbb")).await;
+    assert_eq!(d.outcome, pegboard_protocol::ConfirmOutcome::NoResponder);
+    // It hears D1's question, not another session's asked first (one a subscriber for
+    // every session keeps open, so it is told).
+    let all = broker.subscribe().unwrap();
+    let b = broker.clone();
+    let other = tokio::spawn(async move { b.ask(ask_state("s_cccccccc")).await });
+    while broker.pending().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let b = broker.clone();
+    let mine = tokio::spawn(async move { b.ask(ask_state("s_aaaaaaaa")).await });
+    let n = next_line(&mut conn).await;
+    assert_eq!(n["method"], "confirm.required");
+    assert_eq!(n["params"]["sessionId"], "s_aaaaaaaa");
+    drop(all);
+    assert_eq!(
+        other.await.unwrap().outcome,
+        pegboard_protocol::ConfirmOutcome::NoResponder
+    );
+    drop(conn);
+    assert_eq!(
+        mine.await.unwrap().outcome,
+        pegboard_protocol::ConfirmOutcome::NoResponder
+    );
     server.abort();
 }

@@ -547,7 +547,7 @@ pub async fn client_socket(
             ));
         };
         if per_relay >= MAX_PER_RELAY
-            || per_device >= MAX_PER_DEVICE
+            || (per_device >= MAX_PER_DEVICE && app.limits_device_streams())
             || per_account >= MAX_PER_ACCOUNT
         {
             return Err(status(

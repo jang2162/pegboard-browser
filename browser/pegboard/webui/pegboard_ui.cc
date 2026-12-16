@@ -146,9 +146,10 @@ private:
   static void ServeFrame(const std::string &path,
                          const content::WebContents::Getter &wc_getter,
                          GotDataCallback done) {
+    std::string browser;
     std::string recording_id;
     std::string name;
-    if (!ParseFramePath(path, &recording_id, &name)) {
+    if (!ParseFramePath(path, &browser, &recording_id, &name)) {
       std::move(done).Run(nullptr);
       return;
     }
@@ -160,7 +161,7 @@ private:
       return;
     }
     UiBroker::Get().RequestFrame(
-        page, recording_id, name,
+        page, browser, recording_id, name,
         base::BindOnce(
             [](GotDataCallback done,
                base::expected<std::string, UiError> frame) {
@@ -177,14 +178,24 @@ private:
 
 } // namespace
 
-bool ParseFramePath(std::string_view path, std::string *recording_id,
-                    std::string *name) {
-  // frame/ r_xxxxxxxx / <32 hex> / <digits>.jpg
+bool ParseFramePath(std::string_view path, std::string *browser,
+                    std::string *recording_id, std::string *name) {
+  // frame/ [r_<16 base32> /] r_xxxxxxxx / <32 hex> / <digits>.jpg
   constexpr std::string_view kPrefix = "frame/";
   if (!path.starts_with(kPrefix)) {
     return false;
   }
   std::string_view rest = path.substr(kPrefix.size());
+  // A relay's member id (18 characters) first: a remote browser's frame. A
+  // recording id is 10 characters, so the two never mix.
+  std::string_view relay;
+  if (rest.size() > 19 && rest[18] == '/') {
+    relay = rest.substr(0, 18);
+    if (relay.substr(0, 2) != "r_" || !AllOf(relay.substr(2), IsBase32Lower)) {
+      return false;
+    }
+    rest = rest.substr(19);
+  }
   if (rest.size() < 11 || rest.substr(0, 2) != "r_" || rest[10] != '/') {
     return false;
   }
@@ -206,6 +217,7 @@ bool ParseFramePath(std::string_view path, std::string *recording_id,
   if (number.size() < 6 || number.size() > 10 || !AllOf(number, IsDigit)) {
     return false;
   }
+  *browser = std::string(relay);
   *recording_id = std::string(id);
   *name = std::string(frame);
   return true;

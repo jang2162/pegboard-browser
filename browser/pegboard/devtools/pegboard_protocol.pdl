@@ -15,7 +15,8 @@
 # starts with "PegboardAgent-". A target is a tab's page target ID, a group an
 # integer this domain hands out. Two exceptions act on a person's profile, and
 # only on chrome://pegboard (3-3): openUi opens that page, uiRespond and
-# uiNotify hand data to it.
+# uiNotify hand data to it. And requestConfirmation's remote and account kinds
+# (phase 5a) show Pegboard's own dialog on a person's window.
 
 version
   major 1
@@ -28,6 +29,13 @@ experimental domain Pegboard
     properties
       string label
       string value
+
+  # The relay a remote confirmation comes through: its member id and its name
+  # in the account's verified log (as the daemon escaped it).
+  type RemoteHead extends object
+    properties
+      string relay
+      string relayName
 
   type ProfileInfo extends object
     properties
@@ -105,28 +113,54 @@ experimental domain Pegboard
     parameters
       integer groupId
 
-  # Asks a person, in a dialog of the browser's own UI on an agent profile's
-  # window, whether a command may run. Answers once the dialog is up (or
-  # queued behind another one of that window); the person's answer comes as
-  # confirmationAnswered. The window is that of the first of targetIds whose
-  # window is not closing, else the profile's most recently active window.
-  # Refused (-32000): a context or a tab that is not this agent profile's,
-  # profileDirectory not the context's, a confirmId that is not 32 lowercase
-  # hexadecimal digits or one already open, actionClass other than upload or
-  # state, more than 40 details, a label over 40 or a value over 1000
-  # characters, 16 confirmations open, or no window. A dialog closes on its
-  # own (without an event) 75 s after it was asked for, and when the session
-  # owning the domain goes.
+  # Asks a person, in a dialog of the browser's own UI, whether a command may
+  # run or the account may change. Answers once the dialog is up (or queued
+  # behind another one of that window); the person's answer comes as
+  # confirmationAnswered. Three kinds (docs/plans/phase5-notes/
+  # ui-protocol-5a.md section 4):
+  # - kind absent or "command" without remote (phase 3b): a command of an
+  #   agent session of this machine, on an agent profile's window. Needs
+  #   browserContextId, targetIds, sessionId, sessionName, profileDirectory,
+  #   actionClass; no summary. The window is that of the first of targetIds
+  #   whose window is not closing, else the profile's most recently active
+  #   window. Refused: a context or a tab that is not this agent profile's,
+  #   profileDirectory not the context's.
+  # - "command" with remote (phase 5a S13): a command of a remote session,
+  #   under the line "원격: <relayName>". Needs sessionId, sessionName,
+  #   profileDirectory (the remote machine's directory name, only shown),
+  #   actionClass, remote; no browserContextId, targetIds or summary.
+  # - "account" (phase 5a S8): a change of the account, said by summary. Needs
+  #   summary and offerAllowForSession false; none of browserContextId,
+  #   targetIds, sessionId, sessionName, profileDirectory, actionClass,
+  #   remote.
+  # The last two show on the most recently active normal window of a person's
+  # regular profile (as openUi), never on an agent profile's.
+  # Refused (-32000) besides: a kind other than these two, a field the kind
+  # must or must not have, a confirmId that is not 32 lowercase hexadecimal
+  # digits or one already open, actionClass other than upload or state, more
+  # than 40 details, a label over 40 or a value over 1000 characters, a
+  # summary over 300, a relay that is not "r_" and 16 of [a-z2-7], a relayName
+  # empty or over 61 characters, 16 confirmations open (of which at most 8
+  # remote or account ones, the rest kept for this machine's sessions), a
+  # remote one while another of the same relay is open, or no window. A dialog
+  # closes on its own (without an event) 75 s after it was asked for, and when
+  # the session owning the domain goes.
   command requestConfirmation
     parameters
       string confirmId
-      string browserContextId
+      # "command" (the default) or "account".
+      optional string kind
+      optional string browserContextId
       # The session's tabs, the one the command acts on first.
-      array of string targetIds
-      string sessionId
-      string sessionName
-      string profileDirectory
-      string actionClass
+      optional array of string targetIds
+      optional string sessionId
+      optional string sessionName
+      optional string profileDirectory
+      optional string actionClass
+      # An account change in one sentence (kind "account").
+      optional string summary
+      # The relay a remote session's command comes through.
+      optional RemoteHead remote
       array of ConfirmationDetail details
       boolean offerAllowForSession
 
@@ -185,7 +219,7 @@ experimental domain Pegboard
       optional string message
 
   # Tells the open pages to read these again: sessions, confirmations,
-  # recordings, settings (others are dropped). No content.
+  # recordings, settings, devices (others are dropped). No content.
   command uiNotify
     parameters
       array of string topics

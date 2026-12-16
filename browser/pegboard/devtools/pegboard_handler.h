@@ -118,12 +118,15 @@ class PegboardHandler : public protocol::Pegboard::Backend,
   protocol::Response Ungroup(int group_id) override;
   protocol::Response RequestConfirmation(
       const std::string& confirm_id,
-      const std::string& browser_context_id,
+      std::optional<std::string> kind,
+      std::optional<std::string> browser_context_id,
       std::unique_ptr<protocol::Array<std::string>> target_ids,
-      const std::string& session_id,
-      const std::string& session_name,
-      const std::string& profile_directory,
-      const std::string& action_class,
+      std::optional<std::string> session_id,
+      std::optional<std::string> session_name,
+      std::optional<std::string> profile_directory,
+      std::optional<std::string> action_class,
+      std::optional<std::string> summary,
+      std::unique_ptr<protocol::Pegboard::RemoteHead> remote,
       std::unique_ptr<protocol::Array<protocol::Pegboard::ConfirmationDetail>>
           details,
       bool offer_allow_for_session) override;

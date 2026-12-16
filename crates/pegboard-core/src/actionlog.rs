@@ -101,6 +101,9 @@ pub struct ActionEntry {
 #[serde(rename_all = "camelCase")]
 pub struct ConfirmLog {
     pub outcome: ConfirmOutcome,
+    /// Who answered. `remote:d_…` is the relay's claim of the device (any client of the
+    /// local socket could send it, design 11): show it as "remote (as the relay says)",
+    /// never as proof of the device.
     pub by: Option<ConfirmBy>,
     pub wait_ms: u64,
 }

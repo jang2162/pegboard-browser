@@ -1085,7 +1085,7 @@ mod fork_tests {
         };
         let broker = crate::confirm::ConfirmBroker::new(Duration::from_secs(20));
         assert!(stock.serve_confirmations(&broker).is_none());
-        assert!(!broker.has_responder(true));
+        assert!(!broker.has_responder(&pegboard_protocol::SessionId("s_x".into()), true));
         fake.quiet().await;
     }
 
@@ -1105,14 +1105,14 @@ mod fork_tests {
         let b = start.await.unwrap().unwrap();
         let broker = crate::confirm::ConfirmBroker::new(Duration::from_secs(20));
         let serving = b.serve_confirmations(&broker).expect("the fork answers");
-        assert!(broker.has_responder(true));
-        assert!(!broker.has_responder(false));
+        assert!(broker.has_responder(&pegboard_protocol::SessionId("s_x".into()), true));
+        assert!(!broker.has_responder(&pegboard_protocol::SessionId("s_x".into()), false));
         fake.disconnect();
         tokio::time::timeout(Duration::from_secs(3), serving)
             .await
             .unwrap()
             .unwrap();
-        assert!(!broker.has_responder(true));
+        assert!(!broker.has_responder(&pegboard_protocol::SessionId("s_x".into()), true));
     }
 
     #[test]

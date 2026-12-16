@@ -77,16 +77,57 @@ constexpr char16_t kLri = 0x2066;  // LEFT-TO-RIGHT ISOLATE
 constexpr char16_t kFsi = 0x2068;  // FIRST STRONG ISOLATE
 constexpr char16_t kPdi = 0x2069;  // POP DIRECTIONAL ISOLATE
 constexpr char16_t kLrm = 0x200E;  // LEFT-TO-RIGHT MARK
+constexpr char16_t kOpenQuote = 0x300C;   // 「 LEFT CORNER BRACKET
+constexpr char16_t kCloseQuote = 0x300D;  // 」 RIGHT CORNER BRACKET
 
 constexpr char16_t kTitle[] = u"에이전트가 확인을 요청합니다";
+// A remote session's command: its own title, so it is not taken for one of
+// this machine's agents.
+constexpr char16_t kRemoteTitle[] = u"원격 머신의 에이전트가 확인을 요청합니다";
 constexpr char16_t kApproveLabel[] = u"허용";
 constexpr char16_t kDenyLabel[] = u"거부";
 constexpr char16_t kAllowForSessionLabel[] = u"이 세션에서 계속 허용";
 constexpr char16_t kFooter[] = u"60초 안에 답하지 않으면 거부됩니다";
+// An account change (phase 5a).
+constexpr char16_t kAccountTitle[] = u"Pegboard 계정 바꾸기";
+constexpr char16_t kAccountApproveLabel[] = u"승인";
+constexpr char16_t kAccountDenyLabel[] = u"취소";
+constexpr char16_t kAccountFooter[] = u"60초 안에 답하지 않으면 취소됩니다";
+// The most of an account change's sentence and of a relay's name shown (the
+// domain refuses longer ones).
+constexpr size_t kSummaryChars = 300;
+constexpr size_t kRelayNameChars = 61;
 
 // Text inside a sentence of the other language direction kept apart from it.
 std::u16string Isolated(std::u16string text, char16_t opener) {
   return base::StrCat({std::u16string(1, opener), text, std::u16string(1, kPdi)});
+}
+
+// An account change's text with each name it quotes in 「」 (the daemon's
+// rule, ui-protocol-5a.md section 4) kept apart from the words around it: a
+// name in a right-to-left script does not reorder the sentence. The daemon
+// escaped every bidirectional control already (so it cannot send these
+// isolates itself); this is the direction of the name's own letters. A 」 in
+// a name ends its isolate early: the rest then reads as before, no worse.
+std::u16string IsolateQuoted(const std::u16string& text) {
+  std::u16string out;
+  out.reserve(text.size() + 8);
+  bool inside = false;
+  for (char16_t c : text) {
+    if (c == kCloseQuote && inside) {
+      out.push_back(kPdi);
+      inside = false;
+    }
+    out.push_back(c);
+    if (c == kOpenQuote && !inside) {
+      out.push_back(kFsi);
+      inside = true;
+    }
+  }
+  if (inside) {
+    out.push_back(kPdi);
+  }
+  return out;
 }
 
 // A path left to right, its directories in their order also when some are in
@@ -104,12 +145,12 @@ std::u16string PathText(std::u16string path) {
   return out;
 }
 
-// A session's name as shown: DisplayText, and the characters the dialog's own
-// lines use around names and IDs (« » ( ) ·) escaped too, so that a name
-// cannot imitate them.
-std::u16string NameText(const std::string& name) {
+// A session's name (or a relay's) as shown: DisplayText, and the characters
+// the dialog's own lines use around names and IDs (« » ( ) ·) escaped too, so
+// that a name cannot imitate them.
+std::u16string NameText(const std::string& name, size_t max_chars = kNameChars) {
   std::u16string out;
-  for (char16_t c : DisplayText(name, kNameChars)) {
+  for (char16_t c : DisplayText(name, max_chars)) {
     if (c == u'«' || c == u'»' || c == u'(' || c == u')' || c == u'·') {
       out += base::ASCIIToUTF16(base::StringPrintf("\\u{%x}", c));
     } else {
@@ -157,14 +198,15 @@ std::u16string Sentence(const ConfirmRequest& request) {
   return u"쿠키나 저장소를 바꾸려 합니다";
 }
 
-std::unique_ptr<views::Label> MakeLabel(const std::u16string& text,
-                                        int width,
-                                        int style,
-                                        bool left_to_right,
-                                        base::ListValue* lines,
-                                        int indent = 0) {
-  auto label = std::make_unique<views::Label>(
-      text, views::style::CONTEXT_DIALOG_BODY_TEXT, style);
+std::unique_ptr<views::Label> MakeLabel(
+    const std::u16string& text,
+    int width,
+    int style,
+    bool left_to_right,
+    base::ListValue* lines,
+    int indent = 0,
+    int context = views::style::CONTEXT_DIALOG_BODY_TEXT) {
+  auto label = std::make_unique<views::Label>(text, context, style);
   label->SetMultiLine(true);
   // Long words (a path) wrap instead of being cut, and nothing is elided.
   label->SetAllowCharacterBreak(true);
@@ -200,22 +242,45 @@ std::unique_ptr<views::View> MakeContents(const ConfirmRequest& request,
       views::BoxLayout::CrossAxisAlignment::kStretch);
   contents->SetBetweenChildSpacing(related);
 
-  // First what the daemon and the browser know: the session's ID and the
-  // window's profile. The name an agent chose comes after, on a line of its
-  // own that says so, in another style, its « » ( ) · escaped.
-  contents->AddChildView(MakeLabel(
-      base::StrCat({u"세션 ",
-                    Isolated(DisplayText(request.session_id, kIdChars), kLri),
-                    u" · 프로필 ",
-                    Isolated(DisplayText(profile, kNameChars), kLri)}),
-      width, views::style::STYLE_EMPHASIZED, false, lines));
-  contents->AddChildView(MakeLabel(
-      base::StrCat({u"에이전트가 붙인 세션 이름: «",
-                    Isolated(NameText(request.session_name), kFsi), u"»"}),
-      width, views::style::STYLE_SECONDARY, false, lines));
-  contents->AddChildView(MakeLabel(Sentence(request), width,
-                                   views::style::STYLE_EMPHASIZED, false,
-                                   lines));
+  if (request.kind == ConfirmKind::kAccount) {
+    // The change in one sentence, large; the daemon made it from the names in
+    // the account's verified log. Text of a label, never markup.
+    contents->AddChildView(MakeLabel(
+        IsolateQuoted(DisplayText(request.summary, kSummaryChars)), width,
+        views::style::STYLE_PRIMARY, false, lines, 0,
+        views::style::CONTEXT_DIALOG_TITLE));
+  } else {
+    if (request.kind == ConfirmKind::kRemoteCommand) {
+      // Which relay asks, before anything a remote machine chose: its name and
+      // its member ID (a relay named as another still shows its own ID), in
+      // large type, so the head reads apart from a local dialog's.
+      contents->AddChildView(MakeLabel(
+          base::StrCat(
+              {u"원격: ",
+               Isolated(NameText(request.relay_name, kRelayNameChars), kFsi),
+               u" (", Isolated(DisplayText(request.relay, kIdChars), kLri),
+               u")"}),
+          width, views::style::STYLE_PRIMARY, false, lines, 0,
+          views::style::CONTEXT_DIALOG_TITLE));
+    }
+    // First what the daemon and the browser know: the session's ID and the
+    // window's profile (a remote session's: the remote machine's profile
+    // directory). The name an agent chose comes after, on a line of its own
+    // that says so, in another style, its « » ( ) · escaped.
+    contents->AddChildView(MakeLabel(
+        base::StrCat({u"세션 ",
+                      Isolated(DisplayText(request.session_id, kIdChars), kLri),
+                      u" · 프로필 ",
+                      Isolated(DisplayText(profile, kNameChars), kLri)}),
+        width, views::style::STYLE_EMPHASIZED, false, lines));
+    contents->AddChildView(MakeLabel(
+        base::StrCat({u"에이전트가 붙인 세션 이름: «",
+                      Isolated(NameText(request.session_name), kFsi), u"»"}),
+        width, views::style::STYLE_SECONDARY, false, lines));
+    contents->AddChildView(MakeLabel(Sentence(request), width,
+                                     views::style::STYLE_EMPHASIZED, false,
+                                     lines));
+  }
 
   auto rows = std::make_unique<views::BoxLayoutView>();
   rows->SetOrientation(views::BoxLayout::Orientation::kVertical);
@@ -227,7 +292,10 @@ std::unique_ptr<views::View> MakeContents(const ConfirmRequest& request,
     rows->AddChildView(MakeLabel(DisplayText(label, kLabelChars), row_width,
                                  views::style::STYLE_SECONDARY, false, lines));
     std::u16string shown = DisplayText(value, kValueChars);
-    if (IsPathLabel(label)) {
+    if (request.kind == ConfirmKind::kAccount) {
+      // The relay's and the device's names in 「」 (and the "주의" line's).
+      shown = IsolateQuoted(shown);
+    } else if (IsPathLabel(label)) {
       shown = PathText(std::move(shown));
     }
     rows->AddChildView(MakeLabel(shown, row_width, views::style::STYLE_PRIMARY,
@@ -243,9 +311,9 @@ std::unique_ptr<views::View> MakeContents(const ConfirmRequest& request,
   views::View* scroll_view = contents->AddChildView(std::move(scroll));
   scroll_view->SetProperty(views::kMarginsKey, gfx::Insets::VH(unrelated, 0));
 
-  contents->AddChildView(MakeLabel(kFooter, width,
-                                   views::style::STYLE_SECONDARY, false,
-                                   lines));
+  contents->AddChildView(MakeLabel(
+      request.kind == ConfirmKind::kAccount ? kAccountFooter : kFooter, width,
+      views::style::STYLE_SECONDARY, false, lines));
   return contents;
 }
 
@@ -276,6 +344,22 @@ ConfirmRequest::ConfirmRequest() = default;
 ConfirmRequest::ConfirmRequest(ConfirmRequest&&) = default;
 ConfirmRequest& ConfirmRequest::operator=(ConfirmRequest&&) = default;
 ConfirmRequest::~ConfirmRequest() = default;
+
+ConfirmRequest ConfirmRequest::Clone() const {
+  ConfirmRequest copy;
+  copy.confirm_id = confirm_id;
+  copy.kind = kind;
+  copy.session_id = session_id;
+  copy.session_name = session_name;
+  copy.profile_directory = profile_directory;
+  copy.action_class = action_class;
+  copy.relay = relay;
+  copy.relay_name = relay_name;
+  copy.summary = summary;
+  copy.details = details;
+  copy.offer_allow_for_session = offer_allow_for_session;
+  return copy;
+}
 
 // static
 std::unique_ptr<ConfirmDialog> ConfirmDialog::Show(
@@ -324,21 +408,34 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
   // window as it appears, taking the keyboard from the person's window.
   delegate_->SetModalType(ui::mojom::ModalType::kNone);
   // (A person can still use the agent's window meanwhile.)
-  delegate_->SetTitle(kTitle);
+  const bool account = request_.kind == ConfirmKind::kAccount;
+  const std::u16string approve_label =
+      account ? kAccountApproveLabel : kApproveLabel;
+  const std::u16string deny_label = account ? kAccountDenyLabel : kDenyLabel;
+  const std::u16string title =
+      account ? kAccountTitle
+              : (request_.kind == ConfirmKind::kRemoteCommand ? kRemoteTitle
+                                                             : kTitle);
+  delegate_->SetTitle(title);
   delegate_->SetShowCloseButton(false);
   delegate_->set_fixed_width(width);
   delegate_->set_margins(margins);
-  lines_.Append(base::UTF16ToUTF8(kTitle));
+  lines_.Append(base::UTF16ToUTF8(title));
+  // A remote session's profile is the remote machine's directory (3a-8); the
+  // window here is a person's.
   delegate_->SetContentsView(MakeContents(
-      request_, profile_, width - margins.width(), &lines_));
+      request_,
+      request_.kind == ConfirmKind::kRemoteCommand ? request_.profile_directory
+                                                   : profile_,
+      width - margins.width(), &lines_));
 
   delegate_->SetButtons(static_cast<int>(DialogButton::kOk) |
                         static_cast<int>(DialogButton::kCancel));
-  delegate_->SetButtonLabel(DialogButton::kOk, kApproveLabel);
-  delegate_->SetButtonLabel(DialogButton::kCancel, kDenyLabel);
-  // Return and the initial focus are 거부, never 허용. 거부 is also drawn as the
-  // default button (prominent), set here rather than left to the dialog's
-  // default styles.
+  delegate_->SetButtonLabel(DialogButton::kOk, approve_label);
+  delegate_->SetButtonLabel(DialogButton::kCancel, deny_label);
+  // Return and the initial focus are 거부 (취소), never 허용 (승인). It is
+  // also drawn as the default button (prominent), set here rather than left
+  // to the dialog's default styles.
   delegate_->SetDefaultButton(static_cast<int>(DialogButton::kCancel));
   delegate_->SetButtonStyle(DialogButton::kCancel, ui::ButtonStyle::kProminent);
   // The dialog never closes itself on a button: Press decides (the lock).
@@ -355,9 +452,10 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
         return false;
       },
       base::Unretained(this)));
-  buttons_.Append(base::UTF16ToUTF8(kApproveLabel));
-  buttons_.Append(base::UTF16ToUTF8(kDenyLabel));
-  if (request_.offer_allow_for_session) {
+  buttons_.Append(base::UTF16ToUTF8(approve_label));
+  buttons_.Append(base::UTF16ToUTF8(deny_label));
+  // (The domain refuses allowForSession for an account change.)
+  if (request_.offer_allow_for_session && !account) {
     allow_for_session_button_ =
         delegate_->SetExtraView(std::make_unique<views::MdTextButton>(
             base::BindRepeating(&ConfirmDialog::OnAllowForSessionPressed,
@@ -429,15 +527,24 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
     shown.Set("kind", "confirm_shown");
     shown.Set("confirmId", request_.confirm_id);
     shown.Set("profile", profile_);
+    shown.Set("dialogKind", KindName());
     if (views::MdTextButton* deny = delegate_->GetCancelButton()) {
       shown.Set("defaultButtonStyle",
                 *button_look::Describe(*deny).FindString("style"));
       shown.Set("defaultButtonIsDefault", deny->GetIsDefault());
     }
+    // Return must never press the approve button.
+    if (views::MdTextButton* approve = delegate_->GetOkButton()) {
+      shown.Set("approveIsDefault", approve->GetIsDefault());
+    }
     shown.Set("buttonsLookLocked", ButtonsLook());
     shown.Set("paintsAsActive", PaintsAsActive());
     test_hooks::LogDialog(shown);
-    std::optional<std::string> hook = test_hooks::AnswerFor(request_.session_name);
+    // An account change has no session: its hook entry is named by its
+    // sentence.
+    std::optional<std::string> hook = test_hooks::AnswerFor(
+        request_.kind == ConfirmKind::kAccount ? request_.summary
+                                               : request_.session_name);
     std::optional<ConfirmAnswer> answer =
         hook ? AnswerOf(*hook) : std::nullopt;
     // Only a button the dialog has.
@@ -566,6 +673,28 @@ void ConfirmDialog::Deny(std::string_view why) {
   Finish(ConfirmAnswer::kDeny, "", why);
 }
 
+void ConfirmDialog::WindowGone() {
+  // A remote confirmation is answered by a person here, or by the remote's own
+  // time limit and screen: its window going (the browser quitting) answers
+  // nothing, or the remote would take the deny as a person's. Others are
+  // denied (a command of this machine's).
+  if (request_.kind != ConfirmKind::kRemoteCommand) {
+    Deny("window_closed");
+    return;
+  }
+  if (state_ != State::kOpen) {
+    return;
+  }
+  Log(std::nullopt, "", "window_closed");
+  state_ = State::kClosed;
+  StopTimers();
+  done_.Reset();
+  // As after an answer: not from inside the widget's own close.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ConfirmDialog::DestroyWidget,
+                                weak_factory_.GetWeakPtr()));
+}
+
 void ConfirmDialog::Finish(ConfirmAnswer answer,
                            std::string_view by,
                            std::string_view why) {
@@ -618,11 +747,11 @@ void ConfirmDialog::DestroyWidget() {
 
 void ConfirmDialog::OnWidgetClosing(views::Widget* widget) {
   // Its window closing closes it.
-  Deny("window_closed");
+  WindowGone();
 }
 
 void ConfirmDialog::OnWidgetDestroying(views::Widget* widget) {
-  Deny("window_closed");
+  WindowGone();
   if (lock_input_handler_) {
     widget->GetRootView()->RemovePreTargetHandler(lock_input_handler_.get());
     lock_input_handler_.reset();
@@ -686,6 +815,17 @@ base::ListValue ConfirmDialog::ButtonsLook() const {
   return look;
 }
 
+std::string_view ConfirmDialog::KindName() const {
+  switch (request_.kind) {
+    case ConfirmKind::kCommand:
+      return "command";
+    case ConfirmKind::kRemoteCommand:
+      return "remote";
+    case ConfirmKind::kAccount:
+      return "account";
+  }
+}
+
 void ConfirmDialog::SampleFocus() {
   focus_.Set("keyWindowProfileAt200ms", KeyWindowProfile());
   focus_.Set("appActiveAt200ms", platform::AppIsActive());
@@ -704,7 +844,11 @@ void ConfirmDialog::Log(std::optional<ConfirmAnswer> answer,
   entry.Set("profile", profile_);
   entry.Set("lines", lines_.Clone());
   entry.Set("buttons", buttons_.Clone());
-  entry.Set("defaultButton", base::UTF16ToUTF8(kDenyLabel));
+  entry.Set("defaultButton",
+            base::UTF16ToUTF8(request_.kind == ConfirmKind::kAccount
+                                  ? kAccountDenyLabel
+                                  : kDenyLabel));
+  entry.Set("dialogKind", KindName());
   entry.Merge(focus_.Clone());
   if (answer) {
     entry.Set("pressed", AnswerName(*answer));

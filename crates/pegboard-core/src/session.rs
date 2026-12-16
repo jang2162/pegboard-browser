@@ -226,8 +226,56 @@ struct Inner {
     /// Records the screen of the sessions' tabs; told whenever a target joins or leaves a
     /// session's scope.
     recorder: Arc<Recorder>,
+    /// The machine's rules in force (local `[policy]` tightened by the synced settings):
+    /// every open session is judged by its own policy narrowed by them (phase 5 S7).
+    rules: SharedRules,
     /// pegboard's own ports besides the browser's and the proxy's (the replay server's).
     extra_own_ports: Arc<[u16]>,
+}
+
+/// The machine's rules in force, read by every judge. New sessions are checked against the
+/// rules as they are now (`for_new`); open sessions are judged by the strictest rules in
+/// force since the oldest of them began (`get`): tightening reaches them at once,
+/// loosening only from the next session (design 6.4.4). With no session open the two meet.
+#[derive(Clone, Default)]
+pub struct SharedRules(Arc<std::sync::RwLock<RulesInForce>>);
+
+#[derive(Default)]
+struct RulesInForce {
+    now: Arc<crate::sync::Rules>,
+    open: Arc<crate::sync::Rules>,
+}
+
+impl SharedRules {
+    /// The rules open sessions are judged by.
+    pub fn get(&self) -> Arc<crate::sync::Rules> {
+        self.0.read().unwrap().open.clone()
+    }
+
+    /// The rules a new session is checked against.
+    pub fn for_new(&self) -> Arc<crate::sync::Rules> {
+        self.0.read().unwrap().now.clone()
+    }
+
+    /// Puts `new` in force; whether anything changed.
+    pub fn set(&self, new: crate::sync::Rules) -> bool {
+        let mut g = self.0.write().unwrap();
+        // Unreadable settings stop new sessions only; open ones keep their rules.
+        let mut open = crate::sync::tighten(&g.open, &new);
+        open.unreadable = false;
+        let changed = *g.now != new || *g.open != open;
+        g.now = Arc::new(new);
+        g.open = Arc::new(open);
+        changed
+    }
+
+    /// No session is open: the rules for open sessions are the current ones again.
+    fn settle(&self) {
+        let mut g = self.0.write().unwrap();
+        let mut open = (*g.now).clone();
+        open.unreadable = false;
+        g.open = Arc::new(open);
+    }
 }
 
 pub struct SessionManager {
@@ -256,24 +304,33 @@ impl SessionManager {
         let extra_own_ports: Arc<[u16]> = extra_own_ports.into();
         let events = browser.conn.events();
         let pins = PinTable::default();
+        let rules = SharedRules::default();
         let contexts: Arc<Mutex<HashMap<String, String>>> = Arc::default();
         let resolver = Resolver::from_env();
         // The manager, for the guard's reconnect hook (it starts before the manager exists).
         let late: Arc<std::sync::OnceLock<Weak<Inner>>> = Arc::default();
         let guard = {
-            let (clip_pins, clip_contexts) = (pins.clone(), contexts.clone());
+            let (clip_pins, clip_contexts, clip_rules) =
+                (pins.clone(), contexts.clone(), rules.clone());
             let clipboard_of = Arc::new(move |context: &str| {
                 let profile = clip_contexts.lock().unwrap().get(context).cloned();
-                profile.and_then(|profile| clip_pins.clipboard(&profile))
+                let allowed = profile.and_then(|profile| clip_pins.clipboard(&profile));
+                // Rules that forbid the clipboard shield every new target (the sessions
+                // that allowed it are closed, `Daemon::end_sessions_the_rules_forbid`).
+                match allowed {
+                    Some(true) if clip_rules.get().forbid_clipboard => Some(false),
+                    a => a,
+                }
             });
-            let (pins, contexts) = (pins.clone(), contexts.clone());
+            let (pins, contexts, rules) = (pins.clone(), contexts.clone(), rules.clone());
             let policy_of = Arc::new(move |context: &str| {
                 let profile = contexts.lock().unwrap().get(context).cloned();
-                match profile {
+                let p = match profile {
                     Some(profile) => pins.address_policy(&profile),
                     // A context no session was opened in: the default rules.
                     None => SessionPolicy::default(),
-                }
+                };
+                crate::sync::tighten_open(&p, &rules.get())
             });
             let late = late.clone();
             let before_ready: crate::guard::BeforeReady = Arc::new(move || {
@@ -308,6 +365,7 @@ impl SessionManager {
             resolver,
             contexts,
             recorder,
+            rules,
             extra_own_ports,
         });
         let _ = late.set(Arc::downgrade(&inner));
@@ -321,7 +379,11 @@ impl SessionManager {
                 let r = table.records.get(id)?;
                 Some(SessionView {
                     allows_downloads: matches!(
-                        policy::judge_action(&r.info.policy, &[], ActionClass::Download),
+                        policy::judge_action(
+                            &crate::sync::tighten_open(&r.info.policy, &inner.rules.get()),
+                            &[],
+                            ActionClass::Download
+                        ),
                         policy::Verdict::Allow
                     ),
                     context: r.context.clone(),
@@ -578,7 +640,11 @@ impl SessionManager {
         let record = {
             let mut table = inner.table.lock().unwrap();
             ready(&table, id)?;
-            table.records.remove(id).ok_or_else(|| not_found(id))?
+            let record = table.records.remove(id).ok_or_else(|| not_found(id))?;
+            if table.records.is_empty() {
+                inner.rules.settle();
+            }
+            record
         };
         // Downloads still running for it are deleted when they end.
         inner.browser.downloads.forget_session(id);
@@ -652,9 +718,17 @@ impl SessionManager {
         self.inner.proxy.set_upload_window(id, window);
     }
 
+    /// The session's policy as it is judged now: what it was created with, narrowed by the
+    /// machine's rules in force.
     pub fn policy(&self, id: &SessionId) -> Result<SessionPolicy, RpcError> {
         let table = self.inner.table.lock().unwrap();
-        Ok(ready(&table, id)?.info.policy.clone())
+        let p = &ready(&table, id)?.info.policy;
+        Ok(crate::sync::tighten_open(p, &self.inner.rules.get()))
+    }
+
+    /// The machine's rules in force (shared with the guard).
+    pub fn rules(&self) -> &SharedRules {
+        &self.inner.rules
     }
 
     pub fn endpoint(&self, id: &SessionId) -> Result<Endpoint, RpcError> {
@@ -1401,7 +1475,14 @@ impl Inner {
         targets.insert(first.to_string());
         self.proxy.unregister(id);
         // Held (with its pin) until the tabs are closed.
-        let record = self.table.lock().unwrap().records.remove(id);
+        let record = {
+            let mut table = self.table.lock().unwrap();
+            let record = table.records.remove(id);
+            if table.records.is_empty() {
+                self.rules.settle();
+            }
+            record
+        };
         self.browser.downloads.forget_session(id);
         if let Ok(members) = bridge.members(group).await {
             targets.extend(members);
@@ -1887,5 +1968,39 @@ mod tests {
         assert_eq!(group_color(8), "orange");
         assert_eq!(group_color(9), "grey");
         assert_eq!(group_color(10), "blue");
+    }
+}
+
+#[cfg(test)]
+mod shared_rules_tests {
+    use super::SharedRules;
+    use crate::sync::Rules;
+    use pegboard_protocol::ActionClass;
+
+    /// Design 6.4.4: tightening reaches open sessions at once, loosening waits until no
+    /// session is open (security review, minor); new sessions are checked against the
+    /// rules as they are now, and unreadable settings stop only new sessions.
+    #[test]
+    fn open_sessions_tighten_at_once_and_loosen_only_after() {
+        let r = SharedRules::default();
+        let strict = Rules {
+            deny: vec![ActionClass::Eval],
+            forbid_clipboard: true,
+            ..Rules::default()
+        };
+        assert!(r.set(strict.clone()));
+        assert_eq!(*r.get(), strict);
+        assert!(r.set(Rules::default()));
+        assert_eq!(*r.for_new(), Rules::default());
+        assert_eq!(*r.get(), strict, "open sessions keep the tighter rules");
+        r.settle();
+        assert_eq!(*r.get(), Rules::default());
+        r.set(Rules {
+            unreadable: true,
+            ..strict.clone()
+        });
+        assert!(r.for_new().unreadable);
+        assert!(!r.get().unreadable);
+        assert_eq!(r.get().deny, strict.deny);
     }
 }

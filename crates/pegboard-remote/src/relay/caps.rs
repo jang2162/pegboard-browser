@@ -45,6 +45,17 @@ pub struct Caps {
     pub allow_quit: bool,
     /// Whether a remote session may ask not to expire when idle.
     pub allow_no_expire: bool,
+    /// Whether devices holding `credential.provide` (and `screen.view`) may open the
+    /// `credential` channel for login help (phase 5 design 9, question 5: on with the level,
+    /// this machine may turn it off). Like the whole file it is read when the relay starts:
+    /// turning it off takes effect once the relay restarts (`pegboard relay uninstall` and
+    /// `install`, or a new `relay run`); `credential` streams already open stay until then.
+    pub allow_login_help: bool,
+    /// Whether a remote session's confirmation also shows on this machine's screen besides
+    /// the device that made the session (phase 5 S13). Only `true` is accepted until the
+    /// daemon reads it (phase 5 task 8): `false` is refused as a setting error rather than
+    /// quietly ignored.
+    pub confirm_on_relay_screen: bool,
 }
 
 impl Default for Caps {
@@ -61,6 +72,8 @@ impl Default for Caps {
             require_allow_domain: false,
             allow_quit: true,
             allow_no_expire: false,
+            allow_login_help: true,
+            confirm_on_relay_screen: true,
         }
     }
 }
@@ -101,6 +114,13 @@ pub fn load_from(path: &Path) -> Result<Caps, String> {
             path.display()
         ));
     }
+    if !c.confirm_on_relay_screen {
+        return Err(format!(
+            "{}: confirm_on_relay_screen = false is not supported yet (confirmations still \
+             show on this machine's screen); remove it",
+            path.display()
+        ));
+    }
     if c.profiles.is_empty() {
         return Err(format!(
             "{}: profiles is empty: no remote session could start",
@@ -108,6 +128,40 @@ pub fn load_from(path: &Path) -> Result<Caps, String> {
         ));
     }
     Ok(c)
+}
+
+/// `relay.toml`'s caps narrowed by what the account's synced settings say about this relay
+/// (design 6.4.2): profiles both allow, classes either denies, the fewer sessions.
+pub fn with_synced(caps: &Caps, synced: Option<&pegboard_core::sync::SyncCaps>) -> Caps {
+    let mut c = caps.clone();
+    let Some(s) = synced else { return c };
+    if let Some(p) = &s.profiles {
+        c.profiles.retain(|x| p.contains(x));
+    }
+    for d in &s.deny {
+        if !c.deny.contains(d) {
+            c.deny.push(*d);
+        }
+    }
+    c.allow_skip_confirm.retain(|a| !c.deny.contains(a));
+    if let Some(n) = s.max_sessions {
+        c.max_sessions = c.max_sessions.min(n as usize);
+    }
+    c
+}
+
+/// The caps in force on the relay `me` of the machine whose home is `home`: an unreadable
+/// synced file allows no session (the daemon refuses them too).
+pub fn effective(caps: &Caps, home: &Path, me: &str) -> Caps {
+    use pegboard_core::sync::{Synced, SYNCED_RELAY_FILE};
+    match Synced::load_from(&home.join(SYNCED_RELAY_FILE)) {
+        Synced::None => caps.clone(),
+        Synced::Known(s) => with_synced(caps, s.relays.get(me)),
+        Synced::Unreadable { last } => Caps {
+            max_sessions: 0,
+            ..with_synced(caps, last.as_ref().and_then(|s| s.relays.get(me)))
+        },
+    }
 }
 
 /// The refusal for a request beyond a cap: `policy_denied`, naming the cap.
@@ -355,6 +409,17 @@ mod tests {
     }
 
     #[test]
+    fn confirm_on_relay_screen_false_is_refused_until_it_is_applied() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("relay.toml");
+        std::fs::write(&f, "[remote]\nconfirm_on_relay_screen = false\n").unwrap();
+        let e = load_from(&f).unwrap_err();
+        assert!(e.contains("confirm_on_relay_screen"), "{e}");
+        std::fs::write(&f, "[remote]\nconfirm_on_relay_screen = true\n").unwrap();
+        assert!(load_from(&f).unwrap().confirm_on_relay_screen);
+    }
+
+    #[test]
     fn cap_policy_field_spellings_and_unknown_fields() {
         // Another spelling or an unknown field: the params do not even parse.
         for v in [
@@ -440,5 +505,79 @@ mod tests {
             check_create(&Caps::default(), &p, 0).unwrap_err().code,
             codes::INVALID_PARAMS
         );
+    }
+}
+
+#[cfg(test)]
+mod prop {
+    use super::*;
+    use pegboard_core::sync::SyncCaps;
+    use proptest::prelude::*;
+
+    fn classes() -> impl Strategy<Value = Vec<ActionClass>> {
+        proptest::sample::subsequence(ActionClass::ALL.to_vec(), 0..=ActionClass::ALL.len())
+    }
+
+    fn names() -> impl Strategy<Value = Vec<String>> {
+        proptest::sample::subsequence(vec!["default".to_string(), "work".to_string()], 0..=2)
+    }
+
+    proptest! {
+        /// The relay's caps with the synced ones are never wider than either (security
+        /// review, minor).
+        #[test]
+        fn with_synced_is_never_wider(profiles in names(), deny in classes(),
+                                      skip in proptest::sample::subsequence(
+                                          vec![ActionClass::Upload, ActionClass::State], 0..=2),
+                                      max in 0usize..10,
+                                      sp in proptest::option::of(names()), sd in classes(),
+                                      sm in proptest::option::of(0u32..10)) {
+            let caps = Caps { profiles: profiles.clone(), deny: deny.clone(),
+                              allow_skip_confirm: skip, max_sessions: max, ..Caps::default() };
+            let s = SyncCaps { profiles: sp.clone(), deny: sd.clone(), max_sessions: sm };
+            let out = with_synced(&caps, Some(&s));
+            prop_assert!(out.profiles.iter().all(|p| profiles.contains(p)));
+            if let Some(sp) = &sp { prop_assert!(out.profiles.iter().all(|p| sp.contains(p))); }
+            prop_assert!(deny.iter().chain(sd.iter()).all(|d| out.deny.contains(d)));
+            prop_assert!(out.allow_skip_confirm.iter().all(|a| caps.allow_skip_confirm.contains(a) && !out.deny.contains(a)));
+            prop_assert!(out.max_sessions <= max);
+            if let Some(m) = sm { prop_assert!(out.max_sessions <= m as usize); }
+        }
+    }
+}
+
+#[cfg(test)]
+mod effective_tests {
+    use super::*;
+    use pegboard_core::sync::{SyncCaps, SyncedFile, SyncedSettings, SYNCED_RELAY_FILE};
+
+    /// An unreadable synced file allows no new session, and what the relay knew before keeps
+    /// narrowing its caps (security review C1).
+    #[test]
+    fn unreadable_settings_allow_no_session_and_keep_what_was_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let caps = Caps::default();
+        assert_eq!(effective(&caps, dir.path(), "r1"), caps);
+        let mut last = SyncedSettings::new(1);
+        last.relays.insert(
+            "r1".into(),
+            SyncCaps {
+                profiles: None,
+                deny: vec![ActionClass::Eval],
+                max_sessions: Some(2),
+            },
+        );
+        let f = SyncedFile::Unreadable {
+            version: 2,
+            last: Some(last),
+        };
+        std::fs::write(
+            dir.path().join(SYNCED_RELAY_FILE),
+            serde_json::to_vec(&f).unwrap(),
+        )
+        .unwrap();
+        let got = effective(&caps, dir.path(), "r1");
+        assert_eq!(got.max_sessions, 0);
+        assert!(got.deny.contains(&ActionClass::Eval));
     }
 }

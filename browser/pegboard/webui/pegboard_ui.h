@@ -13,9 +13,14 @@
 namespace pegboard::webui {
 
 // Whether `path` (after chrome://pegboard/) is a frame of a recording as the
-// page asks for one: frame/r_<8 of a-z2-7>/<32 of 0-9A-F>/<6 to 10 digits>.jpg.
-// Fills the recording id and the frame name (<target>/<file>).
+// page asks for one: frame/r_<8 of a-z2-7>/<32 of 0-9A-F>/<6 to 10 digits>.jpg
+// (this machine's), or the same after one more field, a relay's member id
+// r_<16 of a-z2-7> (a remote browser's recording, phase 5a:
+// frame/<relay>/<recording>/<target>/<file>). Fills the recording id, the
+// frame name (<target>/<file>) and the browser: the relay's id, or empty for
+// this machine's.
 bool ParseFramePath(std::string_view path,
+                    std::string* browser,
                     std::string* recording_id,
                     std::string* name);
 

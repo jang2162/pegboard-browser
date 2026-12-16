@@ -55,6 +55,23 @@ Profile* PersonProfile() {
 
 }  // namespace
 
+bool IsPersonWindow(BrowserWindowInterface* window) {
+  return IsNormalWindow(window) && IsPegboardUIProfile(window->GetProfile());
+}
+
+BrowserWindowInterface* PersonWindow() {
+  BrowserWindowInterface* window = nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+      [&window](BrowserWindowInterface* w) {
+        if (IsPersonWindow(w)) {
+          window = w;
+          return false;
+        }
+        return true;
+      });
+  return window;
+}
+
 bool IsOpenablePath(std::string_view path) {
   if (path.empty()) {
     return true;
@@ -77,15 +94,7 @@ content::WebContents* OpenPegboardUI(std::string_view path,
     *error = "not a path of the Pegboard page";
     return nullptr;
   }
-  BrowserWindowInterface* window = nullptr;
-  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
-      [&window](BrowserWindowInterface* w) {
-        if (IsNormalWindow(w) && IsPegboardUIProfile(w->GetProfile())) {
-          window = w;
-          return false;
-        }
-        return true;
-      });
+  BrowserWindowInterface* window = PersonWindow();
   Profile* profile = window ? window->GetProfile() : PersonProfile();
   if (!profile) {
     *error = "no person's profile is open";

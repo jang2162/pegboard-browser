@@ -29,13 +29,16 @@ futures-util.workspace = true
 time.workspace = true
 rand.workspace = true
 toml = "0.8"
+async-trait = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
 [dev-dependencies]
 async-trait = "0.1"
+proptest = "1"
 tempfile.workspace = true
 pegboard-testkit = { path = "../pegboard-testkit" }
 pegboard-server = { path = "../pegboard-server", features = ["hostile-test"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
+snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom", "use-sha2"] }

@@ -43,6 +43,8 @@ pub struct ServerApi {
     token: std::sync::Mutex<Option<(String, i64)>>,
     /// The head this member verified: a "removed" answer brings only the entries after it.
     pub known: std::sync::Mutex<Option<u64>>,
+    /// When this member last told the server its log rules, and last tried to.
+    reported: std::sync::Mutex<Reported>,
 }
 
 fn now() -> i64 {
@@ -90,6 +92,35 @@ fn server_error(status: u16, body: &[u8]) -> RemoteError {
     }
 }
 
+/// The schedule of the log-rules report.
+#[derive(Default, Debug)]
+pub struct Reported {
+    ok: Option<std::time::Instant>,
+    tried: Option<std::time::Instant>,
+}
+
+/// Again after a successful report.
+pub const REPORT_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+/// Again after a failed one.
+pub const REPORT_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl Reported {
+    pub fn due(&self, now: std::time::Instant) -> bool {
+        match (self.ok, self.tried) {
+            (_, Some(t)) if self.ok != Some(t) && now.duration_since(t) < REPORT_RETRY => false,
+            (Some(ok), _) => now.duration_since(ok) >= REPORT_EVERY,
+            _ => true,
+        }
+    }
+
+    pub fn done(&mut self, now: std::time::Instant, ok: bool) {
+        self.tried = Some(now);
+        if ok {
+            self.ok = Some(now);
+        }
+    }
+}
+
 impl ServerApi {
     pub fn new(
         origin: Origin,
@@ -107,6 +138,7 @@ impl ServerApi {
             cache,
             token: std::sync::Mutex::new(None),
             known: std::sync::Mutex::new(None),
+            reported: std::sync::Mutex::new(Reported::default()),
         }
     }
 
@@ -251,6 +283,17 @@ impl ServerApi {
 
     /// The whole account log and the server's head.
     pub async fn log(&self) -> Result<(Vec<SignedEntry>, Head), RemoteError> {
+        // Every member reads the log; that is when it tells the server which rules it runs
+        // (phase 5 design S3): at first, again a day later (the server forgets a week-old
+        // report), and after a failure once a retry interval has passed.
+        let due = self.reported.lock().unwrap().due(std::time::Instant::now());
+        if due {
+            let ok = self.report_features().await.is_ok();
+            self.reported
+                .lock()
+                .unwrap()
+                .done(std::time::Instant::now(), ok);
+        }
         let v = self.call("GET", "/v1/log", None).await?;
         let entries: Vec<SignedEntry> = serde_json::from_value(v["entries"].clone())
             .map_err(|_| RemoteError::Other("the server's log is malformed".into()))?;
@@ -268,6 +311,46 @@ impl ServerApi {
             Err(RemoteError::Server { status: 409, .. }) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    /// Tells the server the log rules this member runs.
+    pub async fn report_features(&self) -> Result<(), RemoteError> {
+        self.call(
+            "POST",
+            "/v1/features",
+            Some(json!({ "logFeatures": pegboard_tunnel::log::LOG_FEATURES })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// What each alive member last reported. A server without the route gives nothing,
+    /// which the version gate reads as "every member on phase 4".
+    pub async fn features(&self) -> Result<Vec<pegboard_tunnel::log::Presence>, RemoteError> {
+        let v = match self.call("GET", "/v1/features", None).await {
+            Ok(v) => v,
+            Err(RemoteError::Server { status: 404, .. }) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let rows = v
+            .as_array()
+            .ok_or_else(|| RemoteError::Other("the server's features are malformed".into()))?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (Some(m), Some(f)) = (
+                r["member"].as_str().and_then(MemberId::parse),
+                r["logFeatures"].as_u64(),
+            ) else {
+                return Err(RemoteError::Other(
+                    "the server's features are malformed".into(),
+                ));
+            };
+            out.push(pegboard_tunnel::log::Presence {
+                member: m,
+                log_features: u32::try_from(f).unwrap_or(0),
+            });
+        }
+        Ok(out)
     }
 
     pub async fn presence(&self) -> Result<Vec<Presence>, RemoteError> {
@@ -349,4 +432,32 @@ pub async fn pair_open(
     )
     .await?;
     Ok((channel, ticket, ws))
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Review of 6329eae, 1: only a success stops the report; a failure is tried again
+    /// after `REPORT_RETRY`; a success again after `REPORT_EVERY`.
+    #[test]
+    fn the_rules_report_is_retried_until_it_succeeds() {
+        let t0 = Instant::now();
+        let mut r = Reported::default();
+        assert!(r.due(t0));
+        r.done(t0, false);
+        assert!(!r.due(t0 + Duration::from_secs(1)));
+        assert!(r.due(t0 + REPORT_RETRY));
+        let t1 = t0 + REPORT_RETRY;
+        r.done(t1, true);
+        assert!(!r.due(t1 + REPORT_RETRY));
+        assert!(!r.due(t1 + REPORT_EVERY - Duration::from_secs(1)));
+        assert!(r.due(t1 + REPORT_EVERY));
+        // A failure after a success is retried too.
+        let t2 = t1 + REPORT_EVERY;
+        r.done(t2, false);
+        assert!(!r.due(t2 + Duration::from_secs(1)));
+        assert!(r.due(t2 + REPORT_RETRY));
+    }
 }

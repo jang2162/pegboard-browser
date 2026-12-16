@@ -1040,7 +1040,7 @@ mod confirm_tests {
     #[tokio::test]
     async fn losing_the_control_link_unregisters_the_browser() {
         let (broker, mut fake, serving) = served().await;
-        assert!(broker.has_responder(true));
+        assert!(broker.has_responder(&pegboard_protocol::SessionId("s_x".into()), true));
         let waiting = ask(&broker, Some(place()));
         let m = expect(&mut fake, "Pegboard.requestConfirmation").await;
         fake.answer(&m, json!({}));
@@ -1050,7 +1050,7 @@ mod confirm_tests {
             .await
             .expect("the watch did not end with the link")
             .unwrap();
-        assert!(!broker.has_responder(true));
+        assert!(!broker.has_responder(&pegboard_protocol::SessionId("s_x".into()), true));
         // A later question has nobody to ask.
         assert_eq!(
             broker.ask(question(Some(place()))).await.outcome,

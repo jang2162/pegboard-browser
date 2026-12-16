@@ -34,7 +34,8 @@ void LogDialog(const base::DictValue& entry);
 // `session_name`: a comma-separated list of "<session name>=<answer>", where
 // "*" stands for any other name and an answer is "approve", "deny",
 // "allowForSession" or "none" (press nothing). The first entry for the name
-// counts, else the first "*". Nothing when no entry fits.
+// counts, else the first "*". Nothing when no entry fits. (An account change's
+// dialog has no session: its sentence stands for the name.)
 std::optional<std::string> AnswerFor(const std::string& session_name);
 
 // When the answer hook presses, after the dialog is shown:

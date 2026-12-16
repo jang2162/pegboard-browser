@@ -2,7 +2,7 @@
 # The supported deployment, checked on this machine: a fresh clone of the committed HEAD,
 # `docker compose up -d --build` with local-only values, then the CLI end to end against it
 # (tests/compose_e2e.rs: login with the bootstrap code, a relay paired and approved, a
-# remote session through the tunnel), for both variants:
+# remote session through the tunnel, the settings sync round trip), for both variants:
 #   caddy  Caddy in front with its own CA (PEGBOARD_TLS=internal) on https://localhost:PORT
 #   proxy  no Caddy: the server's loopback port, health only (a host proxy would sit there)
 # Everything is taken down (`down -v --rmi local`) and the clone removed, also on failure.
@@ -94,6 +94,11 @@ fi
   PEGBOARD_E2E_CODE="$code" cargo test -q -p pegboard-cli --test compose_e2e -- --ignored --nocapture)
 # The audit saw it (the stream through the tunnel).
 compose exec -T server pegboard-server audit --account me | grep -q 'stream.open'
+# The settings blob went up (phase 5), and its content never reached the server's log.
+compose exec -T server pegboard-server audit --account me | grep -q 'blob.put'
+if compose logs server 2>&1 | grep -qF 'settings-e2e.example'; then
+  echo "the synced settings are in the server's log" >&2; exit 1
+fi
 compose exec -T server pegboard-server check
 compose --profile caddy down -v --rmi local
 

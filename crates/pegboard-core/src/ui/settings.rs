@@ -123,7 +123,7 @@ pub fn get(paths: &Paths) -> Result<(RecordingConfig, String), UiError> {
 }
 
 /// Puts `value` where `item` was, keeping the comment after it on its line.
-fn replace_value(item: &mut toml_edit::Item, mut value: toml_edit::Value) {
+pub(super) fn replace_value(item: &mut toml_edit::Item, mut value: toml_edit::Value) {
     if let Some(old) = item.as_value() {
         *value.decor_mut() = old.decor().clone();
     }
@@ -188,7 +188,7 @@ fn edited(text: Option<&str>, c: &RecordingConfig) -> Result<String, UiError> {
 /// was read); its error leaves the file alone. A hand edit landing between that look and
 /// the rename itself is lost (a window of a few system calls; Pegboard's own writes are one
 /// at a time, `save`).
-fn replace_file(
+pub(super) fn replace_file(
     path: &Path,
     bytes: &[u8],
     still_ours: impl FnOnce() -> Result<(), UiError>,

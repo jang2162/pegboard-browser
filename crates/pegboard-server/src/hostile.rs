@@ -30,6 +30,14 @@ pub struct Hostile {
     pub fail_upgrade: Mutex<bool>,
     /// Extra presence rows: (relay, version).
     pub presence_lie: Mutex<Vec<(MemberId, String)>>,
+    /// `GET /v1/features` answers this instead: `Err(status)` or a body.
+    pub features_lie: Mutex<Option<Result<serde_json::Value, u16>>>,
+    /// `GET /v1/blobs/settings` answers these bytes instead (to everyone).
+    pub blob_override: Mutex<Option<Vec<u8>>>,
+    /// `GET /v1/blobs/settings` fails with a server error.
+    pub blob_fail: Mutex<bool>,
+    /// No per-device stream limit (the relay must keep its own).
+    pub no_device_limit: Mutex<bool>,
 }
 
 impl Hostile {

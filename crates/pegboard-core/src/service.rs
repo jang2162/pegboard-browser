@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context};
 use pegboard_protocol::{
-    codes, BrowserStatus, CommandExecParams, CommandExecResult, Request, Response, RpcError,
-    SessionCloseParams, SessionCreateParams, SessionId, SessionInfo, JSONRPC,
+    codes, ActionClass, BrowserStatus, CommandExecParams, CommandExecResult, Request, Response,
+    RpcError, SessionCloseParams, SessionCreateParams, SessionId, SessionInfo, JSONRPC,
 };
 use rand::RngCore;
 use serde::de::DeserializeOwned;
@@ -30,6 +30,7 @@ use crate::profiles::{rpc_error, Profiles};
 use crate::proxy::server::{LinkUpstream, ProxyServer};
 use crate::recording::config::{LiveConfig, RecordingConfig};
 use crate::recording::recorder::{Recorder, RecorderOptions};
+use crate::recording::replay::remote::recording_method;
 use crate::recording::replay::ReplayServer;
 use crate::recording::store::RecordingStore;
 use crate::runner::{Runner, AGENT_BROWSER_VERSION};
@@ -130,12 +131,17 @@ pub struct Daemon {
     confirm: Arc<ConfirmBroker>,
     /// Tells the built-in Pegboard page what changed (fork only).
     ui_notifier: Option<UiNotifier>,
+    /// The page's phase 5a methods (remote browsers, the account), answered with the
+    /// account role given at start (`set_remote_backend`); none of them is the socket's.
+    remote_page: crate::ui::remote::RemotePage,
     /// The page's past decisions, cached per recording.
     history: History,
     /// One settings write at a time.
     settings_lock: tokio::sync::Mutex<()>,
     /// The recording settings in force (the recorder and the store read them).
     recording: LiveConfig,
+    /// What `refresh_sync` last read and put in force (one lock around reading and setting).
+    sync_memo: Mutex<crate::sync::RulesReader>,
     chrome_version: String,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
     /// Set once shutdown begins; new sessions and commands are refused from then on.
@@ -156,6 +162,15 @@ fn now() -> String {
 
 fn internal(message: impl Into<String>) -> RpcError {
     rpc_error(codes::INTERNAL, message)
+}
+
+/// How often the daemon looks for changed rules: 2 s (a test may set
+/// `PEGBOARD_TEST_SYNC_MS`).
+fn sync_period(test: Option<&str>) -> Duration {
+    test.and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| (10..=60_000).contains(ms))
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(2))
 }
 
 /// Longest a command may be given.
@@ -465,6 +480,10 @@ impl Daemon {
     pub async fn start(paths: Paths, how: DaemonStart) -> anyhow::Result<Arc<Daemon>> {
         // Before anything is started: a daemon does not run with settings it cannot use.
         let recording = RecordingConfig::load(&paths).map_err(|e| anyhow!(e))?;
+        crate::sync::LocalPolicy::load(&paths).map_err(|e| anyhow!(e))?;
+        // In force from the start: the local file tightened by the synced settings.
+        let recording =
+            crate::sync::tighten_recording(&recording, &crate::sync::Synced::load(&paths));
         ensure(&paths)?;
         // Copies of uploads a stopped daemon was asking about (no session of it is left).
         crate::confirm::staging::remove_leftovers(&paths.sessions_dir());
@@ -531,11 +550,24 @@ impl Daemon {
         let (stop, _) = watch::channel(false);
         let idle = idle_period(crate::testenv::var("PEGBOARD_TEST_IDLE_SECS").as_deref());
         let confirm = ConfirmBroker::new(confirm_timeout());
+        // The fork's dialog asks a person about account changes and remote confirmations;
+        // stock Chrome has none (every account change is refused there).
+        let asker: Option<Arc<dyn crate::ui::remote::PersonAsker>> = browser
+            .is_fork()
+            .then(|| Arc::new(crate::ui::remote::DomainAsker::new(browser.conn.clone())) as Arc<_>);
+        // Subscribed before any dialog is shown: no answer is lost.
+        let answers = browser.is_fork().then(|| browser.conn.events());
         let daemon = Arc::new_cyclic(|me: &Weak<Daemon>| {
             // The built-in page's requests are answered by this daemon (fork only); until
             // it is assembled they get `internal`.
             let backend: Weak<dyn UiBackend> = me.clone();
             let ui_notifier = browser.serve_ui(backend).map(|(_, notifier)| notifier);
+            let notify_me = me.clone();
+            let remote_page = crate::ui::remote::RemotePage::new(asker, move |t| {
+                if let Some(d) = notify_me.upgrade() {
+                    d.changed(&[t]);
+                }
+            });
             Daemon {
                 paths,
                 browser,
@@ -547,9 +579,11 @@ impl Daemon {
                 _proxy: proxy,
                 confirm,
                 ui_notifier,
+                remote_page,
                 history: History::default(),
                 settings_lock: tokio::sync::Mutex::new(()),
                 recording,
+                sync_memo: Mutex::new(crate::sync::RulesReader::default()),
                 chrome_version,
                 slots: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -581,9 +615,43 @@ impl Daemon {
             .set_policy_lookup(Arc::new(move |id: &SessionId| {
                 weak.upgrade()?.sessions.policy(id).ok()
             }));
+        // Which device made a session through the relay: a subscriber scoped to that
+        // device answers only those sessions' questions (design 3a-53).
+        let weak = Arc::downgrade(&daemon);
+        daemon
+            .confirm
+            .set_origin_lookup(Arc::new(move |id: &SessionId| {
+                crate::confirm::relay_device(weak.upgrade()?.sessions.info(id).ok()?.origin)
+            }));
         // The fork's domain shows questions in the agent windows while the link lives;
         // stock Chrome has no dialog (only API subscribers answer).
         let _ = daemon.browser.serve_confirmations(&daemon.confirm);
+        // The dialog's answers to the page's own questions (account changes, remote
+        // confirmations); the broker's are answered above.
+        if let Some(mut events) = answers {
+            let weak = Arc::downgrade(&daemon);
+            let link = daemon.browser.link.clone();
+            tokio::spawn(async move {
+                loop {
+                    let e = tokio::select! {
+                        () = link.closed() => return,
+                        e = events.recv() => e,
+                    };
+                    match e {
+                        Ok(e) => {
+                            let Some(a) = crate::bridge::domain::confirmation_answer(&e) else {
+                                continue;
+                            };
+                            let Some(d) = weak.upgrade() else { return };
+                            d.remote_page.on_person_answer(&a.confirm_id, a.answer);
+                        }
+                        // A lost answer leaves its question unanswered: nothing is signed.
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+            });
+        }
         // A profile whose download policy could not be set again in time loses its sessions.
         let weak = Arc::downgrade(&daemon);
         daemon
@@ -631,6 +699,21 @@ impl Daemon {
                 tokio::time::sleep(period).await;
                 let Some(d) = weak.upgrade() else { return };
                 d.prune_soon();
+            }
+        });
+        // The machine's rules: now, then whenever `config.toml` or `synced.json` changes
+        // (phase 5 S7: tightening reaches open sessions at once; loosening applies to them
+        // too only where a session asked for it, never beyond what it was created with).
+        daemon.refresh_sync(None, true);
+        let weak = Arc::downgrade(&daemon);
+        let every = sync_period(crate::testenv::var("PEGBOARD_TEST_SYNC_MS").as_deref());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(d) = weak.upgrade() else { return };
+                d.refresh_sync(None, false);
+                // Again every round: a close that failed is tried again (review I-2).
+                d.end_sessions_the_rules_forbid();
             }
         });
         // Sessions nobody has used for the idle period are closed like `session close` does.
@@ -686,6 +769,49 @@ impl Daemon {
                 );
             }
         }
+    }
+
+    /// Closes the open sessions the machine's rules now forbid outright: a session that
+    /// allowed the clipboard once the rules forbid it (its profile's clipboard was left
+    /// unshielded; security review I3), and one without `--allow-domain` once the rules
+    /// require it. Tightening takes effect at once (design 6.4.4).
+    fn end_sessions_the_rules_forbid(&self) {
+        // The rules as they are now: a session made after a loosening may ask for what
+        // they allow again.
+        let rules = self.sessions.rules().for_new();
+        let ids: Vec<SessionId> = self
+            .sessions
+            .list()
+            .into_iter()
+            .filter(|i| {
+                (rules.forbid_clipboard && i.policy.allow.contains(&ActionClass::Clipboard))
+                    || (rules.require_allow_domain && i.policy.allow_domains.is_empty())
+            })
+            .map(|i| i.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Ok(me) = self.me() else { return };
+        tokio::spawn(async move {
+            for id in ids {
+                let slot = me.slots.lock().unwrap().get(&id).cloned();
+                let Some(slot) = slot else { continue };
+                if slot.closing.swap(true, Ordering::SeqCst) {
+                    continue;
+                }
+                eprintln!(
+                    "pegboard: closing session {}: the machine's rules no longer allow it",
+                    id.0
+                );
+                if let Err(e) = me.close_slot(id.clone(), slot, false).await {
+                    eprintln!(
+                        "pegboard: closing session {}: {}: {}",
+                        id.0, e.code, e.message
+                    );
+                }
+            }
+        });
     }
 
     /// Closes every session of a browser context (its download policy is gone).
@@ -913,6 +1039,21 @@ impl Daemon {
                 let (manifest, actions) = self.store.get(&p.recording_id)?;
                 Ok(json!({ "manifest": manifest, "actions": actions }))
             }
+            // Phase 5 (S10, S12): a recording's replay model and frames for this machine's
+            // relay (its `recording` channel decides which device may read which recording).
+            // The same model and frame checks as the built-in page's; never a frame of a
+            // screen-off page.
+            "recording.model" | "recording.frame" => {
+                let paths = self.paths.clone();
+                let config = self.recording.get();
+                let (method, p) = (method.to_string(), p.clone());
+                tokio::task::spawn_blocking(move || {
+                    recording_method(&paths, &config, &method, &p)
+                        .unwrap_or_else(|| Err(internal("not a recording method")))
+                })
+                .await
+                .map_err(|e| internal(e.to_string()))?
+            }
             // Owner method (the CLI only): a link to the replay page of a recording, for the
             // person's own browser.
             "recording.open" => {
@@ -1007,7 +1148,13 @@ impl Daemon {
             .map_err(|e| internal(format!("session creation failed: {e}")))?
     }
 
-    async fn create_session_task(&self, p: SessionCreateParams) -> Result<SessionInfo, RpcError> {
+    async fn create_session_task(
+        &self,
+        mut p: SessionCreateParams,
+    ) -> Result<SessionInfo, RpcError> {
+        // Judged by the rules as they are on disk now (phase 5 S7).
+        self.refresh_sync(None, true);
+        p.policy = crate::sync::check_session(&self.sessions.rules().for_new(), &p.policy)?;
         let info = self.sessions.create(p).await?;
         let id = info.id.clone();
         let mut manifest = Manifest::new(
@@ -1075,6 +1222,8 @@ impl Daemon {
             return Err(rpc_error(codes::NOT_RUNNING, "pegboard is shutting down"));
         }
         self.changed(&[Topic::Sessions, Topic::Recordings]);
+        // Rules that tightened while it was being made reach it too (review I-3).
+        self.end_sessions_the_rules_forbid();
         Ok(SessionInfo {
             token: Some(token),
             ..info
@@ -1367,8 +1516,11 @@ impl crate::api::Handler for Daemon {
         Daemon::request_stop(self)
     }
 
-    fn confirm_subscription(&self) -> Result<ConfirmSubscription, RpcError> {
-        self.confirm.subscribe()
+    fn confirm_subscription(
+        &self,
+        scope: crate::confirm::ConfirmScope,
+    ) -> Result<ConfirmSubscription, RpcError> {
+        self.confirm.subscribe_to(scope)
     }
 
     async fn delivery_failed(&self, req: &Request, resp: &Response) {
@@ -1414,6 +1566,17 @@ struct UiSessionParams {
 struct UiFrameParams {
     recording_id: String,
     name: String,
+    /// A relay's member ID for a remote recording's frame (phase 5 S11); absent or
+    /// `local`: this machine's.
+    #[serde(default)]
+    browser: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UiPolicyParams {
+    policy: crate::ui::policy::PolicyEdit,
+    expected_version: String,
 }
 
 #[derive(Deserialize)]
@@ -1497,6 +1660,8 @@ impl Daemon {
                     "status": self.status(),
                     "sessions": sessions,
                     "pending": pending,
+                    // Remote confirmations (phase 5 S13), each with `remote {relay, relayName}`.
+                    "remotePending": self.remote_page.pending_cards(),
                     "storage": { "totalBytes": list.total_bytes, "keptBytes": list.kept_bytes },
                     "classDefaults": class_defaults(),
                 }))
@@ -1513,7 +1678,8 @@ impl Daemon {
                 let p: RecordingParams = ui_params(p)?;
                 let paths = self.paths.clone();
                 ui_blocking(move || {
-                    let model = crate::recording::replay::model::build(&paths, &p.recording_id)
+                    crate::recording::replay::model_json(&paths, &p.recording_id)
+                        .map(UiAnswer::Json)
                         .map_err(|e| match e.kind() {
                             std::io::ErrorKind::NotFound
                             | std::io::ErrorKind::InvalidInput
@@ -1521,13 +1687,24 @@ impl Daemon {
                                 UiError::not_found("no such recording")
                             }
                             _ => UiError::internal(e.to_string()),
-                        })?;
-                    ui_json(model)
+                        })
                 })
                 .await
             }
             "recordings.frame" => {
                 let p: UiFrameParams = ui_params(p)?;
+                if let Some(browser) = p
+                    .browser
+                    .as_deref()
+                    .filter(|b| *b != crate::ui::remote::LOCAL)
+                {
+                    // In memory only (S11): never this device's disk.
+                    return self
+                        .remote_page
+                        .frame(browser, &p.recording_id, &p.name)
+                        .await
+                        .map(UiAnswer::Bytes);
+                }
                 let paths = self.paths.clone();
                 ui_blocking(move || {
                     crate::ui::read_frame(&paths, &p.recording_id, &p.name).map(UiAnswer::Bytes)
@@ -1610,8 +1787,41 @@ impl Daemon {
                     "version": version,
                 }))
             }
+            "policy.local.get" => {
+                let _: UiNoParams = ui_params(p)?;
+                let paths = self.paths.clone();
+                let (policy, version) = ui_blocking(move || crate::ui::policy::get(&paths)).await?;
+                ui_json(json!({
+                    "policy": crate::ui::policy::policy_json(&policy),
+                    "version": version,
+                    "classDefaults": class_defaults(),
+                }))
+            }
+            "policy.local.set" => {
+                let p: UiPolicyParams = ui_params(p)?;
+                let (policy, version) = crate::ui::policy::save(
+                    &self.settings_lock,
+                    &self.paths,
+                    p.policy,
+                    p.expected_version,
+                    || self.refresh_sync(None, true),
+                )
+                .await?;
+                self.changed(&[Topic::Settings]);
+                ui_json(json!({
+                    "policy": crate::ui::policy::policy_json(&policy),
+                    "version": version,
+                }))
+            }
+            m if crate::ui::remote::handles(m) => self.remote_page.call(m, p).await,
             _ => Err(UiError::bad_params("unknown method")),
         }
+    }
+
+    /// The account role of this device (phase 5 S2), when it is in an account: the page's
+    /// remote and account methods answer from now on, and remote confirmations are shown.
+    pub fn set_remote_backend(&self, backend: Arc<dyn crate::ui::remote::RemoteBackend>) {
+        self.remote_page.set_backend(backend);
     }
 
     /// Writes the recording settings (`settings.set`, one at a time).
@@ -1636,12 +1846,43 @@ impl Daemon {
     /// they close at once and opens what they open from the next navigation; shorter
     /// retention prunes now; a new per-recording limit counts from the next recording.
     fn apply_settings(&self, new: RecordingConfig) {
+        self.refresh_sync(Some(new), true);
+    }
+
+    /// Reads the machine's rules again (`config.toml`'s `[policy]` and `[recording]`, and
+    /// `synced.json`) when either file changed or `force`, and puts the tightened result in
+    /// force. `local_recording`: the recording settings just saved (instead of the file's).
+    /// A file that does not read keeps what is in force (and says so).
+    fn refresh_sync(&self, local_recording: Option<RecordingConfig>, force: bool) {
+        // Reading and putting in force under one lock: a slower caller cannot put older
+        // rules over newer ones (security review I2).
+        let mut memo = self.sync_memo.lock().unwrap();
+        let in_force = (*self.recording.get()).clone();
+        let open = !self.sessions.list().is_empty();
+        // A loosening that waited for the open sessions: now that none is open.
+        let force = force || (memo.loosening_waits && !open);
+        let Some((rules, new)) = memo.read(&self.paths, local_recording, &in_force, force, open)
+        else {
+            return;
+        };
+        let forbid = (rules.forbid_clipboard, rules.require_allow_domain);
+        if self.sessions.rules().set(rules) {
+            self.changed(&[Topic::Settings]);
+        }
+        if forbid.0 || forbid.1 {
+            self.end_sessions_the_rules_forbid();
+        }
+        // Still under the lock: the recording settings are put in force in reading order too.
+        if *self.recording.get() == new {
+            return;
+        }
         // The recorder puts them in force (its LiveConfig is `self.recording`) under its
-        // state lock.
+        // state lock: what they close closes at once (3-3 U19).
         let old = self.recorder.apply_settings(new.clone());
         if new.max_age_days < old.max_age_days || new.max_total_gb < old.max_total_gb {
             self.prune_soon();
         }
+        drop(memo);
     }
 }
 
@@ -1802,6 +2043,32 @@ mod tests {
             assert!(!rest.contains(word), "{word} in the socket's dispatch");
         }
         assert!(dispatch.contains("codes::UNKNOWN_METHOD"));
+    }
+
+    /// Phase 5 (S2, S38): what a viewing device does with remote browsers and the account
+    /// is the page's alone; the socket's dispatch names none of it, and no remote or account
+    /// code is reachable from it.
+    #[test]
+    fn socket_offers_no_viewer_methods() {
+        let src = include_str!("service.rs");
+        let start = src.find("    async fn dispatch(").unwrap();
+        let end = start + src[start..].find("\n    fn status(").unwrap();
+        let dispatch = &src[start..end];
+        for prefix in [
+            "\"remote.",
+            "\"account.",
+            "\"assist.viewer.",
+            "\"settings.sync.",
+            "\"policy.local.",
+        ] {
+            assert!(
+                !dispatch.contains(prefix),
+                "{prefix} in the socket's dispatch"
+            );
+        }
+        for word in ["pegboard_remote", "acctkey", "KeyStore", "sync::publish"] {
+            assert!(!dispatch.contains(word), "{word} in the socket's dispatch");
+        }
     }
 
     #[test]

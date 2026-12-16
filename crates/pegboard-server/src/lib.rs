@@ -4,6 +4,7 @@
 
 pub mod admin;
 pub mod auth;
+pub mod blobs;
 #[cfg(feature = "hostile-test")]
 pub mod hostile;
 pub mod http;
@@ -159,12 +160,13 @@ impl App {
         if let Some(s) = self.states.lock().unwrap().get(&account) {
             return Ok(Some(s.clone()));
         }
-        let entries = self
-            .store
-            .lock()
-            .unwrap()
-            .log(account, None)
-            .map_err(|e| e.to_string())?;
+        // Read, replayed and cached under the store lock, which appends hold while they
+        // cache theirs: an older replay never replaces a newer state (security review I-4).
+        let store = self.store.lock().unwrap();
+        if let Some(s) = self.states.lock().unwrap().get(&account) {
+            return Ok(Some(s.clone()));
+        }
+        let entries = store.log(account, None).map_err(|e| e.to_string())?;
         let Some(first) = entries.first() else {
             return Ok(None);
         };
@@ -176,7 +178,21 @@ impl App {
             e.to_string()
         })?;
         self.states.lock().unwrap().insert(account, st.clone());
+        drop(store);
         Ok(Some(st))
+    }
+
+    /// The cached state's last `settings.set` (`None`: not cached). Called with the store
+    /// lock held, as appends set the cache under it.
+    pub fn cached_settings(
+        &self,
+        account: i64,
+    ) -> Option<Option<pegboard_tunnel::log::SettingsRef>> {
+        self.states
+            .lock()
+            .unwrap()
+            .get(&account)
+            .map(|s| s.settings().copied())
     }
 
     fn set_state(&self, account: i64, st: State) {
@@ -210,6 +226,15 @@ impl App {
 
     /// Test-only (`hostile-test`): the server hides removals: a removed member keeps its
     /// tokens, sockets and streams, and may open new ones.
+    /// Whether a device's streams are limited (`MAX_PER_DEVICE`); a hostile test lifts it.
+    pub fn limits_device_streams(&self) -> bool {
+        #[cfg(feature = "hostile-test")]
+        if *self.hostile.no_device_limit.lock().unwrap() {
+            return false;
+        }
+        true
+    }
+
     pub fn hides_removals(&self) -> bool {
         #[cfg(feature = "hostile-test")]
         if *self.hostile.no_kick.lock().unwrap() {

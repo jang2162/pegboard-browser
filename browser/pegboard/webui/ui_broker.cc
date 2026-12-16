@@ -19,9 +19,27 @@ namespace pegboard::webui {
 namespace {
 
 // How long a request waits for its answer (the replay model of a long
-// recording takes longer to build).
+// recording takes longer to build, also a remote one).
 constexpr base::TimeDelta kTimeout = base::Seconds(15);
 constexpr base::TimeDelta kLongTimeout = base::Seconds(30);
+// A change of the account's log or of the synced settings: the daemon asks the
+// person in the browser's own dialog (up to 60 s) within the request, then
+// signs and writes it over the network (docs/plans/phase5-notes/
+// ui-protocol-5a.md section 2). A shorter limit would report a timeout to the
+// page while the change can still be approved.
+constexpr base::TimeDelta kPersonTimeout = base::Seconds(90);
+
+base::TimeDelta TimeoutOf(const std::string &method) {
+  if (method == "account.grant" || method == "account.ungrant" ||
+      method == "account.rename" || method == "account.remove" ||
+      method == "settings.sync.set") {
+    return kPersonTimeout;
+  }
+  if (method == "recordings.get" || method == "remote.recordings.get") {
+    return kLongTimeout;
+  }
+  return kTimeout;
+}
 
 UiError Error(std::string code, std::string message) {
   return UiError{std::move(code), std::move(message)};
@@ -65,11 +83,16 @@ void UiBroker::Request(int page, const std::string &method,
   Send(page, method, params, std::move(done));
 }
 
-void UiBroker::RequestFrame(int page, const std::string &recording_id,
+void UiBroker::RequestFrame(int page, const std::string &browser,
+                            const std::string &recording_id,
                             const std::string &name, FrameCallback done) {
   base::DictValue params;
   params.Set("recordingId", recording_id);
   params.Set("name", name);
+  // Only a remote browser's frame names one (the daemon's 3-3 form stays).
+  if (!browser.empty()) {
+    params.Set("browser", browser);
+  }
   std::optional<std::string> json = base::WriteJson(params);
   Send(page, "recordings.frame", json.value_or("{}"), std::move(done));
 }
@@ -100,7 +123,7 @@ void UiBroker::Send(int page, const std::string &method,
   pending->page = page;
   pending->done = std::move(done);
   pending->timer.Start(
-      FROM_HERE, method == "recordings.get" ? kLongTimeout : kTimeout,
+      FROM_HERE, TimeoutOf(method),
       base::BindOnce(&UiBroker::Fail, base::Unretained(this), id,
                      Error("timeout", "the daemon did not answer in time")));
   pending_.emplace(id, std::move(pending));
