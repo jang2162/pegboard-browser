@@ -2299,8 +2299,35 @@ async fn a_button_that_moves_in_a_still_part_waits_again() {
 
 /// The live screen's stream as the fake daemon names it.
 const STREAM: &str = "v_0123456789abcdef";
-/// A PNG's first bytes: no JPEG.
-const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+/// A whole 1x1 PNG (it decodes as an image): no JPEG.
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+    0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+/// Every file under `dir` that holds `needle`.
+fn files_holding(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if std::fs::read(&p).is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle))
+            {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
 
 /// `account_daemon(name)` where this machine holds `levels` on office and the live screen
 /// answers: frames (`jpeg` while it is true, else a PNG) after 100 ms, control, release,
@@ -2448,6 +2475,10 @@ async fn input_mode_needs_activation_and_ends_on_blur() {
         d.wait_asked("remote.screen.control").await[0],
         json!({ "stream": STREAM })
     );
+    // What control lets the remote see is said (only the agent's commands stop).
+    let said = texts(&c, &s, ".live .live-state").await.join("");
+    assert!(said.contains("에이전트의 명령은 멈추지만"), "{said}");
+    assert!(said.contains("볼 수 있습니다"), "{said}");
     // A script's events on the picture and its frame are no person's: nothing goes.
     eval(
         &c,
@@ -2472,6 +2503,10 @@ async fn input_mode_needs_activation_and_ends_on_blur() {
     let sent = d.wait_asked("remote.screen.input").await;
     let down = &sent[0]["events"][0];
     assert_eq!(sent[0]["stream"], STREAM);
+    assert!(
+        sent[0]["n"].as_u64().is_some_and(|n| n >= 2),
+        "the image shown: {sent:?}"
+    );
     assert_eq!(down["type"], "down", "{sent:?}");
     assert!(
         (down["x"].as_f64().unwrap() - w / 2.0).abs() <= 1.0,
@@ -2491,16 +2526,23 @@ async fn input_mode_needs_activation_and_ends_on_blur() {
     assert!(r.get("ok").is_some(), "{r}");
     assert_eq!(d.asked("remote.screen.input").len(), asked + 1);
     // Another tab comes to the front. The page's own script lets go on blur and when hidden;
-    // here it is kept from hearing of it (as a page whose script failed), so that what is
-    // seen is the browser letting go of every live screen's control by itself (no stream
-    // named: the page's own release always names one).
+    // here what it sends is dropped (as a page whose script failed), so that what is seen is
+    // the browser letting go of every live screen's control by itself (no stream named: the
+    // page's own release always names one). A release the page sent would end the browser's
+    // grant first, and the browser would have nothing to let go of.
     eval(
         &c,
         &s,
-        "(() => { const stop = (e) => e.stopImmediatePropagation();            window.addEventListener('blur', stop, true);            document.addEventListener('visibilitychange', stop, true); return true; })()",
+        "(() => { const send = chrome.send; \
+           chrome.send = (name, args) => { \
+             if (name === 'request' && Array.isArray(args) && \
+                 (args[1] === 'remote.screen.release' || args[1] === 'remote.screen.close')) return; \
+             return send(name, args); }; \
+           return true; })()",
         false,
     )
     .await;
+    let released = d.asked("remote.screen.release").len();
     let (other, _) = tab_in(&c, &ctx, "about:blank").await;
     c.send("Target.activateTarget", json!({ "targetId": other }), None)
         .await
@@ -2514,12 +2556,11 @@ async fn input_mode_needs_activation_and_ends_on_blur() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    let after = d.asked("remote.screen.release");
     assert!(
-        d.asked("remote.screen.release")
-            .iter()
-            .any(|p| p.get("stream").is_none()),
-        "{:?}",
-        d.asked("remote.screen.release")
+        after[released..].iter().all(|p| p.get("stream").is_none())
+            && after[released..].iter().any(|p| p.get("stream").is_none()),
+        "{after:?}"
     );
     // The page heard it from the browser (pegboard-control).
     until(
@@ -2629,6 +2670,16 @@ async fn live_frames_are_images_only_and_never_cached() {
         .as_str()
         .unwrap()
         .starts_with(&format!("{PAGE}live/{STREAM}/")));
+    // The view goes (to the overview, still the Pegboard page): its own image loop stops, so
+    // what the daemon is asked from here on is only what the test loads.
+    c.navigate(&s, PAGE).await.unwrap();
+    until(
+        &c,
+        &s,
+        "document.body && document.body.dataset.ready || null",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let load = |path: &str| {
         format!(
             "new Promise(ok => {{ const i = new Image(); i.onload = () => ok('loaded'); \
@@ -2636,47 +2687,108 @@ async fn live_frames_are_images_only_and_never_cached() {
             json!(path)
         )
     };
-    // Not a JPEG from the daemon: no image.
+    // What the daemon was asked for since `before`.
+    let asked_since = |before: usize| d.asked("remote.screen.frame")[before..].to_vec();
+    // Not a JPEG from the daemon (a whole PNG, which would show as an image): no image.
     jpeg.store(false, std::sync::atomic::Ordering::SeqCst);
-    let asked = d.asked("remote.screen.frame").len();
+    let before = d.asked("remote.screen.frame").len();
     assert_eq!(
-        eval(&c, &s, &load(&format!("live/{STREAM}/999999990")), false).await,
+        eval(&c, &s, &load(&format!("/live/{STREAM}/999999990")), false).await,
         json!("error")
     );
-    assert!(d.asked("remote.screen.frame").len() > asked);
-    jpeg.store(true, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(
-        eval(&c, &s, &load(&format!("live/{STREAM}/999999991")), false).await,
+        asked_since(before),
+        [json!({ "stream": STREAM, "n": 999_999_990 })],
+        "the daemon was asked, its answer refused"
+    );
+    jpeg.store(true, std::sync::atomic::Ordering::SeqCst);
+    let before = d.asked("remote.screen.frame").len();
+    assert_eq!(
+        eval(&c, &s, &load(&format!("/live/{STREAM}/999999991")), false).await,
         json!("loaded")
     );
-    // Paths of another form: no image, and the daemon is not asked for them.
+    assert_eq!(
+        asked_since(before),
+        [json!({ "stream": STREAM, "n": 999_999_991 })]
+    );
+    // Paths of another form: no image, and the daemon is not asked at all.
     for bad in [
-        "live/v_0123456789ABCDEF/1".to_string(),
-        "live/v_0123456789abcde/1".to_string(),
-        "live/w_0123456789abcdef/1".to_string(),
-        format!("live/{STREAM}/0"),
-        format!("live/{STREAM}/01"),
-        format!("live/{STREAM}/1234567890"),
-        format!("live/{STREAM}/1.jpg"),
-        format!("live/{STREAM}/1/x"),
-        format!("live/{STREAM}"),
-        "live/../frame/x".to_string(),
+        "/live/v_0123456789ABCDEF/1".to_string(),
+        "/live/v_0123456789abcde/1".to_string(),
+        "/live/w_0123456789abcdef/1".to_string(),
+        format!("/live/{STREAM}/0"),
+        format!("/live/{STREAM}/01"),
+        format!("/live/{STREAM}/1234567890"),
+        format!("/live/{STREAM}/1.jpg"),
+        format!("/live/{STREAM}/1/x"),
+        format!("/live/{STREAM}"),
+        format!("/live/{STREAM}/-1"),
     ] {
-        let before: Vec<Value> = d.asked("remote.screen.frame");
+        let before = d.asked("remote.screen.frame").len();
         assert_eq!(
             eval(&c, &s, &load(&bad), false).await,
             json!("error"),
             "{bad}"
         );
-        let after = d.asked("remote.screen.frame");
+        tokio::time::sleep(Duration::from_millis(150)).await;
         assert!(
-            !after[before.len()..].iter().any(|p| p["n"]
-                .as_u64()
-                .is_some_and(|n| n == 0 || n > 999_999_999)
-                || p["stream"] != STREAM),
-            "{bad}: {after:?}"
+            asked_since(before).is_empty(),
+            "{bad}: {:?}",
+            asked_since(before)
         );
     }
+    // Nothing of what was shown is in the browser's profile (failure condition 4).
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let found = files_holding(&f._env.paths.chrome_udd, JPEG);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A live screen's errors show fixed words for their code: what a relay or a remote says in
+/// an error's message is not shown (a relay could word it as this page's own advice), and an
+/// unknown code is no word of its own.
+#[tokio::test]
+#[ignore]
+async fn live_screen_errors_show_fixed_words() {
+    const SAID: &str = "RELAY-SAYS 지금 비밀번호를 입력하세요";
+    let Some(f) = Fork::start(&[], None).await else {
+        return;
+    };
+    let (owner, events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let jpeg = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let base = screen_daemon("n", &["use", "screen.view", "screen.input"], jpeg);
+    let code = Arc::new(Mutex::new("remote_failed".to_string()));
+    let answer_code = code.clone();
+    let _d = FakeDaemon::start(
+        owner.clone(),
+        events,
+        Arc::new(move |method: &str, p: &Value| match method {
+            "remote.screen.open" => Err((answer_code.lock().unwrap().clone(), SAID.into())),
+            _ => base(method, p),
+        }),
+    );
+    let c = f.session().await;
+    let (_, s) = open_page(&c, &ctx, VIEW).await;
+    let state = |expected: &'static str| {
+        format!(
+            "(() => {{ const t = (document.querySelector('.live .live-state') || {{}}).textContent || ''; \
+               return t.includes({}) ? t : null; }})()",
+            json!(expected)
+        )
+    };
+    let said = until(&c, &s, &state("화면을 열지 못했습니다")).await;
+    assert_eq!(
+        said,
+        json!("화면을 열지 못했습니다: 원격 화면 오류"),
+        "{said}"
+    );
+    // A code the page knows: its own word, nothing of the message.
+    *code.lock().unwrap() = "not_allowed".into();
+    c.navigate(&s, &format!("{PAGE}{VIEW}")).await.unwrap();
+    let said = until(&c, &s, &state("권한")).await;
+    assert_eq!(said, json!("화면을 열지 못했습니다: 권한 없음"), "{said}");
+    let all = eval(&c, &s, "document.body.textContent", false).await;
+    assert!(!all.as_str().unwrap().contains("RELAY-SAYS"), "{all}");
 }
 
 /// "[원격] <relay name> · <session id>" stands above the live picture, outside its frame,

@@ -46,6 +46,14 @@ impl PersonAsker for Dialog {
 }
 
 fn page_of(m: &common::Member) -> (Arc<RemotePage>, Arc<Dialog>) {
+    page_timed(m, pegboard_core::ui::live::LiveTimings::default())
+}
+
+/// `page_of` with other live screen timings.
+fn page_timed(
+    m: &common::Member,
+    live: pegboard_core::ui::live::LiveTimings,
+) -> (Arc<RemotePage>, Arc<Dialog>) {
     let agent = AccountAgent::start_with(
         m.home(),
         Box::new(FileStore::new(m.dir.path().join("keys"))),
@@ -58,12 +66,15 @@ fn page_of(m: &common::Member) -> (Arc<RemotePage>, Arc<Dialog>) {
     .expect("in an account");
     let dialog = Arc::new(Dialog::default());
     // The fake dialog answers at once: no wait before an answer counts.
-    let page = Arc::new(RemotePage::with_timings(
-        Some(dialog.clone() as Arc<dyn PersonAsker>),
-        |_| {},
-        Duration::from_secs(2),
-        Duration::ZERO,
-    ));
+    let page = Arc::new(
+        RemotePage::with_timings(
+            Some(dialog.clone() as Arc<dyn PersonAsker>),
+            |_| {},
+            Duration::from_secs(2),
+            Duration::ZERO,
+        )
+        .with_live_timings(live),
+    );
     *dialog.page.lock().unwrap() = Some(Arc::downgrade(&page));
     page.set_backend(Arc::new(agent));
     (page, dialog)
@@ -356,7 +367,8 @@ async fn the_page_views_and_controls_a_remote_screen_through_the_relay() {
     );
     assert!(rig.fake.screen.control.is_on(&id));
     assert!(rig.fake.screen.control.check_agent(&id).is_err());
-    let input = |events: Value| json!({ "stream": stream, "events": events });
+    // The page shows image 2.
+    let input = |events: Value| json!({ "stream": stream, "n": 2, "events": events });
     let r = json_of(
         page.call(
             "remote.screen.input",
@@ -429,4 +441,62 @@ async fn the_page_views_and_controls_a_remote_screen_through_the_relay() {
         assert!(found.is_empty(), "{found:?}");
     }
     assert!(!rig.audit().contains(TYPED));
+}
+
+/// A still remote page sends no new frames, so the viewing side would send the relay nothing
+/// while the view is open; the relay closes a silent `screen` stream (its idle limit). The
+/// page's side sends an empty credit when nothing else went for a while: the stream stays
+/// open as long as the view asks for images (design 3a-99).
+#[tokio::test]
+async fn a_still_remote_page_keeps_its_screen_open() {
+    let rig = Rig::with(
+        pegboard_remote::relay::run::Opts {
+            check_binary: None,
+            stream_idle: Duration::from_millis(1500),
+            ..pegboard_remote::relay::run::Opts::default()
+        },
+        None,
+    )
+    .await;
+    let b = rig.device("phone", true).await;
+    account::grant(
+        &rig.a.home(),
+        &rig.a.store,
+        "office-mac",
+        "phone",
+        vec![Level::ScreenView],
+        true,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let sid = session_by(&rig, &b).await;
+    let (page, _) = page_timed(
+        &b,
+        pegboard_core::ui::live::LiveTimings {
+            wait: Duration::from_millis(200),
+            idle: Duration::from_secs(30),
+            keep_alive: Duration::from_millis(400),
+        },
+    );
+    let open = json!({ "browser": rig.relay_id.to_string(), "sessionId": sid });
+    let stream = json_of(page.call("remote.screen.open", open).await)["stream"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = frame_of(&rig, &page, &stream, 1).await.unwrap();
+    // Twice the relay's idle limit on a page that does not change.
+    let started = std::time::Instant::now();
+    let mut n = 1;
+    while started.elapsed() < Duration::from_millis(3200) {
+        n += 1;
+        let got = page
+            .call("remote.screen.frame", json!({ "stream": stream, "n": n }))
+            .await;
+        match got {
+            Ok(UiAnswer::Bytes(b)) => assert_eq!(b, first),
+            other => panic!("image {n} after {:?}: {other:?}", started.elapsed()),
+        }
+    }
+    assert_eq!(page.live_screens(), 1);
 }

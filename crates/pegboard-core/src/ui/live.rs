@@ -17,8 +17,14 @@
 //! - `remote.screen.control {stream}` turns a person's control on (the browser sends it only
 //!   from a person's input, failure condition 10), `remote.screen.release {stream?}` off (one
 //!   stream, or every one: what the browser sends when its tab loses the focus),
-//!   `remote.screen.input {stream, events}` passes events on, checked here first with the
-//!   remote daemon's own rules against the size of the last frame handed out.
+//!   `remote.screen.input {stream, n, events}` passes events on: `n` is the image the page
+//!   shows (one of the last `HANDED_KEPT` handed out), the events are checked here first with
+//!   the remote daemon's own rules against that image's size, and go with the tab it showed
+//!   (`targetId`): the remote refuses them when its picture moved to another tab (3a-98).
+//! - A still page sends no frames, so nothing would go to the relay while the page shows it;
+//!   the relay closes a `screen` stream it heard nothing on for its idle limit (600 s). While
+//!   the page keeps asking for images, an empty credit (`0`) goes every `LIVE_KEEP_ALIVE`
+//!   in which nothing else went (design 3a-99).
 //! - `remote.screen.close {stream}` closes it, as does a stream nobody touched for `LIVE_IDLE`
 //!   (the page went without saying so): the relay then turns off the control that stream
 //!   turned on (design 3a-81).
@@ -26,7 +32,7 @@
 //! What the relay sends is read as this module's types only: a frame that is not a JPEG of the
 //! size it says, larger than `MAX_LIVE_FRAME_BYTES` or numbered out of order is dropped.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -51,8 +57,14 @@ pub const LIVE_IDLE: Duration = Duration::from_secs(5);
 pub const FIRST_CREDIT: u32 = 2;
 /// The largest frame taken from a relay (the remote daemon keeps none larger, 3a-83).
 pub const MAX_LIVE_FRAME_BYTES: usize = crate::screen::MAX_FRAME_BYTES;
-/// The widest and tallest frame taken.
-pub const MAX_FRAME_SIDE: u32 = 8192;
+/// The widest and tallest frame taken: the remote makes none wider than 1280; a larger one
+/// would only cost the page's renderer memory to decode (4096 x 4096 x 4 = 64 MiB at most).
+pub const MAX_FRAME_SIDE: u32 = 4096;
+/// With nothing else sent to the relay for this long while the page asks for images, an
+/// empty credit goes (the relay's idle limit is 600 s).
+pub const LIVE_KEEP_ALIVE: Duration = Duration::from_secs(60);
+/// The images handed out last that the page's input may name (it shows one of them).
+pub const HANDED_KEPT: usize = 8;
 /// The largest image number of a stream (the browser's path holds at most nine digits).
 pub const MAX_IMAGE_NUMBER: u64 = 999_999_999;
 /// How long a request to the relay may take.
@@ -96,6 +108,8 @@ pub struct LiveTimings {
     pub wait: Duration,
     /// `LIVE_IDLE`.
     pub idle: Duration,
+    /// `LIVE_KEEP_ALIVE`.
+    pub keep_alive: Duration,
 }
 
 impl Default for LiveTimings {
@@ -103,6 +117,7 @@ impl Default for LiveTimings {
         LiveTimings {
             wait: LIVE_WAIT,
             idle: LIVE_IDLE,
+            keep_alive: LIVE_KEEP_ALIVE,
         }
     }
 }
@@ -113,6 +128,17 @@ struct Frame {
     jpeg: Vec<u8>,
     w: u32,
     h: u32,
+    /// The remote tab it shows.
+    target_id: String,
+}
+
+/// An image handed out to the page: what its input is checked against and sent for.
+#[derive(Clone)]
+struct Handed {
+    n: u64,
+    w: u32,
+    h: u32,
+    target_id: String,
 }
 
 struct State {
@@ -120,8 +146,11 @@ struct State {
     latest: Option<Frame>,
     /// The relay's number of the newest frame taken.
     last_seq: u64,
-    /// The last frame handed out (the page's input is in its pixels).
+    /// The last frame handed out (given again while no new one comes).
     shown: Option<Frame>,
+    /// The last `HANDED_KEPT` images handed out, oldest first (the page's input names the
+    /// one it shows).
+    handed: VecDeque<Handed>,
     /// The page's number of the last image asked for.
     last_image: u64,
     /// The stream ended (closed, idle, broken).
@@ -130,6 +159,11 @@ struct State {
     gone: bool,
     /// A person's control is on (as far as this side knows).
     control: bool,
+    /// Control was ever asked for on this stream: a release sends it off (only these: a
+    /// stream without `screen.input` has no `screen.control` at the relay).
+    control_asked: bool,
+    /// Something (credit, a request) last went to the relay.
+    sent_at: Instant,
     /// Last asked anything.
     touched: Instant,
     /// Frame requests waiting now.
@@ -156,6 +190,7 @@ impl Live {
         if let Some(s) = self.send.lock().unwrap().as_ref() {
             let _ = s.send(ScreenSend::Credit(n));
         }
+        self.state.lock().unwrap().sent_at = Instant::now();
     }
 
     /// Ends the stream here: closed toward the relay (its `send` dropped), waiters woken.
@@ -174,6 +209,7 @@ impl Live {
             reply,
         })
         .map_err(|_| ended())?;
+        self.state.lock().unwrap().sent_at = Instant::now();
         match tokio::time::timeout(CALL_LIMIT, answer).await {
             Ok(Ok(r)) => r,
             _ => Err(ended()),
@@ -277,6 +313,7 @@ fn checked_frame(params: &Value) -> Option<(u64, Frame)> {
             jpeg,
             w: n.w,
             h: n.h,
+            target_id: n.target_id,
         },
     ))
 }
@@ -341,6 +378,23 @@ async fn read_notices(
             t.streams.remove(&id);
         }
     }
+}
+
+/// Image `n` was handed out with the frame shown now: remembered for the page's input.
+fn hand(st: &mut State, n: u64) {
+    let Some(f) = st.shown.as_ref() else {
+        return;
+    };
+    let h = Handed {
+        n,
+        w: f.w,
+        h: f.h,
+        target_id: f.target_id.clone(),
+    };
+    if st.handed.len() == HANDED_KEPT {
+        st.handed.pop_front();
+    }
+    st.handed.push_back(h);
 }
 
 /// Counts a frame request while it waits; the stream is touched when it ends.
@@ -414,10 +468,13 @@ impl LiveScreens {
                 latest: None,
                 last_seq: 0,
                 shown: None,
+                handed: VecDeque::new(),
                 last_image: 0,
                 ended: false,
                 gone: false,
                 control: false,
+                control_asked: false,
+                sent_at: Instant::now(),
                 touched: Instant::now(),
                 fetching: 0,
             }),
@@ -472,21 +529,27 @@ impl LiveScreens {
                 if let Some(f) = st.latest.take() {
                     let jpeg = f.jpeg.clone();
                     st.shown = Some(f);
+                    hand(&mut st, n);
                     drop(st);
                     live.credit(1);
                     return Ok(jpeg);
                 }
             }
             if tokio::time::timeout_at(deadline, changed).await.is_err() {
-                // A still page: the same picture again (no credit: none was drawn anew).
-                return live
-                    .state
-                    .lock()
-                    .unwrap()
-                    .shown
-                    .as_ref()
-                    .map(|f| f.jpeg.clone())
-                    .ok_or_else(|| UiError::not_found("no frame yet"));
+                // A still page: the same picture again (no credit: none was drawn anew; an
+                // empty one when nothing went to the relay for `keep_alive`).
+                let (jpeg, quiet) = {
+                    let mut st = live.state.lock().unwrap();
+                    let jpeg = st.shown.as_ref().map(|f| f.jpeg.clone());
+                    if jpeg.is_some() {
+                        hand(&mut st, n);
+                    }
+                    (jpeg, st.sent_at.elapsed() >= self.timings.keep_alive)
+                };
+                if quiet {
+                    live.credit(0);
+                }
+                return jpeg.ok_or_else(|| UiError::not_found("no frame yet"));
             }
         }
     }
@@ -502,8 +565,12 @@ impl LiveScreens {
                 "this device may not control that screen (screen.input)",
             ));
         }
-        if live.state.lock().unwrap().shown.is_none() {
-            return Err(UiError::bad_params("no frame was shown yet"));
+        {
+            let mut st = live.state.lock().unwrap();
+            if st.shown.is_none() {
+                return Err(UiError::bad_params("no frame was shown yet"));
+            }
+            st.control_asked = true;
         }
         live.call("screen.control", json!({ "on": true }))
             .await
@@ -512,11 +579,18 @@ impl LiveScreens {
         Ok(json!({ "on": true }))
     }
 
-    /// `remote.screen.release {stream?}`: control off on that stream, or on every one. A
-    /// stream whose relay does not confirm it is closed (the relay then turns it off).
+    /// `remote.screen.release {stream?}`: control off on that stream, or on every one; sent
+    /// only to the streams control was asked for on (a view-only stream has no
+    /// `screen.control` at the relay), all at once (a relay that does not answer delays no
+    /// other). A stream whose relay does not confirm it is closed (the relay then turns it
+    /// off).
     pub async fn release(&self, stream: Option<&str>) -> Result<Value, UiError> {
         let lives: Vec<Arc<Live>> = match stream {
-            Some(s) => vec![self.get(s)?],
+            Some(s) => {
+                let live = self.get(s)?;
+                live.touch();
+                vec![live]
+            }
             None => self
                 .table
                 .lock()
@@ -526,9 +600,15 @@ impl LiveScreens {
                 .cloned()
                 .collect(),
         };
-        for live in lives {
-            live.touch();
-            live.state.lock().unwrap().control = false;
+        let asked: Vec<Arc<Live>> = lives
+            .into_iter()
+            .filter(|l| {
+                let mut st = l.state.lock().unwrap();
+                st.control = false;
+                st.control_asked
+            })
+            .collect();
+        futures_util::future::join_all(asked.iter().map(|live| async move {
             if live
                 .call("screen.control", json!({ "on": false }))
                 .await
@@ -536,30 +616,36 @@ impl LiveScreens {
             {
                 live.end();
             }
-        }
+        }))
+        .await;
         Ok(json!({ "on": false }))
     }
 
-    /// `remote.screen.input {stream, events}`: the events, checked as the remote daemon
-    /// reads them against the last frame handed out, to the relay. Only while control is on.
-    pub async fn input(&self, stream: &str, events: Value) -> Result<Value, UiError> {
+    /// `remote.screen.input {stream, n, events}`: the events, checked as the remote daemon
+    /// reads them against image `n` (one of the last handed out: the one the page shows), to
+    /// the relay with the tab that image showed. Only while control is on.
+    pub async fn input(&self, stream: &str, n: u64, events: Value) -> Result<Value, UiError> {
         let live = self.get(stream)?;
         live.touch();
-        let (w, h) = {
+        let shown = {
             let st = live.state.lock().unwrap();
             if !st.control {
                 return Err(control_off());
             }
-            st.shown
-                .as_ref()
-                .map(|f| (f.w, f.h))
-                .ok_or_else(|| UiError::bad_params("no frame was shown yet"))?
+            st.handed
+                .iter()
+                .find(|h| h.n == n)
+                .cloned()
+                .ok_or_else(|| UiError::not_found("that image is not on the screen any more"))?
         };
-        crate::screen::check_events(&events, w, h).map_err(|e| match e.code.as_str() {
-            codes::LIMIT_EXCEEDED => UiError::new("busy", e.message),
-            _ => UiError::bad_params(e.message),
+        crate::screen::check_events(&events, shown.w, shown.h).map_err(|e| {
+            match e.code.as_str() {
+                codes::LIMIT_EXCEEDED => UiError::new("busy", e.message),
+                _ => UiError::bad_params(e.message),
+            }
         })?;
-        match live.call("screen.input", json!({ "events": events })).await {
+        let params = json!({ "events": events, "targetId": shown.target_id });
+        match live.call("screen.input", params).await {
             Ok(v) => Ok(json!({ "logged": v.get("logged").and_then(Value::as_u64) })),
             Err(e) => {
                 if e.code == codes::CONTROL_OFF {

@@ -109,10 +109,14 @@ fn jpeg(w: u16, h: u16) -> Vec<u8> {
 }
 
 fn frame_notice(seq: u64, bytes: &[u8], w: u32, h: u32) -> (String, Value) {
+    frame_of_tab(seq, bytes, w, h, TARGET)
+}
+
+fn frame_of_tab(seq: u64, bytes: &[u8], w: u32, h: u32, target: &str) -> (String, Value) {
     (
         "screen.frame".into(),
         json!({ "seq": seq, "w": w, "h": h, "jpeg": data_encoding::BASE64.encode(bytes),
-                "targetId": TARGET }),
+                "targetId": target }),
     )
 }
 
@@ -120,6 +124,7 @@ fn quick() -> LiveTimings {
     LiveTimings {
         wait: Duration::from_millis(300),
         idle: Duration::from_secs(30),
+        keep_alive: Duration::from_secs(60),
     }
 }
 
@@ -265,6 +270,8 @@ async fn frames_that_are_no_jpeg_of_their_size_are_dropped() {
         unknown,
         bad_target,
         frame_notice(7, &jpeg(9000, 10), 9000, 10),
+        frame_notice(8, &jpeg(4097, 10), 4097, 10),
+        frame_notice(9, &jpeg(10, 4097), 10, 4097),
         ("screen.frame".into(), json!("not an object")),
     ] {
         far.notices.send(n).await.unwrap();
@@ -274,22 +281,27 @@ async fn frames_that_are_no_jpeg_of_their_size_are_dropped() {
         "not_found",
         "no frame yet"
     );
-    // A good one is taken; one numbered before it then is not.
+    // A good one is taken (4096 is the largest side); one numbered before it then is not.
+    far.notices
+        .send(frame_notice(10, &jpeg(4096, 10), 4096, 10))
+        .await
+        .unwrap();
+    assert_eq!(live.frame(&id, 2).await.unwrap(), jpeg(4096, 10));
     far.notices
         .send(frame_notice(20, &jpeg(10, 10), 10, 10))
         .await
         .unwrap();
-    assert_eq!(live.frame(&id, 2).await.unwrap(), jpeg(10, 10));
+    assert_eq!(live.frame(&id, 4).await.unwrap(), jpeg(10, 10));
     far.notices
         .send(frame_notice(19, &jpeg(12, 12), 12, 12))
         .await
         .unwrap();
     assert_eq!(
-        live.frame(&id, 3).await.unwrap(),
+        live.frame(&id, 5).await.unwrap(),
         jpeg(10, 10),
         "the last one again"
     );
-    assert_eq!(drain(&mut far, ok), ["credit 2", "credit 1"]);
+    assert_eq!(drain(&mut far, ok), ["credit 2", "credit 1", "credit 1"]);
 }
 
 #[tokio::test]
@@ -299,7 +311,7 @@ async fn input_needs_control_on_and_events_the_remote_takes() {
     let (id, mut far) = opened(&live, &b, true).await;
     let click = json!([{ "type": "down", "x": 10, "y": 10 }]);
     // Control off: nothing leaves.
-    let e = live.input(&id, click.clone()).await.unwrap_err();
+    let e = live.input(&id, 1, click.clone()).await.unwrap_err();
     assert_eq!(e.code, "control_off");
     // Control before any frame was shown: refused here.
     let e = live.control(&id).await.unwrap_err();
@@ -317,28 +329,30 @@ async fn input_needs_control_on_and_events_the_remote_takes() {
         json!([]),
         json!({ "type": "down" }),
     ] {
-        let e = live.input(&id, bad.clone()).await.unwrap_err();
+        let e = live.input(&id, 1, bad.clone()).await.unwrap_err();
         assert_eq!(e.code, "bad_params", "{bad}");
     }
     let many = Value::Array(vec![json!({ "type": "move", "x": 1, "y": 1 }); 61]);
-    assert_eq!(live.input(&id, many).await.unwrap_err().code, "busy");
+    assert_eq!(live.input(&id, 1, many).await.unwrap_err().code, "busy");
     assert!(drain(&mut far, ok).is_empty(), "nothing went to the relay");
-    let (r, seen) = answering(&mut far, ok, live.input(&id, click.clone())).await;
+    let (r, seen) = answering(&mut far, ok, live.input(&id, 1, click.clone())).await;
     assert_eq!(r.unwrap(), json!({ "logged": 1 }));
     assert_eq!(
         seen,
-        [r#"screen.input {"events":[{"type":"down","x":10,"y":10}]}"#]
+        [format!(
+            r#"screen.input {{"events":[{{"type":"down","x":10,"y":10}}],"targetId":"{TARGET}"}}"#
+        )]
     );
     // The remote says control is off (its lease ended): off here too.
     let (r, _) = answering(
         &mut far,
         |_, _| Err(err(codes::CONTROL_OFF)),
-        live.input(&id, click.clone()),
+        live.input(&id, 1, click.clone()),
     )
     .await;
     assert_eq!(r.unwrap_err().code, "control_off");
     assert_eq!(
-        live.input(&id, click).await.unwrap_err().code,
+        live.input(&id, 1, click).await.unwrap_err().code,
         "control_off"
     );
     assert!(drain(&mut far, ok).is_empty());
@@ -362,7 +376,7 @@ async fn control_needs_screen_input_and_release_lets_go() {
     assert_eq!(r.unwrap(), json!({ "on": false }));
     assert_eq!(seen, [r#"screen.control {"on":false}"#]);
     let e = live
-        .input(&id2, json!([{ "type": "move", "x": 1, "y": 1 }]))
+        .input(&id2, 1, json!([{ "type": "move", "x": 1, "y": 1 }]))
         .await
         .unwrap_err();
     assert_eq!(e.code, "control_off");
@@ -388,6 +402,7 @@ async fn two_screens_at_most_and_an_idle_one_closes() {
     let live = LiveScreens::new(LiveTimings {
         wait: Duration::from_millis(300),
         idle: Duration::from_millis(400),
+        keep_alive: Duration::from_secs(60),
     });
     let (a, mut far_a) = opened(&live, &b, false).await;
     let (_b2, mut far_b) = opened(&live, &b, false).await;
@@ -462,20 +477,24 @@ async fn typed_text_is_in_no_error_or_debug() {
         json!([e])
     };
     let mut messages = Vec::new();
-    messages.push(live.input(&id, key(json!({}))).await.unwrap_err());
+    messages.push(live.input(&id, 1, key(json!({}))).await.unwrap_err());
     show_one(&live, &id, &mut far, 1).await;
     let (r, _) = answering(&mut far, ok, live.control(&id)).await;
     r.unwrap();
-    messages.push(live.input(&id, key(json!({ "x": 1 }))).await.unwrap_err());
     messages.push(
-        live.input(&id, key(json!({ "keyCode": 999 })))
+        live.input(&id, 1, key(json!({ "x": 1 })))
+            .await
+            .unwrap_err(),
+    );
+    messages.push(
+        live.input(&id, 1, key(json!({ "keyCode": 999 })))
             .await
             .unwrap_err(),
     );
     let (r, seen) = answering(
         &mut far,
         |_, _| Err(err(codes::INVALID_PARAMS)),
-        live.input(&id, key(json!({}))),
+        live.input(&id, 1, key(json!({}))),
     )
     .await;
     messages.push(r.unwrap_err());
@@ -489,4 +508,158 @@ async fn typed_text_is_in_no_error_or_debug() {
         reply: oneshot::channel().0,
     };
     assert!(!format!("{sent:?}").contains(TYPED));
+}
+
+/// Input names the image the page shows: it is checked against that image's size and goes
+/// with the tab that image showed (the remote refuses it when its picture moved to another
+/// tab); an image not among the last handed out sends nothing.
+#[tokio::test]
+async fn input_names_the_image_it_is_for_and_its_tab() {
+    const OTHER: &str = "FEDCBA9876543210FEDCBA9876543210";
+    let b = Backend::default();
+    let live = LiveScreens::new(quick());
+    let (id, mut far) = opened(&live, &b, true).await;
+    show_one(&live, &id, &mut far, 1).await;
+    let (r, _) = answering(&mut far, ok, live.control(&id)).await;
+    r.unwrap();
+    // Image 2 shows another tab, smaller.
+    far.notices
+        .send(frame_of_tab(2, &jpeg(640, 400), 640, 400, OTHER))
+        .await
+        .unwrap();
+    assert_eq!(live.frame(&id, 2).await.unwrap(), jpeg(640, 400));
+    drain(&mut far, ok);
+    let at = |x: u32| json!([{ "type": "down", "x": x, "y": 10 }]);
+    // Image 1 is still what the page shows: its size and its tab.
+    let (r, seen) = answering(&mut far, ok, live.input(&id, 1, at(1000))).await;
+    r.unwrap();
+    assert!(
+        seen[0].contains(&format!(r#""targetId":"{TARGET}""#)),
+        "{seen:?}"
+    );
+    let (r, seen) = answering(&mut far, ok, live.input(&id, 2, at(600))).await;
+    r.unwrap();
+    assert!(
+        seen[0].contains(&format!(r#""targetId":"{OTHER}""#)),
+        "{seen:?}"
+    );
+    assert_eq!(
+        live.input(&id, 2, at(1000)).await.unwrap_err().code,
+        "bad_params",
+        "outside image 2"
+    );
+    // The remote's picture moved on: it refuses, nothing is pressed.
+    let (r, _) = answering(
+        &mut far,
+        |_, _| Err(err(codes::TAB_GONE)),
+        live.input(&id, 1, at(10)),
+    )
+    .await;
+    assert_eq!(r.unwrap_err().code, "not_found");
+    // An image never handed out, or one too old: nothing leaves.
+    assert_eq!(
+        live.input(&id, 3, at(10)).await.unwrap_err().code,
+        "not_found"
+    );
+    for n in 3..=(2 + HANDED_KEPT as u64) {
+        live.frame(&id, n).await.unwrap();
+    }
+    assert_eq!(
+        live.input(&id, 2, at(10)).await.unwrap_err().code,
+        "not_found"
+    );
+    assert!(drain(&mut far, ok).is_empty());
+    let last = 2 + HANDED_KEPT as u64;
+    let (r, seen) = answering(&mut far, ok, live.input(&id, last, at(10))).await;
+    r.unwrap();
+    assert!(seen[0].contains(OTHER), "the same picture again: {seen:?}");
+}
+
+/// A release goes only to the streams control was asked for on (a view-only stream has no
+/// `screen.control` at the relay), to all of them at once: one relay that does not answer
+/// holds back no other's.
+#[tokio::test]
+async fn release_goes_only_where_control_was_asked_and_at_once() {
+    let b = Backend::default();
+    let live = LiveScreens::new(quick());
+    let (view, mut far_view) = opened(&live, &b, true).await;
+    show_one(&live, &view, &mut far_view, 1).await;
+    let (id, mut far) = opened(&live, &b, true).await;
+    show_one(&live, &id, &mut far, 1).await;
+    // Only `id` had control.
+    let (r, _) = answering(&mut far, ok, live.control(&id)).await;
+    r.unwrap();
+    drain(&mut far_view, ok);
+    drain(&mut far, ok);
+    let (r, seen) = answering(&mut far, ok, live.release(None)).await;
+    assert_eq!(r.unwrap(), json!({ "on": false }));
+    assert_eq!(seen, [r#"screen.control {"on":false}"#]);
+    assert!(drain(&mut far_view, ok).is_empty(), "the view-only stream");
+    assert_eq!(live.open_count(), 2);
+    // Both with control: both offs leave before either relay answered.
+    let (r, _) = answering(&mut far_view, ok, live.control(&view)).await;
+    r.unwrap();
+    let (r, _) = answering(&mut far, ok, live.control(&id)).await;
+    r.unwrap();
+    let release = live.release(None);
+    tokio::pin!(release);
+    tokio::select! {
+        _ = &mut release => panic!("answered before the relays did"),
+        () = tokio::time::sleep(Duration::from_millis(100)) => {}
+    }
+    let mut replies = Vec::new();
+    for f in [&mut far_view, &mut far] {
+        match f.sent.try_recv() {
+            Ok(ScreenSend::Call {
+                method,
+                params,
+                reply,
+            }) => {
+                assert_eq!((method, params), ("screen.control", json!({ "on": false })));
+                replies.push(reply);
+            }
+            _ => panic!("no off went"),
+        }
+    }
+    for r in replies {
+        let _ = r.send(Ok(json!({ "on": false })));
+    }
+    assert_eq!(release.await.unwrap(), json!({ "on": false }));
+}
+
+/// A still page sends no frames; while the page keeps asking for images an empty credit
+/// goes to the relay when nothing else went for `keep_alive` (the relay closes a silent
+/// `screen` stream), and none while frames come.
+#[tokio::test]
+async fn a_still_view_keeps_its_stream_alive() {
+    let b = Backend::default();
+    let live = LiveScreens::new(LiveTimings {
+        wait: Duration::from_millis(100),
+        idle: Duration::from_secs(30),
+        keep_alive: Duration::from_millis(500),
+    });
+    let (id, mut far) = opened(&live, &b, false).await;
+    show_one(&live, &id, &mut far, 1).await;
+    assert_eq!(drain(&mut far, ok), ["credit 2", "credit 1"]);
+    let started = Instant::now();
+    let mut n = 1;
+    while started.elapsed() < Duration::from_millis(1300) {
+        n += 1;
+        live.frame(&id, n).await.unwrap();
+    }
+    let sent = drain(&mut far, ok);
+    assert!(
+        (1..=3).contains(&sent.len()) && sent.iter().all(|s| s == "credit 0"),
+        "{sent:?}"
+    );
+    // Frames come again: their credit is enough.
+    for _ in 0..5 {
+        n += 1;
+        far.notices
+            .send(frame_notice(n, &jpeg(10, 10), 10, 10))
+            .await
+            .unwrap();
+        live.frame(&id, n).await.unwrap();
+    }
+    assert!(drain(&mut far, ok).iter().all(|s| s == "credit 1"));
 }

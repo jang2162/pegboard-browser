@@ -759,6 +759,8 @@ struct ReleaseParams {
 #[serde(deny_unknown_fields)]
 struct InputParams {
     stream: String,
+    /// The image the page shows (its events are in that image's pixels).
+    n: u64,
     events: Value,
 }
 
@@ -1435,7 +1437,7 @@ impl RemotePage {
                 let p: InputParams = params(p)?;
                 self.inner
                     .live
-                    .input(&p.stream, p.events)
+                    .input(&p.stream, p.n, p.events)
                     .await
                     .map(UiAnswer::Json)
             }

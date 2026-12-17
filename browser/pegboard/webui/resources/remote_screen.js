@@ -10,13 +10,16 @@
 // - "조작" turns control on from a click only (the browser sends it only with a person's
 //   input). While it is on, only a person's own events on the picture (pointer) or on its
 //   frame while it has the focus (keys) go to the remote tab, in the picture's pixels; moves
-//   only while a button is held. Control ends when the frame loses the focus, the window or
+//   only while a button is held. Each input names the image it was made on (its number):
+//   the daemon checks it against that image and sends it with the tab that image showed.
+//   Control ends when the frame loses the focus, the window or
 //   tab goes to the background, the button is pressed again, or the view closes (the browser
 //   also lets go itself when the tab leaves the front or is captured).
 // - The stream closes when the view closes or the tab is hidden, and opens again when it is
 //   shown (2 s, then twice as long each time up to 15 s, as the page's other reads).
 //
-// Text comes in with textContent only.
+// Text comes in with textContent only. Errors are shown as fixed words for their code: no
+// text a relay or a remote sent is shown here.
 import {addWebUiListener, removeWebUiListener} from 'chrome://resources/js/cr.js';
 
 const STREAM_ID = /^v_[0-9a-f]{16}$/;
@@ -33,6 +36,28 @@ const MAX_DELTA = 10000;
 const MAX_KEY = 32;
 const BUTTONS = ['left', 'middle', 'right'];
 const RETRYABLE = ['timeout', 'daemon_unavailable', 'busy', 'page_gone', 'offline'];
+// What a live screen's error says (by its code only).
+const SCREEN_ERROR = {
+  timeout: '제때 답이 없습니다',
+  daemon_unavailable: '데몬이 연결되어 있지 않습니다',
+  busy: '원격 화면이 너무 많이 열려 있거나 요청이 너무 많습니다',
+  page_gone: '페이지가 바뀌었습니다',
+  offline: '릴레이가 꺼져 있습니다',
+  not_allowed: '권한 없음',
+  not_found: '찾을 수 없습니다',
+  no_account: '이 기기는 Pegboard 계정에 없습니다',
+  needs_click: '버튼을 눌러서만 할 수 있습니다',
+  being_captured: '이 탭이 캡처되는 동안에는 할 수 없습니다',
+  too_soon: '화면이 막 바뀌었습니다. 잠시 뒤 다시 누르세요',
+  control_off: '조작이 꺼져 있습니다',
+  bad_params: '잘못된 요청입니다',
+  outdated: '옛 판 구성원이 있습니다',
+};
+
+function screenError(e) {
+  const code = e && e.code;
+  return Object.hasOwn(SCREEN_ERROR, code) ? SCREEN_ERROR[code] : '원격 화면 오류';
+}
 
 function modifiers(e) {
   return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
@@ -76,6 +101,8 @@ export function liveScreen(page, browser, session) {
   let alive = true;
   let stream = null;
   let shown = null;
+  // The number of the image shown (what input names).
+  let shownN = 0;
   let n = 0;
   let fails = 0;
   let reopenDelay = RETRY_FIRST;
@@ -109,12 +136,12 @@ export function liveScreen(page, browser, session) {
     } catch (e) {
       if (!alive) return;
       if (e && RETRYABLE.includes(e.code)) {
-        say('화면을 열지 못했습니다: ' + page.errorText(e) + ' (곧 다시 엽니다)');
+        say('화면을 열지 못했습니다: ' + screenError(e) + ' (곧 다시 엽니다)');
         later(open);
       } else if (e && e.code === 'not_found') {
         say('이 세션의 화면을 볼 수 없습니다(세션이 끝났거나 탭이 없습니다)');
       } else {
-        say('화면을 열지 못했습니다: ' + page.errorWithMessage(e));
+        say('화면을 열지 못했습니다: ' + screenError(e));
       }
     }
   }
@@ -130,6 +157,7 @@ export function liveScreen(page, browser, session) {
     if (!alive || !stream) return;
     const asked = stream;
     n += 1;
+    const number = n;
     const pic = document.createElement('img');
     pic.className = 'live';
     pic.alt = '';
@@ -142,6 +170,7 @@ export function liveScreen(page, browser, session) {
       if (shown) shown.replaceWith(pic);
       else frame.append(pic);
       shown = pic;
+      shownN = number;
       root.dataset.frames = String(Number(root.dataset.frames) + 1);
       next();
     }, {once: true});
@@ -158,7 +187,7 @@ export function liveScreen(page, browser, session) {
       clearTimeout(timer);
       timer = setTimeout(next, 250);
     }, {once: true});
-    pic.src = '/live/' + asked + '/' + n;
+    pic.src = '/live/' + asked + '/' + number;
   }
 
   function closeStream() {
@@ -209,7 +238,8 @@ export function liveScreen(page, browser, session) {
       move = null;
       wheel = null;
     }
-    say(on ? '조작 중: 이 화면 위의 마우스와 키보드가 원격 탭으로 갑니다. 그동안 원격 에이전트는 멈춥니다.' :
+    say(on ? '조작 중: 마우스와 키보드가 원격 탭으로 갑니다. 에이전트의 명령은 멈추지만, ' +
+                 '친 글은 원격 페이지와 에이전트가 볼 수 있습니다. 비밀번호는 로그인 도움으로 넘기세요.' :
              (why || '원격 화면'));
   }
 
@@ -226,7 +256,7 @@ export function liveScreen(page, browser, session) {
       setControl(true);
       frame.focus();
     } catch (e) {
-      say('조작을 켜지 못했습니다: ' + page.errorWithMessage(e));
+      say('조작을 켜지 못했습니다: ' + screenError(e));
     }
   }
 
@@ -274,18 +304,22 @@ export function liveScreen(page, browser, session) {
     if (!gather) gather = setTimeout(gathered, GATHER_MS);
   }
 
-  // One request at a time, in order (a key's down before its up).
+  // One request at a time, in order (a key's down before its up); one request holds the
+  // events made on one image.
   async function send() {
     if (sending || !queue.length || !controlling || !stream) return;
-    const events = queue.splice(0, MAX_EVENTS);
+    const on = queue[0].n;
+    let count = 1;
+    while (count < queue.length && count < MAX_EVENTS && queue[count].n === on) count += 1;
+    const events = queue.splice(0, count).map((q) => q.event);
     sending = true;
     try {
-      await page.request('remote.screen.input', {stream, events});
+      await page.request('remote.screen.input', {stream, n: on, events});
     } catch (e) {
       if (e && e.code === 'control_off') {
         setControl(false, '조작이 꺼졌습니다');
       } else if (e && e.code !== 'needs_click') {
-        say('입력을 보내지 못했습니다: ' + page.errorText(e));
+        say('입력을 보내지 못했습니다: ' + screenError(e));
       }
     } finally {
       sending = false;
@@ -293,12 +327,13 @@ export function liveScreen(page, browser, session) {
     if (queue.length) send();
   }
 
+  // `event` made on the image shown now.
   function now(event) {
     if (move) {
       queue.push(move);
       move = null;
     }
-    queue.push(event);
+    queue.push({n: shownN, event});
     send();
   }
 
@@ -316,7 +351,7 @@ export function liveScreen(page, browser, session) {
     if (!controlling || !e.isTrusted || !pressed) return;
     const p = point(e);
     if (!p) return;
-    move = {type: 'move', ...p, modifiers: modifiers(e)};
+    move = {n: shownN, event: {type: 'move', ...p, modifiers: modifiers(e)}};
     soon();
   });
   const up = (e) => {
@@ -334,10 +369,14 @@ export function liveScreen(page, browser, session) {
     if (!p) return;
     e.preventDefault();
     const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-    const dx = (wheel ? wheel.deltaX : 0) + e.deltaX * scale;
-    const dy = (wheel ? wheel.deltaY : 0) + e.deltaY * scale;
-    wheel = {type: 'wheel', ...p, deltaX: Math.round(clamp(dx, -MAX_DELTA, MAX_DELTA)),
-             deltaY: Math.round(clamp(dy, -MAX_DELTA, MAX_DELTA)), modifiers: modifiers(e)};
+    // Steps gathered on another image start again.
+    const before = wheel && wheel.n === shownN ? wheel.event : null;
+    if (wheel && !before) queue.push(wheel);
+    const dx = (before ? before.deltaX : 0) + e.deltaX * scale;
+    const dy = (before ? before.deltaY : 0) + e.deltaY * scale;
+    wheel = {n: shownN, event: {type: 'wheel', ...p, deltaX: Math.round(clamp(dx, -MAX_DELTA, MAX_DELTA)),
+                                deltaY: Math.round(clamp(dy, -MAX_DELTA, MAX_DELTA)),
+                                modifiers: modifiers(e)}};
     soon();
   }, {passive: false});
   frame.addEventListener('contextmenu', (e) => {
