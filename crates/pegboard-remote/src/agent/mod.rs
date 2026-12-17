@@ -9,6 +9,7 @@
 //! channel (phase 5 task 8) is its only caller.
 
 mod page;
+mod screen;
 mod streams;
 
 pub use streams::{

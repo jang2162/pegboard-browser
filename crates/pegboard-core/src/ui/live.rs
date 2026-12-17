@@ -1,0 +1,630 @@
+//! The Pegboard page's live remote screen on the viewing device (phase 5 design 6.6,
+//! S14-S16, S38, S39; task 10b): the `remote.screen.*` methods of the page's channel.
+//!
+//! - `remote.screen.open {browser, sessionId, targetId?}` opens a `screen` stream to the relay
+//!   through the account role (`RemoteBackend::open_screen`, at most `MAX_LIVE` at once) and
+//!   gives it `FIRST_CREDIT` credit. Its answer names the stream (`v_` and 16 lowercase hex
+//!   digits).
+//! - The page reads the frames as images, `chrome://pegboard/live/<stream>/<n>` (the browser's
+//!   data source asks `remote.screen.frame {stream, n}`): `n` grows with each image the page
+//!   asks for; the answer is the newest frame the relay sent and the page has not had yet,
+//!   waited for up to `LIVE_WAIT`. Handing it out gives the relay one more credit (the page
+//!   draws what it fetched). With no new frame in that time (a still page sends none) the
+//!   last one handed out comes again, without credit; only a stream that ended, or a remote
+//!   that shows nothing, answers no image. Frames are kept here in memory only (the newest
+//!   and the last handed out): never on this device's disk (failure condition 4), never
+//!   logged.
+//! - `remote.screen.control {stream}` turns a person's control on (the browser sends it only
+//!   from a person's input, failure condition 10), `remote.screen.release {stream?}` off (one
+//!   stream, or every one: what the browser sends when its tab loses the focus),
+//!   `remote.screen.input {stream, events}` passes events on, checked here first with the
+//!   remote daemon's own rules against the size of the last frame handed out.
+//! - `remote.screen.close {stream}` closes it, as does a stream nobody touched for `LIVE_IDLE`
+//!   (the page went without saying so): the relay then turns off the control that stream
+//!   turned on (design 3a-81).
+//!
+//! What the relay sends is read as this module's types only: a frame that is not a JPEG of the
+//! size it says, larger than `MAX_LIVE_FRAME_BYTES` or numbered out of order is dropped.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use pegboard_protocol::{codes, RpcError};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use super::remote::{from_remote, RemoteBackend};
+use super::UiError;
+use crate::recording::screen::{jpeg_size, valid_target_id};
+
+/// Live screens open at once (design 3a-32: two `screen` streams in the account role).
+pub const MAX_LIVE: usize = 2;
+/// The longest a frame request waits for a new frame (design 6.6).
+pub const LIVE_WAIT: Duration = Duration::from_millis(2000);
+/// A stream nobody asked anything of for this long is closed.
+pub const LIVE_IDLE: Duration = Duration::from_secs(5);
+/// The credit a new stream gives the relay (design 6.3: two at first, one a frame drawn).
+pub const FIRST_CREDIT: u32 = 2;
+/// The largest frame taken from a relay (the remote daemon keeps none larger, 3a-83).
+pub const MAX_LIVE_FRAME_BYTES: usize = crate::screen::MAX_FRAME_BYTES;
+/// The widest and tallest frame taken.
+pub const MAX_FRAME_SIDE: u32 = 8192;
+/// The largest image number of a stream (the browser's path holds at most nine digits).
+pub const MAX_IMAGE_NUMBER: u64 = 999_999_999;
+/// How long a request to the relay may take.
+const CALL_LIMIT: Duration = Duration::from_secs(15);
+
+/// A `screen` stream to a relay, opened by the backend (the account role) for the page.
+pub struct ScreenLink {
+    /// The relay's notices on it (`screen.frame`, `screen.targets`, `screen.gone`), as
+    /// method and params. Ends when the stream does.
+    pub notices: mpsc::Receiver<(String, Value)>,
+    /// What goes to the relay. Dropping it closes the stream.
+    pub send: mpsc::UnboundedSender<ScreenSend>,
+}
+
+/// What the page's side sends on a `screen` stream.
+pub enum ScreenSend {
+    /// Flow-control credit (`0x10` record).
+    Credit(u32),
+    /// A request (`screen.control`, `screen.input`) and where its answer goes.
+    Call {
+        method: &'static str,
+        params: Value,
+        reply: oneshot::Sender<Result<Value, RpcError>>,
+    },
+}
+
+impl std::fmt::Debug for ScreenSend {
+    // An input's keys are a person's typing: never shown.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ScreenSend::Credit(n) => write!(f, "Credit({n})"),
+            ScreenSend::Call { method, .. } => write!(f, "Call({method}, [hidden])"),
+        }
+    }
+}
+
+/// Timings (other values for tests).
+#[derive(Debug, Clone, Copy)]
+pub struct LiveTimings {
+    /// `LIVE_WAIT`.
+    pub wait: Duration,
+    /// `LIVE_IDLE`.
+    pub idle: Duration,
+}
+
+impl Default for LiveTimings {
+    fn default() -> Self {
+        LiveTimings {
+            wait: LIVE_WAIT,
+            idle: LIVE_IDLE,
+        }
+    }
+}
+
+/// A frame from the relay.
+#[derive(Clone)]
+struct Frame {
+    jpeg: Vec<u8>,
+    w: u32,
+    h: u32,
+}
+
+struct State {
+    /// The newest frame the page has not had.
+    latest: Option<Frame>,
+    /// The relay's number of the newest frame taken.
+    last_seq: u64,
+    /// The last frame handed out (the page's input is in its pixels).
+    shown: Option<Frame>,
+    /// The page's number of the last image asked for.
+    last_image: u64,
+    /// The stream ended (closed, idle, broken).
+    ended: bool,
+    /// The relay said the remote shows no picture any more (`screen.gone`).
+    gone: bool,
+    /// A person's control is on (as far as this side knows).
+    control: bool,
+    /// Last asked anything.
+    touched: Instant,
+    /// Frame requests waiting now.
+    fetching: usize,
+}
+
+struct Live {
+    /// The relay (`r_…`) and the session it shows.
+    relay: String,
+    session_id: String,
+    /// This device held `screen.input` on the relay when the stream opened.
+    may_input: bool,
+    send: Mutex<Option<mpsc::UnboundedSender<ScreenSend>>>,
+    state: Mutex<State>,
+    changed: Notify,
+}
+
+impl Live {
+    fn touch(&self) {
+        self.state.lock().unwrap().touched = Instant::now();
+    }
+
+    fn credit(&self, n: u32) {
+        if let Some(s) = self.send.lock().unwrap().as_ref() {
+            let _ = s.send(ScreenSend::Credit(n));
+        }
+    }
+
+    /// Ends the stream here: closed toward the relay (its `send` dropped), waiters woken.
+    fn end(&self) {
+        self.send.lock().unwrap().take();
+        self.state.lock().unwrap().ended = true;
+        self.changed.notify_waiters();
+    }
+
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, RpcError> {
+        let (reply, answer) = oneshot::channel();
+        let send = self.send.lock().unwrap().clone().ok_or_else(ended)?;
+        send.send(ScreenSend::Call {
+            method,
+            params,
+            reply,
+        })
+        .map_err(|_| ended())?;
+        match tokio::time::timeout(CALL_LIMIT, answer).await {
+            Ok(Ok(r)) => r,
+            _ => Err(ended()),
+        }
+    }
+}
+
+fn ended() -> RpcError {
+    RpcError {
+        code: codes::RELAY_DISCONNECTED.into(),
+        message: "the screen stream ended".into(),
+        data: None,
+    }
+}
+
+#[derive(Default)]
+struct Table {
+    streams: HashMap<String, Arc<Live>>,
+    /// Streams being opened (counted against `MAX_LIVE`).
+    opening: usize,
+}
+
+/// The live screens of the page.
+pub struct LiveScreens {
+    table: Arc<Mutex<Table>>,
+    timings: LiveTimings,
+}
+
+impl Default for LiveScreens {
+    fn default() -> Self {
+        LiveScreens::new(LiveTimings::default())
+    }
+}
+
+/// A remote failure of a screen method as the page's code.
+fn screen_error(e: RpcError) -> UiError {
+    match e.code.as_str() {
+        codes::CONTROL_OFF => UiError::new("control_off", "control of the screen is not on"),
+        codes::TAB_GONE => UiError::not_found("the tab is not in the session any more"),
+        codes::LIMIT_EXCEEDED => UiError::new("busy", "too much input at once"),
+        // The relay has no such method for a device without `screen.input` (3a-87).
+        codes::UNKNOWN_METHOD => UiError::new("not_allowed", "this device may not do that"),
+        _ => from_remote(e),
+    }
+}
+
+fn no_stream() -> UiError {
+    UiError::not_found("no such screen stream")
+}
+
+fn control_off() -> UiError {
+    UiError::new("control_off", "control of the screen is not on")
+}
+
+/// `v_` and 16 lowercase hexadecimal digits, as the browser's `live/` path takes it.
+pub fn valid_stream_id(s: &str) -> bool {
+    s.strip_prefix("v_").is_some_and(|rest| {
+        rest.len() == 16 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn new_stream_id() -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 8];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    format!("v_{}", data_encoding::HEXLOWER.encode(&b))
+}
+
+/// A `screen.frame` notice as the relay sends it (unknown fields: not a frame).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FrameNotice {
+    seq: u64,
+    w: u32,
+    h: u32,
+    jpeg: String,
+    target_id: String,
+}
+
+/// The frame of a `screen.frame` notice: a JPEG of the size it says, within the limits;
+/// `None` for anything else (dropped).
+fn checked_frame(params: &Value) -> Option<(u64, Frame)> {
+    let n = FrameNotice::deserialize(params).ok()?;
+    if !valid_target_id(&n.target_id)
+        || !(1..=MAX_FRAME_SIDE).contains(&n.w)
+        || !(1..=MAX_FRAME_SIDE).contains(&n.h)
+        || n.jpeg.len() > MAX_LIVE_FRAME_BYTES / 3 * 4 + 4
+    {
+        return None;
+    }
+    let jpeg = data_encoding::BASE64.decode(n.jpeg.as_bytes()).ok()?;
+    if jpeg.len() > MAX_LIVE_FRAME_BYTES || !jpeg.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return None;
+    }
+    if jpeg_size(&jpeg)? != (n.w, n.h) {
+        return None;
+    }
+    Some((
+        n.seq,
+        Frame {
+            jpeg,
+            w: n.w,
+            h: n.h,
+        },
+    ))
+}
+
+/// Takes the relay's notices for `live` until the stream ends or nobody asked anything of
+/// it for `idle`; then it is taken out of `table`.
+async fn read_notices(
+    live: Weak<Live>,
+    id: String,
+    table: Weak<Mutex<Table>>,
+    mut notices: mpsc::Receiver<(String, Value)>,
+    idle: Duration,
+) {
+    let tick = (idle / 4).max(Duration::from_millis(50));
+    loop {
+        let notice = tokio::select! {
+            n = notices.recv() => n,
+            () = tokio::time::sleep(tick) => {
+                let Some(l) = live.upgrade() else { break };
+                let st = l.state.lock().unwrap();
+                if st.ended || (st.fetching == 0 && st.touched.elapsed() >= idle) {
+                    break;
+                }
+                continue;
+            }
+        };
+        let Some((method, params)) = notice else {
+            break;
+        };
+        let Some(l) = live.upgrade() else { break };
+        match method.as_str() {
+            "screen.frame" => {
+                let Some((seq, frame)) = checked_frame(&params) else {
+                    continue;
+                };
+                let mut st = l.state.lock().unwrap();
+                if seq <= st.last_seq {
+                    continue;
+                }
+                st.last_seq = seq;
+                st.latest = Some(frame);
+                drop(st);
+                l.changed.notify_waiters();
+            }
+            "screen.gone" => {
+                l.state.lock().unwrap().gone = true;
+                l.changed.notify_waiters();
+            }
+            // The session's tabs: the page reads them from `remote.sessions`.
+            _ => {}
+        }
+    }
+    if let Some(l) = live.upgrade() {
+        l.end();
+    }
+    if let Some(t) = table.upgrade() {
+        let mut t = t.lock().unwrap();
+        if t.streams
+            .get(&id)
+            .is_some_and(|l| live.ptr_eq(&Arc::downgrade(l)))
+        {
+            t.streams.remove(&id);
+        }
+    }
+}
+
+/// Counts a frame request while it waits; the stream is touched when it ends.
+struct Fetching(Arc<Live>);
+
+impl Drop for Fetching {
+    fn drop(&mut self) {
+        let mut st = self.0.state.lock().unwrap();
+        st.fetching -= 1;
+        st.touched = Instant::now();
+    }
+}
+
+impl LiveScreens {
+    pub fn new(timings: LiveTimings) -> LiveScreens {
+        LiveScreens {
+            table: Arc::default(),
+            timings,
+        }
+    }
+
+    /// The streams open now.
+    pub fn open_count(&self) -> usize {
+        self.table.lock().unwrap().streams.len()
+    }
+
+    fn get(&self, stream: &str) -> Result<Arc<Live>, UiError> {
+        if !valid_stream_id(stream) {
+            return Err(UiError::bad_params("not a screen stream id"));
+        }
+        self.table
+            .lock()
+            .unwrap()
+            .streams
+            .get(stream)
+            .cloned()
+            .ok_or_else(no_stream)
+    }
+
+    /// `remote.screen.open`: a stream showing `session_id` of `relay` (the caller checked
+    /// this device holds `screen.view` there; `may_input`: it holds `screen.input` too).
+    pub async fn open(
+        &self,
+        backend: &dyn RemoteBackend,
+        relay: &str,
+        session_id: &str,
+        target_id: Option<&str>,
+        may_input: bool,
+    ) -> Result<Value, UiError> {
+        {
+            let mut t = self.table.lock().unwrap();
+            if t.streams.len() + t.opening >= MAX_LIVE {
+                return Err(UiError::new(
+                    "busy",
+                    format!("at most {MAX_LIVE} remote screens are open at once"),
+                ));
+            }
+            t.opening += 1;
+        }
+        let opened = backend.open_screen(relay, session_id, target_id).await;
+        let mut t = self.table.lock().unwrap();
+        t.opening -= 1;
+        let link = opened.map_err(screen_error)?;
+        let id = new_stream_id();
+        let live = Arc::new(Live {
+            relay: relay.to_string(),
+            session_id: session_id.to_string(),
+            may_input,
+            send: Mutex::new(Some(link.send)),
+            state: Mutex::new(State {
+                latest: None,
+                last_seq: 0,
+                shown: None,
+                last_image: 0,
+                ended: false,
+                gone: false,
+                control: false,
+                touched: Instant::now(),
+                fetching: 0,
+            }),
+            changed: Notify::new(),
+        });
+        live.credit(FIRST_CREDIT);
+        t.streams.insert(id.clone(), live.clone());
+        drop(t);
+        let _reader: JoinHandle<()> = tokio::spawn(read_notices(
+            Arc::downgrade(&live),
+            id.clone(),
+            Arc::downgrade(&self.table),
+            link.notices,
+            self.timings.idle,
+        ));
+        Ok(json!({ "stream": id }))
+    }
+
+    /// `remote.screen.frame {stream, n}`: the newest frame the page has not had, waited for
+    /// up to `LIVE_WAIT`; one more credit for the relay when it is handed out. None came:
+    /// the last one handed out again. Each `n` is answered once, and only while no later one
+    /// was asked.
+    pub async fn frame(&self, stream: &str, n: u64) -> Result<Vec<u8>, UiError> {
+        let live = self.get(stream)?;
+        if n == 0 || n > MAX_IMAGE_NUMBER {
+            return Err(UiError::bad_params("not an image number"));
+        }
+        {
+            let mut st = live.state.lock().unwrap();
+            if n <= st.last_image {
+                return Err(UiError::not_found("that image was asked for already"));
+            }
+            st.last_image = n;
+            st.fetching += 1;
+            st.touched = Instant::now();
+        }
+        let _fetching = Fetching(live.clone());
+        let deadline = Instant::now() + self.timings.wait;
+        loop {
+            let changed = live.changed.notified();
+            {
+                let mut st = live.state.lock().unwrap();
+                if st.ended {
+                    return Err(UiError::not_found("the screen stream ended"));
+                }
+                if st.gone {
+                    return Err(UiError::not_found("the remote shows no screen now"));
+                }
+                if st.last_image != n {
+                    return Err(UiError::not_found("a later image was asked for"));
+                }
+                if let Some(f) = st.latest.take() {
+                    let jpeg = f.jpeg.clone();
+                    st.shown = Some(f);
+                    drop(st);
+                    live.credit(1);
+                    return Ok(jpeg);
+                }
+            }
+            if tokio::time::timeout_at(deadline, changed).await.is_err() {
+                // A still page: the same picture again (no credit: none was drawn anew).
+                return live
+                    .state
+                    .lock()
+                    .unwrap()
+                    .shown
+                    .as_ref()
+                    .map(|f| f.jpeg.clone())
+                    .ok_or_else(|| UiError::not_found("no frame yet"));
+            }
+        }
+    }
+
+    /// `remote.screen.control {stream}`: a person's control on (the browser sends this only
+    /// from a person's input).
+    pub async fn control(&self, stream: &str) -> Result<Value, UiError> {
+        let live = self.get(stream)?;
+        live.touch();
+        if !live.may_input {
+            return Err(UiError::new(
+                "not_allowed",
+                "this device may not control that screen (screen.input)",
+            ));
+        }
+        if live.state.lock().unwrap().shown.is_none() {
+            return Err(UiError::bad_params("no frame was shown yet"));
+        }
+        live.call("screen.control", json!({ "on": true }))
+            .await
+            .map_err(screen_error)?;
+        live.state.lock().unwrap().control = true;
+        Ok(json!({ "on": true }))
+    }
+
+    /// `remote.screen.release {stream?}`: control off on that stream, or on every one. A
+    /// stream whose relay does not confirm it is closed (the relay then turns it off).
+    pub async fn release(&self, stream: Option<&str>) -> Result<Value, UiError> {
+        let lives: Vec<Arc<Live>> = match stream {
+            Some(s) => vec![self.get(s)?],
+            None => self
+                .table
+                .lock()
+                .unwrap()
+                .streams
+                .values()
+                .cloned()
+                .collect(),
+        };
+        for live in lives {
+            live.touch();
+            live.state.lock().unwrap().control = false;
+            if live
+                .call("screen.control", json!({ "on": false }))
+                .await
+                .is_err()
+            {
+                live.end();
+            }
+        }
+        Ok(json!({ "on": false }))
+    }
+
+    /// `remote.screen.input {stream, events}`: the events, checked as the remote daemon
+    /// reads them against the last frame handed out, to the relay. Only while control is on.
+    pub async fn input(&self, stream: &str, events: Value) -> Result<Value, UiError> {
+        let live = self.get(stream)?;
+        live.touch();
+        let (w, h) = {
+            let st = live.state.lock().unwrap();
+            if !st.control {
+                return Err(control_off());
+            }
+            st.shown
+                .as_ref()
+                .map(|f| (f.w, f.h))
+                .ok_or_else(|| UiError::bad_params("no frame was shown yet"))?
+        };
+        crate::screen::check_events(&events, w, h).map_err(|e| match e.code.as_str() {
+            codes::LIMIT_EXCEEDED => UiError::new("busy", e.message),
+            _ => UiError::bad_params(e.message),
+        })?;
+        match live.call("screen.input", json!({ "events": events })).await {
+            Ok(v) => Ok(json!({ "logged": v.get("logged").and_then(Value::as_u64) })),
+            Err(e) => {
+                if e.code == codes::CONTROL_OFF {
+                    live.state.lock().unwrap().control = false;
+                }
+                Err(screen_error(e))
+            }
+        }
+    }
+
+    /// `remote.screen.close {stream}`: closed (an unknown one too: it is closed already).
+    pub fn close(&self, stream: &str) -> Result<Value, UiError> {
+        if !valid_stream_id(stream) {
+            return Err(UiError::bad_params("not a screen stream id"));
+        }
+        let live = self.table.lock().unwrap().streams.remove(stream);
+        if let Some(l) = live {
+            l.end();
+        }
+        Ok(json!({}))
+    }
+
+    /// Every stream of `relay` (`None`: all) closed: the device lost its level, or the
+    /// account is gone.
+    pub fn close_all(&self, relay: Option<&str>) {
+        let gone: Vec<Arc<Live>> = {
+            let mut t = self.table.lock().unwrap();
+            let ids: Vec<String> = t
+                .streams
+                .iter()
+                .filter(|(_, l)| relay.is_none_or(|r| l.relay == r))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| t.streams.remove(id)).collect()
+        };
+        for l in gone {
+            l.end();
+        }
+    }
+
+    /// The relays of the streams open now.
+    pub fn relays(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .table
+            .lock()
+            .unwrap()
+            .streams
+            .values()
+            .map(|l| l.relay.clone())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// The session a stream shows (tests).
+    pub fn session_of(&self, stream: &str) -> Option<(String, String)> {
+        self.table
+            .lock()
+            .unwrap()
+            .streams
+            .get(stream)
+            .map(|l| (l.relay.clone(), l.session_id.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests;

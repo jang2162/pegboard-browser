@@ -44,6 +44,16 @@ pub const METHODS: &[(&str, Change)] = &[
     ("settings.sync.set", Writes),
     ("policy.local.get", Read),
     ("policy.local.set", Writes),
+    // Phase 5 task 10b: the live remote screen (ui::live). `frame` is what the browser's
+    // `live/` path asks; `release` and `close` only let go (the browser never refuses them);
+    // `input` is a change of its own kind in the browser (control on from a person's input
+    // first, a press only with a person's input).
+    ("remote.screen.open", Read),
+    ("remote.screen.frame", Read),
+    ("remote.screen.control", Writes),
+    ("remote.screen.release", Read),
+    ("remote.screen.input", Writes),
+    ("remote.screen.close", Read),
 ];
 
 /// The method's kind; `None` for a method the page may not call.
@@ -93,6 +103,8 @@ mod tests {
                 "account.remove",
                 "settings.sync.set",
                 "policy.local.set",
+                "remote.screen.control",
+                "remote.screen.input",
             ]
         );
     }

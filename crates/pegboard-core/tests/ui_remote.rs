@@ -99,6 +99,14 @@ fn method_lists_match_including_phase5() {
         ("settings.sync.set", true),
         ("policy.local.get", false),
         ("policy.local.set", true),
+        // Task 10b: control on and input are changes; open, frames, release and close are
+        // not (letting go is never refused).
+        ("remote.screen.open", false),
+        ("remote.screen.frame", false),
+        ("remote.screen.control", true),
+        ("remote.screen.release", false),
+        ("remote.screen.input", true),
+        ("remote.screen.close", false),
     ] {
         assert!(
             daemon.contains(&(m.to_string(), change)),

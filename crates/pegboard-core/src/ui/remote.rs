@@ -304,6 +304,22 @@ pub trait RemoteBackend: Send + Sync {
         confirm_id: &str,
         answer: ConfirmAnswer,
     ) -> Result<(), RpcError>;
+    /// A `screen` stream to `relay` showing `session_id` (its tab `target_id`, or the one the
+    /// remote picks), its `screen.open` answered (phase 5 task 10b). The stream's place is
+    /// one of the account role's two `screen` streams; it closes when `ScreenLink::send` is
+    /// dropped.
+    async fn open_screen(
+        &self,
+        _relay: &str,
+        _session_id: &str,
+        _target_id: Option<&str>,
+    ) -> Result<super::live::ScreenLink, RpcError> {
+        Err(RpcError {
+            code: codes::RELAY_REFUSED.into(),
+            message: "no remote screen here".into(),
+            data: None,
+        })
+    }
 }
 
 // ---- the person's dialog ----
@@ -556,6 +572,8 @@ struct Inner {
     /// One account change at a time.
     one_change: tokio::sync::Mutex<()>,
     forward: Mutex<Option<JoinHandle<()>>>,
+    /// The live remote screens (task 10b).
+    live: super::live::LiveScreens,
 }
 
 /// The phase 5a methods of the Pegboard page.
@@ -706,6 +724,42 @@ struct AuditParams {
     browser: String,
     #[serde(default)]
     limit: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ScreenOpenParams {
+    browser: String,
+    session_id: String,
+    #[serde(default)]
+    target_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScreenFrameParams {
+    stream: String,
+    n: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamParams {
+    stream: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleaseParams {
+    #[serde(default)]
+    stream: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputParams {
+    stream: String,
+    events: Value,
 }
 
 /// What the page edits of the synced settings (their `v` and `version` are the daemon's).
@@ -1020,6 +1074,7 @@ impl RemotePage {
                 questions: Mutex::new(HashMap::new()),
                 one_change: tokio::sync::Mutex::new(()),
                 forward: Mutex::new(None),
+                live: super::live::LiveScreens::default(),
             }),
         }
     }
@@ -1032,12 +1087,26 @@ impl RemotePage {
         self
     }
 
+    /// Other live screen timings (tests). Before the page is shared or given its backend.
+    pub fn with_live_timings(mut self, timings: super::live::LiveTimings) -> RemotePage {
+        Arc::get_mut(&mut self.inner)
+            .expect("timings are set before the page is shared")
+            .live = super::live::LiveScreens::new(timings);
+        self
+    }
+
+    /// The live remote screens open now.
+    pub fn live_screens(&self) -> usize {
+        self.inner.live.open_count()
+    }
+
     /// The account's work (this device is in an account): from now on the methods answer,
     /// and remote confirmations are shown.
     pub fn set_backend(&self, backend: Arc<dyn RemoteBackend>) {
         let events = backend.confirm_events();
         *self.inner.backend.write().unwrap() = Some(backend);
         self.inner.frames.lock().unwrap().clear();
+        self.inner.live.close_all(None);
         let task = tokio::spawn(forward(Arc::downgrade(&self.inner), events));
         if let Some(old) = self.inner.forward.lock().unwrap().replace(task) {
             old.abort();
@@ -1081,6 +1150,21 @@ impl RemotePage {
     /// `manage` alone does not open the recording channel (design S10).
     fn observe(&self, view: &AccountView) {
         *self.inner.observed_at.lock().unwrap() = Some(Instant::now());
+        // A live screen of a relay this device may not view any more closes (the relay
+        // closes it too, design 3a-26).
+        for relay in self.inner.live.relays() {
+            let alive = view
+                .member(&relay)
+                .is_some_and(|m| m.alive && m.kind == MemberKind::Relay);
+            if !alive
+                || !view
+                    .levels(&relay, &view.me)
+                    .iter()
+                    .any(|l| l == "screen.view")
+            {
+                self.inner.live.close_all(Some(&relay));
+            }
+        }
         let mut frames = self.inner.frames.lock().unwrap();
         for relay in frames.relays() {
             let alive = view
@@ -1107,6 +1191,7 @@ impl RemotePage {
                 let e = from_remote(e);
                 if e.code == "no_account" {
                     self.inner.frames.lock().unwrap().clear();
+                    self.inner.live.close_all(None);
                 }
                 Err(e)
             }
@@ -1322,8 +1407,89 @@ impl RemotePage {
                 let p: SyncSetParams = params(p)?;
                 self.sync_set(&*backend, p).await
             }
+            "remote.screen.open" => {
+                let p: ScreenOpenParams = params(p)?;
+                self.open_screen(&*backend, p).await
+            }
+            "remote.screen.frame" => {
+                let p: ScreenFrameParams = params(p)?;
+                self.inner
+                    .live
+                    .frame(&p.stream, p.n)
+                    .await
+                    .map(UiAnswer::Bytes)
+            }
+            "remote.screen.control" => {
+                let p: StreamParams = params(p)?;
+                self.inner.live.control(&p.stream).await.map(UiAnswer::Json)
+            }
+            "remote.screen.release" => {
+                let p: ReleaseParams = params(p)?;
+                self.inner
+                    .live
+                    .release(p.stream.as_deref())
+                    .await
+                    .map(UiAnswer::Json)
+            }
+            "remote.screen.input" => {
+                let p: InputParams = params(p)?;
+                self.inner
+                    .live
+                    .input(&p.stream, p.events)
+                    .await
+                    .map(UiAnswer::Json)
+            }
+            "remote.screen.close" => {
+                let p: StreamParams = params(p)?;
+                self.inner.live.close(&p.stream).map(UiAnswer::Json)
+            }
             _ => Err(UiError::bad_params("unknown method")),
         }
+    }
+
+    /// `remote.screen.open`: this device must hold `screen.view` on the relay in the
+    /// verified log read now (the relay checks it again, and that the session is one this
+    /// device made).
+    async fn open_screen(
+        &self,
+        backend: &dyn RemoteBackend,
+        p: ScreenOpenParams,
+    ) -> Result<UiAnswer, UiError> {
+        let relay = relay_param(&p.browser)?;
+        if SessionId::parse(&p.session_id).is_none() {
+            return Err(UiError::bad_params("not a session id"));
+        }
+        if p.target_id
+            .as_deref()
+            .is_some_and(|t| !crate::recording::screen::valid_target_id(t))
+        {
+            return Err(UiError::bad_params("not a tab id"));
+        }
+        let view = self.account(backend).await?;
+        if !view
+            .member(&relay)
+            .is_some_and(|m| m.alive && m.kind == MemberKind::Relay)
+        {
+            return Err(UiError::not_found("no such relay"));
+        }
+        let levels = view.levels(&relay, &view.me);
+        if !levels.iter().any(|l| l == "screen.view") {
+            return Err(not_allowed(
+                "viewing that screen needs screen.view on the relay",
+            ));
+        }
+        let may_input = levels.iter().any(|l| l == "screen.input");
+        self.inner
+            .live
+            .open(
+                backend,
+                &relay,
+                &p.session_id,
+                p.target_id.as_deref(),
+                may_input,
+            )
+            .await
+            .map(UiAnswer::Json)
     }
 
     async fn browsers(&self, backend: &dyn RemoteBackend) -> Result<UiAnswer, UiError> {

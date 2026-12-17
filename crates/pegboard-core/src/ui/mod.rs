@@ -11,6 +11,7 @@
 //! the daemon's own functions (`UiBackend`), never through the socket's dispatch.
 
 pub mod history;
+pub mod live;
 pub mod methods;
 pub mod policy;
 pub mod remote;

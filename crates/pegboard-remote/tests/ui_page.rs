@@ -224,3 +224,209 @@ async fn a_remote_confirmation_is_answered_from_the_page_dialog() {
     );
     until("the card gone", || page.pending_cards().is_empty()).await;
 }
+
+// ---- the live remote screen (task 10b) ----
+
+/// What a person typed on the remote screen: it must be in no file of either side.
+const TYPED: &str = "Zq7#k9Lp";
+
+/// A remote session `m` makes through the relay; its id.
+async fn session_by(rig: &Rig, m: &common::Member) -> String {
+    let mut st = m.state(Kind::Device).unwrap();
+    let api = account::api_for(&m.home(), &m.store, &st).unwrap();
+    let (mut c, _) = pegboard_remote::client::open_after_sync(
+        &m.home(),
+        &api,
+        &mut st,
+        &rig.relay_id,
+        Channel::Core,
+    )
+    .await
+    .unwrap();
+    let info = c
+        .call(
+            "session.create",
+            json!({ "name": "x", "url": null, "profile": null }),
+        )
+        .await
+        .unwrap();
+    c.close().await;
+    info["id"].as_str().unwrap().to_owned()
+}
+
+/// `remote.screen.frame` of the page while the fake remote browser draws.
+async fn frame_of(rig: &Rig, page: &RemotePage, stream: &str, n: u64) -> Result<Vec<u8>, UiError> {
+    let asking = page.call("remote.screen.frame", json!({ "stream": stream, "n": n }));
+    let drawing = async {
+        loop {
+            rig.fake
+                .casts
+                .push(&pegboard_testkit::fake::tiny_jpeg(1280, 800), 640.0, 400.0);
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    };
+    tokio::select! {
+        r = asking => r.map(|a| match a {
+            UiAnswer::Bytes(b) => b,
+            other => panic!("{other:?}"),
+        }),
+        () = drawing => unreachable!(),
+    }
+}
+
+/// Every file under `dir` that holds `needle`.
+fn files_holding(dir: &std::path::Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if std::fs::read(&p).is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle))
+            {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// The whole path without a browser: the page's methods on the viewing device, its account
+/// role's `screen` stream, a real relay, the remote daemon (fake browser). Frames come as
+/// JPEG bytes against credit; control pauses the remote session's agent; input reaches the
+/// remote tab; release and close hand it back; nothing of the screen or the typing is
+/// written on the viewing device.
+#[tokio::test]
+async fn the_page_views_and_controls_a_remote_screen_through_the_relay() {
+    let rig = Rig::new().await;
+    let b = rig.device("phone", true).await;
+    account::grant(
+        &rig.a.home(),
+        &rig.a.store,
+        "office-mac",
+        "phone",
+        vec![Level::ScreenView, Level::ScreenInput],
+        true,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let sid = session_by(&rig, &b).await;
+    let relay = rig.relay_id.to_string();
+    // A device without screen.view: refused here, nothing asked of the relay's daemon.
+    let tablet = rig.device("tablet", true).await;
+    let (tablet_page, _) = page_of(&tablet);
+    let open = json!({ "browser": relay, "sessionId": sid });
+    let e = tablet_page
+        .call("remote.screen.open", open.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_allowed", "{e:?}");
+    assert!(!rig.fake.methods().iter().any(|m| m.starts_with("screen.")));
+    let (page, _) = page_of(&b);
+    // Another device's session is no session of phone's.
+    let theirs = session_by(&rig, &rig.a).await;
+    let e = page
+        .call(
+            "remote.screen.open",
+            json!({ "browser": relay, "sessionId": theirs }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_found", "{e:?}");
+    let stream = json_of(page.call("remote.screen.open", open.clone()).await)["stream"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = frame_of(&rig, &page, &stream, 1).await.unwrap();
+    assert_eq!(first, pegboard_testkit::fake::tiny_jpeg(1280, 800));
+    frame_of(&rig, &page, &stream, 2).await.unwrap();
+    // Control: the remote session's agent is paused.
+    let id = SessionId(sid.clone());
+    assert_eq!(
+        json_of(
+            page.call("remote.screen.control", json!({ "stream": stream }))
+                .await
+        ),
+        json!({ "on": true })
+    );
+    assert!(rig.fake.screen.control.is_on(&id));
+    assert!(rig.fake.screen.control.check_agent(&id).is_err());
+    let input = |events: Value| json!({ "stream": stream, "events": events });
+    let r = json_of(
+        page.call(
+            "remote.screen.input",
+            input(json!([{ "type": "down", "x": 640, "y": 400 },
+                         { "type": "up", "x": 640, "y": 400 }])),
+        )
+        .await,
+    );
+    assert_eq!(r["logged"], 1, "{r}");
+    assert_eq!(
+        rig.fake.casts.sent_of("Input.dispatchMouseEvent").len(),
+        2,
+        "pressed and released on the remote tab"
+    );
+    json_of(
+        page.call(
+            "remote.screen.input",
+            input(
+                json!([{ "type": "keydown", "key": "a", "code": "KeyA", "text": TYPED },
+                         { "type": "keyup", "key": "a", "code": "KeyA" }]),
+            ),
+        )
+        .await,
+    );
+    assert!(!rig.fake.casts.sent_of("Input.dispatchKeyEvent").is_empty());
+    // Off: the agent goes on; input is refused here again.
+    assert_eq!(
+        json_of(page.call("remote.screen.release", json!({})).await),
+        json!({ "on": false })
+    );
+    assert!(!rig.fake.screen.control.is_on(&id));
+    let e = page
+        .call(
+            "remote.screen.input",
+            input(json!([{ "type": "move", "x": 1, "y": 1 }])),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "control_off");
+    // On again, then the view closes: the relay turns control off with the stream.
+    json_of(
+        page.call("remote.screen.control", json!({ "stream": stream }))
+            .await,
+    );
+    assert!(rig.fake.screen.control.is_on(&id));
+    json_of(
+        page.call("remote.screen.close", json!({ "stream": stream }))
+            .await,
+    );
+    until("control off with the stream", || {
+        !rig.fake.screen.control.is_on(&id)
+    })
+    .await;
+    // Two screens at most on this device.
+    let s1 = json_of(page.call("remote.screen.open", open.clone()).await);
+    let s2 = json_of(page.call("remote.screen.open", open.clone()).await);
+    assert_ne!(s1["stream"], s2["stream"]);
+    let e = page
+        .call("remote.screen.open", open.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "busy");
+    assert_eq!(page.live_screens(), 2);
+    // Nothing of the screen or the typing on the viewing device's disk (failure condition 4),
+    // and the typing nowhere on the relay's or in its audit.
+    let jpeg = pegboard_testkit::fake::tiny_jpeg(1280, 800);
+    assert!(files_holding(b.dir.path(), &jpeg).is_empty());
+    for dir in [b.dir.path(), rig.relay.dir.path(), rig.a.dir.path()] {
+        let found = files_holding(dir, TYPED.as_bytes());
+        assert!(found.is_empty(), "{found:?}");
+    }
+    assert!(!rig.audit().contains(TYPED));
+}

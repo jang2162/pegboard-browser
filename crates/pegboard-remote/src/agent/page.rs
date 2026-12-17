@@ -306,6 +306,15 @@ impl RemoteBackend for AccountAgent {
     ) -> Result<(), RpcError> {
         AccountAgent::respond_confirm(self, &relay_id(relay)?, confirm_id, answer).await
     }
+
+    async fn open_screen(
+        &self,
+        relay: &str,
+        session_id: &str,
+        target_id: Option<&str>,
+    ) -> Result<pegboard_core::ui::live::ScreenLink, RpcError> {
+        AccountAgent::open_screen(self, &relay_id(relay)?, session_id, target_id).await
+    }
 }
 
 #[cfg(test)]

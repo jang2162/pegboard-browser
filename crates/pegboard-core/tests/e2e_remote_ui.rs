@@ -206,7 +206,8 @@ type Answerer = dyn Fn(&str, &Value) -> Result<Value, (String, String)> + Send +
 
 /// The test as the daemon: answers each request with `answer` (frames with the test JPEG;
 /// `("__silent__", _)` not at all, `("__after__", secs)` after that many seconds, with
-/// `"secs:code"` that error then) and keeps
+/// `"secs:code"` that error then; `{"__data__": base64, "__delay_ms__": n}` as bytes, after
+/// that many milliseconds) and keeps
 /// what was asked.
 struct FakeDaemon {
     asked: Arc<Mutex<Vec<(String, Value)>>>,
@@ -231,6 +232,17 @@ impl FakeDaemon {
                     json!({ "requestId": r["requestId"], "data": data_encoding::BASE64.encode(JPEG) })
                 } else {
                     match answer(&method, &params) {
+                        Ok(v) if v.get("__data__").is_some() => {
+                            let owner = owner.clone();
+                            let reply =
+                                json!({ "requestId": r["requestId"], "data": v["__data__"] });
+                            let ms = v["__delay_ms__"].as_u64().unwrap_or(0);
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
+                                let _ = owner.send("Pegboard.uiRespond", reply, None).await;
+                            });
+                            continue;
+                        }
                         Ok(v) => json!({ "requestId": r["requestId"], "result": v.to_string() }),
                         Err((code, _)) if code == "__silent__" => continue,
                         Err((code, after)) if code == "__after__" => {
@@ -2281,4 +2293,434 @@ async fn a_button_that_moves_in_a_still_part_waits_again() {
     wait_for(&c, &s, &format!("{cell}[data-ready=\"true\"]")).await;
     click(&c, &s, &give).await;
     d.wait_asked("account.grant").await;
+}
+
+// ---- task 10b: the live remote screen ----
+
+/// The live screen's stream as the fake daemon names it.
+const STREAM: &str = "v_0123456789abcdef";
+/// A PNG's first bytes: no JPEG.
+const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+
+/// `account_daemon(name)` where this machine holds `levels` on office and the live screen
+/// answers: frames (`jpeg` while it is true, else a PNG) after 100 ms, control, release,
+/// input, close.
+fn screen_daemon(
+    name: &'static str,
+    levels: &'static [&'static str],
+    jpeg: Arc<std::sync::atomic::AtomicBool>,
+) -> Arc<Answerer> {
+    let base = account_daemon(name, Arc::default());
+    Arc::new(move |method: &str, p: &Value| match method {
+        "remote.browsers" => {
+            let mut v = base(method, p)?;
+            v["browsers"][0]["levels"] = json!(levels);
+            Ok(v)
+        }
+        "remote.screen.open" => Ok(json!({ "stream": STREAM })),
+        "remote.screen.frame" => {
+            let bytes = if jpeg.load(std::sync::atomic::Ordering::SeqCst) {
+                JPEG
+            } else {
+                PNG
+            };
+            Ok(json!({ "__data__": data_encoding::BASE64.encode(bytes), "__delay_ms__": 100 }))
+        }
+        "remote.screen.control" => Ok(json!({ "on": true })),
+        "remote.screen.release" => Ok(json!({ "on": false })),
+        "remote.screen.input" => Ok(json!({ "logged": 1 })),
+        "remote.screen.close" => Ok(json!({})),
+        _ => base(method, p),
+    })
+}
+
+const VIEW: &str = "remote/r_cccccccccccccccc/s_abcdefgh";
+const FRAMES_SHOWN: &str =
+    "Number((document.querySelector('[data-live]') || {dataset: {}}).dataset.frames) > 1 ? 1 : null";
+
+/// The fork, a person's page at the remote session's view with its live screen up (two
+/// frames shown), the fake daemon, the owner and the page's target.
+async fn live_page(
+    answer: Arc<Answerer>,
+) -> Option<(Fork, CdpConn, String, FakeDaemon, CdpConn, String, String)> {
+    let f = Fork::start(&[], None).await?;
+    let (owner, events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let daemon = FakeDaemon::start(owner.clone(), events, answer);
+    let c = f.session().await;
+    let (target, s) = open_page(&c, &ctx, VIEW).await;
+    until(&c, &s, FRAMES_SHOWN).await;
+    Some((f, c, s, daemon, owner, target, ctx))
+}
+
+/// The center of the live picture, in the page's CSS pixels, and the picture's own size.
+async fn picture_center(c: &CdpConn, s: &str) -> (f64, f64, f64, f64) {
+    let v = eval(
+        c,
+        s,
+        "(() => { const i = document.querySelector('img.live'); const r = i.getBoundingClientRect(); \
+           return [r.left + r.width / 2, r.top + r.height / 2, i.naturalWidth, i.naturalHeight]; })()",
+        false,
+    )
+    .await;
+    let n = |i: usize| v[i].as_f64().unwrap();
+    (n(0), n(1), n(2), n(3))
+}
+
+async fn mouse(c: &CdpConn, s: &str, kind: &str, x: f64, y: f64) {
+    c.send(
+        "Input.dispatchMouseEvent",
+        json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
+        Some(s),
+    )
+    .await
+    .unwrap();
+}
+
+/// Control of a live remote screen starts only from a person's input (the "조작" button's
+/// click; a script's click and the method without one stop in the browser, failure
+/// condition 10); input goes only while it is on, only from a person's events on the picture
+/// (a script's events go nowhere) in the picture's pixels, and a press only with a person's
+/// input. When another tab comes to the front the browser lets go itself (a release without
+/// a stream) and input stops in the browser.
+#[tokio::test]
+#[ignore]
+async fn input_mode_needs_activation_and_ends_on_blur() {
+    let jpeg = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let Some((_f, c, s, d, _o, target, ctx)) = live_page(screen_daemon(
+        "n",
+        &["use", "screen.view", "screen.input"],
+        jpeg,
+    ))
+    .await
+    else {
+        return;
+    };
+    tokio::time::sleep(SETTLE).await;
+    let input = |events: Value, stream: &str| {
+        request_js(
+            "remote.screen.input",
+            &json!({ "stream": stream, "events": events }).to_string(),
+        )
+    };
+    let control = request_js(
+        "remote.screen.control",
+        &json!({ "stream": STREAM }).to_string(),
+    );
+    // No person's input: no control.
+    eval(
+        &c,
+        &s,
+        "document.querySelector('.live button.control').click(); true",
+        false,
+    )
+    .await;
+    let r = eval(&c, &s, &control, false).await;
+    assert_eq!(r["err"]["code"], "needs_click", "{r}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(d.asked("remote.screen.control").is_empty());
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "document.querySelector('[data-live]').dataset.control",
+            false
+        )
+        .await,
+        json!("off")
+    );
+    // Before control, input stops in the browser, a person's input or not.
+    let a_move = json!([{ "type": "move", "x": 1, "y": 1 }]);
+    for gesture in [false, true] {
+        let r = eval(&c, &s, &input(a_move.clone(), STREAM), gesture).await;
+        assert_eq!(r["err"]["code"], "control_off", "{r}");
+    }
+    assert!(d.asked("remote.screen.input").is_empty());
+    // A person's click on "조작" turns it on.
+    click(&c, &s, ".live button.control").await;
+    until(
+        &c,
+        &s,
+        "document.querySelector('[data-live]').dataset.control === 'on' ? 1 : null",
+    )
+    .await;
+    assert_eq!(
+        d.wait_asked("remote.screen.control").await[0],
+        json!({ "stream": STREAM })
+    );
+    // A script's events on the picture and its frame are no person's: nothing goes.
+    eval(
+        &c,
+        &s,
+        "(() => { const i = document.querySelector('img.live'); const r = i.getBoundingClientRect(); \
+           const at = { bubbles: true, clientX: r.left + 5, clientY: r.top + 5, button: 0 }; \
+           i.dispatchEvent(new PointerEvent('pointerdown', at)); \
+           i.dispatchEvent(new PointerEvent('pointerup', at)); \
+           i.dispatchEvent(new WheelEvent('wheel', { ...at, deltaY: 100 })); \
+           document.querySelector('.live-frame').dispatchEvent( \
+             new KeyboardEvent('keydown', { bubbles: true, key: 'a', code: 'KeyA' })); \
+           return true; })()",
+        false,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(d.asked("remote.screen.input").is_empty());
+    // A person's click on the picture goes, in the picture's pixels.
+    let (x, y, w, h) = picture_center(&c, &s).await;
+    mouse(&c, &s, "mousePressed", x, y).await;
+    mouse(&c, &s, "mouseReleased", x, y).await;
+    let sent = d.wait_asked("remote.screen.input").await;
+    let down = &sent[0]["events"][0];
+    assert_eq!(sent[0]["stream"], STREAM);
+    assert_eq!(down["type"], "down", "{sent:?}");
+    assert!(
+        (down["x"].as_f64().unwrap() - w / 2.0).abs() <= 1.0,
+        "{down}"
+    );
+    assert!(
+        (down["y"].as_f64().unwrap() - h / 2.0).abs() <= 1.0,
+        "{down}"
+    );
+    // Once a person's input has run out (5 s), a press stops in the browser; a move does not.
+    tokio::time::sleep(Duration::from_millis(5500)).await;
+    let a_press = json!([{ "type": "down", "x": 1, "y": 1 }]);
+    let r = eval(&c, &s, &input(a_press, STREAM), false).await;
+    assert_eq!(r["err"]["code"], "needs_click", "{r}");
+    let asked = d.asked("remote.screen.input").len();
+    let r = eval(&c, &s, &input(a_move.clone(), STREAM), false).await;
+    assert!(r.get("ok").is_some(), "{r}");
+    assert_eq!(d.asked("remote.screen.input").len(), asked + 1);
+    // Another tab comes to the front. The page's own script lets go on blur and when hidden;
+    // here it is kept from hearing of it (as a page whose script failed), so that what is
+    // seen is the browser letting go of every live screen's control by itself (no stream
+    // named: the page's own release always names one).
+    eval(
+        &c,
+        &s,
+        "(() => { const stop = (e) => e.stopImmediatePropagation();            window.addEventListener('blur', stop, true);            document.addEventListener('visibilitychange', stop, true); return true; })()",
+        false,
+    )
+    .await;
+    let (other, _) = tab_in(&c, &ctx, "about:blank").await;
+    c.send("Target.activateTarget", json!({ "targetId": other }), None)
+        .await
+        .unwrap();
+    for _ in 0..50 {
+        if d.asked("remote.screen.release")
+            .iter()
+            .any(|p| p.get("stream").is_none())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        d.asked("remote.screen.release")
+            .iter()
+            .any(|p| p.get("stream").is_none()),
+        "{:?}",
+        d.asked("remote.screen.release")
+    );
+    // The page heard it from the browser (pegboard-control).
+    until(
+        &c,
+        &s,
+        "document.querySelector('[data-live]').dataset.control === 'off' ? 1 : null",
+    )
+    .await;
+    // Back in front: input stops in the browser until a person turns control on again.
+    c.send("Target.activateTarget", json!({ "targetId": target }), None)
+        .await
+        .unwrap();
+    tokio::time::sleep(SETTLE).await;
+    let asked = d.asked("remote.screen.input").len();
+    let r = eval(&c, &s, &input(a_move, STREAM), true).await;
+    assert_eq!(r["err"]["code"], "control_off", "{r}");
+    assert_eq!(d.asked("remote.screen.input").len(), asked);
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "document.querySelector('[data-live]').dataset.control",
+            false
+        )
+        .await,
+        json!("off")
+    );
+}
+
+/// The live screen is images only: chrome://pegboard/live/<stream>/<n> as `img` (nothing else
+/// in its frame, no canvas, video, frame or field), served as image/jpeg with the page's CSP
+/// and never cached (no-cache; chrome:// responses do not enter the HTTP cache: no-store
+/// would need an upstream line, design 3a). What the daemon gives that is not a JPEG, and a
+/// path of any other form, is no image.
+#[tokio::test]
+#[ignore]
+async fn live_frames_are_images_only_and_never_cached() {
+    let Some(f) = Fork::start(&[], None).await else {
+        return;
+    };
+    let (owner, events) = f.owner().await;
+    let ctx = person_context(&owner).await;
+    let jpeg = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let d = FakeDaemon::start(
+        owner.clone(),
+        events,
+        screen_daemon("n", &["use", "screen.view"], jpeg.clone()),
+    );
+    let c = f.session().await;
+    let (_, s) = tab_in(&c, &ctx, "about:blank").await;
+    let mut net = c.events();
+    c.send("Network.enable", json!({}), Some(&s)).await.unwrap();
+    c.navigate(&s, &format!("{PAGE}{VIEW}")).await.unwrap();
+    until(&c, &s, FRAMES_SHOWN).await;
+    let mut live = Vec::new();
+    while let Ok(e) = net.try_recv() {
+        if e.method == "Network.responseReceived" && e.session_id.as_deref() == Some(&s) {
+            let url = e.params["response"]["url"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            if url.starts_with(&format!("{PAGE}live/")) {
+                live.push(e.params["response"].clone());
+            }
+        }
+    }
+    assert!(!live.is_empty());
+    for r in &live {
+        let header = |name: &str| {
+            r["headers"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.as_str().unwrap_or("").to_string())
+                .unwrap_or_default()
+        };
+        assert_eq!(header("content-type"), "image/jpeg", "{r}");
+        assert_eq!(header("cache-control"), "no-cache", "{r}");
+        assert!(
+            header("content-security-policy").contains("default-src 'none'"),
+            "{r}"
+        );
+        assert_eq!(r["fromDiskCache"], json!(false), "{r}");
+        assert!(
+            r["url"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{PAGE}live/{STREAM}/")),
+            "{r}"
+        );
+    }
+    // Images only, in a frame of their own.
+    let shape = eval(
+        &c,
+        &s,
+        "(() => { const l = document.querySelector('[data-live]'); \
+           return { kids: [...l.querySelector('.live-frame').children].map(e => e.tagName), \
+                    other: l.querySelectorAll('canvas, video, iframe, object, embed, input, textarea').length, \
+                    src: l.querySelector('img.live').src }; })()",
+        false,
+    )
+    .await;
+    assert_eq!(shape["kids"], json!(["IMG"]), "{shape}");
+    assert_eq!(shape["other"], json!(0), "{shape}");
+    assert!(shape["src"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("{PAGE}live/{STREAM}/")));
+    let load = |path: &str| {
+        format!(
+            "new Promise(ok => {{ const i = new Image(); i.onload = () => ok('loaded'); \
+               i.onerror = () => ok('error'); i.src = {}; }})",
+            json!(path)
+        )
+    };
+    // Not a JPEG from the daemon: no image.
+    jpeg.store(false, std::sync::atomic::Ordering::SeqCst);
+    let asked = d.asked("remote.screen.frame").len();
+    assert_eq!(
+        eval(&c, &s, &load(&format!("live/{STREAM}/999999990")), false).await,
+        json!("error")
+    );
+    assert!(d.asked("remote.screen.frame").len() > asked);
+    jpeg.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        eval(&c, &s, &load(&format!("live/{STREAM}/999999991")), false).await,
+        json!("loaded")
+    );
+    // Paths of another form: no image, and the daemon is not asked for them.
+    for bad in [
+        "live/v_0123456789ABCDEF/1".to_string(),
+        "live/v_0123456789abcde/1".to_string(),
+        "live/w_0123456789abcdef/1".to_string(),
+        format!("live/{STREAM}/0"),
+        format!("live/{STREAM}/01"),
+        format!("live/{STREAM}/1234567890"),
+        format!("live/{STREAM}/1.jpg"),
+        format!("live/{STREAM}/1/x"),
+        format!("live/{STREAM}"),
+        "live/../frame/x".to_string(),
+    ] {
+        let before: Vec<Value> = d.asked("remote.screen.frame");
+        assert_eq!(
+            eval(&c, &s, &load(&bad), false).await,
+            json!("error"),
+            "{bad}"
+        );
+        let after = d.asked("remote.screen.frame");
+        assert!(
+            !after[before.len()..].iter().any(|p| p["n"]
+                .as_u64()
+                .is_some_and(|n| n == 0 || n > 999_999_999)
+                || p["stream"] != STREAM),
+            "{bad}: {after:?}"
+        );
+    }
+}
+
+/// "[원격] <relay name> · <session id>" stands above the live picture, outside its frame,
+/// as text (a relay name like markup stays text and runs nothing), with or without control.
+#[tokio::test]
+#[ignore]
+async fn remote_header_strip_is_outside_the_image() {
+    let jpeg = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let Some((_f, c, s, _d, _o, _t, _ctx)) = live_page(screen_daemon(
+        EVIL,
+        &["use", "screen.view", "screen.input"],
+        jpeg,
+    ))
+    .await
+    else {
+        return;
+    };
+    tokio::time::sleep(SETTLE).await;
+    let look = "(() => { const l = document.querySelector('[data-live]'); \
+                  const strip = l.querySelector('.live-strip'); const f = l.querySelector('.live-frame'); \
+                  const a = strip.getBoundingClientRect(); const b = f.getBoundingClientRect(); \
+                  return { text: strip.textContent, kids: strip.children.length, \
+                           inFrame: f.contains(strip), above: a.bottom <= b.top, \
+                           visible: a.height > 0 && getComputedStyle(strip).visibility === 'visible', \
+                           overlap: !(a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right), \
+                           pwned: window.pwned === 1 }; })()";
+    let expected = format!("[원격] office {EVIL} · s_abcdefgh");
+    for on in [false, true] {
+        if on {
+            click(&c, &s, ".live button.control").await;
+            until(
+                &c,
+                &s,
+                "document.querySelector('[data-live]').dataset.control === 'on' ? 1 : null",
+            )
+            .await;
+        }
+        let v = eval(&c, &s, look, false).await;
+        assert_eq!(v["text"], json!(expected), "{v}");
+        assert_eq!(v["kids"], json!(0), "text only: {v}");
+        assert_eq!(v["inFrame"], json!(false), "{v}");
+        assert_eq!(v["above"], json!(true), "{v}");
+        assert_eq!(v["overlap"], json!(false), "{v}");
+        assert_eq!(v["visible"], json!(true), "{v}");
+        assert_eq!(v["pwned"], json!(false), "{v}");
+    }
 }

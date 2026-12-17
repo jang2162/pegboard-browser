@@ -813,6 +813,37 @@ fn parse_event(e: &Value, frame: &Frame) -> Result<Event, &'static str> {
     })
 }
 
+/// Checks a viewer's input events as the remote daemon reads them (their kinds and fields,
+/// at most `MAX_EVENTS`, points inside a `w`×`h` frame), on the viewing device before they
+/// leave it (phase 5 task 10b). The number of events; the reason never quotes a value.
+pub fn check_events(events: &Value, w: u32, h: u32) -> Result<usize, RpcError> {
+    let list = events
+        .as_array()
+        .ok_or_else(|| invalid("events must be a list"))?;
+    if list.is_empty() {
+        return Err(invalid("no event"));
+    }
+    if list.len() > MAX_EVENTS {
+        return Err(rpc(
+            codes::LIMIT_EXCEEDED,
+            format!("at most {MAX_EVENTS} events a call"),
+        ));
+    }
+    let frame = Frame {
+        seq: 0,
+        w,
+        h,
+        jpeg: String::new(),
+        device_width: f64::from(w),
+        device_height: f64::from(h),
+        offset_top: 0.0,
+    };
+    for (i, e) in list.iter().enumerate() {
+        parse_event(e, &frame).map_err(|why| invalid(format!("event {i}: {why}")))?;
+    }
+    Ok(list.len())
+}
+
 /// An optional small whole number within `lo..=hi` (0 when absent).
 fn small(
     o: &Map<String, Value>,
