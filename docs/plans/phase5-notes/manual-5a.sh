@@ -134,6 +134,27 @@ HTML
 <script>document.getElementById('btn').addEventListener('click', () => {
   const el = document.getElementById('clicks'); el.textContent = String(Number(el.textContent) + 1); });</script>
 HTML
+  # 5b: the machine's clock in ms, drawn every frame (a live view's delay = viewer clock - shown).
+  cat > "$site/clock.html" <<'HTML'
+<!doctype html><meta charset="utf-8"><title>clock</title>
+<h1 id="c" style="font: 96px/1 ui-monospace, monospace">0</h1>
+<script>
+const c = document.getElementById('c');
+(function tick() { const d = new Date(); c.textContent = d.toISOString().slice(11, 23); requestAnimationFrame(tick); })();
+</script>
+HTML
+  # 5b: a field to type into through the remote screen, and what reached the page.
+  cat > "$site/form.html" <<'HTML'
+<!doctype html><meta charset="utf-8"><title>form</title>
+<h1>FORM</h1>
+<input id="code" autocomplete="off" style="font-size:32px"> <button id="btn">Send</button>
+<p>sent: <span id="sent"></span> · clicks: <span id="clicks">0</span></p>
+<script>
+document.getElementById('btn').addEventListener('click', () => {
+  document.getElementById('sent').textContent = document.getElementById('code').value;
+  const el = document.getElementById('clicks'); el.textContent = String(Number(el.textContent) + 1); });
+</script>
+HTML
   cat > "$site/off.html" <<'HTML'
 <!doctype html><meta charset="utf-8"><title>off</title>
 <body style="background:#c00;color:#fff"><h1 style="font-size:96px">OFF PAGE</h1>
