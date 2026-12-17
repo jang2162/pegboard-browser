@@ -22,7 +22,7 @@ struct UiMethod {
   bool change;
 };
 
-inline constexpr std::array<UiMethod, 27> kUiMethods = {{
+inline constexpr std::array<UiMethod, 33> kUiMethods = {{
     {"overview", false},
     {"recordings.list", false},
     {"recordings.get", false},
@@ -51,7 +51,24 @@ inline constexpr std::array<UiMethod, 27> kUiMethods = {{
     {"settings.sync.set", true},
     {"policy.local.get", false},
     {"policy.local.set", true},
+    // Phase 5 task 10b: the live remote screen (design 6.6, S38). Their own rules in
+    // UiHandler::HandleRequest: control is a change and holds this page's grant; input
+    // needs that grant, the tab in front and, for a press, a person's input; release and
+    // close are never refused. Frames come by the data source's live/ path.
+    {"remote.screen.open", false},
+    {"remote.screen.frame", false},
+    {"remote.screen.control", true},
+    {"remote.screen.release", false},
+    {"remote.screen.input", true},
+    {"remote.screen.close", false},
 }};
+
+// The live remote screen's methods the handler treats on their own.
+inline constexpr std::string_view kScreenFrame = "remote.screen.frame";
+inline constexpr std::string_view kScreenControl = "remote.screen.control";
+inline constexpr std::string_view kScreenRelease = "remote.screen.release";
+inline constexpr std::string_view kScreenInput = "remote.screen.input";
+inline constexpr std::string_view kScreenClose = "remote.screen.close";
 
 // The method named `name`; none for one the page may not call.
 inline std::optional<UiMethod> FindUiMethod(std::string_view name) {
