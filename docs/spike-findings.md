@@ -2020,3 +2020,16 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 컨테이너 확인: 인증서 파일로 띄운 이미지에 `account add` → 바깥의 `pegboard login --bootstrap --ca-file` → `whoami`, 감사 `account.add`, `bootstrap`, `auth.ok`, `check` 0, `backup` 0. 기본 CMD(`--plain-http --trust-proxy`)는 경고 줄을 내고 `health`가 0. 사용자는 `nonroot`.
 - `docker compose config`, `caddy validate`(caddy 2.8.4) 통과.
 - linux/amd64: 개발 기기의 docker CLI에 buildx가 없어 옛 빌더가 `--platform`의 중간 이미지를 찾지 못했고(`does not provide the specified platform`), amd64 컨테이너 안의 직접 빌드는 qemu 에뮬레이션에서 `aws-lc-sys`를 컴파일하던 `cc`가 SIGSEGV로 죽었다. 코드 문제가 아니라 에뮬레이션 문제로 보고, amd64 이미지는 서버 머신에서 직접 빌드한다(그 머신의 아키텍처로 된다).
+
+### canary 5: Chromium `156.0.8078.157`로 손으로 옮기기와 canary 5a (2026-12-17)
+
+- 대상: VersionHistory(mac/extended)에 156 판(`.149` 12-08, `.157` 12-15)과 160 판(`.20` 12-09, `.45` 12-16)이 함께 있다. `rebase.sh run`의 `preflight`는 `latest.json`의 가장 새 판(160)만 받으므로 `.157`은 3d 작업 2처럼 손으로 옮겼다(브랜치 `rebase/156.0.8078.157`, `CHROMIUM_VERSION` 커밋 하나). 블로그의 CVE: `.149` Critical 3·High 21·Medium 1, `.157` Critical 1·High 7·Medium 1.
+- 날마다의 `check`가 트리를 보지 못했다(`tree: no-tree`): 저장소 본 사본에 `target/dev.env`가 없었다. 판 조회와 늦음 알림만 됐다.
+- `fetch.sh` **365초**(태그 받기 + `gclient sync -D`), `PEGBOARD_APPLY_FORCE=1 apply.sh` **34초**, 패치 12커밋 모두 깨끗이(충돌 0, 3-way 0). `budget.sh` 그대로(업스트림 파일 27, 203줄). `clipboard-mac-seqno.patch`는 유지(156).
+- **개발 빌드 1시간 52분 16초**(6736초, `-j 8`), **배포 빌드 2시간 0분 5초**(7205초, `-j 8`). 작업 2(1시간 39분 + 1시간 25분)보다 길다: 이 기기의 OS 업데이트로 macOS SDK 경로가 바뀌어 배포 산출 디렉터리도 거의 빈 상태로 다시 만들었다.
+- 시험 기기(개발 앱 `.157`, Sparkle 포함, `remote-test.sh`): `fork-core` **392 통과, 0 실패**(1485초), `fork-cli` **16 통과, 0 실패**(61초). 저장소 스크립트 시험: `test_release.sh` 72/72, `test_rebase.sh` 49/49, `test_remote_test.sh` 9/9, `test_release_args.sh`, `test_appcast.py`, `test_upstream.py`, `test_rebrand_strings.py`, `test_copy_webui_logos.py` 통과.
+- `release.sh preflight 5`: 처음에 4개 실패. 본 사본의 `vendor/`(Sparkle, agent-browser)가 비어 있었고, 그 탓에 업데이트 키 서명 두 항목도 실패로 나왔다. `scripts/fetch-sparkle.sh`, `scripts/fetch-agent-browser.sh --locked`(체크섬 맞음) 뒤 PASS, 키체인 창 없음.
+- `PEGBOARD_RELEASE_TO=dmg release.sh canary 5`: package 55초, notarize 84초(`Accepted`, 문제 0), dmg 104초(`Accepted`, 문제 0). DMG `Pegboard-156.0.8078.157-pb.5.dmg` 206 MB, SHA-256 `e08ef6becdffa3a345f7bc8177b4e3a5bf052c973341d4b65446bdef35bb236e`. 안의 앱 `PegboardVersion` `156.0.8078.157-pb.5`, `spctl` "Notarized Developer ID".
+- 시험 기기 `e2e_release`(DMG에서 꺼낸 서명 앱, `browser/rebase/suites`에 한 줄을 임시로 더해 `remote-test.sh`로): **6/6 통과**(92초).
+- `--dry-run` 뒤 게시(사용자 승인 2026-12-17): 107초(Pages 46초 포함). 프리릴리스 `v156.0.8078.157-pb.5`(대상 커밋 `2c77836`), appcast 항목 5 `canary`, `pegboard:highest` 4 → 5, 항목 4(stable) 그대로. 따로 확인: 공개 주소에서 다시 받은 DMG의 SHA-256이 같음, Pages의 `appcast.xml`이 `gh-pages`와 바이트까지 같고 `appcast.py check --signed` 통과.
+
