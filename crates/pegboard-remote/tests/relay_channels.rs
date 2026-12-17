@@ -1396,3 +1396,119 @@ async fn screen_streams_are_capped_per_device_and_relay() {
     }
     assert!(opened.is_some(), "the freed place is taken again");
 }
+
+/// A viewing device that goes silent loses its stream, and the control it turned on, after
+/// the idle limit, although the daemon keeps answering the relay's polls with frames; a
+/// device that keeps sending credit keeps its stream.
+#[tokio::test]
+async fn a_silent_screen_device_loses_control_after_the_idle_limit() {
+    let rig = Rig::with(
+        Opts {
+            check_binary: None,
+            stream_idle: Duration::from_millis(1500),
+            ..Opts::default()
+        },
+        None,
+    )
+    .await;
+    let d = device_with(
+        &rig,
+        "laptop-2",
+        &[Level::Use, Level::ScreenView, Level::ScreenInput],
+    )
+    .await;
+    let info = session_of(&rig, &d).await;
+    let sid = info["id"].as_str().unwrap().to_string();
+    let id = SessionId(sid.clone());
+
+    // Sends credit every 300 ms for 3 s: still open, control still on.
+    let mut s = screen_of(&rig, &d, &sid).await;
+    cast_open(&rig.fake).await;
+    ask_screen(&mut s, "screen.control", json!({ "on": true }))
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        push(&rig.fake);
+        s.send_credit(1).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert!(rig.fake.screen.control.is_on(&id));
+    assert!(!rig.audit().contains("screen.control.off"));
+
+    // Silent from here; the daemon's frames keep the relay's polls answered.
+    let t0 = std::time::Instant::now();
+    while rig.fake.screen.control.is_on(&id) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "a silent device kept control"
+        );
+        push(&rig.fake);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let audit = rig.audit();
+    assert!(
+        audit.contains("screen.control.off") && audit.contains("idle"),
+        "{audit}"
+    );
+}
+
+/// `screen.input` may name the tab of the frame the device shows: the relay checks it as a
+/// tab's id and passes it on, and the daemon refuses the input when its screen shows
+/// another tab (design 3a-98).
+#[tokio::test]
+async fn screen_input_carries_the_tab_the_device_sees() {
+    let rig = Rig::new().await;
+    let d = device_with(
+        &rig,
+        "laptop-2",
+        &[Level::Use, Level::ScreenView, Level::ScreenInput],
+    )
+    .await;
+    let info = session_of(&rig, &d).await;
+    let sid = info["id"].as_str().unwrap().to_string();
+    let mut s = screen_of(&rig, &d, &sid).await;
+    cast_open(&rig.fake).await;
+    ask_screen(&mut s, "screen.control", json!({ "on": true }))
+        .await
+        .unwrap();
+    let click = |target: Value| json!({ "targetId": target, "events": [{ "type": "click", "x": 640, "y": 400 }] });
+    let passed = || {
+        rig.fake
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _)| m == "screen.input")
+            .map(|(_, p)| p.clone())
+            .collect::<Vec<_>>()
+    };
+    // The tab shown: passed on with it, and taken.
+    let r = ask_screen(&mut s, "screen.input", click(json!(FAKE_TARGET)))
+        .await
+        .unwrap();
+    assert_eq!(r["logged"], 1);
+    assert_eq!(passed().last().unwrap()["targetId"], FAKE_TARGET);
+    // Another tab: the daemon refuses it, nothing is pressed.
+    let pressed = rig.fake.casts.sent_of("Input.dispatchMouseEvent").len();
+    let e = ask_screen(
+        &mut s,
+        "screen.input",
+        click(json!("FEDCBA9876543210FEDCBA9876543210")),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, codes::TAB_GONE);
+    assert_eq!(
+        rig.fake.casts.sent_of("Input.dispatchMouseEvent").len(),
+        pressed
+    );
+    // Not a tab's id: refused by the relay, never at the daemon.
+    let n = passed().len();
+    for bad in [json!("../x"), json!(7), json!("A".repeat(65))] {
+        let e = ask_screen(&mut s, "screen.input", click(bad.clone()))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, codes::INVALID_PARAMS, "{bad}");
+    }
+    assert_eq!(passed().len(), n);
+}

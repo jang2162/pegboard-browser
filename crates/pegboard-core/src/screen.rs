@@ -7,7 +7,11 @@
 //!   brought to the front first (a background tab draws nothing, gate G7). Each frame is
 //!   acknowledged no sooner than `FRAME_GAP` after the one before, so the browser sends at
 //!   most 10 a second; only the latest is kept. A screencast nobody asked for in
-//!   `CAST_IDLE` stops.
+//!   `CAST_IDLE` stops. The browser sends a frame only when the page draws: a page that
+//!   drew before the screencast began and stays still sends none, so while the first frame
+//!   has not come the daemon has the tab redrawn (`Page.captureScreenshot`, its picture
+//!   dropped) after `FIRST_FRAME_NUDGE`, then every `NUDGE_EVERY`, `MAX_NUDGES` times at
+//!   most (design 3a-83).
 //! - **Control** (`screen.control {on: true}`): while it is on, every agent command of the
 //!   session is refused with `human_control` (`command.exec`, and the session proxy for a
 //!   client's own CDP). It is a lease: the session's `screen.next` and `screen.input` renew
@@ -48,6 +52,11 @@ pub const CONTROL_LEASE: Duration = Duration::from_secs(6);
 pub const MAX_EVENTS: usize = 60;
 /// The largest frame kept (decoded JPEG bytes).
 pub const MAX_FRAME_BYTES: usize = 2 << 20;
+/// Without a first frame this long after the screencast started, the tab is redrawn.
+pub const FIRST_FRAME_NUDGE: Duration = Duration::from_millis(300);
+/// Then again this often, `MAX_NUDGES` times in all.
+pub const NUDGE_EVERY: Duration = Duration::from_millis(1000);
+pub const MAX_NUDGES: u32 = 3;
 /// The screencast's settings (design S14, as the recording's).
 fn cast_params() -> Value {
     json!({ "format": "jpeg", "quality": 60, "maxWidth": 1280, "everyNthFrame": 1 })
@@ -465,11 +474,15 @@ impl Screen {
     }
 
     /// `screen.input`: the events, in order, to the tab the screen shows, while it is one of
-    /// the session's `targets`. What to log.
+    /// the session's `targets` and, when the viewer names the tab its frame showed
+    /// (`target`), that tab (another view of the session may have switched the screencast
+    /// to another tab: what a person typed never lands in a tab they do not see). What to
+    /// log.
     pub async fn input(
         &self,
         id: &SessionId,
         targets: &[String],
+        target: Option<&str>,
         device: &str,
         events: &Value,
     ) -> Result<Logged, RpcError> {
@@ -491,6 +504,10 @@ impl Screen {
         // A tab that left the session (another group, closed) gets no input.
         if !targets.contains(&cast.target) {
             self.forget(id, &cast);
+            return Err(tab_gone());
+        }
+        // The screen shows another tab than the one the person sees.
+        if target.is_some_and(|t| t != cast.target) {
             return Err(tab_gone());
         }
         let frame = cast
@@ -535,8 +552,25 @@ impl Screen {
     }
 }
 
+/// Has the tab drawn again: a screenshot's forced redraw is a change the screencast sends
+/// (its picture is not used). Not waited for.
+fn nudge(caster: &Arc<dyn Caster>) {
+    let caster = caster.clone();
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(
+            MAX_WAIT,
+            caster.send(
+                "Page.captureScreenshot",
+                json!({ "format": "jpeg", "quality": 10 }),
+            ),
+        )
+        .await;
+    });
+}
+
 /// Takes the browser's frames: the latest kept, each acknowledged no sooner than
-/// `FRAME_GAP` after the last; ends when the frames do or nobody asked for `idle`.
+/// `FRAME_GAP` after the last; ends when the frames do or nobody asked for `idle`. Until
+/// the first frame comes, the tab is redrawn now and then (`nudge`).
 async fn run_cast(
     caster: Arc<dyn Caster>,
     mut frames: mpsc::UnboundedReceiver<RawFrame>,
@@ -545,24 +579,60 @@ async fn run_cast(
     asked: Arc<Mutex<Instant>>,
     idle: Duration,
 ) {
+    let debug = crate::testenv::hooks();
+    let started = Instant::now();
     let mut last_ack: Option<Instant> = None;
     let idle_over = || asked.lock().unwrap().elapsed() >= idle;
+    // While the first frame has not come: when to redraw next, and how often it was.
+    let mut first = true;
+    let mut next_nudge = started + FIRST_FRAME_NUDGE;
+    let mut nudges = 0;
     loop {
-        let tick = Duration::from_millis(250).min(idle);
+        let mut tick = Duration::from_millis(250).min(idle);
+        if first && nudges < MAX_NUDGES {
+            tick = tick.min(next_nudge.saturating_duration_since(Instant::now()));
+        }
         let raw = tokio::select! {
             f = frames.recv() => match f {
                 Some(f) => f,
                 None => return,
             },
             _ = tokio::time::sleep(tick) => {
+                if first && nudges < MAX_NUDGES && Instant::now() >= next_nudge {
+                    nudges += 1;
+                    if debug {
+                        eprintln!(
+                            "pegboard: screen: no frame {} ms after the screencast began: redraw {nudges}",
+                            started.elapsed().as_millis()
+                        );
+                    }
+                    nudge(&caster);
+                    next_nudge = Instant::now() + NUDGE_EVERY;
+                }
                 if idle_over() {
                     break;
                 }
                 continue;
             }
         };
-        if let Some(f) = checked_frame(&raw, &seq) {
-            tx.send_replace(Some(Arc::new(f)));
+        if first {
+            first = false;
+            if debug {
+                eprintln!(
+                    "pegboard: screen: first frame {} ms after the screencast began ({nudges} redraws)",
+                    started.elapsed().as_millis()
+                );
+            }
+        }
+        match checked_frame(&raw, &seq) {
+            Some(f) => {
+                tx.send_replace(Some(Arc::new(f)));
+            }
+            None if debug => eprintln!(
+                "pegboard: screen: a frame was dropped ({} base64 bytes; not a JPEG or too big)",
+                raw.data.len()
+            ),
+            None => {}
         }
         if let Some(at) = last_ack {
             tokio::time::sleep_until(at + FRAME_GAP).await;
@@ -1092,14 +1162,19 @@ pub async fn screen_method(
                 screen.set_control(&id, true).await
             }
             "screen.input" => {
-                let o = object(p, &["sessionId", "device", "events"])?;
+                let o = object(p, &["sessionId", "device", "events", "targetId"])?;
                 let id = session_param(o)?;
                 let device = device_param(o)?;
+                let target = match o.get("targetId") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(t)) => Some(t.as_str()),
+                    Some(_) => return Err(invalid("targetId must be a tab's id")),
+                };
                 let Ok(targets) = sessions.targets(&id) else {
                     return Err(no_session(&id.0));
                 };
                 let events = o.get("events").unwrap_or(&Value::Null);
-                let logged = screen.input(&id, &targets, &device, events).await?;
+                let logged = screen.input(&id, &targets, target, &device, events).await?;
                 let n = logged.inputs.len();
                 if n > 0 {
                     sessions.log_input(&id, &logged.target, logged.inputs);
@@ -1178,6 +1253,18 @@ impl CastOpener for LinkCasts {
                         return
                     }
                     ("Inspector.detached", Some(s)) if s == mine => return,
+                    ("Page.screencastVisibilityChanged", Some(s))
+                        if s == mine && crate::testenv::hooks() =>
+                    {
+                        eprintln!(
+                            "pegboard: screen: the browser says the tab is {}",
+                            if p["visible"] == true {
+                                "visible"
+                            } else {
+                                "hidden"
+                            }
+                        );
+                    }
                     _ => {}
                 }
             }

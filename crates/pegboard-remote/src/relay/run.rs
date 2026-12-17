@@ -1228,7 +1228,9 @@ impl Served<'_> {
 
     /// The `screen` channel: the device's requests answered, the daemon's frames passed on
     /// against the device's credit (the latest kept meanwhile). Control the stream turned on
-    /// ends with it.
+    /// ends with it. Idle is counted from the device's last record (a request or credit),
+    /// not from the daemon's answers, which come every 2 s at most: a device gone silent
+    /// does not keep control.
     async fn screen(
         &self,
         mut session: Session,
@@ -1242,6 +1244,8 @@ impl Served<'_> {
         };
         let mut screen = ScreenStream::new(self.ctx(levels));
         let mut next = Some(first);
+        let idle = self.shared.opts.stream_idle;
+        let mut heard = tokio::time::Instant::now();
         let why = loop {
             if let Some(msg) = next.take() {
                 let Ok(req) = serde_json::from_slice::<Request>(&msg) else {
@@ -1265,13 +1269,15 @@ impl Served<'_> {
                 }
             }
             tokio::select! {
-                r = recv_record(&mut session, &mut rx, Some(self.shared.opts.stream_idle)) => {
+                r = recv_record(&mut session, &mut rx, None) => {
+                    heard = tokio::time::Instant::now();
                     match r {
                         Ok(Record::Message(m)) => next = Some(m),
                         Ok(Record::Credit(n)) => credit.add(n),
                         Err(why) => break why,
                     }
                 }
+                _ = tokio::time::sleep_until(heard + idle) => break "idle".to_string(),
                 p = screen.polled() => {
                     match self.still_allowed() {
                         Ok(l) => screen.levels(l).await,

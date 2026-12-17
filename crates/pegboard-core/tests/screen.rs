@@ -16,7 +16,7 @@ use pegboard_core::paths::paths_in;
 use pegboard_core::proxy::server::{ProxyServer, Upstream, UpstreamConn};
 use pegboard_core::screen::{
     screen_method, write_inputs, CastOpener, Caster, HumanControl, Opened, RawFrame, Screen,
-    ScreenSessions,
+    ScreenSessions, MAX_NUDGES,
 };
 use pegboard_protocol::{codes, RpcError, SessionId};
 use serde_json::{json, Value};
@@ -740,5 +740,121 @@ async fn ending_a_session_does_not_wait_for_an_open() {
     .await
     .unwrap()
     .unwrap_err();
+    assert_eq!(e.code, codes::INVALID_PARAMS);
+}
+
+/// A page that drew before the screencast began and stays still sends no frame (the
+/// browser sends one only when the page draws): the daemon has the tab redrawn until the
+/// first frame comes, a few times at most, and never once frames come.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_still_page_is_redrawn_until_its_first_frame() {
+    let shots = |rig: &Rig| rig.casts.sent_of("Page.captureScreenshot").len();
+    // The fake draws only when asked to redraw, as a still page.
+    let rig = Rig::new(Arc::new(HumanControl::default()));
+    let asking = rig.call(
+        "screen.next",
+        json!({ "sessionId": SID, "after": 0, "maxWaitMs": 2000 }),
+    );
+    let drawing = async {
+        for _ in 0..150 {
+            if shots(&rig) > 0 {
+                rig.casts.push();
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the tab was never redrawn");
+    };
+    let (v, ()) = tokio::join!(asking, drawing);
+    let v = v.unwrap();
+    assert!(v["jpeg"].is_string(), "{v}");
+    // Once a frame came: no more redraws, though the page stays still.
+    let n = shots(&rig);
+    assert_eq!(n, 1);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(shots(&rig), n, "redrawn after the first frame");
+
+    // A page that draws at once is never redrawn.
+    let rig = Rig::new(Arc::new(HumanControl::default()));
+    rig.shown().await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(shots(&rig), 0);
+
+    // A tab that never draws: a few redraws, then the daemon stops asking.
+    let rig = Rig::new(Arc::new(HumanControl::default()));
+    let v = rig
+        .call(
+            "screen.next",
+            json!({ "sessionId": SID, "after": 0, "maxWaitMs": 2000 }),
+        )
+        .await
+        .unwrap();
+    assert!(v.get("jpeg").is_none(), "{v}");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(shots(&rig), MAX_NUDGES as usize);
+}
+
+/// Two views of one session on different tabs: the screencast follows the one that asked
+/// last, and input that names the tab its frame showed is refused once the screen shows
+/// another, so what a person types never lands in a tab they do not see (design 3a-98).
+#[tokio::test(flavor = "multi_thread")]
+async fn input_for_a_tab_the_screen_no_longer_shows_is_refused() {
+    const T2: &str = "FEDCBA9876543210FEDCBA9876543210";
+    let rig = Rig::new(Arc::new(HumanControl::default()));
+    rig.sessions.tabs.lock().unwrap().push(T2.into());
+    // View A shows T1.
+    let asking = rig.call(
+        "screen.next",
+        json!({ "sessionId": SID, "targetId": T1, "after": 0, "maxWaitMs": 2000 }),
+    );
+    let feeding = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        rig.casts.push();
+    };
+    let (a, ()) = tokio::join!(asking, feeding);
+    assert_eq!(a.unwrap()["targetId"], T1);
+    rig.call("screen.control", json!({ "sessionId": SID, "on": true }))
+        .await
+        .unwrap();
+    let typing = |target: &str| {
+        json!({ "sessionId": SID, "device": DEVICE, "targetId": target,
+                "events": [{ "type": "keydown", "key": "a", "code": "KeyA", "text": "a" }] })
+    };
+    assert_eq!(
+        rig.call("screen.input", typing(T1)).await.unwrap()["logged"],
+        1
+    );
+    let keys = || rig.casts.sent_of("Input.dispatchKeyEvent").len();
+    let before = keys();
+    assert_eq!(before, 1);
+
+    // View B asks for T2: the screencast moves there.
+    let asking = rig.call(
+        "screen.next",
+        json!({ "sessionId": SID, "targetId": T2, "after": 0, "maxWaitMs": 2000 }),
+    );
+    let feeding = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        rig.casts.push();
+    };
+    let (b, ()) = tokio::join!(asking, feeding);
+    assert_eq!(b.unwrap()["targetId"], T2);
+
+    // A's person, still seeing T1, types: refused, nothing reaches the browser or the log.
+    let logged = rig.sessions.logged.lock().unwrap().len();
+    let e = rig.call("screen.input", typing(T1)).await.unwrap_err();
+    assert_eq!(e.code, codes::TAB_GONE);
+    assert_eq!(keys(), before);
+    assert_eq!(rig.sessions.logged.lock().unwrap().len(), logged);
+    // B's input names T2 and goes; input without a tab goes to the tab shown, as before.
+    rig.call("screen.input", typing(T2)).await.unwrap();
+    let mut plain = typing(T2);
+    plain.as_object_mut().unwrap().remove("targetId");
+    rig.call("screen.input", plain).await.unwrap();
+    assert_eq!(keys(), before + 2);
+    // A tab's id that is not a string is refused.
+    let mut odd = typing(T2);
+    odd["targetId"] = json!(7);
+    let e = rig.call("screen.input", odd).await.unwrap_err();
     assert_eq!(e.code, codes::INVALID_PARAMS);
 }

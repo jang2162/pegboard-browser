@@ -5,9 +5,11 @@
 //! - `screen.open {sessionId, targetId?}` (level `screen.view`): the stream shows that
 //!   session (its own only: another's is `session_not_found`, design 3a-31), the tab named or
 //!   the one the daemon shows. Asked again: another tab of the same session.
-//! - `screen.control {on}` and `screen.input {events}` (also level `screen.input`): passed to
-//!   the daemon for the stream's session, `screen.input` with the device's ID for the action
-//!   log. A `sessionId` they carry must be the stream's.
+//! - `screen.control {on}` and `screen.input {events, targetId?}` (also level
+//!   `screen.input`): passed to the daemon for the stream's session, `screen.input` with the
+//!   device's ID for the action log. A `sessionId` they carry must be the stream's.
+//!   `targetId` is the tab of the frame the device shows: the daemon refuses the input with
+//!   `tab_gone` when its screen shows another tab (design 3a-98).
 //!
 //! The relay sends (notices): `screen.frame {seq, w, h, jpeg, targetId}` only against credit
 //! (records `0x10`: the device gives 2, then 1 a frame it drew; without credit only the
@@ -138,14 +140,16 @@ pub fn decide(ctx: &Ctx, bound: Option<&str>, req: &Request) -> Result<Step, Rpc
         }
         "screen.input" if input => {
             let session = stream_session(ctx, bound, p)?;
-            // Only the events are passed on, with the device the end-to-end channel proved.
+            let target = target_param(p)?;
+            // Only the events and the tab (checked) are passed on, with the device the
+            // end-to-end channel proved.
             let events = p.get("events").cloned().unwrap_or(Value::Null);
-            ctx.link
-                .call(
-                    "screen.input",
-                    json!({ "sessionId": session, "device": ctx.peer.device, "events": events }),
-                )
-                .map(Step::Answer)
+            let mut q =
+                json!({ "sessionId": session, "device": ctx.peer.device, "events": events });
+            if let Some(t) = target {
+                q["targetId"] = t.into();
+            }
+            ctx.link.call("screen.input", q).map(Step::Answer)
         }
         _ => Err(unknown_method(m)),
     }

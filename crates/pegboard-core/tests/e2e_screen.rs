@@ -134,7 +134,8 @@ fn e2e_remote_screen_input_pauses_the_agent_and_logs_no_text() {
             events.push(json!({ "type": "keydown", "key": c.to_string(), "code": "KeyA", "text": c.to_string() }));
             events.push(json!({ "type": "keyup", "key": c.to_string(), "code": "KeyA" }));
         }
-        rig.frame(&id, f["seq"].as_u64().unwrap()).await;
+        // No second frame is waited for: the form stays still, and a still page sends none
+        // (the input is placed on the latest frame, this one).
         rig.ok(
             "screen.input",
             json!({ "sessionId": id, "device": "d_abcdefghijk23456", "events": events }),
