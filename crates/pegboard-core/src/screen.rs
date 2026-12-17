@@ -17,8 +17,8 @@
 //!   as many a second; coordinates in the latest frame's pixels. What a person did is logged
 //!   by kind, place and count, never the keys' text; an error never quotes an event.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -135,6 +135,15 @@ impl HumanControl {
         self.leases.lock().unwrap().remove(id).is_some()
     }
 
+    /// What an agent command of the session gets: `human_control` while a person controls
+    /// it (`command.exec` asks this).
+    pub fn check_agent(&self, id: &SessionId) -> Result<(), RpcError> {
+        if self.is_on(id) {
+            return Err(human_control());
+        }
+        Ok(())
+    }
+
     /// Renews the session's lease if it is still on.
     fn renew(&self, id: &SessionId) {
         if self.is_on(id) {
@@ -211,34 +220,49 @@ impl Cast {
     }
 }
 
-/// A session's input allowance: `MAX_EVENTS` a second, at most `MAX_EVENTS` saved up.
-struct Bucket {
-    tokens: f64,
-    at: Instant,
+/// A session's input allowance: at most `MAX_EVENTS` in any one second (a sliding window
+/// of the calls let through).
+#[derive(Default)]
+struct Window {
+    sent: VecDeque<(Instant, usize)>,
 }
 
-impl Bucket {
-    fn take(&mut self, n: usize) -> bool {
-        let now = Instant::now();
-        let cap = MAX_EVENTS as f64;
-        self.tokens = (self.tokens + now.duration_since(self.at).as_secs_f64() * cap).min(cap);
-        self.at = now;
-        if self.tokens < n as f64 {
+impl Window {
+    fn take(&mut self, n: usize, now: Instant) -> bool {
+        while self
+            .sent
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= Duration::from_secs(1))
+        {
+            self.sent.pop_front();
+        }
+        let used: usize = self.sent.iter().map(|(_, k)| k).sum();
+        if used + n > MAX_EVENTS {
             return false;
         }
-        self.tokens -= n as f64;
+        self.sent.push_back((now, n));
         true
     }
+}
+
+/// A session's screencast being opened: one at a time a session; `ended` once the session
+/// ended (what the open makes is then dropped).
+#[derive(Default)]
+struct Opening {
+    turn: tokio::sync::Mutex<()>,
+    ended: AtomicBool,
 }
 
 /// The daemon's remote screens: one screencast a session at most.
 pub struct Screen {
     pub control: Arc<HumanControl>,
     opener: Arc<dyn CastOpener>,
-    casts: tokio::sync::Mutex<HashMap<SessionId, Arc<Cast>>>,
+    /// Held only to look up, put in or take out: never across a browser round trip.
+    casts: Mutex<HashMap<SessionId, Arc<Cast>>>,
+    opening: Mutex<HashMap<SessionId, Arc<Opening>>>,
     /// Frame numbers, across the daemon's screencasts (a new one goes on counting).
     seq: Arc<AtomicU64>,
-    buckets: Mutex<HashMap<SessionId, Bucket>>,
+    windows: Mutex<HashMap<SessionId, Window>>,
     cast_idle: Duration,
 }
 
@@ -261,28 +285,54 @@ impl Screen {
         Screen {
             control,
             opener,
-            casts: tokio::sync::Mutex::new(HashMap::new()),
+            casts: Mutex::new(HashMap::new()),
+            opening: Mutex::new(HashMap::new()),
             seq: Arc::new(AtomicU64::new(0)),
-            buckets: Mutex::new(HashMap::new()),
+            windows: Mutex::new(HashMap::new()),
             cast_idle,
         }
     }
 
-    /// The session ended: its control and its screencast end with it.
+    /// The session ended: its control and its screencast end with it, at once (an open
+    /// under way is not waited for: what it makes is dropped).
     pub async fn end_session(&self, id: &SessionId) {
         self.control.turn_off(id);
-        self.buckets.lock().unwrap().remove(id);
-        self.casts.lock().await.remove(id);
+        self.windows.lock().unwrap().remove(id);
+        // First: an open that finishes from here on does not put its screencast in.
+        if let Some(o) = self.opening.lock().unwrap().remove(id) {
+            o.ended.store(true, Ordering::SeqCst);
+        }
+        let cast = self.casts.lock().unwrap().remove(id);
+        drop(cast);
+    }
+
+    /// Forgets the session's screencast if it is still `cast`.
+    fn forget(&self, id: &SessionId, cast: &Arc<Cast>) {
+        let mut casts = self.casts.lock().unwrap();
+        if casts.get(id).is_some_and(|c| Arc::ptr_eq(c, cast)) {
+            casts.remove(id);
+        }
     }
 
     /// The session's live screencast of `target`, started when there is none (an earlier
-    /// one of another tab ends).
+    /// one of another tab ends). Other sessions are not held up while it opens.
     async fn cast_for(&self, id: &SessionId, target: &str) -> Result<Arc<Cast>, RpcError> {
-        let mut casts = self.casts.lock().await;
-        if let Some(c) = casts.get(id).filter(|c| c.target == target && c.alive()) {
-            return Ok(c.clone());
+        let opening = self
+            .opening
+            .lock()
+            .unwrap()
+            .entry(id.clone())
+            .or_default()
+            .clone();
+        let _turn = opening.turn.lock().await;
+        if opening.ended.load(Ordering::SeqCst) {
+            return Err(no_session(&id.0));
         }
-        casts.remove(id);
+        if let Some(c) = self.live_cast(id).filter(|c| c.target == target) {
+            return Ok(c);
+        }
+        let old = self.casts.lock().unwrap().remove(id);
+        drop(old);
         let Opened { caster, frames } = self.opener.open(target).await?;
         // A background tab draws nothing (gate G7).
         self.opener.bringing_to_front(target);
@@ -311,31 +361,38 @@ impl Screen {
             asked,
             task,
         });
+        let mut casts = self.casts.lock().unwrap();
+        // The session ended while this opened (checked under the lock `end_session` takes
+        // after marking it).
+        if opening.ended.load(Ordering::SeqCst) {
+            return Err(no_session(&id.0));
+        }
         casts.insert(id.clone(), cast.clone());
         Ok(cast)
     }
 
-    async fn live_cast(&self, id: &SessionId) -> Option<Arc<Cast>> {
+    fn live_cast(&self, id: &SessionId) -> Option<Arc<Cast>> {
         self.casts
             .lock()
-            .await
+            .unwrap()
             .get(id)
             .filter(|c| c.alive())
             .cloned()
     }
 
     /// `screen.next`: the session's next frame after `after`, waiting up to `max_wait`.
-    /// `targets` are the session's tabs; the screen shows `target` or, without one, the tab
-    /// it shows already, else the session's last.
+    /// The screen shows `target` or, without one, the tab it shows already, else the
+    /// session's last; a frame is handed out only while its tab is still the session's.
     pub async fn next(
         &self,
         id: &SessionId,
-        targets: &[String],
+        sessions: &dyn ScreenSessions,
         target: Option<&str>,
         after: u64,
         max_wait: Duration,
     ) -> Result<Value, RpcError> {
-        let current = self.live_cast(id).await.map(|c| c.target.clone());
+        let targets = sessions.targets(id)?;
+        let current = self.live_cast(id).map(|c| c.target.clone());
         let target = match target {
             Some(t) if targets.iter().any(|x| x == t) => t.to_string(),
             Some(_) => return Err(tab_gone()),
@@ -348,7 +405,7 @@ impl Screen {
         self.control.renew(id);
         let deadline = Instant::now() + max_wait.min(MAX_WAIT);
         let mut tries = 0;
-        let got = loop {
+        let (got, cast) = loop {
             let cast = self.cast_for(id, &target).await?;
             *cast.asked.lock().unwrap() = Instant::now();
             let mut rx = cast.latest.clone();
@@ -359,14 +416,11 @@ impl Screen {
                 Err(_) => Ok(None),
             };
             match got {
-                Ok(f) => break f,
+                Ok(f) => break (f, cast),
                 // The screencast ended: its tab closed (attaching again fails), or it had
                 // stopped for want of asking just as this asked (once more).
                 Err(()) => {
-                    let mut casts = self.casts.lock().await;
-                    if casts.get(id).is_some_and(|c| Arc::ptr_eq(c, &cast)) {
-                        casts.remove(id);
-                    }
+                    self.forget(id, &cast);
                     tries += 1;
                     if tries > 1 {
                         return Err(tab_gone());
@@ -374,6 +428,13 @@ impl Screen {
                 }
             }
         };
+        // The tab may have left the session while this waited (another group, closed): its
+        // picture is not the session's any more.
+        let targets = sessions.targets(id)?;
+        if !targets.contains(&target) {
+            self.forget(id, &cast);
+            return Err(tab_gone());
+        }
         let mut out = json!({ "targetId": target, "targets": targets });
         match got {
             Some(f) => {
@@ -394,7 +455,7 @@ impl Screen {
             let was = self.control.turn_off(id);
             return Ok(json!({ "on": false, "was": was }));
         }
-        if self.live_cast(id).await.is_none() {
+        if self.live_cast(id).is_none() {
             return Err(invalid(
                 "the session's screen is not open (screen.next first)",
             ));
@@ -403,10 +464,12 @@ impl Screen {
         Ok(json!({ "on": true }))
     }
 
-    /// `screen.input`: the events, in order, to the tab the screen shows. What to log.
+    /// `screen.input`: the events, in order, to the tab the screen shows, while it is one of
+    /// the session's `targets`. What to log.
     pub async fn input(
         &self,
         id: &SessionId,
+        targets: &[String],
         device: &str,
         events: &Value,
     ) -> Result<Logged, RpcError> {
@@ -424,8 +487,12 @@ impl Screen {
         }
         let cast = self
             .live_cast(id)
-            .await
             .ok_or_else(|| invalid("the session's screen is not open"))?;
+        // A tab that left the session (another group, closed) gets no input.
+        if !targets.contains(&cast.target) {
+            self.forget(id, &cast);
+            return Err(tab_gone());
+        }
         let frame = cast
             .latest
             .borrow()
@@ -438,16 +505,13 @@ impl Screen {
                 parse_event(e, &frame).map_err(|why| invalid(format!("event {i}: {why}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let allowed = {
-            let mut buckets = self.buckets.lock().unwrap();
-            buckets
-                .entry(id.clone())
-                .or_insert_with(|| Bucket {
-                    tokens: MAX_EVENTS as f64,
-                    at: Instant::now(),
-                })
-                .take(parsed.len())
-        };
+        let allowed = self
+            .windows
+            .lock()
+            .unwrap()
+            .entry(id.clone())
+            .or_default()
+            .take(parsed.len(), Instant::now());
         if !allowed {
             return Err(rpc(
                 codes::LIMIT_EXCEEDED,
@@ -961,7 +1025,6 @@ pub async fn screen_method(
             "screen.next" => {
                 let o = object(p, &["sessionId", "targetId", "after", "maxWaitMs"])?;
                 let id = session_param(o)?;
-                let targets = sessions.targets(&id)?;
                 let target = match o.get("targetId") {
                     None | Some(Value::Null) => None,
                     Some(Value::String(t)) => Some(t.as_str()),
@@ -981,7 +1044,7 @@ pub async fn screen_method(
                             .ok_or_else(|| invalid("maxWaitMs must be 0 to 2000"))?,
                     ),
                 };
-                screen.next(&id, &targets, target, after, wait).await
+                screen.next(&id, sessions, target, after, wait).await
             }
             "screen.control" => {
                 let o = object(p, &["sessionId", "on"])?;
@@ -1001,11 +1064,11 @@ pub async fn screen_method(
                 let o = object(p, &["sessionId", "device", "events"])?;
                 let id = session_param(o)?;
                 let device = device_param(o)?;
-                if sessions.targets(&id).is_err() {
+                let Ok(targets) = sessions.targets(&id) else {
                     return Err(no_session(&id.0));
-                }
+                };
                 let events = o.get("events").unwrap_or(&Value::Null);
-                let logged = screen.input(&id, &device, events).await?;
+                let logged = screen.input(&id, &targets, &device, events).await?;
                 let n = logged.inputs.len();
                 if n > 0 {
                     sessions.log_input(&id, &logged.target, logged.inputs);
@@ -1188,13 +1251,32 @@ mod tests {
     }
 
     #[test]
-    fn the_input_allowance_is_sixty_a_second() {
-        let mut b = Bucket {
-            tokens: MAX_EVENTS as f64,
-            at: Instant::now(),
-        };
-        assert!(b.take(60));
-        assert!(!b.take(5));
+    fn the_input_allowance_is_sixty_in_any_second() {
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        let mut w = Window::default();
+        assert!(w.take(30, t0));
+        assert!(w.take(30, t0 + ms(600)));
+        // Within the first second all 60 count; at 1 s the first 30 drop out.
+        assert!(!w.take(1, t0 + ms(999)));
+        assert!(w.take(30, t0 + ms(1000)));
+        assert!(!w.take(1, t0 + ms(1599)));
+        // Never more than 60 in any one second, however the calls fall.
+        let mut w = Window::default();
+        let mut sent: Vec<Instant> = Vec::new();
+        for step in 0..400u64 {
+            let now = t0 + ms(step * 13);
+            if w.take(7, now) {
+                sent.extend(std::iter::repeat_n(now, 7));
+            }
+        }
+        for (i, a) in sent.iter().enumerate() {
+            let in_window = sent[i..]
+                .iter()
+                .take_while(|b| b.saturating_duration_since(*a) < ms(1000))
+                .count();
+            assert!(in_window <= MAX_EVENTS, "{in_window} in a second");
+        }
     }
 
     #[test]

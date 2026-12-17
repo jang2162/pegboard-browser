@@ -412,7 +412,6 @@ impl ProxyServer {
         *self.shared.on_target_added.lock().unwrap() = Some(Arc::new(f));
     }
 
-    /// Sets the check every tab a client creates must pass before it joins the scope.
     /// Who controls the sessions' tabs: while a person does (`screen.control`), every
     /// request of the session's clients but `refused_under_human_control`'s exception is
     /// refused (`human_control`).
@@ -420,6 +419,7 @@ impl ProxyServer {
         *self.shared.human_control.lock().unwrap() = Some(control);
     }
 
+    /// Sets the check every tab a client creates must pass before it joins the scope.
     pub fn set_tab_gate(&self, gate: TabGate) {
         *self.shared.tab_gate.lock().unwrap() = Some(gate);
     }

@@ -1445,13 +1445,13 @@ impl Daemon {
         checked_timeout(p.timeout_ms)?;
         checked_argv_size(&p.argv)?;
         // A person controls the session's tab from a remote screen: the agent waits (S16).
-        self.not_human_controlled(&id)?;
+        self.screen.control.check_agent(&id)?;
         // Counted from here, so the session is not closed for idleness under the command.
         let _active = Active::begin(&slot);
         // One command at a time per session; other sessions are not held up.
         let mut log = begin_command(&slot, &id).await?;
         // Again: a person may have taken control while this waited for the command before.
-        self.not_human_controlled(&id)?;
+        self.screen.control.check_agent(&id)?;
         let result = run_command(
             &self.sessions,
             &self.runner,
@@ -1471,13 +1471,6 @@ impl Daemon {
         // Its last command and its recording changed.
         self.changed(&[Topic::Sessions, Topic::Recordings]);
         result
-    }
-
-    fn not_human_controlled(&self, id: &SessionId) -> Result<(), RpcError> {
-        if self.screen.control.is_on(id) {
-            return Err(crate::screen::human_control());
-        }
-        Ok(())
     }
 
     /// Closes every session, then the browser if the daemon launched it. Safe to call more

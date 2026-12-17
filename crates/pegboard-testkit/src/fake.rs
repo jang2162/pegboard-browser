@@ -202,12 +202,15 @@ impl Handler for Fake {
             if let Some(d) = delay {
                 tokio::time::sleep(d).await;
             }
-            // As the daemon: the agent waits while a person controls the session.
+            // The daemon's own gate (`HumanControl::check_agent`, as `command.exec` asks it).
             if let Some(id) = pegboard_protocol::SessionId::parse(&sid) {
-                if self.screen.control.is_on(&id) {
-                    let mut r = err(codes::HUMAN_CONTROL, "a person controls it".into());
-                    r.id = req.id;
-                    return r;
+                if let Err(e) = self.screen.control.check_agent(&id) {
+                    return Response {
+                        jsonrpc: "2.0".into(),
+                        id: req.id,
+                        result: None,
+                        error: Some(e),
+                    };
                 }
             }
         }

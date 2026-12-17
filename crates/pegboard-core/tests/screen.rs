@@ -15,8 +15,8 @@ use pegboard_core::cdp::CdpConn;
 use pegboard_core::paths::paths_in;
 use pegboard_core::proxy::server::{ProxyServer, Upstream, UpstreamConn};
 use pegboard_core::screen::{
-    human_control, screen_method, write_inputs, CastOpener, Caster, HumanControl, Opened, RawFrame,
-    Screen, ScreenSessions,
+    screen_method, write_inputs, CastOpener, Caster, HumanControl, Opened, RawFrame, Screen,
+    ScreenSessions,
 };
 use pegboard_protocol::{codes, RpcError, SessionId};
 use serde_json::{json, Value};
@@ -100,16 +100,25 @@ impl Casts {
     }
 }
 
-/// One open session (`SID`, one tab) and what the screen logged for it.
-#[derive(Default)]
+/// One open session (`SID`, its tabs `T1` at first) and what the screen logged for it.
 struct Sessions {
+    tabs: Mutex<Vec<String>>,
     logged: Mutex<Vec<HumanInput>>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Sessions {
+            tabs: Mutex::new(vec![T1.into()]),
+            logged: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 impl ScreenSessions for Sessions {
     fn targets(&self, id: &SessionId) -> Result<Vec<String>, RpcError> {
         if id.0 == SID {
-            Ok(vec![T1.into()])
+            Ok(self.tabs.lock().unwrap().clone())
         } else {
             Err(RpcError {
                 code: codes::SESSION_NOT_FOUND.into(),
@@ -319,8 +328,11 @@ async fn agent_commands_get_human_control_while_input_is_on() {
     if let Err(e) = r {
         assert!(!format!("{e:#}").contains("human_control"), "{e:#}");
     }
-    // What `command.exec` answers meanwhile.
-    assert_eq!(human_control().code, codes::HUMAN_CONTROL);
+    // The gate `command.exec` asks (`Daemon::exec`, before and after its turn).
+    assert_eq!(
+        control.check_agent(&sid()).unwrap_err().code,
+        codes::HUMAN_CONTROL
+    );
     // Another session is not paused.
     assert!(!control.is_on(&SessionId("s_bbbbbbbb".into())));
 
@@ -330,6 +342,7 @@ async fn agent_commands_get_human_control_while_input_is_on() {
         .await
         .unwrap();
     assert_eq!(off["was"], true);
+    assert!(control.check_agent(&sid()).is_ok());
     agent
         .send("Browser.getVersion", json!({}), None)
         .await
@@ -633,4 +646,99 @@ async fn the_screencast_is_paced_and_keeps_the_latest() {
         .await
         .unwrap_err();
     assert_eq!(e.code, codes::TAB_GONE);
+}
+
+/// A tab that leaves the session (moved to another group, closed) gets no more input and
+/// none of its pictures is handed out, also one that came while `screen.next` waited.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tab_that_left_the_session_gets_no_input_and_shows_nothing() {
+    let rig = Rig::new(Arc::new(HumanControl::default()));
+    let first = rig.shown().await;
+    let seq = first["seq"].as_u64().unwrap();
+    rig.call("screen.control", json!({ "sessionId": SID, "on": true }))
+        .await
+        .unwrap();
+    let click = json!([{ "type": "click", "x": 10, "y": 10 }]);
+    // The tab leaves the session.
+    *rig.sessions.tabs.lock().unwrap() = vec!["FEDCBA9876543210FEDCBA9876543210".into()];
+    let e = rig
+        .call(
+            "screen.input",
+            json!({ "sessionId": SID, "device": DEVICE, "events": click }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, codes::TAB_GONE);
+    assert!(rig.casts.sent_of("Input.dispatchMouseEvent").is_empty());
+    assert!(rig.sessions.logged.lock().unwrap().is_empty());
+
+    // A frame that comes while `screen.next` waits, after its tab left: not handed out.
+    let rig = Rig::new(Arc::new(HumanControl::default()));
+    let first = rig.shown().await;
+    let seq2 = first["seq"].as_u64().unwrap();
+    assert!(seq2 > 0 && seq > 0);
+    let waiting = rig.call(
+        "screen.next",
+        json!({ "sessionId": SID, "after": seq2, "maxWaitMs": 2000 }),
+    );
+    let moving = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        *rig.sessions.tabs.lock().unwrap() = vec!["FEDCBA9876543210FEDCBA9876543210".into()];
+        rig.casts.push();
+    };
+    let (r, ()) = tokio::join!(waiting, moving);
+    let e = r.unwrap_err();
+    assert_eq!(e.code, codes::TAB_GONE, "{e:?}");
+}
+
+/// A session that ends while its screencast is being opened is not held up by the open,
+/// and the open does not leave a screencast behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn ending_a_session_does_not_wait_for_an_open() {
+    struct Slow(Casts);
+    #[async_trait]
+    impl CastOpener for Slow {
+        async fn open(&self, target: &str) -> Result<Opened, RpcError> {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            self.0.open(target).await
+        }
+    }
+    let control = Arc::new(HumanControl::default());
+    let slow = Arc::new(Slow(Casts::default()));
+    let screen = Arc::new(Screen::new(control, slow.clone()));
+    let sessions = Arc::new(Sessions::default());
+    let asking = {
+        let (screen, sessions) = (screen.clone(), sessions.clone());
+        tokio::spawn(async move {
+            screen_method(
+                &screen,
+                &*sessions,
+                "screen.next",
+                &json!({ "sessionId": SID, "maxWaitMs": 100 }),
+            )
+            .await
+            .unwrap()
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let t0 = std::time::Instant::now();
+    screen.end_session(&sid()).await;
+    assert!(
+        t0.elapsed() < Duration::from_millis(200),
+        "{:?}",
+        t0.elapsed()
+    );
+    let r = asking.await.unwrap();
+    assert_eq!(r.unwrap_err().code, codes::SESSION_NOT_FOUND);
+    // Nothing was left: control cannot go on (no screen is open).
+    let e = screen_method(
+        &screen,
+        &*sessions,
+        "screen.control",
+        &json!({ "sessionId": SID, "on": true }),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(e.code, codes::INVALID_PARAMS);
 }

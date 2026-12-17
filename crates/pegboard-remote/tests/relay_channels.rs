@@ -1347,3 +1347,52 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// Each `screen` stream keeps a daemon socket connection asking for frames: a device holds
+/// two at once, the relay four (design 3a-88); over that the stream is refused (`busy`).
+#[tokio::test]
+async fn screen_streams_are_capped_per_device_and_relay() {
+    let rig = Rig::new().await;
+    let lv = [Level::Use, Level::ScreenView];
+    let d1 = device_with(&rig, "laptop-2", &lv).await;
+    let d2 = device_with(&rig, "phone", &lv).await;
+    let d3 = device_with(&rig, "tablet", &lv).await;
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        held.push(open_on(&rig, &d1, Channel::Screen).await.unwrap());
+    }
+    let e = open_on(&rig, &d1, Channel::Screen)
+        .await
+        .err()
+        .expect("a third screen stream of one device is refused");
+    assert_eq!(e.code, codes::RELAY_REFUSED, "{e:?}");
+    assert!(rig
+        .audit()
+        .contains("too many screen streams of this device"));
+    // Other channels of that device still open.
+    open_on(&rig, &d1, Channel::Core)
+        .await
+        .unwrap()
+        .close()
+        .await;
+    for _ in 0..2 {
+        held.push(open_on(&rig, &d2, Channel::Screen).await.unwrap());
+    }
+    let e = open_on(&rig, &d3, Channel::Screen)
+        .await
+        .err()
+        .expect("a fifth screen stream on the relay is refused");
+    assert_eq!(e.code, codes::RELAY_REFUSED, "{e:?}");
+    assert!(rig.audit().contains("too many screen streams\""));
+    // A closed one frees its place.
+    held.pop().unwrap().close().await;
+    let mut opened = None;
+    for _ in 0..100 {
+        if let Ok(s) = open_on(&rig, &d3, Channel::Screen).await {
+            opened = Some(s);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(opened.is_some(), "the freed place is taken again");
+}

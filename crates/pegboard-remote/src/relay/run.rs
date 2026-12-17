@@ -41,6 +41,10 @@ const MAX_STREAMS: usize = 32;
 /// Streams of one device at once (the server's per-device limit, phase 4), so no device
 /// takes the relay's places from the others, even during its handshakes.
 const MAX_DEVICE_STREAMS: usize = 16;
+/// `screen` streams of one device at once (the account role opens two, design 3a-32), and
+/// on the relay at once (design 3a-88).
+pub const MAX_DEVICE_SCREENS: usize = 2;
+pub const MAX_SCREENS: usize = 4;
 
 #[derive(Clone, Debug)]
 pub struct Opts {
@@ -791,8 +795,31 @@ async fn stream_task(
     // The channel is the one inside the end-to-end handshake, not the server's frame (which
     // the server could change; design 3a-13).
     let ch = open.channel;
-    if let Some(h) = shared.streams.lock().unwrap().get_mut(&id) {
-        h.channel = Some(ch);
+    let screens = {
+        let mut streams = shared.streams.lock().unwrap();
+        if let Some(h) = streams.get_mut(&id) {
+            h.channel = Some(ch);
+        }
+        let screen = |h: &&StreamHandle| h.channel == Some(Channel::Screen);
+        (
+            streams
+                .values()
+                .filter(screen)
+                .filter(|h| h.device == said)
+                .count(),
+            streams.values().filter(screen).count(),
+        )
+    };
+    // Each `screen` stream keeps one of the daemon's socket connections asking for frames:
+    // a few devices may not take the places the machine's own CLI and agents need
+    // (design 3a-88).
+    if ch == Channel::Screen {
+        if screens.0 > MAX_DEVICE_SCREENS {
+            return refuse("busy", "too many screen streams of this device".into());
+        }
+        if screens.1 > MAX_SCREENS {
+            return refuse("busy", "too many screen streams".into());
+        }
     }
     // Heads (design 11). A head the relay knows (the canonical log's, or a complete brought
     // chain's) must have the same hash. One beyond: fetch; if the server does not give it, a

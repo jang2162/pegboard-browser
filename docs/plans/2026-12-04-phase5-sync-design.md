@@ -209,6 +209,7 @@
 85. **입력의 꼴.** `screen.input`의 사건은 `move`·`down`·`up`·`click`·`wheel`·`keydown`·`keyup`만, 칸도 종류마다 정해져 있다. 좌표는 마지막 프레임의 그림 픽셀(그림 밖은 거절)이고 데몬이 페이지의 CSS 픽셀로 바꾼다. 키 이름·코드는 32자, 키 글은 8자 이하. 한 번에 60개, 세션마다 초당 60개(넘으면 그 호출 전체가 `limit_exceeded`, 하나도 보내지 않는다). 조작이 꺼져 있으면 `control_off`. 오류 메시지와 답은 사건의 값을 인용하지 않는다(브라우저의 오류 글도 넘기지 않는다).
 86. **동작 기록의 사람 입력.** `screen.input` 한 번에 누름(`click`·`down`)마다 한 줄(좌표는 CSS 픽셀), 휠과 키 누름은 종류마다 개수 한 줄: `command: "human"`, `kind: "human"`, `certain: true`, `input: {via: "remote", device, kind: click|scroll|keys, x?, y?, count?}`. 키 글, 키 이름, 코드는 남기지 않는다. `device`는 릴레이가 넣은 기기 ID(확인 답의 `remote:`처럼 릴레이의 주장)이고, 릴레이는 기기 메시지에서 `events`만 가져와 `{sessionId, device, events}`로 넘긴다.
 87. **스트림은 세션 하나.** `screen` 스트림은 첫 `screen.open`의 세션(출처 검사를 지난 그 기기의 것)에 묶인다. 다른 세션을 열면 `invalid_params`, 같은 세션의 다른 탭은 된다. `screen.control`·`screen.input`이 `sessionId`를 실으면 먼저 출처 검사(남의 것 → `session_not_found`), 그다음 스트림의 세션이어야 한다. 열기 전에는 `invalid_params`. `screen.input` 수준이 없으면 두 메서드는 `unknown_method`이고 데몬에 닿지 않는다. 31의 "`screen`은 틀만"을 대신한다.
+88. **`screen` 스트림의 수.** `screen` 스트림 하나는 데몬 소켓 연결 하나를 잡고 `screen.next`(2초)를 잇달아 묻는다(83). 데몬 소켓 자리(64)를 원격 머신의 CLI·에이전트에게 남기려고, 릴레이는 `screen` 스트림을 한 기기에 둘(32의 계정 역할 쪽 "screen 둘"), 릴레이 전체에 넷까지만 연다. 넘으면 그 스트림을 `busy`로 닫고 감사에 `too many screen streams of this device` 또는 `too many screen streams`를 남긴다(다른 채널은 영향 없다). 닫힌 스트림의 자리는 곧 다시 쓸 수 있다. 또, 보던 탭이 세션을 떠나면(다른 그룹, 닫힘) `screen.input`과 `screen.next`의 프레임 건네기는 그때그때 세션의 탭을 다시 보고 `tab_gone`으로 거절한다(세션 밖 탭에 입력·그림이 닿지 않게, 실패 조건 3; 84를 보탠다).
 
 ## 4. 위협 모델
 
