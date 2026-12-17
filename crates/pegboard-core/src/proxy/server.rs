@@ -33,6 +33,7 @@ use tokio_tungstenite::WebSocketStream;
 use crate::bridge::{GroupId, TabBridge};
 use crate::link::{BrowserLink, VirtualReceiver, VirtualSender};
 use crate::proxy::filter::{self, BrowserDecision, ClientDecision, Scope};
+use crate::screen::HumanControl;
 
 /// CDP screenshots and snapshots can be large.
 const MAX_MESSAGE: usize = 256 << 20;
@@ -193,6 +194,9 @@ struct Shared {
     /// Diagnostics: client requests the filter refused, counted per method. Never sent to
     /// a client.
     refused: Mutex<BTreeMap<String, u64>>,
+    /// The sessions a person controls from a remote screen: their clients' requests are
+    /// refused meanwhile.
+    human_control: Mutex<Option<Arc<HumanControl>>>,
 }
 
 /// One loopback listener serving every session's CDP endpoint.
@@ -217,6 +221,7 @@ impl ProxyServer {
             connections: Arc::new(AtomicUsize::new(0)),
             tab_delay_ms: AtomicU64::new(0),
             refused: Mutex::new(BTreeMap::new()),
+            human_control: Mutex::new(None),
         });
         let accepting = shared.clone();
         let accept = tokio::spawn(async move {
@@ -408,6 +413,13 @@ impl ProxyServer {
     }
 
     /// Sets the check every tab a client creates must pass before it joins the scope.
+    /// Who controls the sessions' tabs: while a person does (`screen.control`), every
+    /// request of the session's clients but `refused_under_human_control`'s exception is
+    /// refused (`human_control`).
+    pub fn set_human_control(&self, control: Arc<HumanControl>) {
+        *self.shared.human_control.lock().unwrap() = Some(control);
+    }
+
     pub fn set_tab_gate(&self, gate: TabGate) {
         *self.shared.tab_gate.lock().unwrap() = Some(gate);
     }
@@ -440,6 +452,11 @@ impl ProxyServer {
 impl Shared {
     fn entry(&self, id: &SessionId) -> Option<Arc<SessionEntry>> {
         self.sessions.lock().unwrap().get(&id.0).cloned()
+    }
+
+    fn human_controlled(&self, id: &SessionId) -> bool {
+        let control = self.human_control.lock().unwrap().clone();
+        control.is_some_and(|c| c.is_on(id))
     }
 
     fn count_refused(&self, msg: &Value) {
@@ -1140,6 +1157,18 @@ impl ClientConn {
                 -32600,
                 "Message must have integer 'id' property".to_string(),
             );
+            return self.send_client(&reply(&client, Err(err)));
+        }
+        // A person controls the session's tab: the agent waits (phase 5 S16).
+        let method = msg
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if filter::refused_under_human_control(method)
+            && self.shared.human_controlled(&self.entry.id)
+        {
+            self.shared.count_refused(&msg);
+            let err = (-32000, filter::HUMAN_CONTROL_REFUSED.to_string());
             return self.send_client(&reply(&client, Err(err)));
         }
         let (decision, check) = {

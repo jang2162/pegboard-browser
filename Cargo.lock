@@ -1625,7 +1625,9 @@ dependencies = [
 name = "pegboard-testkit"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
+ "data-encoding",
  "futures-util",
  "pegboard-core",
  "pegboard-protocol",

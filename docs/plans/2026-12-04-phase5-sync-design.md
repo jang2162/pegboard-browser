@@ -201,6 +201,15 @@
 79. **감사 묶음은 결과마다.** 릴레이의 `call` 묶음 키는 (기기, 채널, 메서드, 결과)다. 결과는 `ok` 또는 오류 코드(소문자·`_` 32자 이하가 아니면 `error`). 그래서 거절이 성공한 호출의 수에 숨지 않고, `call.repeated`에도 `outcome`이 붙는다. 보는 데몬의 `account.audit`는 `call.repeated`의 `count`(수)와 `since`(글)를 남긴다. 59를 고친다.
 80. **새 확인 스트림은 먼저 구독한다.** 릴레이는 새 `confirm` 스트림의 데몬 구독이 성공한 뒤에 기기 자리를 잡고 옛 스트림을 닫는다(데몬의 한 출처 2자리가 그 겹침을 받는다). 구독하지 못한 새 스트림은 `busy`로 닫히고 옛 스트림은 그대로 산다. 53을 고친다.
 
+**작업 10a(원격 화면의 원격 쪽)에서 정한 것 (2026-12-17)**
+81. **사람 조작은 임대다.** `screen.control {on: true}`는 그 세션의 screencast가 열려 있을 때만 받는다(`screen.next` 먼저, 아니면 `invalid_params`). 켠 조작은 그 세션의 `screen.next`·`screen.input`이 이어 주는 6초 임대이고, 아무도 묻지 않으면 저절로 꺼진다(릴레이가 죽거나 서버가 끊겨도 `human_control`이 남지 않는다). 릴레이는 스트림이 끝나거나(닫힘, 쉼, 폐기, 오류) 기기가 `screen.input` 수준을 잃으면 **그 스트림이 켠** 조작을 곧바로 `screen.control {on: false}`로 끄고 감사에 `screen.control.off {device, sessionId, why, ok}`를 남긴다. 세션이 끝나면, 데몬이 다시 뜨면(메모리) 꺼진다. 에이전트가 다시 움직이는 길은 이 셋(끔, 스트림·임대 끝, 세션 끝)뿐이다.
+82. **`human_control`의 범위.** 조작이 켜진 동안 그 세션의 `command.exec`는 `human_control`(명령 차례를 기다리기 전과 뒤 두 번 본다), 세션 프록시는 클라이언트 요청 전부를 CDP 오류 `human_control: …`로 거절한다. 예외는 `Runtime.runIfWaitingForDebugger` 하나(사람이 연 팝업이 디버거를 기다리며 멈추지 않게, 페이지에 하는 일이 없다). 켜는 순간 달리던 명령은 다음 CDP 요청부터 거절된다. `session.close`·`session.info`·`files.*`는 막지 않는다(명령이 아니다).
+83. **원격 쪽의 흐름 조절.** 데몬은 자기 연결의 screencast(JPEG 60, 가로 1280 이하)에서 프레임 확인 응답을 앞 응답 100ms 뒤에야 보내 초당 10장 이하로 받고 마지막 한 장만 둔다(JPEG가 아니거나 2 MiB를 넘는 프레임은 버린다). 10초 동안 아무도 묻지 않으면 screencast를 멈춘다. 릴레이는 스트림이 열려 있는 동안 신용과 상관없이 `screen.next`(2초 기다림)를 잇달아 묻고(81의 임대를 잇는다), 신용이 없으면 마지막 한 장만 들고 있다가 신용이 오면 보낸다. 프레임 번호는 데몬 안에서 탭을 바꿔도 계속 는다.
+84. **보는 탭.** `targetId`가 없으면 지금 보던 탭, 그것도 없으면 세션의 마지막 탭. 세션의 탭이 아니면 `tab_gone`. 처음 볼 때 그 탭을 `Page.bringToFront`로 앞으로 가져온다(G7: 뒤 탭은 그림 0장). 원격 머신 앞 사람에게는 에이전트 창이 앞으로 올 수 있다. 이 전환은 녹화의 사람 개입 표시에 넣지 않는다(`expect_activation`). 릴레이는 탭 목록이나 보는 탭이 바뀌면 `screen.targets {targetId, targets}`, 데몬이 그만 보이면(`tab_gone`, 세션 끝, 데몬 없음) `screen.gone {code}`를 보내고 스트림은 남긴다(기기가 다시 `screen.open`).
+85. **입력의 꼴.** `screen.input`의 사건은 `move`·`down`·`up`·`click`·`wheel`·`keydown`·`keyup`만, 칸도 종류마다 정해져 있다. 좌표는 마지막 프레임의 그림 픽셀(그림 밖은 거절)이고 데몬이 페이지의 CSS 픽셀로 바꾼다. 키 이름·코드는 32자, 키 글은 8자 이하. 한 번에 60개, 세션마다 초당 60개(넘으면 그 호출 전체가 `limit_exceeded`, 하나도 보내지 않는다). 조작이 꺼져 있으면 `control_off`. 오류 메시지와 답은 사건의 값을 인용하지 않는다(브라우저의 오류 글도 넘기지 않는다).
+86. **동작 기록의 사람 입력.** `screen.input` 한 번에 누름(`click`·`down`)마다 한 줄(좌표는 CSS 픽셀), 휠과 키 누름은 종류마다 개수 한 줄: `command: "human"`, `kind: "human"`, `certain: true`, `input: {via: "remote", device, kind: click|scroll|keys, x?, y?, count?}`. 키 글, 키 이름, 코드는 남기지 않는다. `device`는 릴레이가 넣은 기기 ID(확인 답의 `remote:`처럼 릴레이의 주장)이고, 릴레이는 기기 메시지에서 `events`만 가져와 `{sessionId, device, events}`로 넘긴다.
+87. **스트림은 세션 하나.** `screen` 스트림은 첫 `screen.open`의 세션(출처 검사를 지난 그 기기의 것)에 묶인다. 다른 세션을 열면 `invalid_params`, 같은 세션의 다른 탭은 된다. `screen.control`·`screen.input`이 `sessionId`를 실으면 먼저 출처 검사(남의 것 → `session_not_found`), 그다음 스트림의 세션이어야 한다. 열기 전에는 `invalid_params`. `screen.input` 수준이 없으면 두 메서드는 `unknown_method`이고 데몬에 닿지 않는다. 31의 "`screen`은 틀만"을 대신한다.
+
 ## 4. 위협 모델
 
 4단계 4절(T1~T10, A1~A7)을 그대로 이어받는다. 여기에는 5단계가 더하는 것만 적는다.

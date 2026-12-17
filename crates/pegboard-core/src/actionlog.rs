@@ -94,6 +94,38 @@ pub struct ActionEntry {
     /// not part of the command's time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<ConfirmLog>,
+    /// What a person did through a remote screen (`EntryKind::Human` only, phase 5 S16):
+    /// the kind, a click's place, a count; never the keys' text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<HumanInput>,
+}
+
+/// One thing a person did through a remote screen, as the action log keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanInput {
+    /// Always `remote`.
+    pub via: String,
+    /// The device as this machine's relay names it (`d_…`, the relay's claim like a
+    /// confirmation's `remote:` answer).
+    pub device: String,
+    pub kind: HumanInputKind,
+    /// A click's place in the page's CSS pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i64>,
+    /// How many wheel steps or key presses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HumanInputKind {
+    Click,
+    Scroll,
+    Keys,
 }
 
 /// The confirmation of one command, as the log keeps it.
@@ -130,6 +162,25 @@ impl ActionEntry {
             what: Some(what.to_string()),
             certain: Some(certain),
             ..ActionEntry::default()
+        }
+    }
+
+    /// An entry for what a person did through a remote screen in tab `target_id`: a human
+    /// entry, certainly a person, with the input's kind, place and count (no text).
+    pub fn remote_input(
+        session_id: &str,
+        ts: &str,
+        target_id: &str,
+        input: HumanInput,
+    ) -> ActionEntry {
+        let what = match input.kind {
+            HumanInputKind::Click => "clicked on the remote screen",
+            HumanInputKind::Scroll => "scrolled on the remote screen",
+            HumanInputKind::Keys => "typed on the remote screen",
+        };
+        ActionEntry {
+            input: Some(input),
+            ..ActionEntry::human(session_id, ts, target_id, None, what, true)
         }
     }
 }

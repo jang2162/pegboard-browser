@@ -13,7 +13,7 @@ use super::claims::{Canon, Claims, Events, Status};
 use super::confirm::{Confirms, Feed};
 use super::filter::{self, DaemonLink, Peer};
 use super::recording::Origins;
-use super::screen::Credit;
+use super::screen::{Credit, ScreenStream};
 use crate::account;
 use crate::error::RemoteError;
 use crate::keystore::KeyStore;
@@ -962,6 +962,8 @@ async fn stream_task(
     };
     if ch == Channel::Confirm {
         stream.confirm(session, rx, first).await
+    } else if ch == Channel::Screen {
+        stream.screen(session, rx, first, credit).await
     } else {
         stream.requests(session, rx, first, credit).await
     }
@@ -976,6 +978,26 @@ async fn recv_message(
     credit: &mut Credit,
 ) -> Result<Vec<u8>, String> {
     loop {
+        match recv_record(session, rx, idle).await? {
+            Record::Message(m) => return Ok(m),
+            Record::Credit(n) => credit.add(n),
+        }
+    }
+}
+
+/// What came from the device: a whole message, or credit.
+enum Record {
+    Message(Vec<u8>),
+    Credit(u32),
+}
+
+/// The next whole message or credit record of a stream. `Err`: why the stream ends.
+async fn recv_record(
+    session: &mut Session,
+    rx: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+    idle: Option<Duration>,
+) -> Result<Record, String> {
+    loop {
         let rec = match idle {
             Some(t) => match tokio::time::timeout(t, rx.recv()).await {
                 Err(_) => return Err("idle".into()),
@@ -987,9 +1009,9 @@ async fn recv_message(
             return Err("closed".into());
         };
         match session.open_with_credit(&rec) {
-            Ok(Opened::Message(m)) => return Ok(m),
+            Ok(Opened::Message(m)) => return Ok(Record::Message(m)),
             Ok(Opened::Partial) => continue,
-            Ok(Opened::Credit(n)) => credit.add(n),
+            Ok(Opened::Credit(n)) => return Ok(Record::Credit(n)),
             Err(_) => return Err("bad_record".into()),
         }
     }
@@ -1112,7 +1134,7 @@ impl Served<'_> {
     }
 
     /// A request-and-answer channel: `core` (phase 4's filter), `recording`, `admin`,
-    /// `screen`, `credential`.
+    /// `credential`.
     async fn requests(
         &self,
         mut session: Session,
@@ -1175,6 +1197,69 @@ impl Served<'_> {
                 Err(why) => return why,
             };
         }
+    }
+
+    /// The `screen` channel: the device's requests answered, the daemon's frames passed on
+    /// against the device's credit (the latest kept meanwhile). Control the stream turned on
+    /// ends with it.
+    async fn screen(
+        &self,
+        mut session: Session,
+        mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+        first: Vec<u8>,
+        mut credit: Credit,
+    ) -> String {
+        let levels = match self.still_allowed() {
+            Ok(l) => l,
+            Err(why) => return why,
+        };
+        let mut screen = ScreenStream::new(self.ctx(levels));
+        let mut next = Some(first);
+        let why = loop {
+            if let Some(msg) = next.take() {
+                let Ok(req) = serde_json::from_slice::<Request>(&msg) else {
+                    break "bad_request".to_string();
+                };
+                if req.method == LOG_METHOD {
+                    break "bad_request".to_string();
+                }
+                match self.still_allowed() {
+                    Ok(l) => screen.levels(l).await,
+                    Err(why) => break why,
+                }
+                let resp = screen.request(req).await;
+                if let Err(why) = send_response(self.shared, self.id, &mut session, &resp) {
+                    break why;
+                }
+            }
+            if let Some(frame) = screen.ready(&mut credit) {
+                if let Err(why) = send_json(self.shared, self.id, &mut session, &frame) {
+                    break why;
+                }
+            }
+            tokio::select! {
+                r = recv_record(&mut session, &mut rx, Some(self.shared.opts.stream_idle)) => {
+                    match r {
+                        Ok(Record::Message(m)) => next = Some(m),
+                        Ok(Record::Credit(n)) => credit.add(n),
+                        Err(why) => break why,
+                    }
+                }
+                p = screen.polled() => {
+                    match self.still_allowed() {
+                        Ok(l) => screen.levels(l).await,
+                        Err(why) => break why,
+                    }
+                    if let Some(out) = screen.on_polled(p) {
+                        if let Err(why) = send_json(self.shared, self.id, &mut session, &out) {
+                            break why;
+                        }
+                    }
+                }
+            }
+        };
+        screen.end(&why).await;
+        why
     }
 
     /// The `confirm` channel: long-lived (no idle limit), the daemon's notices passed on as
