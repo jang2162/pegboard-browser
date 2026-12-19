@@ -1,0 +1,27 @@
+{
+  "version": 3,
+  "form": "ruler",
+  "agents": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "sources": {
+    "default": {
+      "server": "https://guideline.develma.com",
+      "items": [
+        "rules/base",
+        "rules/base/orca",
+        "rules/browser",
+        "rules/container-deploy",
+        "rules/public-docs",
+        "rules/ruler",
+        "rules/rust",
+        "rules/web",
+        "skills/guideline-export",
+        "skills/guideline-sync",
+        "skills/orca-worker"
+      ]
+    }
+  }
+}
