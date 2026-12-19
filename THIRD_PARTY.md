@@ -23,7 +23,7 @@
 | 크레이트 | 판 | 라이선스 | 쓰는 곳 | 감사·주의 |
 |---|---|---|---|---|
 | `snow` | 0.10 | Apache-2.0 OR MIT | Noise `IK`(종단 간 채널), `NNpsk0`(짝짓기) | 공개된 제3자 감사는 없다고 알려져 있다. RUSTSEC-2024-0011(0.9.4 이하)은 이 판과 무관 |
-| `spake2` | 0.4 | MIT OR Apache-2.0 | 짝짓기 PAKE(Ed25519 군) | RustCrypto. 크레이트 문서가 "감사받지 않았다"고 밝힌다(설계 7절 위험 1) |
+| `spake2` | 0.4 | MIT OR Apache-2.0 | 짝짓기 PAKE(Ed25519 군) | RustCrypto. 크레이트 문서가 "감사받지 않았다"고 밝힌다 |
 | `ed25519-dalek` | 2.2 | BSD-3-Clause | 서명(서버 인증, 계정 기록) | dalek 계열은 2019년 Quarkslab 감사(curve25519-dalek). `verify_strict`만 쓴다 |
 | `x25519-dalek` | 2.0 | BSD-3-Clause | Noise 정적 키의 공개 키 계산 | 위와 같다 |
 | `sha2`, `hkdf` | 0.10, 0.12 | MIT OR Apache-2.0 | 해시, ID, 짝짓기 PSK 유도 | RustCrypto |

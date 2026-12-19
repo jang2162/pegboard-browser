@@ -1,6 +1,6 @@
 # 2b단계 수동 확인 (P1~P8)
 
-2b(녹화와 재생) 자동 시험이 덮지 못하는 것이다. 사람의 눈과 손, 화면 잠금이나 다른 Space 같은 데스크톱 상태, 레티나 화면이 필요하다. 아직 수행하지 않았다. 수행하면 "실제 결과" 칸을 채우고, 기대와 다르면 README의 "알려진 한계"(녹화)와 [architecture.md](./architecture.md) 11절 "남는 위험"에 한 줄씩 더한다. P3, P4, P5, P7은 측정이 비어 있는 것이므로 결과를 [spike-findings.md](./spike-findings.md) "2b단계 측정"의 V1, H, F3 줄에도 적는다.
+2b(녹화와 재생) 자동 시험이 덮지 못하는 것이다. 사람의 눈과 손, 화면 잠금이나 다른 Space 같은 데스크톱 상태, 레티나 화면이 필요하다. 아직 수행하지 않았다. 수행하면 "실제 결과" 칸을 채우고, 기대와 다르면 [known-limits.md](./guides/known-limits.md)와 [architecture.md](./architecture.md) 「남는 위험」 절에 한 줄씩 더한다. P3, P4, P5, P7은 측정이 비어 있는 것이므로 결과를 [spike-findings.md](./spike-findings.md) "2b단계 측정"의 V1, H, F3 줄에도 적는다.
 
 데스크톱을 조작하는 에이전트에게 맡길 때 지킬 것은 [phase1-manual-checks.md](./phase1-manual-checks.md)와 같다. P5(사람 개입)는 **사람이 직접** 한다. 에이전트의 합성 입력은 작업 1에서 이미 쟀고, 빠진 것이 사람의 손이다.
 
@@ -162,7 +162,7 @@ rm -rf "$PEGBOARD_HOME" /tmp/pegboard-2b-site /tmp/pegboard-2b-frames.py
 |---|---|
 | 목적 | 잠금과 절전 중에 화면 스트림과 직후 캡처가 오는지, 명령이 느려지지 않는지. 작업 1에서 재지 못했다(spike-findings V1 "미측정", 설계 5절) |
 | 절차 | 잠금: 1. `export PEGBOARD_SESSION="$(pegboard session create --name p3-lock --url http://127.0.0.1:8765/anim.html \| head -1)"` 2. `rm -f /tmp/pegboard-m-loop.log; nohup /tmp/pegboard-m-loop.sh > /tmp/pegboard-m-loop.log 2>&1 &` 3. 곧바로 화면을 잠근다(Control+Command+Q). 4. 2분 넘게 기다렸다가 잠금을 푼다. 5. `cat /tmp/pegboard-m-loop.log; pegboard session close "$PEGBOARD_SESSION"; python3 /tmp/pegboard-2b-frames.py $(latest_rec)` 절전: 6. 새 세션 `p3-sleep`으로 1~2를 하고 곧바로 `pmset displaysleepnow`. 7. 2분 뒤 키를 눌러 깨운다(암호를 물으면 푼다). 8. 5와 같다. 스파이크(원자료): 9. `cd spikes && npm ci && node 40-screencast.mjs --auto --with-lock --with-sleep --only=locked,display-sleep` (스크립트가 잠그고 알림음을 낸다. 사람이 잠금을 푼다. 10분까지 기다린다) |
-| 기대 결과 | 명령: `failures: 0`, 소요 시간이 평소와 비슷하다(직후 캡처가 500ms 제한에 걸리면 한 명령이 500ms쯤 늘고 그 탭은 30초 동안 건너뛴다). 화면: 측정이 없으므로 그대로 적는다: 잠긴 동안 `after=yes`인지 `-`인지, 10초 칸의 `change` 수, 재생 화면에서 그 구간의 그림이 페이지인지 "화면 없음"인지. 화면이 남지 않으면 README 알려진 한계의 "다른 Space, 화면 잠금, 디스플레이 절전" 줄을 결과로 바꾼다. 9의 표(V1, V2 행)를 spike-findings에 옮긴다 |
+| 기대 결과 | 명령: `failures: 0`, 소요 시간이 평소와 비슷하다(직후 캡처가 500ms 제한에 걸리면 한 명령이 500ms쯤 늘고 그 탭은 30초 동안 건너뛴다). 화면: 측정이 없으므로 그대로 적는다: 잠긴 동안 `after=yes`인지 `-`인지, 10초 칸의 `change` 수, 재생 화면에서 그 구간의 그림이 페이지인지 "화면 없음"인지. 화면이 남지 않으면 known-limits.md의 "다른 Space, 화면 잠금, 디스플레이 절전" 줄을 결과로 바꾼다. 9의 표(V1, V2 행)를 spike-findings에 옮긴다 |
 | 실제 결과 | 미수행 |
 
 ### P4. 다른 Space
@@ -198,7 +198,7 @@ rm -rf "$PEGBOARD_HOME" /tmp/pegboard-2b-site /tmp/pegboard-2b-frames.py
 |---|---|
 | 목적 | 배율 2 화면에서 직후 캡처가 가로 1280 이하로 줄어드는지, 크기와 명령 지연이 배율 1의 측정과 비슷한지. 레티나 기기가 없어 재지 못했다(F3, 설계 4.6절) |
 | 절차 | 레티나 Mac에서(`system_profiler SPDisplaysDataType \| grep -i retina`로 확인. 외장 모니터가 배율 1이면 창을 내장 화면에 둔다). 1. 준비의 시험 페이지로 `export PEGBOARD_SESSION="$(pegboard session create --name p7 --url http://127.0.0.1:8765/anim.html \| head -1)"`, `pegboard eval "devicePixelRatio"`가 2인지 본다. 2. `pegboard click '#btn'` 다섯 번, `pegboard session close "$PEGBOARD_SESSION"` 3. `R=$(latest_rec); for f in $(ls "$PEGBOARD_HOME/recordings/$R/screen"/*/0*.jpg \| head -5); do sips -g pixelWidth -g pixelHeight "$f" \| tail -2; ls -l "$f" \| awk '{print $5}'; done` 4. `grep '"after"' "$PEGBOARD_HOME/recordings/$R/screen"/*/index.jsonl \| head -3` 5. 저장소 루트에서 `cargo test -p pegboard-cli --release --test e2e_recording recording_overhead_meets_the_targets -- --ignored --nocapture` (창을 레티나 화면에 둔 채) 6. 스파이크: `cd spikes && node 40-screencast.mjs --only=v3` 와 `node 42-disk.mjs --minutes 10` |
-| 기대 결과 | 3: 그림 가로가 1280 이하(스트림 프레임과 `after` 캡처 모두). 4: `width`가 1280 이하. 5: 통과(명령마다 중앙값 60ms 이하, 최대 1초 이하). 표를 설계 4.6절과 spike-findings "작업 4"에 "레티나" 열로 더한다. 6: V3 표와 10분 디스크 양(배율 1의 30분 197MB와 비교)을 spike-findings에 적는다. 넘으면 그 사실을 README 알려진 한계의 레티나 줄에 적는다 |
+| 기대 결과 | 3: 그림 가로가 1280 이하(스트림 프레임과 `after` 캡처 모두). 4: `width`가 1280 이하. 5: 통과(명령마다 중앙값 60ms 이하, 최대 1초 이하). 표를 설계 4.6절과 spike-findings "작업 4"에 "레티나" 열로 더한다. 6: V3 표와 10분 디스크 양(배율 1의 30분 197MB와 비교)을 spike-findings에 적는다. 넘으면 그 사실을 known-limits.md의 레티나 줄에 적는다 |
 | 실제 결과 | 미수행 |
 
 ### P8. 2a 클립보드 시험을 텍스트 클립보드로 다시

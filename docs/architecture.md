@@ -1,7 +1,6 @@
 # pegboard-browser 아키텍처
 
-- 작성일: 2026-11-10
-- 상태: 사용자 승인 (2026-11-10). "사용자 결정"이라고 적힌 항목은 사용자가 직접 정한 것이고, 그 밖의 "결정"은 작성자가 제안해 문서와 함께 승인된 것이다. "결정(잠정)"과 [미확인] 항목은 0단계 검증 결과에 따라 바뀔 수 있다.
+- "사용자 결정"이라고 적힌 항목은 사용자가 직접 정한 것이고, 그 밖의 "결정"은 작성자가 제안해 사용자가 승인한 것이다. "결정(잠정)"과 [미확인] 항목은 확인 결과에 따라 바뀔 수 있다.
 - 함께 읽을 문서: [roadmap.md](./roadmap.md), [open-questions.md](./open-questions.md)
 
 ## 표기 규칙
@@ -9,7 +8,7 @@
 외부 프로젝트에 대한 서술에는 근거 수준을 붙인다.
 
 - **[확인]**: agent-browser 저장소를 직접 읽어 확인했다. 기준은 `vercel-labs/agent-browser` 커밋 `e751995` (2026-11-09, v0.42.0).
-- **[미확인]**: 기억이나 추정에 근거한다. 로드맵 0단계 스파이크에서 검증해야 한다.
+- **[미확인]**: 기억이나 추정에 근거한다. 기대기 전에 검증한다.
 
 결정 항목은 `결정 / 이유 / 버린 대안` 순서로 적는다. 사용자 답이 필요한 항목은 `→ Q번호`로 [open-questions.md](./open-questions.md)를 가리킨다.
 
@@ -31,7 +30,7 @@ AI 에이전트가 제어하기 좋은 데스크톱 브라우저. 사람이 일�
 
 ### 하지 않는 것 (현 설계 범위 밖)
 
-- 스스로 목표를 세우고 일하는 자율 에이전트 내장. 이 브라우저는 외부 에이전트가 쓰는 도구다. 외부 에이전트의 요청을 빠르게 처리하려고 모델을 연결하는 보조 계층은 구상 단계로 다룬다(13절).
+- 스스로 목표를 세우고 일하는 자율 에이전트 내장. 이 브라우저는 외부 에이전트가 쓰는 도구다. 외부 에이전트의 요청을 빠르게 처리하려고 모델을 연결하는 보조 계층은 구상 단계로 다룬다(「모델 연동」 절).
 - 모바일 브라우저.
 - 클라우드에서 브라우저를 대신 실행해 주는 호스팅 서비스. 원격 실행은 사용자가 가진 머신에 릴레이를 설치하는 방식만 다룬다.
 
@@ -139,9 +138,9 @@ flowchart LR
 | 경로 | 프로토콜 | 비고 |
 |---|---|---|
 | CLI/MCP → 로컬 `pegboardd` | 코어 API. 유닉스 소켓(Windows는 명명된 파이프) 위의 JSON-RPC 2.0, 한 줄에 메시지 하나 | 소유자만 접근 가능한 권한 |
-| `pegboardd` → agent-browser | 자식 프로세스 실행. 공개 CLI 인터페이스(`--json`)만 사용(MCP 도구도 CLI 명령줄로 바꿔 실행한다. 7절) | 데몬 소켓 프로토콜에는 의존하지 않는다 |
+| `pegboardd` → agent-browser | 자식 프로세스 실행. 공개 CLI 인터페이스(`--json`)만 사용(MCP 도구도 CLI 명령줄로 바꿔 실행한다. 「CLI와 MCP」 절) | 데몬 소켓 프로토콜에는 의존하지 않는다 |
 | agent-browser → 세션 CDP 프록시 | CDP. 루프백 WebSocket, 세션별 무작위 토큰을 `--cdp-headers`로 전달 | 세션이 가진 탭만 보인다 |
-| 프록시 → 브라우저 | CDP 전체 + `Pegboard` 도메인. 3단계부터 파이프(1~2단계는 루프백 디버깅 포트) | 3단계부터 TCP 포트를 열지 않는다 |
+| 프록시 → 브라우저 | CDP 전체 + `Pegboard` 도메인. 포크는 파이프, 순정 모드는 루프백 디버깅 포트 | 포크는 TCP 포트를 열지 않는다 |
 | 릴레이 → 호스팅 서버 | 바깥 방향 WSS 상시 연결 | NAT 뒤에서도 동작 |
 | CLI/MCP → 원격 `pegboardd` | 같은 코어 API를 호스팅 서버가 중개하는 터널에 실어 보낸다 | 로컬과 메시지가 같다 |
 | 브라우저 ↔ 호스팅 서버 | HTTPS | Pegboard 설정 동기화, 브라우저 동기화(Chromium 동기화 프로토콜) |
@@ -166,7 +165,7 @@ flowchart LR
 - *Chromium 안에 C++로 재구현*: 포크 범위가 크게 늘고 agent-browser의 개선을 받을 수 없다.
 - *agent-browser 데몬 소켓에 직접 접속*: 프로세스 실행 비용은 줄지만 내부 프로토콜에 묶인다.
 
-**0단계 검증 결과 [확인]**: agent-browser는 전체 ws URL과 `--cdp-headers`만으로 붙고 HTTP 탐색을 하지 않는다. 토큰이 틀리면 실패하고 자체 브라우저를 띄우지 않는다. `close`는 CDP 메시지를 보내지 않고 탭을 남긴다. 세션마다 뜨는 스트림 서버는 `stream disable`로 끌 수 있다(11절).
+**검증 결과 [확인]**: agent-browser는 전체 ws URL과 `--cdp-headers`만으로 붙고 HTTP 탐색을 하지 않는다. 토큰이 틀리면 실패하고 자체 브라우저를 띄우지 않는다. `close`는 CDP 메시지를 보내지 않고 탭을 남긴다. 세션마다 뜨는 스트림 서버는 `stream disable`로 끌 수 있다(「보안」 절).
 
 ### 결정 2. 격리는 세션별 CDP 프록시로 브라우저 쪽에서 강제한다
 
@@ -180,7 +179,7 @@ flowchart LR
 - 세션 탭에서 `window.open` 등으로 열린 탭은 `openerId`로 세션 소유임을 판정한다. 같은 프로필과 같은 탭그룹에 자동으로 들어간다 [확인: 0단계 A5, A11].
 - `Browser.close`처럼 브라우저 전체에 영향을 주는 메서드는 막거나 세션 범위 동작으로 바꾼다.
 - **컨텍스트를 지정하지 않는 브라우저 수준 메서드는 기본 거부한다.** `Storage.getCookies`, `Storage.setCookies`, `Browser.grantPermissions` 등. 컨텍스트 없이 부른 `Storage.getCookies`가 사람 프로필의 쿠키를 돌려주었다 [확인: 0단계 A12]. 쿠키와 권한은 세션 탭에 붙은 페이지 세션의 메서드로만 다루게 한다. 페이지 세션의 쿠키 조회는 그 탭의 프로필 것만 나온다 [확인].
-- 메서드는 허용목록 방식으로 통과시킨다. 모르는 메서드는 기본 거부. 출발점은 0단계에서 관찰한 23종이다([spike-findings.md](./spike-findings.md) A2).
+- 메서드는 허용목록 방식으로 통과시킨다. 모르는 메서드는 기본 거부. 목록의 근거는 agent-browser가 실제로 보낸 메서드다([spike-findings.md](./spike-findings.md) A2).
 - 세션 탭마다 `pegboardd` 자신의 CDP 세션을 하나 유지하고 거기에 `Emulation.setFocusEmulationEnabled`와 `Page.setWebLifecycleState { state: "active" }`를 건다. 가려진 탭에서 클릭이 5초 걸리고 화면 캡처가 멈추는 문제가 이것으로 없어진다 [확인: 0단계 A1]. 녹화도 이 세션을 쓴다.
 
 **이유**
@@ -202,19 +201,19 @@ flowchart LR
 **이유**
 - 탭그룹 제어는 CDP에 없다 [확인: agent-browser가 동봉한 프로토콜 정의 기준. 최신 Chromium에서는 재확인 필요].
 - TCP 디버깅 포트는 같은 머신의 모든 프로세스에 브라우저 전체 제어권을 준다. agent-browser 문서도 같은 경고를 한다 [확인].
-- **포크 전(1~2단계)의 예외**: 순정 Chromium에서는 루프백 디버깅 포트를 쓴다. 0단계에서 검증한 구성이다. 파이프는 연결이 하나뿐이라 세션들을 겹쳐 싣는 다중화가 필요했고, 1~2단계 동안은 검증하지 않은 채였다. 이 브라우저에는 실제 계정을 넣지 않는다(순정 모드는 3a 뒤에도 개발·시험용으로 남는다).
-- **다중화는 3a에서 검증했다** [확인: spike-findings.md "3a 작업 1", "3a 작업 7", "3a 작업 10"]. 가상 연결 하나 = `Target.attachToBrowserTarget`으로 연 브라우저 세션 하나다. 한 세션에서 켠 타깃 감시·자동 연결, 그 세션에서 붙인 자식 세션의 이벤트, `setDownloadBehavior`·`Fetch`·`startScreencast`가 세션별로 독립이고, 세션을 떼면 자식도 떨어진다. 순정 Chrome(웹소켓 하나)과 포크(파이프)에서 같았다. 그래서 `pegboardd`의 중계 계층(`link`)은 연결별 상태를 흉내 내지 않고 "세션 ID → 가상 연결" 표와 요청 ID 다시 매기기만 한다. 순정 모드도 같은 중계 계층 위에서 돈다(웹소켓 하나, `the_daemon_opens_one_browser_connection`). 1~2단계 시험 전체가 포크·파이프 위에서 통과했고, 녹화가 명령에 더하는 시간도 기준 안이다(작업 10).
-- 커스텀 도메인은 새 파일 위주로 추가되므로 업스트림 파일 수정이 적다. 3a 실측: 도메인 연결 패치는 업스트림 파일 5개, 37줄이다.
+- **순정 모드의 예외**: 개발과 시험에 쓰는 순정 Chromium에서는 루프백 디버깅 포트를 쓴다. 이 브라우저에는 실제 계정을 넣지 않는다.
+- **다중화** [확인: spike-findings.md "3a 작업 1", "3a 작업 7", "3a 작업 10"]. 가상 연결 하나 = `Target.attachToBrowserTarget`으로 연 브라우저 세션 하나다. 한 세션에서 켠 타깃 감시·자동 연결, 그 세션에서 붙인 자식 세션의 이벤트, `setDownloadBehavior`·`Fetch`·`startScreencast`가 세션별로 독립이고, 세션을 떼면 자식도 떨어진다. 순정 Chrome(웹소켓 하나)과 포크(파이프)에서 같았다. 그래서 `pegboardd`의 중계 계층(`link`)은 연결별 상태를 흉내 내지 않고 "세션 ID → 가상 연결" 표와 요청 ID 다시 매기기만 한다. 순정 모드도 같은 중계 계층 위에서 돈다(웹소켓 하나, `the_daemon_opens_one_browser_connection`). 녹화가 명령에 더하는 시간도 기준 안이다.
+- 커스텀 도메인은 새 파일 위주로 추가되므로 업스트림 파일 수정이 적다. 도메인 연결 패치는 업스트림 파일 5개, 37줄이다.
 
 **버린 대안**
-- *내장 확장 프로그램 + `chrome.tabGroups`*: 포크 없이 가능해 MVP 단계에서는 이 방식을 쓴다(로드맵 1단계). 그룹 생성, 타깃 ID와 탭 ID 대응, 탭 추가가 모두 동작했다 [확인: 0단계 A5]. 최종 구조로는 버린다. 확장의 서비스 워커가 45초 쉬면 내려가 호출할 수 없게 되고 [확인], 명령줄로 올린 확장은 사람 프로필에도 로드되기 때문이다 [확인]. 1단계 브리지는 워커가 내려가지 않도록 `pegboardd`와의 연결을 유지해야 하며, 그 방식은 1단계 첫 작업에서 검증한다.
+- *내장 확장 프로그램 + `chrome.tabGroups`*: 포크 없이 가능해 순정 모드가 이 방식을 쓴다. 그룹 생성, 타깃 ID와 탭 ID 대응, 탭 추가가 모두 동작했다 [확인: 0단계 A5]. 포크에서는 쓰지 않는다. 확장의 서비스 워커가 45초 쉬면 내려가 호출할 수 없게 되고 [확인], 명령줄로 올린 확장은 사람 프로필에도 로드되기 때문이다 [확인]. 순정 모드의 브리지는 워커가 내려가지 않도록 `pegboardd`와의 연결을 유지한다.
 - *Chromium 내부 C++ API를 `pegboardd` 기능 전체에 직접 사용*: 코어를 브라우저 프로세스 안에 넣는 셈이라 포크 범위가 커진다.
 
-**0단계 검증 결과**: 파이프 핸들러는 임의의 fd 쌍을 받도록 되어 있고 공개 함수만 fd 3, 4로 고정한다. 업스트림 파일 2개에 십여 줄을 더하면 될 것으로 보인다 [확인: 소스 읽기. 빌드로 검증하지는 않음]. 탭 생성과 프로필 창 열기도 이 도메인이 맡는다(결정 2, 6절).
+**검증 결과**: 파이프 핸들러는 임의의 fd 쌍을 받도록 되어 있고 공개 함수만 fd 3, 4로 고정한다. 그래서 업스트림 파일 2개에 15줄만 더하면 된다 [확인]. 탭 생성과 프로필 창 열기도 이 도메인이 맡는다(결정 2, 「세션 모델」 절).
 
-**3-3: 역방향 요청** [확인: spike-findings.md "3-3단계 측정"]. 내장 화면 `chrome://pegboard`의 데이터도 이 파이프로만 오간다. 지금까지의 도메인은 데몬이 부르고 브라우저가 답했는데, 화면의 요청은 반대 방향이라 브라우저가 이벤트(`Pegboard.uiRequest`)로 묻고 주인 세션이 메서드(`uiRespond`)로 답한다. 바뀜 알림(`uiNotify`)과 화면 열기(`openUi`)도 주인 세션만 부를 수 있다. 화면이 부를 수 있는 메서드는 브라우저와 데몬이 각각 같은 목록(12개, 바꾸는 것 6개)으로 거른다. 새 리스너는 없고, 포크에서는 2b의 루프백 재생 서버도 띄우지 않는다.
+**역방향 요청** [확인: spike-findings.md "3-3단계 측정"]. 내장 화면 `chrome://pegboard`의 데이터도 이 파이프로만 오간다. 지금까지의 도메인은 데몬이 부르고 브라우저가 답했는데, 화면의 요청은 반대 방향이라 브라우저가 이벤트(`Pegboard.uiRequest`)로 묻고 주인 세션이 메서드(`uiRespond`)로 답한다. 바뀜 알림(`uiNotify`)과 화면 열기(`openUi`)도 주인 세션만 부를 수 있다. 화면이 부를 수 있는 메서드는 브라우저와 데몬이 각각 같은 목록(12개, 바꾸는 것 6개)으로 거른다. 새 리스너는 없고, 포크에서는 루프백 재생 서버도 띄우지 않는다.
 
-**3a 결과** [확인: 빌드와 시험, spike-findings.md "3a 작업 8", "3a 작업 9"]: 예상대로 됐다. `devtools-pipe-fds.patch`는 업스트림 파일 2개, 15줄이다(공개 함수 `DevToolsAgentHost::StartRemoteDebuggingPipeHandlerWithFds` 하나). 핸들러는 멈춘 뒤 다시 시작할 수 있어서 데몬을 다시 띄울 수 있다(F8). 앱은 `Contents/Helpers/pegboard daemon --cdp-pipe`를 자식으로 띄우고, 데몬이 죽으면 1분에 3번까지 다시 띄운다. 브라우저 메인 프로세스와 도우미 어디에도 TCP로 듣는 포트가 없다(`no_tcp_listener`). `Pegboard` 도메인은 파이프 클라이언트의 세션 중 `Pegboard.claim`을 처음 부른 하나에만 있고, 세션 프록시의 가상 연결, TCP 원격 디버깅, `chrome.debugger`, `Target.exposeDevToolsProtocol` 바인딩에는 없다.
+**만든 구성** [확인: 빌드와 시험, spike-findings.md "3a 작업 8", "3a 작업 9"]: `devtools-pipe-fds.patch`는 업스트림 파일 2개, 15줄이다(공개 함수 `DevToolsAgentHost::StartRemoteDebuggingPipeHandlerWithFds` 하나). 핸들러는 멈춘 뒤 다시 시작할 수 있어서 데몬을 다시 띄울 수 있다(F8). 앱은 `Contents/Helpers/pegboard daemon --cdp-pipe`를 자식으로 띄우고, 데몬이 죽으면 1분에 3번까지 다시 띄운다. 브라우저 메인 프로세스와 도우미 어디에도 TCP로 듣는 포트가 없다(`no_tcp_listener`). `Pegboard` 도메인은 파이프 클라이언트의 세션 중 `Pegboard.claim`을 처음 부른 하나에만 있고, 세션 프록시의 가상 연결, TCP 원격 디버깅, `chrome.debugger`, `Target.exposeDevToolsProtocol` 바인딩에는 없다.
 
 ### 결정 4. 원격 제어는 CDP가 아니라 명령 단위로 중계한다
 
@@ -241,7 +240,7 @@ flowchart LR
 
 ### 결정 6. 사람과 에이전트는 프로필로 격리한다
 
-**사용자 결정 (2026-11-10)**: 이 브라우저는 일상용으로도 쓴다. 일상 사용과 에이전트 사이에 공유할 것은 없고, 설정과 로그인 상태는 모두 격리한다. 한 브라우저에 두는 목적은 에이전트 화면을 쉽게 확인하는 것이다.
+**사용자 결정**: 이 브라우저는 일상용으로도 쓴다. 일상 사용과 에이전트 사이에 공유할 것은 없고, 설정과 로그인 상태는 모두 격리한다. 한 브라우저에 두는 목적은 에이전트 화면을 쉽게 확인하는 것이다.
 
 **결정**: 에이전트는 사람의 프로필과 분리된 **에이전트 프로필**에서만 동작한다. 에이전트 프로필은 자기 창을 따로 가지며, 세션은 그 창 안의 탭그룹이다. 사람의 프로필에 속한 탭은 에이전트에게 보이지 않고, 정책으로도 열 수 없다.
 
@@ -274,21 +273,21 @@ Pegboard 브라우저 (프로세스 하나)
 - *브라우저 인스턴스를 따로 실행(사용자 데이터 디렉터리 분리)*: 격리는 가장 강하지만 프로세스가 둘이 되고, 브라우저 전체 설정까지 이중으로 관리한다. 프로필로 부족하다는 것이 드러나면 이쪽으로 물러선다.
 - *세션마다 임시 컨텍스트(시크릿 방식)만 사용*: 로그인이 세션마다 사라진다. 선택 사항으로는 남긴다(아래).
 
-**에이전트 세션끼리는 공유한다 (사용자 결정, 2026-11-10)**: 에이전트 프로필은 하나이고 모든 세션이 그것을 쓴다. 세션끼리 쿠키와 로그인 상태를 공유한다. 세션 사이의 구분은 탭 수준(탭그룹과 프록시)이다.
+**에이전트 세션끼리는 공유한다 (사용자 결정)**: 에이전트 프로필은 하나이고 모든 세션이 그것을 쓴다. 세션끼리 쿠키와 로그인 상태를 공유한다. 세션 사이의 구분은 탭 수준(탭그룹과 프록시)이다.
 
 귀결: 한 세션이 조종당하면 에이전트 프로필의 모든 로그인에 닿을 수 있다. 에이전트 프로필에는 에이전트에게 맡겨도 되는 계정만 넣는다.
 
-**필요하면 개별 프로필을 쓸 수 있다 (사용자 결정, 2026-11-10)**: 공유가 기본이고, 상황에 따라 CLI로 프로필을 만들어 세션을 거기에 붙인다. 자세한 것은 6절 "에이전트 프로필".
+**필요하면 개별 프로필을 쓸 수 있다 (사용자 결정)**: 공유가 기본이고, 상황에 따라 CLI로 프로필을 만들어 세션을 거기에 붙인다. 자세한 것은 「에이전트 프로필」 절.
 
 ---
 
 ## 5. Chromium 포크 전략
 
-이 절의 Chromium과 다른 포크 프로젝트에 대한 서술은 처음에 대부분 **[미확인]**(기억 기반)이었다. 3a(포크 뼈대, 2026-11-21 ~ 11-24)에서 조사와 빌드·시험으로 확인한 것은 [확인]으로 바꿨다. 배포(서명, 업데이트, 채널)와 릴리스 주기에 관한 것은 3c, 3d에서 확인한다.
+조사와 빌드·시험으로 확인한 서술은 [확인], 기억에 기댄 서술은 [미확인]으로 적는다.
 
 ### 대상 OS
 
-**사용자 결정 (2026-11-10)**: macOS가 먼저다. macOS Developer ID가 있어 서명과 공증을 바로 할 수 있다. Windows는 코드 서명 인증서가 없어 뒤로 미룬다. 본인 사용이 목적이지만 배포 구성(서명, 공증, 설치 패키지, 자동 업데이트)까지 만든다.
+**사용자 결정**: macOS가 먼저다. macOS Developer ID가 있어 서명과 공증을 바로 할 수 있다. Windows는 코드 서명 인증서가 없어 뒤로 미룬다. 본인 사용이 목적이지만 배포 구성(서명, 공증, 설치 패키지, 자동 업데이트)까지 만든다.
 
 작성자가 채운 순서: macOS arm64, 필요하면 macOS x64, 다음 Linux x64, 다음 Windows x64(인증서 확보 후). agent-browser는 macOS(arm64, x64), Linux(arm64, x64), Windows(x64) 바이너리를 제공하므로 [확인] 동작 엔진 쪽 제약은 없다. OS마다 서명, 설치 프로그램, 자동 업데이트를 따로 만들어야 하므로 한 번에 하나씩 늘린다.
 
@@ -300,30 +299,30 @@ Pegboard 브라우저 (프로세스 하나)
 4. **패치마다 목적 하나.** 패치 하나가 기능 하나를 담당하고, 머리말에 목적과 건드리는 업스트림 파일을 적는다.
 5. **패치 예산을 둔다.** 업스트림 파일 수정 줄 수를 지표로 추적하고 늘어나면 검토한다.
 
-### 예상 패치 목록
+### 패치 목록
 
-3a에서 만든 넷은 실제 크기를 적었다(`browser/scripts/budget.sh`, Chromium `156.0.8078.109` 태그 대비 `//pegboard` 밖 업스트림 파일의 추가·삭제 줄) [확인: spike-findings.md "3a 작업 10"]. 3a 끝의 합계는 **업스트림 파일 13개, +63 −12, 75줄**이고 이것이 패치 예산의 기준선이다. 따로 157의 클립보드 수정을 156에 들여온 임시 패치(`clipboard-mac-seqno.patch`, 45줄)가 있고, 157 이상으로 올리면 지운다. 새 코드는 `//pegboard/`에 약 1,700줄 있다. **3b 끝**: 손 패치는 그대로 업스트림 파일 15개, 120줄(3b의 증가 0줄)이고, 확인 창, 알림, 표시·숨기기, 설정 기본값은 모두 `//pegboard/` 안이다(약 4,800줄, 3b에서 +3,094). 제품 이름 문자열은 생성 커밋으로 따로 센다 [확인: spike-findings.md "3b 작업 11"]. **3c 끝**: 손 패치는 업스트림 파일 18개, +102 −27, 129줄(3c에서 +9줄: `pegboard-about-update.patch` 5줄, `pegboard-keychain-name.patch` 4줄)이고, 업데이터·확인 창 모양·데몬 환경 정리는 `//pegboard/` 안이다(3c에서 +934 −24) [확인: spike-findings.md "3c 작업 14"]. **3d(작업 1~10)**: 손 패치는 업스트림 파일 20개, 139줄(3d에서 +10줄: `pegboard-version-ui.patch`)이고, 버전 표시 값 읽기와 구버전 경고는 `//pegboard/` 안이다. 웹 UI 로고 PNG 14개는 생성 커밋에 들어간다(생성 커밋 파일 179개) [확인: spike-findings.md "3d 작업 1", "3d 작업 10"]. **3-2(작업 1~5)**: 손 패치 업스트림 파일 25개, +137 −60, **197줄**(3-2에서 +58: `pegboard-bookmark-sets.patch`, 안전 검토 반영 포함), 북마크 세트의 서비스·선택기·창은 `//pegboard/bookmarks` [확인: spike-findings.md "3-2 작업 2"]. **3-3**: 손 패치 업스트림 파일 27개, **203줄**(3-3에서 +6: `pegboard-ui.patch`), 내장 화면은 `//pegboard/webui`(약 3,300줄, 화면 리소스 포함) [확인: spike-findings.md "3-3 작업 5"].
+손 패치는 업스트림 파일 27개, +141 −62, **203줄**이고 이것이 패치 예산의 기준선이다. 다시 재려면 `browser/scripts/budget.sh <Chromium 소스>`를 돌린다(고정한 태그 대비 `//pegboard` 밖 업스트림 파일의 추가·삭제 줄). 이 가운데 `clipboard-mac-seqno.patch`(45줄)는 157의 클립보드 수정을 156에 들여온 임시 패치라 157 이상으로 올리면 지운다. 제품 이름 문자열과 웹 UI 로고는 `apply.sh`가 만드는 생성 커밋에 들어가고 예산과 따로 센다. 새 코드는 모두 `//pegboard/`에 있다.
 
 | 패치 | 내용 | 업스트림 수정 정도 |
 |---|---|---|
-| 브랜딩 (`branding.patch`, 3a) | 이름, 번들 ID, 사용자 데이터 디렉터리. 아이콘은 임시이고 `//pegboard/branding`에 있다 | 작음. 실측 파일 4개, 16줄 (예상: 작음) |
-| 코어 부트스트랩 (`devtools-pipe-fds.patch`, `pegboard-bootstrap.patch`, 3a) | 시작 시 `pegboardd` 실행, 파이프 CDP 전달, 다시 띄우기(1분 3번), 종료 시 정리 | 작음. 실측 파이프 fd 파일 2개 15줄 + 연결 파일 2개 7줄. 본체는 `//pegboard/bootstrap` 약 470줄 (예상: 중간) |
-| `Pegboard` CDP 도메인 (`pegboard-cdp-domain.patch`, 3a) | 탭그룹 생성·조회·소속 변경, 탭 전환 이벤트, 에이전트 프로필 생성·등록과 창 열기, 프로필 표와 그 이벤트, 주인 세션(`claim`). 프로필 삭제는 도메인에 없다: `profile delete`는 1단계처럼 데몬의 등록부에서만 지우고 Chromium 프로필은 남긴다(3b 이후) | 작음. 실측 파일 5개, 37줄(바인딩의 `inheritPermissions` 거부 8줄 포함). 본체는 `//pegboard/devtools` 약 1,250줄 (예상: 작음) |
-| 에이전트 창 표시 (3b) | 탭그룹 대신 에이전트 프로필의 창 전체: 예약 테마 색, 창 제목 "Pegboard 에이전트". 에이전트 프로필을 프로필 목록에서 생략, 시작 선택 화면 기본값, 마지막 프로필 되돌리기 | 업스트림 0줄. `//pegboard/browser_parts`가 기존 기능으로 건다 (예상: 중간, 탭 UI) |
-| 확인 창 (3b) | `upload`, `state`를 사람에게 묻는 브라우저 자체의 창. `Pegboard.requestConfirmation`/`cancelConfirmation`/`confirmationAnswered` | 업스트림 0줄. `//pegboard/ui` (예상: 3b 설계 15줄 이하) |
-| 데몬 포기 알림 (3b) | 데몬 다시 띄우기를 포기하면 사람 창에 알림과 "다시 시작" | 업스트림 0줄. `//pegboard/ui` |
-| 제품 이름 문자열 (3b) | `chromium_strings.grd`, `components_chromium_strings.grd`와 번역의 "Chromium" → "Pegboard". 손 패치가 아니라 `apply.sh`가 돌리는 생성 커밋(`rebrand-strings.py`, 번역 ID 다시 계산) | 생성 커밋 파일 165개, ±47,447줄. 예산과 따로 센다 |
+| 브랜딩 (`branding.patch`) | 이름, 번들 ID, 사용자 데이터 디렉터리. 아이콘은 `//pegboard/branding`에 있다 | 작음. 실측 파일 4개, 16줄 |
+| 코어 부트스트랩 (`devtools-pipe-fds.patch`, `pegboard-bootstrap.patch`) | 시작 시 `pegboardd` 실행, 파이프 CDP 전달, 다시 띄우기(1분 3번), 종료 시 정리 | 작음. 실측 파이프 fd 파일 2개 15줄 + 연결 파일 2개 7줄. 본체는 `//pegboard/bootstrap` 약 470줄 |
+| `Pegboard` CDP 도메인 (`pegboard-cdp-domain.patch`) | 탭그룹 생성·조회·소속 변경, 탭 전환 이벤트, 에이전트 프로필 생성·등록과 창 열기, 프로필 표와 그 이벤트, 주인 세션(`claim`). 프로필 삭제는 도메인에 없다: `profile delete`는 데몬의 등록부에서만 지우고 Chromium 프로필은 남긴다 | 작음. 실측 파일 5개, 37줄(바인딩의 `inheritPermissions` 거부 8줄 포함). 본체는 `//pegboard/devtools` 약 1,250줄 |
+| 에이전트 창 표시 | 탭그룹 대신 에이전트 프로필의 창 전체: 예약 테마 색, 창 제목 "Pegboard 에이전트". 에이전트 프로필을 프로필 목록에서 생략, 시작 선택 화면 기본값, 마지막 프로필 되돌리기 | 업스트림 0줄. `//pegboard/browser_parts`가 기존 기능으로 건다 |
+| 확인 창 | `upload`, `state`를 사람에게 묻는 브라우저 자체의 창. `Pegboard.requestConfirmation`/`cancelConfirmation`/`confirmationAnswered` | 업스트림 0줄. `//pegboard/ui` |
+| 데몬 포기 알림 | 데몬 다시 띄우기를 포기하면 사람 창에 알림과 "다시 시작" | 업스트림 0줄. `//pegboard/ui` |
+| 제품 이름 문자열 | `chromium_strings.grd`, `components_chromium_strings.grd`와 번역의 "Chromium" → "Pegboard". 손 패치가 아니라 `apply.sh`가 돌리는 생성 커밋(`rebrand-strings.py`, 번역 ID 다시 계산) | 생성 커밋 파일 165개, ±47,447줄. 예산과 따로 센다 |
 | ~~백그라운드 렌더링 유지~~ | 필요 없다. CDP 호출 두 개로 해결된다 [확인: 0단계 A1] | 없음 |
 | 도메인 제한 | 탭그룹 단위 탐색 제한 (프록시에서 부족할 경우) | 미정 |
-| 업데이트 (3c) | Sparkle 2.10.1을 실행 중에 읽는 `//pegboard/updater`(앱 메뉴의 "업데이트 확인…", "업데이트 채널"), 도움말 화면의 Chromium 업데이트 줄 숨기기(`pegboard-about-update.patch`). 구글 업데이트 인프라는 쓰지 않는다 | 업스트림 5줄(도움말 화면). 업데이터 자체는 0줄 (예상: 큼) [확인: 3c 작업 9, 10] |
-| 버전 표시와 로고 (3d) | About 화면과 `chrome://version`이 앱 `Info.plist`의 `PegboardVersion`(`156.0.8078.x-pb.N`)과 "공식 빌드"를 보인다. 키가 없으면(개발 빌드) Chromium 판과 "개발자 빌드". 웹 UI 로고 PNG는 `apply.sh`가 생성 커밋에서 덮어쓴다 | 업스트림 10줄(`pegboard-version-ui.patch`). 값 읽기는 `//pegboard/common/product_version` [확인: 3d 작업 1] |
-| 구버전 경고 (3d) | 서명이 확인된 appcast의 `pegboard:status`(업스트림 판과 나온 때)로 판정해, 새 업스트림 판이 14일 넘게 들어오지 않았거나 상태가 21일 넘게 오래되면 사람 창에 알림 | 업스트림 0줄. `//pegboard/updater/outdated_watch`, `//pegboard/ui/outdated_notice` [확인: 3d 작업 10, 리허설] |
-| 키체인 항목 이름 (3c) | 쿠키·비밀번호 암호화 키의 키체인 항목을 `Pegboard Safe Storage`/`Pegboard`로. 업스트림은 Chromium 이름 빌드끼리 같은 항목을 써서 다른 Chromium 브라우저와 키를 나눠 가졌다 | 업스트림 4줄(`pegboard-keychain-name.patch`) [확인: 3c 작업 12] |
-| 구글 서비스 정리 (3b) | 구글 로그인 끄기: 로그인 허용 설정의 기본값을 끈다(사람이 다시 켤 수 있다). 이 빌드는 구글 OAuth 클라이언트가 없어 원래 로그인을 못 한다 | 업스트림 0줄. `//pegboard/browser_parts` (예상: 중간). 다른 구글 문구(도움말 링크 등)는 남았다 |
-| 비밀번호 관리자 끄기 (3b) | 비밀번호 저장 제안, 자동 로그인, 패스키 저장의 기본값을 끈다(설정 등록 때 기본값을 바꾼다. 정책이 아니라 "관리됨" 표시가 없다) | 업스트림 0줄 [확인: spike-findings.md "3b 작업 9"] (예상: 작음) |
+| 업데이트 | Sparkle 2.10.1을 실행 중에 읽는 `//pegboard/updater`(앱 메뉴의 "업데이트 확인…", "업데이트 채널"), 도움말 화면의 Chromium 업데이트 줄 숨기기(`pegboard-about-update.patch`). 구글 업데이트 인프라는 쓰지 않는다 | 업스트림 5줄(도움말 화면). 업데이터 자체는 0줄 [확인: 3c 작업 9, 10] |
+| 버전 표시와 로고 | About 화면과 `chrome://version`이 앱 `Info.plist`의 `PegboardVersion`(`156.0.8078.x-pb.N`)과 "공식 빌드"를 보인다. 키가 없으면(개발 빌드) Chromium 판과 "개발자 빌드". 웹 UI 로고 PNG는 `apply.sh`가 생성 커밋에서 덮어쓴다 | 업스트림 10줄(`pegboard-version-ui.patch`). 값 읽기는 `//pegboard/common/product_version` [확인: 3d 작업 1] |
+| 구버전 경고 | 서명이 확인된 appcast의 `pegboard:status`(업스트림 판과 나온 때)로 판정해, 새 업스트림 판이 14일 넘게 들어오지 않았거나 상태가 21일 넘게 오래되면 사람 창에 알림 | 업스트림 0줄. `//pegboard/updater/outdated_watch`, `//pegboard/ui/outdated_notice` [확인: 3d 작업 10, 리허설] |
+| 키체인 항목 이름 | 쿠키·비밀번호 암호화 키의 키체인 항목을 `Pegboard Safe Storage`/`Pegboard`로. 업스트림은 Chromium 이름 빌드끼리 같은 항목을 써서 다른 Chromium 브라우저와 키를 나눠 가졌다 | 업스트림 4줄(`pegboard-keychain-name.patch`) [확인: 3c 작업 12] |
+| 구글 서비스 정리 | 구글 로그인 끄기: 로그인 허용 설정의 기본값을 끈다(사람이 다시 켤 수 있다). 이 빌드는 구글 OAuth 클라이언트가 없어 원래 로그인을 못 한다 | 업스트림 0줄. `//pegboard/browser_parts`. 다른 구글 문구(도움말 링크 등)는 남았다 |
+| 비밀번호 관리자 끄기 | 비밀번호 저장 제안, 자동 로그인, 패스키 저장의 기본값을 끈다(설정 등록 때 기본값을 바꾼다. 정책이 아니라 "관리됨" 표시가 없다) | 업스트림 0줄 [확인: spike-findings.md "3b 작업 9"] |
 | 브라우저 동기화 | 동기화 서버 주소를 우리 서버로, 구글 계정 로그인을 우리 계정으로 교체. 암호화 기본 켜기 | 큼 (결정 7) |
-| 북마크 프로필 | 북마크바가 선택된 폴더를 보여 주게 하고 왼쪽에 선택기 추가 | 중간 (결정 8, 14절) |
-| 내장 Pegboard 화면 (3-3) | `chrome://pegboard`: 세션, 녹화와 재생, 확인, 설정. 등록·데이터 소스·메시지 처리·앱 메뉴는 `//pegboard/webui`. 확장 프로그램의 열기(`tabs.create`·`update`, `windows.create`)와 화면 찍기(`captureVisibleTab`)를 `chrome://feedback`처럼 막는 `pegboard-ui.patch` | 업스트림 6줄(파일 2개). 사이드 패널은 하지 않음(업스트림 3줄 안팎이지만 페이지를 상단 크롬 WebUI로 바꿔야 한다: spike-findings.md "3-3 작업 10") |
+| 북마크 세트 (`pegboard-bookmark-sets.patch`) | 북마크바가 선택된 폴더를 보여 주게 하고 왼쪽에 선택기 추가. 서비스, 선택기, 창은 `//pegboard/bookmarks` | 업스트림 58줄(결정 8) |
+| 내장 Pegboard 화면 | `chrome://pegboard`: 세션, 녹화와 재생, 확인, 설정. 등록·데이터 소스·메시지 처리·앱 메뉴는 `//pegboard/webui`. 확장 프로그램의 열기(`tabs.create`·`update`, `windows.create`)와 화면 찍기(`captureVisibleTab`)를 `chrome://feedback`처럼 막는 `pegboard-ui.patch` | 업스트림 6줄(파일 2개). 사이드 패널은 하지 않음(업스트림 3줄 안팎이지만 페이지를 상단 크롬 WebUI로 바꿔야 한다: spike-findings.md "3-3 작업 10") |
 
 패치가 아닌 빌드 설정(`browser/args.gn`)도 둘 더했다: `disable_fieldtrial_testing_config = true`(Chromium 이름 빌드가 켜는 시험용 실험 중 `AperitifHelpers`가 네트워크를 막았다), `dcheck_always_on = false`(DCHECK 하나가 사람 탭까지 든 브라우저를 죽였다).
 
@@ -331,21 +330,21 @@ Pegboard 브라우저 (프로세스 하나)
 
 **결정**: 이 저장소에는 Chromium 소스를 넣지 않는다. 고정한 Chromium 버전 태그, 순서 있는 패치 묶음(`patches/*.patch`), 새 소스 디렉터리(`pegboard/`), 빌드 스크립트만 둔다. 빌드할 때 Chromium을 받아 패치를 적용한다.
 
-**이유**: Chromium 저장소는 매우 크다. 패치 묶음으로 두면 우리가 바꾼 것이 한눈에 보이고 리베이스가 "패치 다시 적용"으로 단순해진다. ungoogled-chromium은 quilt 패치 묶음을, Brave는 같은 경로 파일 덮어쓰기(`chromium_src`)를 쓴다 [확인: 3a 설계 조사]. 3a는 깃만으로 되는 방식을 골랐다: `apply.sh`가 패치 하나를 작업 브랜치의 커밋 하나로 얹고, `export.sh`가 커밋을 패치로 다시 뽑는다(`browser/README.md`). 깨끗한 태그에 다시 얹어 같은 트리가 되는 것을 확인했다 [확인: 3a 작업 7].
+**이유**: Chromium 저장소는 매우 크다. 패치 묶음으로 두면 우리가 바꾼 것이 한눈에 보이고 리베이스가 "패치 다시 적용"으로 단순해진다. ungoogled-chromium은 quilt 패치 묶음을, Brave는 같은 경로 파일 덮어쓰기(`chromium_src`)를 쓴다 [확인: 3a 설계 조사]. 여기서는 깃만으로 되는 방식을 쓴다: `apply.sh`가 패치 하나를 작업 브랜치의 커밋 하나로 얹고, `export.sh`가 커밋을 패치로 다시 뽑는다(`browser/README.md`). 깨끗한 태그에 다시 얹으면 같은 트리가 된다 [확인: 3a 작업 7].
 
 **버린 대안**: *Chromium 저장소 전체를 깃 포크해 브랜치로 관리*: 병합 이력이 복잡해지고 저장소 크기 부담이 크다.
 
 ### 업스트림 추적과 리베이스
 
-**사용자 결정 (2026-11-10)**: 혼자 개발하고, Extended Stable을 따라간다.
+**사용자 결정**: 혼자 개발하고, Extended Stable을 따라간다.
 
-- Extended Stable(맥)은 약 8주마다 주 버전이 **4씩** 뛴다(144 → … → 152 → 156 → 160). Chrome 주 버전이 2주 남짓마다 나와 157~159는 Extended가 되지 않는다. 그 사이 156은 거의 매주 보안 패치 판이 나왔다 [확인: 3d 설계 3절, chromiumdash·VersionHistory 조회 2026-12-02].
-- 보안 수정 릴리스는 나온 뒤 7일 안에 반영하는 것이 목표다. 경고는 그 두 배로 늦춰, 내 판보다 새 업스트림 판이 **14일** 넘게 들어오지 않았거나 업데이트 피드의 상태가 **21일** 넘게 갱신되지 않았을 때 띄운다(사용자 결정 2026-12-02). 경고는 알릴 뿐이고 막지 않는다.
+- Extended Stable(맥)은 약 8주마다 주 버전이 **4씩** 뛴다(144 → … → 152 → 156 → 160). Chrome 주 버전이 2주 남짓마다 나와 157~159는 Extended가 되지 않는다. 그 사이에도 같은 주 버전의 보안 패치 판이 거의 매주 나온다 [확인: 3d 설계, chromiumdash와 VersionHistory].
+- 보안 수정 릴리스는 나온 뒤 7일 안에 반영하는 것이 목표다. 경고는 그 두 배로 늦춰, 내 판보다 새 업스트림 판이 **14일** 넘게 들어오지 않았거나 업데이트 피드의 상태가 **21일** 넘게 갱신되지 않았을 때 띄운다(사용자 결정). 경고는 알릴 뿐이고 막지 않는다.
 - 판정 자료는 우리가 서명하는 appcast의 `pegboard:status`(업스트림 판 10개와 나온 때, `signedAt`)다. `release.sh`가 `publish`·`promote` 때, 새 판을 내지 않는 동안에는 `advisory`로 상태만 새로 서명한다. 브라우저는 Sparkle이 서명을 확인한 appcast에서만 읽고(안전 모드로 넘어온 서명 없는 피드는 무시), 더 늦게 서명된 상태만 받는다. 판정은 지금까지 받은 모든 상태의 업스트림 판을 합쳐 하므로 같은 사용자 권한으로 저장 파일을 고쳐도 알려진 판을 숨기지 못한다 [확인: 3d 작업 10, 리허설].
-- 자동화(3d): 개발 기기의 `rebase.sh check`가 launchd로 날마다 판을 조회하고(두 공개 출처가 같은 판만), 새 태그에 패치를 빌드 없이 얹어 보고 보고서와 맥 알림을 남긴다. `rebase.sh run <V>`가 트리 옮기기 → 패치 → 두 빌드 → 시험 기기 시험(`remote-test.sh`) → 보고서를 단계별로 돌리고, `adopt`가 패치를 브랜치에 되돌려 쓴다. 게시는 언제나 사람 승인 뒤 `release.sh`로 한다. 충돌은 사람이 푼다. 패치 판은 주 트리, 주 버전은 둘째 트리에서 옮긴다(`browser/README.md` "Chromium 판 따라가기").
-- 걸린 시간: 156 패치 판 하나(.109 → .129)가 손으로 약 3시간 6분(개발 빌드 1시간 39분, 배포 빌드 1시간 25분)이었다. 패치 판도 DEPS가 바뀌어 증분이 아니다. 패치는 충돌 0 [확인: 3d 작업 2]. 주 버전(160)은 아직 재지 않았다.
+- 자동화: 개발 기기의 `rebase.sh check`가 launchd로 날마다 판을 조회하고(두 공개 출처가 같은 판만), 새 태그에 패치를 빌드 없이 얹어 보고 보고서와 맥 알림을 남긴다. `rebase.sh run <V>`가 트리 옮기기 → 패치 → 두 빌드 → 시험 기기 시험(`remote-test.sh`) → 보고서를 단계별로 돌리고, `adopt`가 패치를 브랜치에 되돌려 쓴다. 게시는 언제나 사람 승인 뒤 `release.sh`로 한다. 충돌은 사람이 푼다. 패치 판은 주 트리, 주 버전은 둘째 트리에서 옮긴다(`browser/README.md` "Chromium 판 따라가기").
+- 걸리는 시간: 같은 주 버전의 패치 판 하나에 빌드만 3~4시간이다(개발 빌드와 배포 빌드, 동시 작업 8개). 패치 판도 DEPS가 바뀌어 증분이 아니다 [확인: spike-findings.md "3d 작업 2", "canary 5"]. 주 버전을 올리는 시간은 재지 않았다.
 - 혼자 유지하므로 패치 예산을 엄격히 본다. 새 패치를 넣기 전에 브라우저 밖(`pegboardd`, 확장 프로그램, 정책 설정)에서 할 수 없는지 먼저 따진다.
-- 브라우저 동기화 패치(결정 7)는 리베이스 부담이 가장 큰 후보다. 6단계에 들어가기 전에 그때까지의 리베이스 소요 시간을 보고 감당할 수 있는지 다시 판단한다.
+- 브라우저 동기화 패치(결정 7)는 리베이스 부담이 가장 큰 후보다. 동기화에 들어가기 전에 그때까지의 리베이스 소요 시간을 보고 감당할 수 있는지 다시 판단한다.
 
 ### 빌드와 배포 파이프라인
 
@@ -355,23 +354,23 @@ Pegboard 브라우저 (프로세스 하나)
   → 서명·공증 → 설치 패키지 → 업데이트 채널 게시
 ```
 
-3c(2026-12-02)에서 이 흐름을 **CI가 아니라 개발 기기의 스크립트**로 만들었다 [확인: spike-findings.md "3c 작업 6/7", "3c 작업 14"]. `browser/scripts/release.sh canary <N>`이 `preflight`(서명 ID, 공증 프로필, 업데이트 키, `gh`, Pages, `N`) → `build`(`out/Release`, 시험 훅 없는 `args.release.gn`) → `package`(`pegboard`와 agent-browser, Sparkle, 라이선스 고지를 넣고 Chromium의 부품 목록대로 안에서부터 Developer ID·hardened runtime 서명) → `notarize`(앱) → `dmg`(DMG 서명·공증·스테이플) → `publish`(깃허브 프리릴리스, EdDSA 서명한 `appcast.xml`을 `gh-pages`에 푸시)로 가고, `release.sh stable <N>`이 그 canary를 안정판으로 올린다. 서명 키와 업데이트 키가 그 기기의 로그인 키체인에만 있으므로 CI로 옮기지 않는다(`browser/release/README.md` "업데이트 키 보관"). 첫 배포 빌드 `156.0.8078.109-pb.1`~`pb.3`을 냈고 사람이 고르는 업데이트와 자동 업데이트를 실제 피드로 왕복했다.
+이 흐름은 **CI가 아니라 개발 기기의 스크립트**가 돌린다 [확인: spike-findings.md "3c 작업 6/7", "3c 작업 14"]. `browser/scripts/release.sh canary <N>`이 `preflight`(서명 ID, 공증 프로필, 업데이트 키, `gh`, Pages, `N`) → `build`(`out/Release`, 시험 훅 없는 `args.release.gn`) → `package`(`pegboard`와 agent-browser, Sparkle, 라이선스 고지를 넣고 Chromium의 부품 목록대로 안에서부터 Developer ID·hardened runtime 서명) → `notarize`(앱) → `dmg`(DMG 서명·공증·스테이플) → `publish`(깃허브 프리릴리스, EdDSA 서명한 `appcast.xml`을 `gh-pages`에 푸시)로 가고, `release.sh stable <N>`이 그 canary를 안정판으로 올린다. 서명 키와 업데이트 키가 그 기기의 로그인 키체인에만 있으므로 CI로 옮기지 않는다(`browser/release/README.md` "업데이트 키 보관").
 
-- Chromium 빌드는 무겁다. 15코어 맥에서 빈 상태부터 실행 가능한 브라우저까지 약 3시간 20분(전체 빌드 2시간 47분), 디스크 61GB가 들었다. 한 줄 수정 뒤 증분 빌드는 89초였다 [확인: 0단계 A10]. 3a(`156.0.8078.109`, 동시 작업 8개): 순정 첫 빌드 2시간 23분, 모든 컴파일 인자가 바뀐 다시 빌드(`dcheck_always_on`) 2시간 44분, `//pegboard`만 고친 증분 31~32초, 헤더 수정 증분 36초(도메인 헤더)~2분 42초(`content/public`의 `devtools_agent_host.h`), 산출물 9.4GB에 소스와 합쳐 72GB [확인: spike-findings.md "3a 작업 10"]. 동시 작업을 코어 수만큼 두면 빌드 기기가 커널 패닉으로 멈췄다 [확인: 3a 작업 7]. 소스와 산출물을 유지하는 전용 빌드 장비나 캐시가 붙은 자체 러너를 둔다. 빌드 중에는 그 기기를 다른 일에 쓰기 어렵다.
+- Chromium 빌드는 무겁다. 15코어 맥에서 동시 작업 8개로 빈 상태의 전체 빌드가 2시간 23분~2시간 47분, `//pegboard`만 고친 증분이 31~32초, 헤더 수정 증분이 36초~2분 42초 걸린다. 소스와 산출물을 합쳐 72GB다 [확인: 0단계 A10, spike-findings.md "3a 작업 10"]. 동시 작업을 코어 수만큼 두면 빌드 기기가 커널 패닉으로 멈췄다 [확인: 3a 작업 7]. 소스와 산출물을 유지하는 전용 빌드 장비나 캐시가 붙은 자체 러너를 둔다. 빌드 중에는 그 기기를 다른 일에 쓰기 어렵다.
 - 빌드 장비 준비물 [확인]: Xcode와 Metal 도구 모음(`xcodebuild -downloadComponent MetalToolchain`). 소스를 익명으로 받으면 요청 제한(HTTP 429)에 걸리므로 동시 요청 수를 낮추고 재시도한다.
 - `pegboard` 바이너리(Rust)는 Chromium과 별도로 빌드해 패키징 단계에서 합친다. 코어 수정이 Chromium 재빌드를 부르지 않게 한다.
 - agent-browser는 업스트림 릴리스 바이너리를 체크섬 검증 후 동봉한다.
 - 서명: macOS는 보유한 Developer ID로 서명하고 공증한다. Windows는 코드 서명 인증서가 없어 그 OS를 지원할 때 마련한다.
-- 공개와 라이선스 (사용자 결정, 2026-11-10): 저장소는 공개하고 이 프로젝트의 코드는 MIT로 배포한다. 업데이트 파일은 깃허브 릴리스에 둔다(작성자의 판단).
-- 라이선스 고지: 배포물에는 MIT가 아닌 것이 들어 있다. 앱의 `Contents/Resources/Notices/`에 Pegboard의 라이선스, `pegboard`에 링크된 Rust 크레이트의 고지(cargo-about), agent-browser(Apache-2.0)의 라이선스와 그 크레이트 고지, Sparkle의 라이선스를 넣는다. Chromium과 그 안의 제3자 코드는 각자의 라이선스를 따르고 브라우저의 크레딧 화면(`chrome://credits`)으로 고지한다. 릴리스 본문이 이 둘을 안내한다 [확인: 3c 작업 6/7, 12]. 우리 패치는 Chromium 파일을 고친 것이므로, 패치 파일의 라이선스 표기를 어떻게 할지는 3단계 전에 확인한다.
-- 채널: `stable`과 `canary` 두 개로 시작한다. 한 appcast에 둘 다 두고, canary 항목에만 Sparkle 채널 표시를 단다. 앱은 사용자 기본값 `PegboardUpdateChannel`(앱 메뉴에서 고름)이 `canary`일 때만 그 항목을 본다 [확인: 3c 작업 9, 14].
+- 공개와 라이선스 (사용자 결정): 저장소는 공개하고 이 프로젝트의 코드는 MIT로 배포한다. 업데이트 파일은 깃허브 릴리스에 둔다(작성자의 판단).
+- 라이선스 고지: 배포물에는 MIT가 아닌 것이 들어 있다. 앱의 `Contents/Resources/Notices/`에 Pegboard의 라이선스, `pegboard`에 링크된 Rust 크레이트의 고지(cargo-about), agent-browser(Apache-2.0)의 라이선스와 그 크레이트 고지, Sparkle의 라이선스를 넣는다. Chromium과 그 안의 제3자 코드는 각자의 라이선스를 따르고 브라우저의 크레딧 화면(`chrome://credits`)으로 고지한다. 릴리스 본문이 이 둘을 안내한다 [확인: 3c 작업 6/7, 12]. 우리 패치는 Chromium 파일을 고친 것이다. 패치 파일의 라이선스 표기는 정하지 않았다.
+- 채널: `stable`과 `canary` 두 개다. 한 appcast에 둘 다 두고, canary 항목에만 Sparkle 채널 표시를 단다. 앱은 사용자 기본값 `PegboardUpdateChannel`(앱 메뉴에서 고름)이 `canary`일 때만 그 항목을 본다 [확인: 3c 작업 9, 14].
 
 ### 위험
 
-1. **백그라운드 탭 (0단계에서 해소).** 가려진 탭에서는 클릭이 약 5초 걸리고 화면 캡처 프레임이 오지 않았다. `pegboardd`가 탭마다 유지하는 CDP 세션에서 포커스 에뮬레이션과 수명 상태를 설정하면 정상이 된다. 플래그도 패치도 필요 없다 [확인]. 남은 것: 화면 잠금과 다른 데스크톱 공간에서의 동작은 확인하지 못했다. 포커스 에뮬레이션을 켠 탭은 가려져도 계속 그리므로 전력 소모가 늘 수 있다 [미확인].
+1. **백그라운드 탭.** 가려진 탭에서는 그대로 두면 클릭이 약 5초 걸리고 화면 캡처 프레임이 오지 않는다. `pegboardd`가 탭마다 유지하는 CDP 세션에서 포커스 에뮬레이션과 수명 상태를 설정해 막는다. 플래그도 패치도 필요 없다 [확인]. 남은 것: 화면 잠금과 다른 데스크톱 공간에서의 동작은 확인하지 못했다. 포커스 에뮬레이션을 켠 탭은 가려져도 계속 그리므로 전력 소모가 늘 수 있다 [미확인].
 2. **보안 릴리스 추적.** 브라우저는 뒤처지면 곧 위험해진다. agent-browser도 구버전 브라우저에 CVE 경고를 띄운다 [확인].
 3. **구글 API 의존 기능.** 포크에서는 구글 동기화, 일부 안전 브라우징, DRM 등이 제한되는 것으로 안다 [미확인].
-4. **업데이트 키 하나가 신뢰의 전부 (3c 확인).** 설치된 앱은 업데이트 EdDSA 비밀 키로 서명된 것이면 무엇이든 설치한다. Sparkle 2는 그 서명이 맞으면 새 앱이 같은 개발자(Developer ID 팀)의 것인지 보지 않는다(리허설에서 임시 서명 앱이 설치됨) [확인]. 사용자에게 뜻하는 것: 그 키가 새고 피드(깃허브 계정)까지 빼앗기면 모든 설치본에 임의의 코드가 들어갈 수 있고, 키를 잃으면 설치본에 업데이트를 보낼 수 없어 사람이 새 DMG로 다시 설치해야 한다. 키는 개발 기기의 로그인 키체인과 사용자의 오프라인 백업에만 둔다(`browser/release/README.md` "업데이트 키 보관").
+4. **업데이트 키 하나가 신뢰의 전부.** 설치된 앱은 업데이트 EdDSA 비밀 키로 서명된 것이면 무엇이든 설치한다. Sparkle 2는 그 서명이 맞으면 새 앱이 같은 개발자(Developer ID 팀)의 것인지 보지 않는다(리허설에서 임시 서명 앱이 설치됨) [확인]. 사용자에게 뜻하는 것: 그 키가 새고 피드(깃허브 계정)까지 빼앗기면 모든 설치본에 임의의 코드가 들어갈 수 있고, 키를 잃으면 설치본에 업데이트를 보낼 수 없어 사람이 새 DMG로 다시 설치해야 한다. 키는 개발 기기의 로그인 키체인과 사용자의 오프라인 백업에만 둔다(`browser/release/README.md` "업데이트 키 보관").
 
 ---
 
@@ -411,7 +410,7 @@ stateDiagram-v2
   closed --> [*]
 ```
 
-- **생성**: 세션 프로필의 창이 없으면 연다. 브리지로 탭그룹과 첫 탭을 만든다. 세션 토큰과 CDP 엔드포인트를 발급한다. agent-browser 세션을 붙인 직후 `stream disable`을 실행한다(11절). 녹화를 시작한다.
+- **생성**: 세션 프로필의 창이 없으면 연다. 브리지로 탭그룹과 첫 탭을 만든다. 세션 토큰과 CDP 엔드포인트를 발급한다. agent-browser 세션을 붙인 직후 `stream disable`을 실행한다(「보안」 절). 녹화를 시작한다.
 - **종료**: 기본은 세션 탭을 닫고 탭그룹을 없앤다. 탭을 닫는 것은 `pegboardd`의 일이다. agent-browser의 `close`는 CDP로 붙은 세션에서 탭을 남긴다 [확인: 0단계 A2]. `--keep-tabs`를 주면 탭그룹을 풀어 탭을 에이전트 창에 남긴다. 녹화를 마감하고 토큰을 폐기한다.
 - **유휴 시간 초과**: 명령이 일정 시간 없으면 종료한다. 기본값 1시간 제안(agent-browser 데몬의 기본 유휴 종료와 같다 [확인]).
 - **브라우저 종료**: 모든 세션을 종료 처리한다. 브라우저를 다시 열어도 세션은 되살아나지 않는다. 탭그룹이 복원되더라도 에이전트 권한은 없다.
@@ -428,7 +427,7 @@ stateDiagram-v2
 | **임시 프로필** | `pegboard session create --temp-profile [--from <프로필>]` | 그 프로필을 쓰는 마지막 세션이 닫힐 때 삭제 | 한 번 쓰고 버릴 작업, 원본 로그인을 더럽히면 안 되는 작업 |
 
 규칙:
-- 프로필마다 창이 따로 열린다. 세션 탭그룹은 자기 프로필의 창에 생긴다. 창은 포크 전에는 실행 파일을 같은 사용자 데이터 디렉터리와 `--profile-directory=<이름>`으로 한 번 더 불러서 열고(약 0.45초 [확인: 0단계 A11]), 포크 뒤에는 `Pegboard` 도메인으로 연다.
+- 프로필마다 창이 따로 열린다. 세션 탭그룹은 자기 프로필의 창에 생긴다. 창은 순정 모드에서는 실행 파일을 같은 사용자 데이터 디렉터리와 `--profile-directory=<이름>`으로 한 번 더 불러서 열고(약 0.45초 [확인: 0단계 A11]), 포크에서는 `Pegboard` 도메인으로 연다.
 - 어느 컨텍스트가 어느 프로필인지는 `pegboardd`가 창을 열 때 기록한다. 대조가 필요하면 그 컨텍스트의 탭에서 `chrome://version`의 프로필 경로를 읽는다 [확인].
 - 같은 프로필의 세션끼리는 로그인 상태를 공유하고, 다른 프로필의 세션끼리는 공유하지 않는다.
 - 프록시의 판정은 "이 세션의 프로필에 속한 타깃인가", 그다음 "이 세션 탭그룹에 있는가"다.
@@ -447,9 +446,9 @@ stateDiagram-v2
 **버린 대안**: *상태 내보내기와 불러오기(쿠키와 localStorage만)*: 깔끔하지만 IndexedDB나 서비스 워커에 의존하는 로그인은 넘어가지 않는다. 디렉터리 복사가 안 되는 경우의 대비책으로 남긴다.
 
 **위험과 한계**
-- 열려 있는 프로필의 복사는 동작한다. 원본이 계속 쓰는 중에도 6회 모두 성공했고, 브라우저를 끄지 않고 복사본을 열고 지울 수 있었다 [확인: 0단계 A13]. 실험은 2.8MB짜리 빈 프로필이었으므로 실제로 쓰던 큰 프로필에서의 일관성은 1~2단계에서 다시 확인한다.
-- **쿠키가 디스크에 쓰이기까지 30초가 걸렸다** [확인]. 복사 직전 30초 안에 생긴 로그인은 복사본에 없을 수 있다. 대응: 복사 전에 원본 프로필의 쿠키를 페이지 세션의 CDP로 읽어 두고, 복사본을 연 뒤 빠진 것을 넣는다. 이 보완이 필요한지는 2단계에서 정한다.
-- 실행 중인 브라우저에 새 프로필을 등록하는 일은 브리지가 해야 한다. 포크에서는 `Pegboard.openProfileWindow`가 `ProfileManager::CreateProfileAsync`로 만들어 불러오고, 프로필은 보통 프로필처럼 프로필 목록(`ProfileAttributesStorage`)에 들어간다 [확인: 3a 작업 8]. 디스크에만 있고 목록에 없는 디렉터리는 브라우저가 보지 않는다. 에이전트 프로필은 프로필 메뉴와 선택 화면에서 "생략"으로 숨긴다(3b. `ProfileAttributesEntry::SetIsOmitted`는 저장되지 않아 브라우저가 시작할 때마다 건다. 생략이 시작 때 선택 화면을 막지 못해 Local State의 선택 화면 기본값도 바꾼다) [확인: spike-findings.md "3b 작업 8"].
+- 열려 있는 프로필의 복사는 동작한다. 원본이 계속 쓰는 중에도 6회 모두 성공했고, 브라우저를 끄지 않고 복사본을 열고 지울 수 있었다 [확인: 0단계 A13]. 잰 것은 2.8MB짜리 빈 프로필이다. 실제로 쓰던 큰 프로필에서의 일관성은 [미확인].
+- **쿠키가 디스크에 쓰이기까지 30초가 걸렸다** [확인]. 복사 직전 30초 안에 생긴 로그인은 복사본에 없을 수 있다. 대응: 복사 전에 원본 프로필의 쿠키를 페이지 세션의 CDP로 읽어 두고, 복사본을 연 뒤 빠진 것을 넣는다. 프로필 복사는 만들지 않았고, 이 보완이 필요한지는 만들 때 정한다.
+- 실행 중인 브라우저에 새 프로필을 등록하는 일은 브리지가 해야 한다. 포크에서는 `Pegboard.openProfileWindow`가 `ProfileManager::CreateProfileAsync`로 만들어 불러오고, 프로필은 보통 프로필처럼 프로필 목록(`ProfileAttributesStorage`)에 들어간다 [확인: 3a 작업 8]. 디스크에만 있고 목록에 없는 디렉터리는 브라우저가 보지 않는다. 에이전트 프로필은 프로필 메뉴와 선택 화면에서 "생략"으로 숨긴다(`ProfileAttributesEntry::SetIsOmitted`는 저장되지 않아 브라우저가 시작할 때마다 건다. 생략이 시작 때 선택 화면을 막지 못해 Local State의 선택 화면 기본값도 바꾼다) [확인: spike-findings.md "3b 작업 8"].
 - 로그인 토큰이 두 곳에서 쓰인다. 토큰을 갱신할 때마다 바꾸는 사이트에서는 복사본이나 원본 한쪽이 로그아웃될 수 있다. 막을 방법이 없으므로 문서로 알린다.
 - 복사본에는 원본의 모든 로그인이 들어 있다. 임시 프로필이라고 권한이 좁아지는 것은 아니다.
 
@@ -463,14 +462,14 @@ stateDiagram-v2
 ### 사람의 탭과의 경계
 
 - 경계는 프로필이다(결정 6). 사람의 프로필에 있는 탭, 쿠키, 설정은 에이전트에게 존재하지 않는 것과 같다.
-- 에이전트의 명령과 페이지는 창의 포커스를 가져오지 않는다. 예외는 pegboard가 프로필 단위 정책을 걸 때다. Chrome이 그 정책을 기본 컨텍스트인 프로필에만 받아 주므로(11절 "남는 위험"), 그 프로필이 기본이 아니면 탭 하나를 활성화하고, 그때 에이전트 창이 앞으로 나와 키보드 초점을 가져갈 수 있다. 그런 때: 다운로드 정책이나 클립보드 거부를 건 연결이 끊겨 다시 걸 때, 세션을 만들며 그 프로필의 클립보드 거부를 처음 걸거나(잃은 뒤 포함) 클립보드를 허용하는 세션을 위해 풀 때, 아직 창이 없는 프로필에 세션을 만들 때(새 창이 열린다). 페이지는 이 중 어느 것도 일으킬 수 없다(다운로드 취소처럼 페이지가 일으킬 수 있는 일에는 활성화하지 않는다). MCP 에이전트는 세션을 만들어 일으킬 수 있고(운영자 모드에서 클립보드 설정이 다른 세션을 번갈아 만들면 매번), 세션 만들기의 횟수 제한은 두지 않았다(최종 검토 m2, 문서로만 남긴다).
+- 에이전트의 명령과 페이지는 창의 포커스를 가져오지 않는다. 예외는 pegboard가 프로필 단위 정책을 걸 때다. Chrome이 그 정책을 기본 컨텍스트인 프로필에만 받아 주므로(「남는 위험」 절), 그 프로필이 기본이 아니면 탭 하나를 활성화하고, 그때 에이전트 창이 앞으로 나와 키보드 초점을 가져갈 수 있다. 그런 때: 다운로드 정책이나 클립보드 거부를 건 연결이 끊겨 다시 걸 때, 세션을 만들며 그 프로필의 클립보드 거부를 처음 걸거나(잃은 뒤 포함) 클립보드를 허용하는 세션을 위해 풀 때, 아직 창이 없는 프로필에 세션을 만들 때(새 창이 열린다). 페이지는 이 중 어느 것도 일으킬 수 없다(다운로드 취소처럼 페이지가 일으킬 수 있는 일에는 활성화하지 않는다). MCP 에이전트는 세션을 만들어 일으킬 수 있고(운영자 모드에서 클립보드 설정이 다른 세션을 번갈아 만들면 매번), 세션 만들기의 횟수 제한은 두지 않았다(최종 검토 m2, 문서로만 남긴다).
 - 사람은 언제든 에이전트 창을 보고 조작할 수 있다. 로그인을 대신 해 주는 경우가 대표적이다. 조작이 감지되면 세션에 "사람 개입" 표시가 붙고 에이전트의 다음 응답에 그 사실이 실린다.
 - 사람의 탭을 에이전트에게 넘겨주는 기능은 없다. 프로필이 다르면 탭을 옮길 수 없다.
-- 에이전트 창 안에서 사람이 탭을 탭그룹 사이로 옮겨도 소속은 바뀌지 않는다. 1단계에서 세션의 범위는 타깃 ID로 정해지므로 옮긴 탭은 원래 세션이 계속 조종하고, 그 탭이 들어간 그룹의 세션을 닫으면 그룹 구성원으로서 함께 닫힌다("소속은 탭을 따라가지 그룹을 따라가지 않는다"). 그룹을 따라 소속을 바꿀지는 2단계에서 정한다 [미정]. 같은 에이전트 프로필 안의 일이라 사람 쪽 자료가 넘어갈 위험은 없다.
+- 에이전트 창 안에서 사람이 탭을 탭그룹 사이로 옮겨도 소속은 바뀌지 않는다. 세션의 범위는 타깃 ID로 정해지므로 옮긴 탭은 원래 세션이 계속 조종하고, 세션을 닫으면 자기 탭만 닫는다("소속은 탭을 따라가지 그룹을 따라가지 않는다"). 그룹을 따라 소속을 바꿀지는 정하지 않았다 [미정]. 같은 에이전트 프로필 안의 일이라 사람 쪽 자료가 넘어갈 위험은 없다.
 - 에이전트 창에서 사람이 탭그룹 밖에 연 탭은 어느 세션에도 속하지 않아 에이전트에게 보이지 않는다.
-- 다운로드는 세션별 디렉터리로 간다. 파일 업로드는 정책에서 허용한 경로만, 또는 사람이 확인 창에서 실제 경로를 보고 승인한 파일만 가능하다(3b, 11절 "확인이 필요한 동작").
-- **에이전트 창 표시 (3b)**: 포크에서 에이전트 프로필은 예약한 테마 색(`#B45309`, 짙은 호박색, 창 틀 전체)을 쓰고, 그 프로필의 모든 일반 창의 제목은 "Pegboard 에이전트"다(Chromium의 사용자 색 테마와 "창 이름 지정" 값. 맥의 창 메뉴와 Mission Control에도 이 제목만 보인다). 사람 프로필에는 걸지 않는다(시험 `human_profiles_are_not_marked_or_hidden`). 탭그룹 제목은 그대로 세션 이름이다. 순정 모드에는 표시가 없다.
-- 데몬이 다운로드 정책 때문에 에이전트 탭을 활성화하면 에이전트 창이 맥의 주 창이 되어, 다른 앱에서 연 링크와 앱 메뉴의 새 창이 에이전트 프로필로 가던 문제(3a부터)를 3b에서 고쳤다: 마지막 프로필을 늘 사람 프로필로 되돌린다 [확인: spike-findings.md "3b 작업 8~10 검토 반영"].
+- 다운로드는 세션별 디렉터리로 간다. 파일 업로드는 정책에서 허용한 경로만, 또는 사람이 확인 창에서 실제 경로를 보고 승인한 파일만 가능하다(「에이전트 권한 범위」 절의 "확인이 필요한 동작").
+- **에이전트 창 표시**: 포크에서 에이전트 프로필은 예약한 테마 색(`#B45309`, 짙은 호박색, 창 틀 전체)을 쓰고, 그 프로필의 모든 일반 창의 제목은 "Pegboard 에이전트"다(Chromium의 사용자 색 테마와 "창 이름 지정" 값. 맥의 창 메뉴와 Mission Control에도 이 제목만 보인다). 사람 프로필에는 걸지 않는다(시험 `human_profiles_are_not_marked_or_hidden`). 탭그룹 제목은 그대로 세션 이름이다. 순정 모드에는 표시가 없다.
+- 마지막 프로필은 늘 사람 프로필로 되돌린다. 그러지 않으면 데몬이 다운로드 정책 때문에 에이전트 탭을 활성화했을 때 에이전트 창이 맥의 주 창이 되어, 다른 앱에서 연 링크와 앱 메뉴의 새 창이 에이전트 프로필로 간다 [확인: spike-findings.md "3b 작업 8~10 검토 반영"].
 
 ### 여러 에이전트가 동시에 붙을 때
 
@@ -547,11 +546,10 @@ pegboard [--session S] <그 밖의 agent-browser 명령>
 # 녹화
 pegboard recording list [--session S] [--failed] [--kept]
 pegboard recording show <id>          요약과 동작 로그
-pegboard recording open <id>          재생 화면 열기 (2b)
-pegboard recording keep|unkeep <id>   보존 정리에서 빼기 (2b)
-pegboard recording delete <id>        진행 중이면 거부 (2b)
-pegboard recording prune [--dry-run]  지금 정리 (2b. 기준은 config.toml)
-pegboard recording export <id> --format webm|zip   (2b에서 뺐다)
+pegboard recording open <id>          재생 화면 열기
+pegboard recording keep|unkeep <id>   보존 정리에서 빼기
+pegboard recording delete <id>        진행 중이면 거부
+pegboard recording prune [--dry-run]  지금 정리 (기준은 config.toml)
 
 # 원격
 pegboard login | logout | whoami
@@ -565,13 +563,13 @@ pegboard mcp [--operator] [--tools core,...] [정책 옵션]
 pegboard doctor
 ```
 
-**동작 명령 통과 규칙**: `pegboard`는 agent-browser의 동작 명령을 그대로 넘기되, 접속 대상과 실행 환경을 바꾸는 전역 플래그는 거부한다. 거부 대상: `--cdp`, `--auto-connect`, `--provider`, `--profile`, `--executable-path`, `--args`, `--extension`, `--state`, `--config`, `--engine`. 에이전트가 이 플래그로 세션 밖 브라우저에 붙는 것을 막기 위해서다. `session`, `close`, `record`, `stream`, `install`, `upgrade`, `connect`처럼 Pegboard가 맡는 일의 명령은 처음 초안에서는 가로채 Pegboard 쪽 동작으로 바꾸려 했으나, 만든 것은 허용목록 밖이라 거부한다(종료 코드 2). 세션과 녹화는 `pegboard session`, `pegboard recording`으로 하고, 화면은 데몬이 스스로 녹화한다(2b).
+**동작 명령 통과 규칙**: `pegboard`는 agent-browser의 동작 명령을 그대로 넘기되, 접속 대상과 실행 환경을 바꾸는 전역 플래그는 거부한다. 거부 대상: `--cdp`, `--auto-connect`, `--provider`, `--profile`, `--executable-path`, `--args`, `--extension`, `--state`, `--config`, `--engine`. 에이전트가 이 플래그로 세션 밖 브라우저에 붙는 것을 막기 위해서다. `session`, `close`, `record`, `stream`, `install`, `upgrade`, `connect`처럼 Pegboard가 맡는 일의 명령은 허용목록 밖이라 거부한다(종료 코드 2). 세션과 녹화는 `pegboard session`, `pegboard recording`으로 하고, 화면은 데몬이 스스로 녹화한다.
 
-### MCP 도구 (2a)
+### MCP 도구
 
-2a에서 MCP 도구의 구성을 바꿨다. 이 절의 처음 초안은 "브라우저 동작 도구는 agent-browser의 MCP 도구 목록을 그대로 중계한다"였다. 2a는 **허용 명령 문법(`argv.rs`의 `GRAMMAR`)에서 도구를 생성한다**([2a 설계](./plans/2026-11-13-phase2a-mcp-and-policy-design.md) 4절, 사용자 결정 D6).
+브라우저 동작 도구는 **허용 명령 문법(`argv.rs`의 `GRAMMAR`)에서 생성한다**(사용자 결정 D6). agent-browser의 MCP 도구 목록을 중계하지 않는다.
 
-- 이유: 중계하면 요청이 JSON으로 agent-browser에 들어가 1단계의 argv 검사(`argv::check`)와 비밀 가림을 거치지 않는다. 같은 검사를 JSON용으로 한 벌 더 만들어 두 벌을 맞춰야 하고, 1단계에서 가장 공을 들인 검사를 우회하는 두 번째 입구가 생긴다. 문법에서 생성하면 검사와 가림이 한 벌이고 "CLI와 MCP가 같은 길을 간다"가 구조로 보장된다. 대가: 도구 설명을 우리가 쓰고, agent-browser의 새 명령은 문법에 넣어야 따라온다.
+- 이유: 중계하면 요청이 JSON으로 agent-browser에 들어가 argv 검사(`argv::check`)와 비밀 가림을 거치지 않는다. 같은 검사를 JSON용으로 한 벌 더 만들어 두 벌을 맞춰야 하고, 그 검사를 우회하는 두 번째 입구가 생긴다. 문법에서 생성하면 검사와 가림이 한 벌이고 "CLI와 MCP가 같은 길을 간다"가 구조로 보장된다. 대가: 도구 설명을 우리가 쓰고, agent-browser의 새 명령은 문법에 넣어야 따라온다.
 - 문법의 첫 단어 하나가 도구 하나다(`pegboard_open`, `pegboard_snapshot`, `pegboard_get`, `pegboard_tab` 등). 하위 명령은 `command`, 위치 인자와 플래그는 이름 붙은 인자(플래그는 긴 이름의 camelCase)로 받는다. 스키마는 `additionalProperties: false`이고, 모르는 인자는 무시하지 않고 거부한다. 문법에 없는 것은 MCP로 받을 수 없다.
 - 호출은 인자를 argv로 바꿔(`mcp::tools::to_argv`, 값 하나가 단어 하나, `-`로 시작하는 값은 `fill`/`type`의 글 말고는 거부) 코어 API `command.exec`에 CLI와 같은 꼴로 보낸다. 그 뒤는 CLI와 같다: `argv::check` → 정책 판정 → 주소 판정 → `runner.exec` → 동작 기록. 시험 `cli_and_mcp_run_the_same_command_the_same_way`, `the_same_inputs_are_rejected_by_both`(e2e_mcp).
 - 결과: agent-browser 출력의 글. 페이지에서 왔을 수 있는 글(성공한 결과 전부와 실패 이유)은 pegboard가 결과마다 새로 고른 난수로 `--- AGENT_BROWSER_PAGE_CONTENT nonce=… ---`와 `--- END_AGENT_BROWSER_PAGE_CONTENT nonce=… ---` 사이에 넣는다. agent-browser의 `--json` 출력에는 표식이 없고(측정) 페이지가 고를 수 있는 값을 난수로 쓰면 블록을 일찍 끝낼 수 있어서다. `screenshot`은 그림 콘텐츠도 돌려준다(5 MiB까지). 끝난 다운로드는 다음 결과에 한 번 알린다.
@@ -586,14 +584,14 @@ pegboard doctor
 | `pegboard_session_info` | `sessionId` | 자기 세션만 | 전부(`session.info_any`) |
 | `pegboard_session_close` | `sessionId`, `keepTabs?` | 자기 세션만, `keepTabs: true`는 `invalid_params`로 거부 | 전부(`session.close_any`), `keepTabs`도 된다 |
 | `pegboard_recording_list`, `pegboard_recording_get` | 없음 / `recordingId` | 자기 세션의 기록만(텍스트, 프레임은 이름만) | 전부 |
-| `pegboard_recording_keep`, `pegboard_recording_delete` (2b) | `recordingId`, `keep` / `recordingId` | 없음 | 있음 |
+| `pegboard_recording_keep`, `pegboard_recording_delete` | `recordingId`, `keep` / `recordingId` | 없음 | 있음 |
 | `pegboard_files_list` | `sessionId` | 자기 세션만 | 자기 세션만(토큰이 필요하다) |
 | `pegboard_browser_status` | 없음 | 있음 | 있음(세션 수 포함) |
 | `pegboard_profile_list`, `_create`, `_delete`, `pegboard_browser_stop` | CLI와 같음 | 없음 | 있음 |
 
 - "자기 세션"은 그 서버가 만들었거나 `PEGBOARD_SESSION`으로 넘겨받은(데몬이 확인한) 세션이다. 서버는 그 핸들을 메모리에만 쥐고 도구 인자와 결과에는 세션 ID만 쓴다. 남의 세션은 없는 세션과 글자 하나 다르지 않게 답한다.
 - 조종은 두 모드 모두 자기 세션만 한다. 운영자 모드가 남의 세션을 조종하려면 코어 API가 핸들을 내줘야 하는데, 설계의 제안대로 그 메서드 없이 더 좁은 쪽을 골랐다.
-- 남긴 탭은 그 프로필을 고정한 세션이 없어지면 프로필의 기본 주소 정책을 따르므로(11절), 탭을 남기는 것은 사람이 고르는 일이다. 기본 모드는 `keepTabs`를 거부하고, 서버가 끝날 때의 닫기도 탭을 남기지 않는다.
+- 남긴 탭은 그 프로필을 고정한 세션이 없어지면 프로필의 기본 주소 정책을 따르므로(「보안」 절), 탭을 남기는 것은 사람이 고르는 일이다. 기본 모드는 `keepTabs`를 거부하고, 서버가 끝날 때의 닫기도 탭을 남기지 않는다.
 - 결과에 들어가는 받은 파일 이름(다운로드 알림, `pegboard_files_list`)과 기록의 실패 이유(`pegboard_recording_get`)도 페이지가 고를 수 있는 글이라 표식 사이에 넣는다. pegboard 자신의 말은 표식 밖에 둔다.
 - 서버가 끝나면(stdin 닫힘, SIGTERM, SIGINT, SIGHUP) 자기가 만든 세션을 닫는다. 넘겨받은 세션은 닫지 않는다. 한 서버가 열어 둘 수 있는 세션은 16개다.
 - 시험: e2e_mcp(서버 수명, 모드, 동등성, 표식), e2e_mcp_isolation(격리 시험 묶음의 MCP 판).
@@ -623,14 +621,14 @@ JSON-RPC 2.0, 한 줄에 메시지 하나.
 | `profile.list`, `profile.create`, `profile.info`, `profile.open`, `profile.delete` | 에이전트 프로필 |
 | `session.create`, `session.list`, `session.info`, `session.close`, `session.pause`, `session.resume` | 세션 |
 | `command.exec` | agent-browser 명령 실행 |
-| `session.info_any`, `session.close_any` | 운영자용, 토큰 없이 세션 보기와 닫기(2a) |
-| `files.list` | 세션 파일 디렉터리의 파일(2a) |
-| `recording.list`, `recording.get`, `recording.open`, `recording.keep`, `recording.delete`, `recording.prune` | 녹화(2b. 토큰 없이 소켓 소유자 검사만) |
-| `confirm.subscribe`, `confirm.list`, `confirm.respond` | 확인이 필요한 동작(`upload`, `state`)의 알림 통로, 기다리는 확인 목록, 승인·거부(3b) |
+| `session.info_any`, `session.close_any` | 운영자용, 토큰 없이 세션 보기와 닫기 |
+| `files.list` | 세션 파일 디렉터리의 파일 |
+| `recording.list`, `recording.get`, `recording.open`, `recording.keep`, `recording.delete`, `recording.prune` | 녹화(토큰 없이 소켓 소유자 검사만) |
+| `confirm.subscribe`, `confirm.list`, `confirm.respond` | 확인이 필요한 동작(`upload`, `state`)의 알림 통로, 기다리는 확인 목록, 승인·거부 |
 | `recording.model {recordingId}`, `recording.frame {recordingId, name}` | 원격 데몬의 릴레이가 부르는 녹화 읽기(5단계 S10, S12). 모델은 내장 화면 `recordings.get`과 같은 함수의 결과(16 MiB 넘으면 `limit_exceeded`). 프레임은 `{name, bytes, data}`(`data`는 base64), 내장 화면과 같은 이름 검사에 더해 화면 색인이 화면 켜짐 때 찍은 프레임으로 적은 것만(지금 화면 끄기 도메인이나 그 탭의 `off` 표시 호스트의 것은 안 됨), 8 MiB 넘으면 `file_too_large`, 그 밖은 `file_not_found` |
 | 알림: `session.changed`, `confirm.required`, `confirm.resolved` | 서버에서 클라이언트로 |
 
-확인을 거친 명령의 결과(3b):
+확인을 거친 명령의 결과:
 - 거부되면 `policy_denied`이고 `data = {"reason": …, "confirmId": …}`이다(묻기 전에 끝났으면 `confirmId`가 없다). `reason`은 **snake_case**: `denied`(사람이 거부), `timed_out`(60초 안에 답 없음), `no_responder`(답할 곳 없음), `cancelled`(세션 닫힘이나 데몬 종료), `stale`(승인 뒤 탭이나 프레임의 출처가 바뀜), `unknown_origin`(쓸 곳의 출처를 알 수 없거나 사실대로 보일 수 없어 **묻지 않고** 거부: 여러 탭 중 고른 탭이 없음, 주소를 읽지 못함, `about:`·`data:` 같은 불투명 출처, 호스트 앞의 사용자 이름). CLI와 MCP는 메시지 끝에 `(reason: …)`를 붙인다.
 - 확인 알림(`confirm.resolved`)과 동작 기록의 `confirm.outcome`은 프로토콜 형식 그대로 **camelCase**다(`approved`, `approvedForSession`, `denied`, `timedOut`, `noResponder`, `cancelled`, `stale`). 같은 결과가 오류의 `reason`에서는 snake_case(`timed_out`)이고 기록에서는 camelCase(`timedOut`)다. `unknown_origin`은 아무에게도 묻지 않았으므로 기록에 `confirm`이 없다.
 - 허용된 명령의 결과 출력에는 `"confirmed": {"by": "api" | "browser" | "session"}`이 붙는다(MCP는 "confirmed by …" 한 줄).
@@ -641,7 +639,7 @@ JSON-RPC 2.0, 한 줄에 메시지 하나.
 
 ## 8. 녹화
 
-2b단계에서 만들었다(자동 시험 완료 2026-11-18). 설계와 바꾼 값의 이유는 [2b 설계](./plans/2026-11-17-phase2b-recording-design.md), 측정은 [spike-findings.md](./spike-findings.md) "2b단계 측정".
+값을 고른 이유는 [2b 설계](./plans/2026-11-17-phase2b-recording-design.md), 측정은 [spike-findings.md](./spike-findings.md) "2b단계 측정".
 
 ### 무엇을 기록하는가
 
@@ -654,7 +652,7 @@ JSON-RPC 2.0, 한 줄에 메시지 하나.
 | **콘솔** | 콘솔 메시지와 페이지 오류(한 줄 1000자) | 꺼짐 (`--record console`) | 녹화기 세션의 CDP 이벤트 |
 | **사람 개입** | 명령 구간 밖의 탐색과 탭 전환. 모두 "가능성" | 켜짐 | 녹화기 세션의 탐색 이벤트, 브리지 확장의 탭 전환 |
 
-동작 로그가 중심이다. 화면은 동작 로그의 시각에 맞춰 붙는 보조 자료다. 네트워크 본문은 만들지 않았다(2b 범위 밖).
+동작 로그가 중심이다. 화면은 동작 로그의 시각에 맞춰 붙는 보조 자료다. 네트워크 본문은 만들지 않았다.
 
 ### 화면 기록 방식
 
@@ -675,7 +673,7 @@ JSON-RPC 2.0, 한 줄에 메시지 하나.
 
 **측정 결과** [확인: 2b 작업 1, 4]
 - 가려진 탭: 같은 창의 뒤쪽 탭, 최소화한 창, 다른 창에 가려진 창에서도 스트림 프레임(뒤쪽 탭과 최소화는 초당 약 4장)과 직접 캡처가 모두 왔다(F4). 다른 Space, 화면 잠금, 디스플레이 절전은 재지 못했다(수동 확인 [phase2b-manual-checks.md](./phase2b-manual-checks.md) P3, P4).
-- 명령에 더하는 시간(배포용 빌드, 배율 1 화면, 두 번 쟀다): 12d2703에서 명령별 중앙값 26~51ms, 전체 최대 87ms. 이벤트 순서 기다림(cd48c39)과 넓은 창의 `clip`을 더한 뒤 dff5bac에서 명령별 중앙값 26~47ms, 전체 최대 73ms. 기준은 중앙값 60ms, 최악 1초(소유자 결정 2026-11-18). 자세한 표는 [2b 설계](plans/2026-11-17-phase2b-recording-design.md) 4.6절.
+- 명령에 더하는 시간: 배포용 빌드, 배율 1 화면에서 명령별 중앙값 26~47ms, 전체 최대 73ms. 기준은 중앙값 60ms, 최악 1초(소유자 결정)이고 시험 `recording_overhead_meets_the_targets`로 다시 잰다.
 - 디스크: 화면이 계속 바뀌는 30분 세션이 197MB(상한). 5 GB에 화면 약 12.7시간 분량이다(F8).
 - 레티나 화면(배율 2)에서의 캡처 시간과 크기는 재지 않았다.
 
@@ -724,14 +722,14 @@ JSON-RPC 2.0, 한 줄에 메시지 하나.
 
 ### 재생
 
-- `pegboard recording open <id>`가 재생 화면을 연다. 포크(3-3)에서는 사람 창의 `chrome://pegboard/recordings/<id>`(`Pegboard.openUi`)이고, 순정 모드에서는 사람의 기본 브라우저(링크를 확인하고 `open`을 부르는 것은 CLI다). 어느 쪽도 에이전트 프로필 창에서 열지 않는다. 동작 목록과 화면이 시간축으로 맞물리고, 열면 첫 사고(실패, 거부, 사람 개입)의 직전 화면에서 시작하며, 시간축의 사고 표시를 누르면 직전, 한 번 더 누르면 직후 화면으로 간다. 좌우 화살표로 동작을 옮기고, 탭 단추로 탭을 고른다.
-- 재생 화면은 바이너리에 넣은 정적 페이지 하나다(외부 자원 없음). `pegboardd`가 시작할 때 루프백 임시 포트에 재생 서버를 띄우고, 열 때마다 그 녹화 하나에만 유효한 일회용 토큰(30분, 데몬 종료 시 사라짐)을 만든다. 동작마다 탭별로 무엇을 보일지(프레임, 화면 기록 꺼짐, 화면 기록 멈춤, 화면 지워짐, 화면 없음)는 서버가 정하고, 페이지는 그리기만 한다. 페이지에서 온 글은 텍스트로만 넣는다. 포크에서는 이 서버를 띄우지 않고(3-3), 같은 보기(`replay_view.js`, ES 모듈 하나)를 내장 화면이 쓴다. 프레임은 화면의 `frame/<id>/<이름>` 요청이 파이프로 데몬에 가서 이름 꼴을 확인받고 온다.
-- 동영상 내보내기(`recording export --format webm`)는 2b에서 뺐다(ffmpeg가 필요하고 블랙박스 용도에는 재생 화면으로 충분하다). 필요해지면 따로 넣는다.
+- `pegboard recording open <id>`가 재생 화면을 연다. 포크에서는 사람 창의 `chrome://pegboard/recordings/<id>`(`Pegboard.openUi`)이고, 순정 모드에서는 사람의 기본 브라우저(링크를 확인하고 `open`을 부르는 것은 CLI다). 어느 쪽도 에이전트 프로필 창에서 열지 않는다. 동작 목록과 화면이 시간축으로 맞물리고, 열면 첫 사고(실패, 거부, 사람 개입)의 직전 화면에서 시작하며, 시간축의 사고 표시를 누르면 직전, 한 번 더 누르면 직후 화면으로 간다. 좌우 화살표로 동작을 옮기고, 탭 단추로 탭을 고른다.
+- 재생 화면은 바이너리에 넣은 정적 페이지 하나다(외부 자원 없음). `pegboardd`가 시작할 때 루프백 임시 포트에 재생 서버를 띄우고, 열 때마다 그 녹화 하나에만 유효한 일회용 토큰(30분, 데몬 종료 시 사라짐)을 만든다. 동작마다 탭별로 무엇을 보일지(프레임, 화면 기록 꺼짐, 화면 기록 멈춤, 화면 지워짐, 화면 없음)는 서버가 정하고, 페이지는 그리기만 한다. 페이지에서 온 글은 텍스트로만 넣는다. 포크에서는 이 서버를 띄우지 않고, 같은 보기(`replay_view.js`, ES 모듈 하나)를 내장 화면이 쓴다. 프레임은 화면의 `frame/<id>/<이름>` 요청이 파이프로 데몬에 가서 이름 꼴을 확인받고 온다.
+- 동영상 내보내기는 없다(ffmpeg가 필요하고 블랙박스 용도에는 재생 화면으로 충분하다).
 - `recording show`는 화면 없이 동작 로그만 텍스트로 보여 준다(프레임은 이름만). 에이전트가 자기 작업을 되짚을 때 쓴다(`pegboard_recording_get`).
 
 ### 보존 기간
 
-**사용자 결정 (2026-11-10)**: 녹화의 주된 용도는 디버깅이다.
+**사용자 결정**: 녹화의 주된 용도는 디버깅이다.
 
 데몬이 시작할 때, 1시간마다, 세션이 끝날 때마다 정리한다. 끝난 지 14일(`max_age_days`)이 지난 녹화는 통째로 지운다. 그다음 전체가 5 GB(`max_total_gb`, GB는 10^9바이트)를 넘으면 끝난 녹화 중 오래된 것부터 **화면만** 지운다. 동작 기록은 작고 에이전트가 되읽으므로 크기 때문에 지우지 않는다. 진행 중인 녹화는 지우지 않고(크기에는 센다), `recording keep`으로 표시한 녹화는 지우지도 크기에 세지도 않는다(사람이 `recording delete`로 지운다). 녹화 하나의 화면은 1 GB(`max_per_recording_gb`)까지이고 넘으면 그 녹화의 화면 기록만 멈춘다. 2b 이전의 녹화도 같은 14일 규칙이라, 2b를 처음 켜는 날 14일이 지난 기존 동작 기록이 지워진다. 앞선 데몬이 끝을 적지 못한 녹화(고아)는 다음 시작 때 마지막으로 파일을 쓴 시각을 끝으로 적는다. 설정은 `<PEGBOARD_HOME>/config.toml`의 `[recording]`이고, 데몬이 시작할 때 한 번 읽는다(잘못 쓰면 `browser start`가 종료 코드 2로 끝난다).
 
@@ -747,7 +745,7 @@ JSON-RPC 2.0, 한 줄에 메시지 하나.
 |---|---|
 | 비밀번호 입력란에 넣는 값 | 동작 로그에서 가린다. 입력란 종류는 명령 실행 전에 프록시가 확인한다 |
 | 자격증명 금고로 하는 로그인 | 비밀번호가 명령 인자에 아예 나타나지 않는다 [확인: agent-browser 금고]. 로그인은 이 경로를 권장한다 |
-| 카드 번호, 일회용 코드 입력란 | `autocomplete` 속성으로 판별해 동작 로그에서 가린다. **화면에는 그대로 찍힌다**(사용자 결정 R10 B안, 2026-11-17) |
+| 카드 번호, 일회용 코드 입력란 | `autocomplete` 속성으로 판별해 동작 로그에서 가린다. **화면에는 그대로 찍힌다**(사용자 결정 R10 B안) |
 | 화면 속 비밀번호 | 입력란이 원래 가려져 표시된다. "비밀번호 보기"를 누른 화면, 사람이 에이전트 창에서 직접 로그인하는 과정은 그대로 찍힌다(R10) |
 | 화면 속 그 밖의 민감 정보 | 도메인 단위 규칙(`screen_off_domains`)으로 화면 기록을 끈다. 예: 은행 사이트에서는 동작 로그만 남긴다. 판정은 탭의 주 프레임 주소로만 하므로, 다른 페이지 안의 iframe으로 뜬 그 도메인은 찍힌다. 화면을 끈 도메인에서도 동작 로그, 탐색 기록, (켰다면) 네트워크·콘솔 기록은 남는다 |
 | 주소 | 동작 로그, 탐색 기록, 네트워크 기록, 화면 색인의 주소는 쿼리, 조각, 계정 정보를 지운다 |
@@ -756,13 +754,13 @@ JSON-RPC 2.0, 한 줄에 메시지 하나.
 | 콘솔 | 페이지가 찍은 글이 그대로 남는다(글 속 http(s)·ws(s)·blob·data 주소만 쿼리 등을 지운다). 비밀이 들어갈 수 있어 기본은 꺼짐 |
 | `eval` 결과, 스냅샷 본문 | 동작 로그에는 요약과 크기만 남긴다 |
 
-한계: 화면에 보이는 정보를 완전히 가리는 방법은 없다. 그래서 녹화는 로컬에만 두고, 접근을 통제하고(11절), 보존 기간을 짧게 잡는 것을 기본으로 한다.
+한계: 화면에 보이는 정보를 완전히 가리는 방법은 없다. 그래서 녹화는 로컬에만 두고, 접근을 통제하고(「보안」 절), 보존 기간을 짧게 잡는 것을 기본으로 한다.
 
 ---
 
 ## 9. 릴레이
 
-> 4단계에서 만들었다. 만든 그대로(종단 간 채널, 계정 기록, 짝짓기, 릴레이의 걸러냄과 상한, 서버가 기록을 숨길 때 닫힌 쪽으로 실패)는 [4단계 설계](./plans/2026-12-04-phase4-relay-design.md) 6절과 13절.
+> 구현의 세부(종단 간 채널, 계정 기록, 짝짓기, 릴레이의 걸러냄과 상한, 서버가 기록을 숨길 때 닫힌 쪽으로 실패)는 [4단계 설계](./plans/2026-12-04-phase4-relay-design.md).
 
 ### 역할
 
@@ -776,7 +774,7 @@ JSON-RPC 2.0, 한 줄에 메시지 하나.
 
 ### 원격 머신의 종류
 
-**사용자 결정 (2026-11-10)**: 화면이 있는 데스크톱(사무실 PC, 집의 맥)을 대상으로 한다. 릴레이는 로그인한 사용자의 세션에서 돌고, 브라우저 창이 실제 화면에 뜬다. 프로필 창과 탭그룹이 로컬과 똑같이 동작한다.
+**사용자 결정**: 화면이 있는 데스크톱(사무실 PC, 집의 맥)을 대상으로 한다. 릴레이는 로그인한 사용자의 세션에서 돌고, 브라우저 창이 실제 화면에 뜬다. 프로필 창과 탭그룹이 로컬과 똑같이 동작한다.
 
 귀결: 원격 머신에 사용자가 로그인해 있어야 한다. 화면 잠금 상태에서 창이 그려지고 자동화가 되는지는 확인하지 않았다 [미확인]. 가려진 창 문제(A1)와 같은 검증에서 함께 본다.
 
@@ -853,7 +851,7 @@ sequenceDiagram
 {"v":1,"type":"ping"}
 ```
 
-`payload`는 종단 간 암호화를 쓸 경우 암호문이 된다(11절).
+`payload`는 종단 간 채널의 암호문이다(「릴레이와 서버 간 인증과 암호화」 절).
 
 ---
 
@@ -871,7 +869,7 @@ sequenceDiagram
 
 ### 동기화 범위
 
-**사용자 결정 (2026-11-10)**: 비밀번호 저장은 브라우저에 두지 않고 확장 프로그램(Bitwarden, 1Password 등)에 맡긴다. 그 밖의 항목은 크롬처럼 동기화한다.
+**사용자 결정**: 비밀번호 저장은 브라우저에 두지 않고 확장 프로그램(Bitwarden, 1Password 등)에 맡긴다. 그 밖의 항목은 크롬처럼 동기화한다.
 
 동기화는 성격이 다른 두 갈래로 나뉜다.
 
@@ -899,7 +897,7 @@ sequenceDiagram
 
 **에이전트 프로필은 브라우저 동기화 대상이 아니다.** 사람의 프로필만 동기화한다. 에이전트 프로필은 머신마다 따로 두고 (가)의 설정만 받는다. 작성자의 판단이다.
 
-**어떤 것도 동기화하지 않는 것**: 녹화(8절), 에이전트 프로필의 내용.
+**어떤 것도 동기화하지 않는 것**: 녹화(「녹화」 절), 에이전트 프로필의 내용.
 
 #### 결정 7. 브라우저 동기화는 Chromium의 동기화 엔진을 그대로 쓰고 서버만 우리 것으로 바꾼다
 
@@ -931,7 +929,7 @@ sequenceDiagram
 
 ### 계정과 권한 모델
 
-**사용자 결정 (2026-11-10)**: 개인 계정만 둔다. 계정 하나가 자기 기기와 릴레이를 소유한다.
+**사용자 결정**: 개인 계정만 둔다. 계정 하나가 자기 기기와 릴레이를 소유한다.
 
 팀으로 확장할 때의 초안:
 
@@ -945,7 +943,7 @@ sequenceDiagram
 
 ### 자체 호스팅
 
-**사용자 결정 (2026-11-10)**: 직접 띄우는 서버 하나로 운영한다. 여러 사람이 가입하는 서비스는 만들지 않는다. 서버는 단일 바이너리이고 저장소는 SQLite로 시작하며, 컨테이너 이미지를 제공한다. 클라이언트와 릴레이는 서버 주소를 설정으로 받는다.
+**사용자 결정**: 직접 띄우는 서버 하나로 운영한다. 여러 사람이 가입하는 서비스는 만들지 않는다. 서버는 단일 바이너리이고 저장소는 SQLite로 시작하며, 컨테이너 이미지를 제공한다. 클라이언트와 릴레이는 서버 주소를 설정으로 받는다.
 
 **이유**: 이 서버는 사용자의 브라우저 제어 경로에 놓인다. 남이 운영하는 서버를 믿지 않아도 되게 하는 것이 제품 성격에 맞다. 단일 바이너리와 SQLite는 운영형 서비스로 키울 때도 출발점으로 쓸 수 있다.
 
@@ -977,16 +975,16 @@ WSS  /v1/tunnel/client?relay={id}   클라이언트 스트림
 
 | 위협 | 대응 |
 |---|---|
-| 페이지 내용이 에이전트를 조종한다(프롬프트 주입) | MCP 결과에서 페이지에서 왔을 수 있는 글을 pegboard가 결과마다 새로 고른 난수의 경계 표식 사이에 넣는다(2a, 7절). 페이지는 그 난수를 모르므로 블록을 일찍 끝낼 수 없다(시험 `mcp_page_content_markers_wrap_page_text_and_a_page_cannot_end_the_block`). 세션 범위와 정책 밖으로는 나갈 수 없게 한다(결정 2) |
+| 페이지 내용이 에이전트를 조종한다(프롬프트 주입) | MCP 결과에서 페이지에서 왔을 수 있는 글을 pegboard가 결과마다 새로 고른 난수의 경계 표식 사이에 넣는다(「CLI와 MCP」 절). 페이지는 그 난수를 모르므로 블록을 일찍 끝낼 수 없다(시험 `mcp_page_content_markers_wrap_page_text_and_a_page_cannot_end_the_block`). 세션 범위와 정책 밖으로는 나갈 수 없게 한다(결정 2) |
 | 조종당한 에이전트가 사람의 탭이나 로그인 상태를 쓴다 | 프로필 격리(결정 6)와 CDP 프록시. 사람 프로필의 타깃은 어떤 정책으로도 열리지 않는다. 탭 생성은 프록시가 가로채 에이전트 프로필에 만들고, 프로필을 지정하지 않는 브라우저 수준 메서드는 거부한다(결정 2) |
 | 조종당한 에이전트가 에이전트 프로필에 로그인된 계정으로 파괴적 동작을 한다 | 동작 정책과 확인 절차. 완전히 막을 수는 없다(아래 "남는 위험") |
 | 조종당한 에이전트가 다른 세션의 탭을 읽는다 | 세션별 CDP 프록시. 탭그룹 밖 타깃은 보이지 않는다. 쿠키는 같은 프로필이면 공유된다 |
-| 에이전트가 시스템 클립보드를 읽거나 쓴다 | `--allow clipboard`가 없으면 프로필 단위 권한 거부, 가드가 넣는 캡처 리스너, 키 조합 거부(2a, 아래 "남는 위험") |
-| 에이전트가 자료를 외부로 보낸다 | 도메인 허용목록. 세션별이 아니라 프로필 단위로, 그 프로필을 고정한 세션이 열려 있는 동안 걸린다(고정이 풀리면 남은 탭은 기본 주소 정책을 따른다. 아래 "남는 위험"). agent-browser의 것은 `--cdp` 접속에서 쓸 수 없으므로 [확인] `pegboardd`의 요청 가드(`guard.rs`)가 구현한다(2a): 자기 연결의 브라우저 수준 자동 연결로 에이전트 프로필의 모든 탭, 팝업, 다른 사이트 iframe, 워커가 첫 요청 전에 멈추고, 요청 가로채기(`Fetch`)를 건 뒤에 재개된다. 요청마다 주소 규칙(`address.rs`)으로 판정하고, 이름은 데몬이 풀어 그 주소로 다시 판정한다. 웹소켓은 문서에 붙이는 CSP로 막는다. 에이전트 쪽 연결은 가로채기를 끄거나 가리는 메서드를 쓸 수 없다(`GUARD_METHODS`) |
-| 같은 머신의 다른 프로세스가 브라우저를 제어한다 | TCP 디버깅 포트는 3단계부터 열지 않는다(1~2단계는 루프백 포트를 쓴다. 아래 "남는 위험"). 코어 API는 소유자 전용 소켓. 세션 CDP 엔드포인트는 루프백에 무작위 토큰. agent-browser의 스트림 서버는 세션 시작 직후 끈다 |
-| 호스팅 서버가 뚫린다 | 서버는 정책을 풀 수 없다. 릴레이가 로컬 허용목록으로 다시 확인한다. 종단 간 암호화(4단계). 기록을 숨기면 릴레이가 닫힌 쪽으로 멈춘다 |
+| 에이전트가 시스템 클립보드를 읽거나 쓴다 | `--allow clipboard`가 없으면 프로필 단위 권한 거부, 가드가 넣는 캡처 리스너, 키 조합 거부(아래 "남는 위험") |
+| 에이전트가 자료를 외부로 보낸다 | 도메인 허용목록. 세션별이 아니라 프로필 단위로, 그 프로필을 고정한 세션이 열려 있는 동안 걸린다(고정이 풀리면 남은 탭은 기본 주소 정책을 따른다. 아래 "남는 위험"). agent-browser의 것은 `--cdp` 접속에서 쓸 수 없으므로 [확인] `pegboardd`의 요청 가드(`guard.rs`)가 구현한다: 자기 연결의 브라우저 수준 자동 연결로 에이전트 프로필의 모든 탭, 팝업, 다른 사이트 iframe, 워커가 첫 요청 전에 멈추고, 요청 가로채기(`Fetch`)를 건 뒤에 재개된다. 요청마다 주소 규칙(`address.rs`)으로 판정하고, 이름은 데몬이 풀어 그 주소로 다시 판정한다. 웹소켓은 문서에 붙이는 CSP로 막는다. 에이전트 쪽 연결은 가로채기를 끄거나 가리는 메서드를 쓸 수 없다(`GUARD_METHODS`) |
+| 같은 머신의 다른 프로세스가 브라우저를 제어한다 | 포크는 TCP 디버깅 포트를 열지 않는다(순정 모드는 루프백 포트를 쓴다. 아래 "남는 위험"). 코어 API는 소유자 전용 소켓. 세션 CDP 엔드포인트는 루프백에 무작위 토큰. agent-browser의 스트림 서버는 세션 시작 직후 끈다 |
+| 호스팅 서버가 뚫린다 | 서버는 정책을 풀 수 없다. 릴레이가 로컬 허용목록으로 다시 확인한다. 종단 간 암호화. 기록을 숨기면 릴레이가 닫힌 쪽으로 멈춘다 |
 | 릴레이 자격이 유출된다 | 개인 키는 OS 키 저장소에. 서버에서 릴레이를 폐기할 수 있다 |
-| 녹화가 유출된다 | 로컬 저장, 소유자 전용 권한(0700/0600), 민감 값 가림(화면은 가리지 못한다: 아래 "남는 위험"), 짧은 보존(14일, 화면은 5 GB), 도메인 단위 화면 끄기. 내장 화면(3-3, 포크)은 사람 프로필에서만 열리고 데이터는 파이프로만 온다(아래 "녹화 데이터 접근 통제"). 순정 모드의 재생 서버는 루프백의 자기 포트에만 뜨고, 녹화 하나에 30분짜리 일회용 토큰(32바이트 난수)이 있어야 열리며, `Host`가 `127.0.0.1:<포트>`가 아닌 요청은 거부한다. 그 포트는 에이전트 세션에서 어떤 정책으로도 닿지 않는다(2b). 저장 시 암호화는 하지 않았다 |
+| 녹화가 유출된다 | 로컬 저장, 소유자 전용 권한(0700/0600), 민감 값 가림(화면은 가리지 못한다: 아래 "남는 위험"), 짧은 보존(14일, 화면은 5 GB), 도메인 단위 화면 끄기. 내장 화면(포크)은 사람 프로필에서만 열리고 데이터는 파이프로만 온다(아래 "녹화 데이터 접근 통제"). 순정 모드의 재생 서버는 루프백의 자기 포트에만 뜨고, 녹화 하나에 30분짜리 일회용 토큰(32바이트 난수)이 있어야 열리며, `Host`가 `127.0.0.1:<포트>`가 아닌 요청은 거부한다. 그 포트는 에이전트 세션에서 어떤 정책으로도 닿지 않는다. 저장 시 암호화는 하지 않았다 |
 | 동봉한 agent-browser가 변조된다 | 버전과 체크섬 고정, 브라우저 패키지와 함께 서명 |
 
 ### 에이전트 권한 범위
@@ -999,15 +997,15 @@ WSS  /v1/tunnel/client?relay={id}   클라이언트 스트림
 
 세션의 정책은 만들 때 정해지고 바뀌지 않는다. CLI는 `session create`의 옵션, MCP 기본 모드는 `pegboard mcp`를 띄울 때의 옵션(그 서버의 모든 세션), `--operator`는 `pegboard_session_create`의 `policy` 인자로 준다. 기본 모드의 도구 인자로는 줄 수도 바꿀 수도 없다(시험 `mcp_agent_cannot_widen_its_policy`).
 
-기본 정책 (2a, 사용자 결정 2026-11-13. 2026-11-10의 "대부분 허용, 일부만 확인"에서 확인할 것을 거부로 바꿨다. 3b(사용자 결정 2026-11-25)에서 `upload`와 `state`는 거부에서 **묻기**가 됐다):
+기본 정책(사용자 결정). `upload`와 `state`는 사람에게 **묻는다**:
 
 | 항목 | 기본 | 여는 법, 닫는 법 |
 |---|---|---|
 | `navigate`, `click`, `fill`, `snapshot`, `scroll`, `wait`, `read`, `get`, `interact` | 허용 | `--deny <분류>` |
 | `eval` | 허용 (많은 작업에 필요하다. 스크립트로 쿠키·저장소를 쓰고 탐색할 수도 있다) | `--deny eval` |
 | `download` | 허용, 세션 파일 디렉터리로만(파일 200 MiB, 세션 1 GiB) | `--deny download` |
-| `upload` | **묻기** (3b). 폴더가 없으면 에이전트가 절대 경로를 주고 사람이 실제 경로를 보고 승인한다. `--upload-dir`이 있으면 그 폴더의 맨 이름만 | `--allow upload --upload-dir <폴더>`: 묻지 않고 허용(폴더 필요). `--deny upload`: 묻지 않고 거부 |
-| `state`(쿠키·저장소 쓰기 명령) | **묻기** (3b. 1단계는 허용, 2a는 거부). `eval`로 하는 쓰기는 묻지 않는다 | `--allow state`: 묻지 않고 허용. `--deny state`: 묻지 않고 거부. 스크립트로 하는 쓰기까지 막으려면 `--deny eval` |
+| `upload` | **묻기**. 폴더가 없으면 에이전트가 절대 경로를 주고 사람이 실제 경로를 보고 승인한다. `--upload-dir`이 있으면 그 폴더의 맨 이름만 | `--allow upload --upload-dir <폴더>`: 묻지 않고 허용(폴더 필요). `--deny upload`: 묻지 않고 거부 |
+| `state`(쿠키·저장소 쓰기 명령) | **묻기**. `eval`로 하는 쓰기는 묻지 않는다 | `--allow state`: 묻지 않고 허용. `--deny state`: 묻지 않고 거부. 스크립트로 하는 쓰기까지 막으려면 `--deny eval` |
 | `clipboard`(읽기, 쓰기, 복사 키) | 거부. 프로필 단위 | `--allow clipboard` |
 | 사설망(RFC 1918, 링크 로컬, CGNAT, IPv6 ULA) | 거부. 프로필 단위 | `--allow-private-network` |
 | localhost와 루프백 | 허용. 프로필 단위 | `--no-localhost` |
@@ -1018,18 +1016,18 @@ WSS  /v1/tunnel/client?relay={id}   클라이언트 스트림
 
 "프로필 단위" 항목(클립보드, 주소 정책 전체)은 Chrome이 브라우저 컨텍스트 단위로만 걸게 해 주거나(권한), 그 프로필의 서비스 워커와 공유 워커 요청을 한 세션에 귀속할 수 없어서다. 그 프로필에 열린 세션이 있는 동안 첫 세션의 값으로 고정되고, 다른 값을 원하는 세션은 `profile_policy_conflict`로 거부된다(사용자 결정 D8). 거부된 명령은 `policy_denied`와 여는 옵션을 알려 주고, 동작 기록에는 이름만 남는다.
 
-**확인이 필요한 동작 (3b)** [확인: 시험, spike-findings.md "3b 작업 7", "3b 작업 11"]. 2a에서는 만들지 않고 거부로 두었던 것을 3b에서 만들었다([3b 설계](./plans/2026-11-25-phase3b-browser-ui-design.md) 4.1~4.5).
+**확인이 필요한 동작** [확인: 시험, spike-findings.md "3b 작업 7", "3b 작업 11"]. 고른 이유는 [3b 설계](./plans/2026-11-25-phase3b-browser-ui-design.md).
 
 1. **정책 판정**: `policy::judge_action`의 셋째 값 `Ask`. `upload`와 `state`는 `--allow`도 `--deny`도 없으면 묻는다. 세션이 그 분류를 "이 세션에서 계속 허용"으로 받았으면 `Allow`다. 받은 목록은 세션의 실행 중 상태이고 정책은 바뀌지 않는다(`session info`가 따로 보인다).
 2. **보여 줄 내용과 고정**: 데몬이 묻기 전에 만든다. 업로드는 호스트, 대상 페이지 출처, 파일마다 실제 경로 전체와 크기, "허용하면 이 파일의 내용을 에이전트와 그 출처가 읽을 수 있다"는 줄. 파일은 묻기 전에 `O_NOFOLLOW`로 열어 검사한 기술자에서 세션의 사본 폴더로 뜨고, 승인되면 그 사본이 올라간다(승인 뒤 원본이 바뀌어도 보인 내용이 올라간다). 쿠키는 호스트, 이름, 값(200자), 도메인·경로, 플래그이고 `--url`이 없으면 물을 때의 탭 주소로 고정해 실행한다. 저장소 쓰기는 출처가 같을 때만 실행한다(아니면 `stale`). 출처를 알 수 없으면(고른 프레임, 불투명 출처, 읽지 못한 탭) 묻지 않고 `unknown_origin`으로 거부한다. 에이전트가 고를 수 있는 글은 제어·서식·양방향 문자를 `\u{…}`로 바꾸고 자른다.
 3. **중개자** (`confirm` 모듈, 데몬 안에 하나): 기다리는 확인의 표, 60초 시계, 응답자 사이의 경쟁을 쥔다. 처음 온 답이 이기고 늦은 답은 `confirm_not_found`다. 답은 그 `confirmId` 하나만 끝내고, "이 세션에서 계속 허용"은 그 세션의 그 분류 하나만 넓힌다(업로드는 `--upload-dir`이 있는 세션에만 내놓는다). 확인은 답, 60초(`timed_out`), 세션 닫기와 데몬 종료(`cancelled`), 응답자가 모두 사라짐(`no_responder`, 처음부터 없으면 바로) 어느 것으로든 끝난다. 거부는 `policy_denied`에 `data.reason`이다.
-4. **응답자 둘**: 코어 API의 구독자(`confirm.subscribe`, `confirm.list`, `confirm.respond`. 7절. 어느 모드든)와 포크의 브라우저. 순정 모드에는 확인 창이 없어, 구독자가 없으면 바로 거부하고 "confirmation needs the Pegboard browser"라고 말한다. MCP 서버는 `confirm.*`를 도구로 내놓지 않는다.
+4. **응답자 둘**: 코어 API의 구독자(`confirm.subscribe`, `confirm.list`, `confirm.respond`. 「코어 API 메시지 초안」 절. 어느 모드든)와 포크의 브라우저. 순정 모드에는 확인 창이 없어, 구독자가 없으면 바로 거부하고 "confirmation needs the Pegboard browser"라고 말한다. MCP 서버는 `confirm.*`를 도구로 내놓지 않는다.
 5. **브라우저의 확인 창** (포크): 데몬이 `Pegboard.requestConfirmation`으로 세션의 프로필 컨텍스트와 탭을 주면, 도메인이 주인 세션의 요청인지, 컨텍스트와 탭이 모두 에이전트 것인지, 한도(열린 창 16개, 40줄, 값 1,000자)를 보고 그 탭의 에이전트 창에 `//pegboard/ui`의 확인 창을 띄운다. 웹 콘텐츠가 아닌 브라우저 UI이고 **모달이 아닌 자식 창을 비활성으로** 띄운다(맥의 창 모달 시트는 키 창을 가져갔다). 그래서 사람 창의 키보드 초점과 앞 앱이 바뀌지 않고, 앱이 뒤에 있으면 Dock 아이콘이 한 번 튄다. 버튼은 "허용", "거부"(기본, Esc, 창 닫기), "이 세션에서 계속 허용"이고, 보인 뒤 최소 1초와 그 위의 입력이 500ms 없을 때까지 잠긴다. 첫 줄은 세션 ID와 프로필이고 에이전트가 붙인 세션 이름은 그 아래에 거른 글로 보인다. 답은 주인 세션에만 `Pegboard.confirmationAnswered`로 간다. 에이전트의 CDP 입력은 탭의 렌더러로만 가고 `Page.handleJavaScriptDialog`는 닿지 않으며, 세션 프록시는 `Pegboard.*`를 거부한다(시험 `agent_input_cannot_answer_the_dialog`, `proxy_refuses_pegboard_confirmation_methods`). 탭이나 창이 닫히면 거부, 주인이 바뀌면(데몬 재시작) 열린 창은 이벤트 없이 닫히고, 창마다 75초 안전 시간이 있다.
 6. **기록**: 동작 기록 줄에 `confirm: {outcome, by, waitMs}`. 창에 보인 내용(쿠키 값 등)은 남기지 않는다. 허용된 명령의 결과에는 `confirmed: {by}`.
 
 agent-browser 자신의 `--confirm-actions`는 쓰지 않는다(아래 판정 문단과 같은 이유). 60초는 agent-browser의 자동 거부와 같은 값이다.
 
-**로그인과 비밀번호 관리자 (3b)**: 포크는 모든 프로필(사람, 에이전트)에서 브라우저 로그인 허용, 비밀번호 저장 제안, 자동 로그인, 패스키 저장의 **기본값**을 끈다. 정책이 아니라 기본값이라 사람이 설정에서 다시 켤 수 있고 "조직에서 관리" 표시가 없다. 사람은 Bitwarden 같은 확장을 쓴다(2026-11-10 결정).
+**로그인과 비밀번호 관리자**: 포크는 모든 프로필(사람, 에이전트)에서 브라우저 로그인 허용, 비밀번호 저장 제안, 자동 로그인, 패스키 저장의 **기본값**을 끈다. 정책이 아니라 기본값이라 사람이 설정에서 다시 켤 수 있고 "조직에서 관리" 표시가 없다. 사람은 Bitwarden 같은 확장을 쓴다(사용자 결정).
 
 **정책 판정은 `pegboardd`가 한다.** 명령을 agent-browser에 넘기기 전에 분류하고 허용과 거부를 정한다. agent-browser의 `--action-policy`와 `--confirm-actions`에는 기대지 않는다. 0.42.0은 문서의 분류명(`eval`)이 아니라 내부 동작명(`evaluate`, `url`)으로 매칭해서, 문서의 예시 `{"deny":["eval"]}`이 `eval`을 막지 못했다 [확인: 0단계 A8]. 위 표의 분류는 우리가 명령 이름에서 직접 매핑한다.
 
@@ -1038,14 +1036,14 @@ agent-browser 자신의 `--confirm-actions`는 쓰지 않는다(아래 판정 �
 - 전송: TLS 1.3. 릴레이와 클라이언트는 서버 인증서를 검증한다. 자체 호스팅을 위해 사용자 지정 CA를 받는다.
 - 릴레이 인증: 등록 때 만든 키 쌍으로 난수 서명.
 - 클라이언트 인증: 범위와 만료가 있는 토큰.
-- **종단 간 암호화 (2026-12-04에 바뀜: 4단계에서 구현했다, Noise IK. [Q13](./open-questions.md#q13-원격-제어의-서버와-암호화))**. 처음 결정(2026-11-10)은 형식만 대비하고 구현은 미루는 것이었다: 클라이언트와 릴레이가 서로의 공개 키로 세션 키를 합의해 터널 `payload`를 암호화하면 서버는 명령과 페이지 내용을 볼 수 없다. 페이지 내용에는 로그인된 계정의 자료가 포함되므로 가치가 크다. 대신 키 배포와 기기 추가 절차가 복잡해진다. 터널 메시지 형식은 처음부터 암호문을 실을 수 있게 만든다. 서버가 본인 것이라 구현은 미루고, 남이 운영하는 서버를 쓰게 되면 그 전에 넣는다. 브라우저 동기화 자료는 이와 별개로 처음부터 암호화한다(결정 7).
+- **종단 간 암호화**(Noise IK, [Q13](./open-questions.md#q13-원격-제어의-서버와-암호화-결정됨)). 클라이언트와 릴레이가 서로의 공개 키로 세션 키를 합의해 터널 `payload`를 암호화하므로, 서버는 명령과 페이지 내용을 볼 수 없다. 페이지 내용에는 로그인된 계정의 자료가 포함된다. 브라우저 동기화 자료는 이와 별개로 암호화한다(결정 7).
 
 ### 녹화 데이터 접근 통제
 
 - 로컬: 파일 권한으로 소유자만. 코어 API의 `recording.*`은 소켓 소유자 검사를 통과해야 한다(토큰은 필요 없다. 2a의 운영자 메서드와 같은 수준이다: 소켓에 닿는 로컬 프로세스는 아무 녹화나 읽고, 표시하고, 지우고, 재생 링크를 만들 수 있다).
 - 에이전트: MCP 기본 모드에서는 자기 세션의 녹화를 텍스트로만 읽을 수 있다(`pegboard_recording_get`, 프레임은 이름만). 화면을 받을 길이 없다: 재생 화면을 여는 도구가 없고, 재생 서버의 포트는 주소 규칙의 "pegboard 자신의 포트"라 막히며, 세션 프록시는 화면 스트림 메서드(`Page.startScreencast`, `stopScreencast`, `screencastFrameAck`)를 거부한다. 보존 표시와 삭제(`keep`, `delete`)는 운영자 모드에만 있다. 다른 세션의 녹화는 사용자 권한이 필요하다.
-- 내장 화면(3-3, 포크): `chrome://pegboard`는 사람의 일반 프로필에서만 WebUI가 켜진다(에이전트 디렉터리, 시크릿, 게스트, 시스템 프로필은 오류 페이지). 웹 페이지는 열거나 프레임에 넣거나 읽을 수 없고(`chrome://`, `frame-ancestors 'none'`, `connect-src 'none'`), 확장 프로그램은 열기·찍기(`pegboard-ui.patch`)와 스크립트·디버거(업스트림)가 막힌다. 에이전트의 CDP 세션에서는 그 탭이 보이지 않는다(사람 프로필의 타깃). 화면의 요청은 브라우저가 메서드 목록, 크기(요청 64 KiB, 답 32 MiB, 프레임 8 MiB), 개수(페이지마다 16, 전체 64), 시간(15초, `recordings.get` 30초)으로 거르고, 바꾸는 요청은 그 프레임의 사람 입력(사용자 활성화)을 소비해야 나간다. 데몬도 메서드 목록과 동시 실행(8개)·대기(64개)·크기 한도로 다시 거른다. 응답은 Trusted Types를 강제하는 CSP와 `Cross-Origin-Resource-Policy: same-origin`을 받고, 데몬에서 온 글은 텍스트로만 넣는다(세션 이름과 프로필은 데몬이 확인 창과 같은 `display_text`로 넘긴다). 클릭 보호(3-3 검토): 브라우저는 그 탭이 앞으로 나오거나 창이 활성화되거나 문서가 뜬 뒤 1초 동안 바꾸는 요청을 거부하고(`too_soon`, 확인 창의 `kLock`과 같은 1초), 페이지의 확인 카드는 같은 자리에 1초 머문 뒤에야 단추가 켜진다(새 카드나 밀린 카드는 다시 1초). 녹화 삭제는 두 번 누른다. 캡처(3-3 검토): 탭이 캡처되는 동안(`IsBeingCaptured`: 탭 캡처, 이 탭의 화면 공유, 썸네일) 읽기 요청과 프레임은 거부되고 화면은 "화면 공유 중"만 보인다. 확장 프로그램이나 다른 탭이 웹 페이지에서 시작한 탭 캡처는 그 탭이 뒤로 가기로 `chrome://pegboard`에 와도 이어진다 [확인: 시험 `a_captured_tab_shows_no_data`]. 프레임은 그 요청을 낸 화면(`wc_getter`)의 요청으로 세어 페이지마다의 한도를 받고, 페이지가 닫히면 기다리던 것이 실패로 끝난다.
-- 재생 링크(2b, 순정 모드): `pegboard recording open`이 만드는 `http://127.0.0.1:<포트>/r/<토큰>/`는 녹화 하나에만, 30분 동안(또는 데몬이 끝날 때까지) 유효하다. 서버는 `GET`/`HEAD`만 받고, 그 녹화 디렉터리 안의 일반 파일만 내주며(링크를 따라가지 않는다), 모든 응답에 `default-src 'none'` CSP와 `no-store`, `no-referrer`를 붙인다. 링크를 아는 같은 머신의 다른 프로세스는 그 30분 동안 그 녹화를 볼 수 있다.
+- 내장 화면(포크): `chrome://pegboard`는 사람의 일반 프로필에서만 WebUI가 켜진다(에이전트 디렉터리, 시크릿, 게스트, 시스템 프로필은 오류 페이지). 웹 페이지는 열거나 프레임에 넣거나 읽을 수 없고(`chrome://`, `frame-ancestors 'none'`, `connect-src 'none'`), 확장 프로그램은 열기·찍기(`pegboard-ui.patch`)와 스크립트·디버거(업스트림)가 막힌다. 에이전트의 CDP 세션에서는 그 탭이 보이지 않는다(사람 프로필의 타깃). 화면의 요청은 브라우저가 메서드 목록, 크기(요청 64 KiB, 답 32 MiB, 프레임 8 MiB), 개수(페이지마다 16, 전체 64), 시간(15초, `recordings.get` 30초)으로 거르고, 바꾸는 요청은 그 프레임의 사람 입력(사용자 활성화)을 소비해야 나간다. 데몬도 메서드 목록과 동시 실행(8개)·대기(64개)·크기 한도로 다시 거른다. 응답은 Trusted Types를 강제하는 CSP와 `Cross-Origin-Resource-Policy: same-origin`을 받고, 데몬에서 온 글은 텍스트로만 넣는다(세션 이름과 프로필은 데몬이 확인 창과 같은 `display_text`로 넘긴다). 클릭 보호: 브라우저는 그 탭이 앞으로 나오거나 창이 활성화되거나 문서가 뜬 뒤 1초 동안 바꾸는 요청을 거부하고(`too_soon`, 확인 창의 `kLock`과 같은 1초), 페이지의 확인 카드는 같은 자리에 1초 머문 뒤에야 단추가 켜진다(새 카드나 밀린 카드는 다시 1초). 녹화 삭제는 두 번 누른다. 캡처: 탭이 캡처되는 동안(`IsBeingCaptured`: 탭 캡처, 이 탭의 화면 공유, 썸네일) 읽기 요청과 프레임은 거부되고 화면은 "화면 공유 중"만 보인다. 확장 프로그램이나 다른 탭이 웹 페이지에서 시작한 탭 캡처는 그 탭이 뒤로 가기로 `chrome://pegboard`에 와도 이어진다 [확인: 시험 `a_captured_tab_shows_no_data`]. 프레임은 그 요청을 낸 화면(`wc_getter`)의 요청으로 세어 페이지마다의 한도를 받고, 페이지가 닫히면 기다리던 것이 실패로 끝난다.
+- 재생 링크(순정 모드): `pegboard recording open`이 만드는 `http://127.0.0.1:<포트>/r/<토큰>/`는 녹화 하나에만, 30분 동안(또는 데몬이 끝날 때까지) 유효하다. 서버는 `GET`/`HEAD`만 받고, 그 녹화 디렉터리 안의 일반 파일만 내주며(링크를 따라가지 않는다), 모든 응답에 `default-src 'none'` CSP와 `no-store`, `no-referrer`를 붙인다. 링크를 아는 같은 머신의 다른 프로세스는 그 30분 동안 그 녹화를 볼 수 있다.
 - 원격: `recording.read`는 릴레이의 로컬 허용목록에서 별도 권한이다. 세션을 제어할 수 있다고 해서 녹화를 볼 수 있는 것은 아니다.
 - 서버: 녹화를 저장하지도 중간에 보관하지도 않는다.
 - 삭제: 녹화 삭제는 프레임 파일까지 지운다(먼저 `.deleting-` 이름으로 바꾸고 지우므로, 끊기면 다음 정리가 끝낸다). 보존 기간이 지난 것은 `pegboardd`가 시작할 때, 1시간마다, 세션이 끝날 때 지운다.
@@ -1054,61 +1052,61 @@ agent-browser 자신의 `--confirm-actions`는 쓰지 않는다(아래 판정 �
 
 - 에이전트 프로필에 로그인해 둔 계정에 대해서는, 조종당한 에이전트가 그 계정으로 행동할 수 있다. 피해 범위는 에이전트 프로필에 넣어 둔 계정으로 한정된다. 정책, 확인, 도메인 허용목록으로 줄인다.
 - 프로필 격리는 같은 프로세스 안의 격리다. 프록시가 프로필 경계를 잘못 판정하면 사람의 타깃이 노출된다. 이 판정은 가장 먼저, 가장 단순한 코드로 하고 시험으로 고정한다.
-- 클립보드는 프로필과 무관하게 OS 전체가 공유한다. 2a(작업 7)부터 `--allow clipboard`가 없는 세션의 프로필에는 세 가지를 건다 [측정: 2a C1~C12, E2, E3]. (1) 프로필이 기본 컨텍스트일 때 데몬의 전용 연결로 `Browser.setPermission {clipboard-read, clipboard-write: denied, browserContextId}`를 걸고 연결을 유지한다(연결이 끊기면 명령을 거부하고 다시 건다. 클립보드를 허용하는 세션이 그 프로필을 쓰게 되면 그 프로필을 기본으로 만들어 `Browser.resetPermissions`로 푼 뒤 연결을 닫는다. 연결을 닫기만 해서는 풀리지 않았다: 작업 7 실제 브라우저 시험). (2) 요청 가드가 자기 브라우저 수준과 페이지 수준 자동 연결(`waitForDebuggerOnStart`)로 멈춘 모든 탭, 팝업, 프레임에 재개 전에 `Page.addScriptToEvaluateOnNewDocument`로 `L_hard2`(시작 때 저장한 `preventDefault`, `stopImmediatePropagation`, `addEventListener`를 `Reflect.apply`로 부르는 창과 문서의 `copy`/`cut`/`paste`/`before*` 캡처 리스너)를 넣고, 멈추지 않고 붙은 프레임(`sandbox` `srcdoc`)에는 `runImmediately`로 실행 중인 문서에도 넣고, 그 문서의 스크립트가 먼저 돌았으므로(그 문서의 캡처 리스너가 먼저 이벤트를 멈추면 복사가 됐다: 측정) 그 프레임 안에서 `location.reload()`로 다시 읽게 한다(같은 프레임 타깃은 3번까지, 넘거나 리스너나 다시 읽기가 실패하면 그 프레임이 든 탭을 닫는다). `document.open()`은 리스너를 지우고 새 전역을 만들지 않으므로(검토 C2) 리스너 스크립트가 `Document.prototype.open/write/writeln`을 감싸 리스너를 다시 단다. 다른 realm의 `open`은 이 감싼 함수를 거치지 않으므로(측정) 가드가 `Page.documentOpened`마다 리스너를 다시 넣고, 첫 캡처 리스너가 가드의 것(소스의 난수)인지 `DOMDebugger.getEventListeners`로 확인해 아니면 그 문서를 새로 만들거나 탭을 닫는다(`guard::CLIPBOARD_SHIELD`, `clipboard_step`, `check_opened`). (3) `press`의 복사, 잘라내기, 붙여넣기 조합은 `argv::class_of`가 `clipboard`로 분류해 거부한다. 남는 구멍: 리스너는 문서 안에서 먼저 도는 쪽이 이기므로 가드의 세션이 에이전트 세션보다 오래되어야 한다(C12a). 새 타깃은 가드가 먼저 붙어 멈춰 두므로 보장된다고 보고(시험 `agent_scripts_cannot_run_before_the_shield`), 가드가 다시 붙을 때는 클립보드를 거부하는 세션들의 에이전트 연결을 먼저 끊어(`ProxyServer::drop_clients`, 에이전트는 다시 붙는다) 가드보다 오래된 에이전트 세션이 남지 않게 한 뒤, 그 전부터 있던 그 프로필들의 탭에 리스너를 넣고 새로 고친다. 클립보드를 거부하는 세션에서는 프록시가 에이전트의 `Page.addScriptToEvaluateOnNewDocument`(와 `Page.addScriptToEvaluateOnLoad`, `Runtime.addBinding`)를 거부한다(`filter::PAGE_SCRIPT_METHODS`, 계획 K3). agent-browser의 `vitals`는 이 메서드를 한 번 보내지만 거부되어도 동작한다(작업 11 측정). 세션 나이 순서는 두 번째 방어로 남는다. 리스너를 넣는 명령(`Page.enable`, `Page.addScriptToEvaluateOnNewDocument`)은 재개 전에 보내고 답은 재개 뒤에 기다린다. 아직 렌더러가 없는 멈춘 팝업(연 쪽이 없고 다른 사이트로 가는 것, 다운로드로 가는 것)은 재개 전에는 답하지 않아, 답을 먼저 기다리면 그 팝업이 멈춘 채 남았다(작업 7 실제 브라우저 시험). 같은 세션의 명령은 순서대로 렌더러에 전해진다고 보고, 그 순서가 첫 문서보다 앞서는지는 시험으로 확인한다. 프록시는 연결을 끊기 전에 그 연결의 세션을 하나씩 떼어 내고 브라우저의 답을 기다린다. 가드는 다시 붙은 뒤 10초 안에 준비되지만, 옛 탭이 있는 프로필의 세션 명령은 클립보드 설정과 상관없이 그 탭들의 처리가 끝날 때까지 거부한다(`SessionManager::require_tabs_set_up`, 최종 검토 m1). 연결을 잃고 포기한 거부도 Chrome에 남을 수 있어, 그 프로필에 클립보드를 허용하는 세션이 오면 새 연결로 `Browser.resetPermissions`를 보낸다. 오른쪽 클릭 메뉴와 사람의 입력은 재지 않았다. 가드는 리스너를 넣으려고 그 탭에서 `Page.enable`을 하는데, 이것이 페이지 대화 상자 처리에 주는 영향은 따로 재지 않았다.
-- 다운로드(2a 작업 5): 수동 확인 M5(2026-11-13)에서 에이전트가 받은 파일이 macOS 사용자의 `~/Downloads`에 저장되는 것을 발견해 1단계에서는 막았다. 2a부터는 프로필마다 데몬 전용 연결로 `Browser.setDownloadBehavior {allowAndName, eventsEnabled}`를 걸어 데몬만 아는 임시 폴더로 받게 하고, 다운로드를 시작한 탭(주 프레임은 탭의 타깃 ID, 팝업은 연 탭, 다른 사이트 iframe은 iframe 타깃의 `parentFrameId`, 그 밖에는 탭의 프레임 트리)으로 세션을 찾아 그 세션의 파일 디렉터리로 옮긴다 [측정: 2a L, E, F]. 세션을 알 수 없거나, 세션이 `--deny download`이거나, 한도(파일 200 MiB, 세션 1 GiB)를 넘거나, 그 사이 세션이 닫힌 다운로드는 지운다. 정책을 건 연결이 끊기면 그 프로필의 명령을 거부하고 다시 건다(5초 안에 못 하면 그 프로필의 세션을 닫는다). 실제 브라우저 시험: `download_lands_in_the_session_files_dir_only`, `deny_download_writes_no_file_anywhere`, `unattributed_download_is_deleted`, `download_policy_is_reapplied_after_its_connection_drops` 등.
-- 1~2단계에는 브라우저의 루프백 디버깅 포트가 열려 있다. 같은 사용자로 도는 로컬 프로세스는 `DevToolsActivePort` 파일을 읽어 브라우저 전체(사람 프로필 포함)에 붙을 수 있다. 3단계에서 파이프로 바꿀 때까지 이 브라우저에는 실제 계정을 넣지 않는다.
+- 클립보드는 프로필과 무관하게 OS 전체가 공유한다. `--allow clipboard`가 없는 세션의 프로필에는 세 가지를 건다 [측정: 2a C1~C12, E2, E3]. (1) 프로필이 기본 컨텍스트일 때 데몬의 전용 연결로 `Browser.setPermission {clipboard-read, clipboard-write: denied, browserContextId}`를 걸고 연결을 유지한다(연결이 끊기면 명령을 거부하고 다시 건다. 클립보드를 허용하는 세션이 그 프로필을 쓰게 되면 그 프로필을 기본으로 만들어 `Browser.resetPermissions`로 푼 뒤 연결을 닫는다. 연결을 닫기만 해서는 풀리지 않았다: 작업 7 실제 브라우저 시험). (2) 요청 가드가 자기 브라우저 수준과 페이지 수준 자동 연결(`waitForDebuggerOnStart`)로 멈춘 모든 탭, 팝업, 프레임에 재개 전에 `Page.addScriptToEvaluateOnNewDocument`로 `L_hard2`(시작 때 저장한 `preventDefault`, `stopImmediatePropagation`, `addEventListener`를 `Reflect.apply`로 부르는 창과 문서의 `copy`/`cut`/`paste`/`before*` 캡처 리스너)를 넣고, 멈추지 않고 붙은 프레임(`sandbox` `srcdoc`)에는 `runImmediately`로 실행 중인 문서에도 넣고, 그 문서의 스크립트가 먼저 돌았으므로(그 문서의 캡처 리스너가 먼저 이벤트를 멈추면 복사가 됐다: 측정) 그 프레임 안에서 `location.reload()`로 다시 읽게 한다(같은 프레임 타깃은 3번까지, 넘거나 리스너나 다시 읽기가 실패하면 그 프레임이 든 탭을 닫는다). `document.open()`은 리스너를 지우고 새 전역을 만들지 않으므로(검토 C2) 리스너 스크립트가 `Document.prototype.open/write/writeln`을 감싸 리스너를 다시 단다. 다른 realm의 `open`은 이 감싼 함수를 거치지 않으므로(측정) 가드가 `Page.documentOpened`마다 리스너를 다시 넣고, 첫 캡처 리스너가 가드의 것(소스의 난수)인지 `DOMDebugger.getEventListeners`로 확인해 아니면 그 문서를 새로 만들거나 탭을 닫는다(`guard::CLIPBOARD_SHIELD`, `clipboard_step`, `check_opened`). (3) `press`의 복사, 잘라내기, 붙여넣기 조합은 `argv::class_of`가 `clipboard`로 분류해 거부한다. 남는 구멍: 리스너는 문서 안에서 먼저 도는 쪽이 이기므로 가드의 세션이 에이전트 세션보다 오래되어야 한다(C12a). 새 타깃은 가드가 먼저 붙어 멈춰 두므로 보장된다고 보고(시험 `agent_scripts_cannot_run_before_the_shield`), 가드가 다시 붙을 때는 클립보드를 거부하는 세션들의 에이전트 연결을 먼저 끊어(`ProxyServer::drop_clients`, 에이전트는 다시 붙는다) 가드보다 오래된 에이전트 세션이 남지 않게 한 뒤, 그 전부터 있던 그 프로필들의 탭에 리스너를 넣고 새로 고친다. 클립보드를 거부하는 세션에서는 프록시가 에이전트의 `Page.addScriptToEvaluateOnNewDocument`(와 `Page.addScriptToEvaluateOnLoad`, `Runtime.addBinding`)를 거부한다(`filter::PAGE_SCRIPT_METHODS`, 계획 K3). agent-browser의 `vitals`는 이 메서드를 한 번 보내지만 거부되어도 동작한다(작업 11 측정). 세션 나이 순서는 두 번째 방어로 남는다. 리스너를 넣는 명령(`Page.enable`, `Page.addScriptToEvaluateOnNewDocument`)은 재개 전에 보내고 답은 재개 뒤에 기다린다. 아직 렌더러가 없는 멈춘 팝업(연 쪽이 없고 다른 사이트로 가는 것, 다운로드로 가는 것)은 재개 전에는 답하지 않아, 답을 먼저 기다리면 그 팝업이 멈춘 채 남았다(작업 7 실제 브라우저 시험). 같은 세션의 명령은 순서대로 렌더러에 전해진다고 보고, 그 순서가 첫 문서보다 앞서는지는 시험으로 확인한다. 프록시는 연결을 끊기 전에 그 연결의 세션을 하나씩 떼어 내고 브라우저의 답을 기다린다. 가드는 다시 붙은 뒤 10초 안에 준비되지만, 옛 탭이 있는 프로필의 세션 명령은 클립보드 설정과 상관없이 그 탭들의 처리가 끝날 때까지 거부한다(`SessionManager::require_tabs_set_up`, 최종 검토 m1). 연결을 잃고 포기한 거부도 Chrome에 남을 수 있어, 그 프로필에 클립보드를 허용하는 세션이 오면 새 연결로 `Browser.resetPermissions`를 보낸다. 오른쪽 클릭 메뉴와 사람의 입력은 재지 않았다. 가드는 리스너를 넣으려고 그 탭에서 `Page.enable`을 하는데, 이것이 페이지 대화 상자 처리에 주는 영향은 따로 재지 않았다.
+- 다운로드: 그대로 두면 에이전트가 받은 파일이 macOS 사용자의 `~/Downloads`에 저장된다. 그래서 프로필마다 데몬 전용 연결로 `Browser.setDownloadBehavior {allowAndName, eventsEnabled}`를 걸어 데몬만 아는 임시 폴더로 받게 하고, 다운로드를 시작한 탭(주 프레임은 탭의 타깃 ID, 팝업은 연 탭, 다른 사이트 iframe은 iframe 타깃의 `parentFrameId`, 그 밖에는 탭의 프레임 트리)으로 세션을 찾아 그 세션의 파일 디렉터리로 옮긴다 [측정: 2a L, E, F]. 세션을 알 수 없거나, 세션이 `--deny download`이거나, 한도(파일 200 MiB, 세션 1 GiB)를 넘거나, 그 사이 세션이 닫힌 다운로드는 지운다. 정책을 건 연결이 끊기면 그 프로필의 명령을 거부하고 다시 건다(5초 안에 못 하면 그 프로필의 세션을 닫는다). 실제 브라우저 시험: `download_lands_in_the_session_files_dir_only`, `deny_download_writes_no_file_anywhere`, `unattributed_download_is_deleted`, `download_policy_is_reapplied_after_its_connection_drops` 등.
+- 순정 모드에는 브라우저의 루프백 디버깅 포트가 열려 있다. 같은 사용자로 도는 로컬 프로세스는 `DevToolsActivePort` 파일을 읽어 브라우저 전체(사람 프로필 포함)에 붙을 수 있다. 이 브라우저에는 실제 계정을 넣지 않는다. 포크는 파이프를 쓴다.
 - CDP 프록시의 허용목록에 빠진 경로가 있을 수 있다. 기본 거부로 시작하고, 프록시를 우회하는 시도를 시험 항목으로 유지한다.
 - agent-browser 세션마다 루프백 스트림 서버가 기본으로 뜨고, 인증 없이 접속해 화면을 받을 수 있었다 [확인: 0단계 A9]. `pegboardd`는 세션을 붙인 직후 `stream disable`을 실행한다. 그래도 첫 명령부터 끄기까지 짧은 구간은 열려 있다. 시작부터 끄는 설정은 찾지 못했다. 업스트림에 옵션을 제안하거나, 필요하면 작은 패치를 얹는다.
-- 포크 전(1~2단계)에는 브리지 확장 프로그램이 명령줄로 로드되어 사람 프로필에도 올라간다 [확인: 0단계 A12]. 이 확장은 탭과 디버거 권한을 가지므로, 에이전트 프로필의 탭만 다루도록 만들고 3단계에서 내장 브리지로 바꾸며 없앤다.
+- 순정 모드에서는 브리지 확장 프로그램이 명령줄로 로드되어 사람 프로필에도 올라간다 [확인: 0단계 A12]. 이 확장은 탭과 디버거 권한을 가지므로, 에이전트 프로필의 탭만 다루도록 만들었다. 포크에는 이 확장이 없다.
 - Windows에서 agent-browser 데몬은 루프백 TCP로 명령을 받는다 [확인]. 다중 사용자 Windows 머신에서의 노출을 확인해야 한다.
-- 주소 규칙(2a)은 요청 단계에서 이름과 데몬이 푼 주소로 판정한다. Chrome은 응답이 페이지에 간 뒤에야 실제 원격 주소를 알려 주므로 [확인: 2a G2, G3], 브라우저가 데몬과 다르게 이름을 풀면(DNS-over-HTTPS, DNS rebinding) 사설 주소에 닿을 수 있고 그 요청의 부작용은 막지 못한다.
-- 웹소켓과 EventSource는 `Fetch`에 보이지 않는다 [확인: 2a B1]. 가드는 문서를 다시 내려 주며 `Content-Security-Policy: connect-src`를 붙여 막는다. 허용목록이 없으면 CSP로 "사설망만 빼고"를 말할 수 없어 `wss:`는 어디로든 열린다. 최상위 `data:`와 `about:blank` 문서, 서비스 워커가 응답한 문서, 스크립트 주소로 만든 전용 워커에는 CSP가 붙지 않는다(그런 문서에서 에이전트가 `eval`로 연 웹소켓 포함). 다운로드가 아닌 응답은 형식과 상관없이 문서로 보고 CSP를 붙인다: 그림이나 평문 문서도 같은 출처 페이지가 `frames[0]`으로 그 안에서 스크립트를 돌릴 수 있기 때문이다(재검토 N1). 응답 단계에서 헤더만 바꾸는 `Fetch.continueResponse`로는 CSP가 적용되지 않으므로 [확인: 2a 3라운드 B2 V3] 본문을 다시 내려 준다. 본문은 16 MiB까지 조각으로 읽고, 모든 탭을 합쳐 128 MiB(바이트로 셈), 프로필당 32 MiB, 문서당 20초를 넘으면 그 문서를 실패시킨다. 한 프로필의 페이지가 같은 프로필의 다른 문서를 그 몫만큼 늦추거나 실패시킬 수 있다. 정책이 허용한 루프백이나 사설망 주소(데몬이 푼 주소)에서 온 문서도 다시 내려 주지 않는다: 다시 내려 준 문서는 주소 공간을 잃고, Chrome은 보안 출처가 아닌 그런 문서의 로컬 요청을 거절한다 [확인: 2a 작업 4 2라운드]. 그 문서들의 웹소켓은 주소 규칙 밖이다(사용자 결정, 2026-11-14). WebTransport와 WebRTC는 재지 않았다.
+- 주소 규칙은 요청 단계에서 이름과 데몬이 푼 주소로 판정한다. Chrome은 응답이 페이지에 간 뒤에야 실제 원격 주소를 알려 주므로 [확인: 2a G2, G3], 브라우저가 데몬과 다르게 이름을 풀면(DNS-over-HTTPS, DNS rebinding) 사설 주소에 닿을 수 있고 그 요청의 부작용은 막지 못한다.
+- 웹소켓과 EventSource는 `Fetch`에 보이지 않는다 [확인: 2a B1]. 가드는 문서를 다시 내려 주며 `Content-Security-Policy: connect-src`를 붙여 막는다. 허용목록이 없으면 CSP로 "사설망만 빼고"를 말할 수 없어 `wss:`는 어디로든 열린다. 최상위 `data:`와 `about:blank` 문서, 서비스 워커가 응답한 문서, 스크립트 주소로 만든 전용 워커에는 CSP가 붙지 않는다(그런 문서에서 에이전트가 `eval`로 연 웹소켓 포함). 다운로드가 아닌 응답은 형식과 상관없이 문서로 보고 CSP를 붙인다: 그림이나 평문 문서도 같은 출처 페이지가 `frames[0]`으로 그 안에서 스크립트를 돌릴 수 있기 때문이다(재검토 N1). 응답 단계에서 헤더만 바꾸는 `Fetch.continueResponse`로는 CSP가 적용되지 않으므로 [확인: 2a 3라운드 B2 V3] 본문을 다시 내려 준다. 본문은 16 MiB까지 조각으로 읽고, 모든 탭을 합쳐 128 MiB(바이트로 셈), 프로필당 32 MiB, 문서당 20초를 넘으면 그 문서를 실패시킨다. 한 프로필의 페이지가 같은 프로필의 다른 문서를 그 몫만큼 늦추거나 실패시킬 수 있다. 정책이 허용한 루프백이나 사설망 주소(데몬이 푼 주소)에서 온 문서도 다시 내려 주지 않는다: 다시 내려 준 문서는 주소 공간을 잃고, Chrome은 보안 출처가 아닌 그런 문서의 로컬 요청을 거절한다 [확인: 2a 작업 4 2라운드]. 그 문서들의 웹소켓은 주소 규칙 밖이다(사용자 결정). WebTransport와 WebRTC는 재지 않았다.
 - 서비스 워커의 주 스크립트 요청은 가로채기에 거의 잡히지 않는다 [확인: 2a D2, 10번 중 0~1번]. 판정 대상에서 빠진다.
-- 에이전트 프로필에 Chrome의 로컬 네트워크 접근 권한을 주지 않는다(검토 결정, 2026-11-14). 공개 주소의 문서는 순정 Chrome처럼 localhost와 사설망에 닿지 못하고, Chrome이 연결할 때 하는 자신의 주소 검사도 살아 있다(이 검사가 공개 페이지의 웹소켓까지 막는지는 순정 Chrome에서 따로 재지 않았다).
+- 에이전트 프로필에 Chrome의 로컬 네트워크 접근 권한을 주지 않는다(검토 결정). 공개 주소의 문서는 순정 Chrome처럼 localhost와 사설망에 닿지 못하고, Chrome이 연결할 때 하는 자신의 주소 검사도 살아 있다(이 검사가 공개 페이지의 웹소켓까지 막는지는 순정 Chrome에서 따로 재지 않았다).
 - 사람 프로필의 새 타깃도 브라우저 수준 자동 연결로 시작 때 데몬의 응답 한 번만큼 멈춘다. 공유 워커와 서비스 워커 안의 중첩 워커는 자동 연결되지 않는다. `--no-localhost`는 허용목록이 있을 때도 적용된다.
 - 에이전트 쪽 연결이 새 팝업에 붙어 가드가 `Fetch.enable`을 하기 전에 `Page.navigate`를 보낼 수 있는지(경주)는 재지 않았다.
 - 가드의 브라우저 연결이 끊기면 Chrome이 가로채기를 푼다 [확인: 2a G5]. 다시 붙을 때까지 데몬은 모든 세션의 명령을 거부하지만, 이미 열린 페이지의 스크립트는 그동안 판정 없이 요청을 낼 수 있다.
-- 프로필마다 건 정책(다운로드 동작, 클립보드 권한 거부)은 Chrome이 그 순간 기본 컨텍스트인 프로필에만 받아 준다 [확인: 2a E]. 그래서 정책을 걸 때(연결이 끊겨 다시 걸 때, 세션을 만들며 그 프로필의 클립보드 거부를 걸거나 풀 때. 정확한 목록은 6절 "사람의 탭과의 경계") 그 프로필이 기본이 아니면 그 프로필의 탭 하나를 활성화한다. 이때 에이전트 창이 앞으로 나와 사람이 다른 곳에서 치던 키를 가져갈 수 있다(페이지가 일으킬 수 없는 경우로 한정했다. 다운로드 취소처럼 페이지가 일으킬 수 있는 일에는 활성화하지 않는다. MCP 에이전트는 세션을 만들어 일으킬 수 있다). 수동 확인 N3.
-- 업로드(2a 작업 6): 파일은 맨 이름으로만 고르고 데몬과 프록시가 각각 실제 경로가 업로드 폴더나 세션 파일 디렉터리 바로 안의 일반 파일인지 본다. 프록시는 맨 이름 규칙을 다시 적용하지 않아, 세션 엔드포인트에 직접 붙은 클라이언트는 그 폴더 안의 점 파일도 올릴 수 있다. 업로드 폴더가 pegboard 데이터 디렉터리와 겹치는지는 세션을 만들 때 한 번 본다(그 뒤 사람이 심볼릭 링크를 바꾸면 넓어진다). 검사와 Chrome이 파일을 읽는 사이의 경주는 사람의 폴더라 남긴다.
+- 프로필마다 건 정책(다운로드 동작, 클립보드 권한 거부)은 Chrome이 그 순간 기본 컨텍스트인 프로필에만 받아 준다 [확인: 2a E]. 그래서 정책을 걸 때(연결이 끊겨 다시 걸 때, 세션을 만들며 그 프로필의 클립보드 거부를 걸거나 풀 때. 정확한 목록은 「사람의 탭과의 경계」 절) 그 프로필이 기본이 아니면 그 프로필의 탭 하나를 활성화한다. 이때 에이전트 창이 앞으로 나와 사람이 다른 곳에서 치던 키를 가져갈 수 있다(페이지가 일으킬 수 없는 경우로 한정했다. 다운로드 취소처럼 페이지가 일으킬 수 있는 일에는 활성화하지 않는다. MCP 에이전트는 세션을 만들어 일으킬 수 있다). 수동 확인 N3.
+- 업로드: 파일은 맨 이름으로만 고르고 데몬과 프록시가 각각 실제 경로가 업로드 폴더나 세션 파일 디렉터리 바로 안의 일반 파일인지 본다. 프록시는 맨 이름 규칙을 다시 적용하지 않아, 세션 엔드포인트에 직접 붙은 클라이언트는 그 폴더 안의 점 파일도 올릴 수 있다. 업로드 폴더가 pegboard 데이터 디렉터리와 겹치는지는 세션을 만들 때 한 번 본다(그 뒤 사람이 심볼릭 링크를 바꾸면 넓어진다). 검사와 Chrome이 파일을 읽는 사이의 경주는 사람의 폴더라 남긴다.
 - 정책의 강제는 MCP 기본 모드의 에이전트에게만 성립한다. CLI를 쓸 수 있는 에이전트는 사람과 같은 권한이다(더 넓은 정책의 세션 만들기, `browser stop`, `profile delete`, 운영자용 메서드). 에이전트에게는 CLI가 아니라 MCP를 준다. MCP 기본 모드의 에이전트도 이미 있는 에이전트 프로필은 이름으로 아무것이나 고를 수 있다(로그인해 둔 프로필 포함).
 - 주소 정책은 프로필 단위다(사용자 결정 D8). 세션이 프로필을 고정하는 동안만 그 값이고, 세션을 닫을 때는 탭을 닫거나 그룹에서 뺀 뒤에 고정을 푼다(최종 검토 I1. 시험 `mcp_session_closed_under_allow_domain_leaves_no_tab_outside_it`은 데몬이 고정을 풀 때 남은 탭 수를 시험 훅으로 남긴 것을 읽는다). CLI와 운영자 모드의 `--keep-tabs`로 남긴 탭, 닫기가 실패해 남은 탭은 고정이 풀린 뒤 프로필의 기본 주소 정책을 따른다(허용목록 밖에 닿을 수 있다). MCP 기본 모드는 `keepTabs`를 거부한다.
 - 세션 정책(`SessionPolicy`)은 모르는 필드를 거부하므로 CLI·MCP 서버와 데몬은 같은 버전이어야 한다.
-- MCP(2a 작업 9, 10): 권한 구분은 MCP 서버 프로세스가 한다. 데몬의 코어 API에는 호출자 구분이 없어, 소켓에 닿는 로컬 프로세스는 운영자용 `session.info_any`/`session.close_any`, `session.list`(모든 세션의 정책 포함), 기록 조회, `browser.stop`을 토큰 없이 부를 수 있다(1단계의 `browser stop`과 같은 수준). 셸 없는 에이전트는 MCP 도구 말고는 닿을 길이 없다는 것이 전제다. 서버는 자기가 쥔 토큰과 핸들 꼴의 글을 결과에서 지운다(페이지의 글이라도 핸들 꼴이면 지워진다). 강제로 죽은 서버의 세션은 쉬는 세션 닫기(1시간)로만 닫힌다. 에이전트가 `eval`에 직접 쓴 글은 가림 규칙(`/`나 템플릿 치환이 없으면 그대로)대로 기록되므로, 에이전트가 어디선가 본 핸들을 `eval`에 넣으면 기록에 남는다.
-- 녹화(2b): 화면은 가리지 못한다. 카드 번호와 일회용 코드 입력란의 숫자(동작 로그에서는 가린다), 사람이 에이전트 창에서 직접 로그인하는 과정, "비밀번호 보기"를 누른 화면은 그대로 찍힌다(사용자 결정 R10 B안, 2026-11-17: 녹화는 로컬에만 있고 14일 뒤 지워지는 것에 기댄다). 화면 끄기는 탭의 주 프레임 주소로만 판정하므로 다른 페이지 안의 iframe으로 뜬 끈 도메인은 찍히고(계획 사전 검토 C7), 끈 도메인에서도 동작 로그, 탐색 기록, (켰다면) 네트워크·콘솔 기록은 남는다. 콘솔 기록(`--record console`)은 페이지가 찍은 글을 그대로 남겨 토큰이나 입력값이 들어갈 수 있다(글 속의 http(s)·ws(s)·blob·data 주소만 쿼리, 조각, 계정 정보를 지운다). 네트워크 기록은 헤더와 본문을 남기지 않는다. 코어 API의 `recording.keep`, `recording.delete`, `recording.open`은 토큰 없이 소켓 소유자 검사만 한다(위 MCP 항목과 같은 수준).
-- 브리지 확장(2b): 탭 전환을 알리려고 브리지의 서비스 워커가 `chrome.tabs.onActivated`를 듣는다. 확장이 명령줄로 로드되므로 사람 프로필에서도 듣고, 그 프로필에서는 아무도 바인딩을 걸지 않아 최근 탭 전환 50개(타깃 ID와 시각)를 메모리에만 쥐고 있다(누구에게도 넘기지 않는다). Chrome이 브리지 워커를 멈추면 데몬은 되살리지 못하고 새 탭, 세션 만들기와 닫기가 `bridge_asleep`으로 실패한다(H9. 브라우저를 다시 시작하면 돌아온다).
-- 내장 화면(3-3): 같은 사용자의 프로세스는 코어 API 소켓의 `recording.open`으로 사람 창에 이 화면을 띄울 수 있다(경로는 `recordings/r_…` 꼴만. 읽지는 못한다: 데이터는 파이프로만 온다). 바꾸는 요청의 사람 입력 판정은 브라우저만 하고 데몬은 다시 보지 않는다. 확장 프로그램이 이미 열린 화면 탭을 다시 불러오거나 복제하는 길(`tabs.reload`, `duplicate`, `goBack`, `sessions.restore`)은 막지 않았다: 다시 열린 화면은 읽기만 하고 바꾸는 요청은 사람 입력이 필요하다(시험 `extension_reopen_paths_change_nothing`). 사람이 이 화면에서 연 DevTools와 그 확장 패널(`devtools_page`)은 막지 않는다(사람이 연 도구다). **화면 전체·창 공유는 알아채지 못한다**(검토 M-3): 사람이 `getDisplayMedia`나 화상 회의에서 화면 전체나 브라우저 창을 공유하면 이 화면도 함께 나간다. `IsBeingCaptured`는 탭 단위 캡처만 센다. 탭 캡처도 시작 뒤 길게는 0.1초(감시 주기) 동안은 이미 그려진 내용이 찍힐 수 있다. 클릭 보호는 탭·창·문서 바뀜만 센다: 같은 자리에 1초 넘게 있던 단추를 사람이 다른 뜻으로 누르는 것은 막지 못한다. 화면의 설정 저장과 사람의 `config.toml` 손 편집이 수 밀리초 안에 겹치면 손 편집이 덮어써질 수 있다.
-- 확인(3b): 같은 사용자의 프로세스는 코어 API 소켓으로 `confirm.respond`를 부를 수 있다(지금의 `session.create`로 더 넓은 세션을 만드는 것과 같은 수준). 셸과 손쉬운 사용 권한을 가진 에이전트는 확인 창 버튼을 OS로 누를 수 있다(`AXPress`). 페이지가 위치를 정해 연 팝업 같은 다른 앞쪽 창이 확인 창을 가리는 것은 막지 않는다(화면 속 화면 창만 막는다). 확인 창은 에이전트 창을 막지 않는다. 에이전트 창이 전체 화면이거나 다른 Space에 있을 때 확인 창의 자리는 재지 않았다. 확인 창이 사람 눈에 안 보이면 60초 뒤 거부된다(안전한 쪽). 저장소 쓰기의 출처 검사와 실행 사이에 짧은 틈이 있다(쿠키는 주소를 넣어 실행해 틈이 없다). 승인한 업로드 파일은 에이전트와 그 페이지가 읽는다. 업로드 경로가 묻기 전에 거부되었는지는 에이전트가 구분할 수 있어 파일이 있는지는 숨겨지지 않는다. 도구 호출을 60초 안팎에서 끊는 MCP 클라이언트는 확인을 기다린 명령의 결과를 못 볼 수 있다.
-- 에이전트 창 표시와 숨기기(3b): 사람이 사람 프로필에 같은 테마 색을 고를 수 있다(창 제목은 다르다). 에이전트 창의 프로필 메뉴에는 그 에이전트 프로필 자신이 보인다. 실행 중 창이 하나도 없을 때 Dock을 누르면 마지막으로 쓴 에이전트 프로필의 창이 열릴 수 있다. 사람의 유일한 프로필을 지우면 업스트림이 다음 프로필로 넘어가는데 그것이 에이전트 프로필일 수 있다.
-- 브라우저 쪽 시험 훅(확인 창의 자동 답)은 GN 인자 `pegboard_test_hooks`가 켜진 개발·시험 빌드에만 있다. 사람에게 줄 빌드(3c)는 끈다.
-- 업데이트(3c): 설치된 앱은 업데이트 EdDSA 키로 서명된 업데이트면 같은 개발자의 앱인지 보지 않고 설치한다(5절 위험 4, 사용자 결정 2026-12-02). 키가 새고 피드까지 빼앗기면 모든 설치본에 임의 코드가 들어갈 수 있고, 키를 잃으면 사람이 새 DMG로 다시 설치해야 한다. 공격자가 피드를 막거나 옛 서명 피드를 되풀이하면 앱은 새 판을 모른다(구버전 경고는 3d).
+- MCP(2a 작업 9, 10): 권한 구분은 MCP 서버 프로세스가 한다. 데몬의 코어 API에는 호출자 구분이 없어, 소켓에 닿는 로컬 프로세스는 운영자용 `session.info_any`/`session.close_any`, `session.list`(모든 세션의 정책 포함), 기록 조회, `browser.stop`을 토큰 없이 부를 수 있다. 셸 없는 에이전트는 MCP 도구 말고는 닿을 길이 없다는 것이 전제다. 서버는 자기가 쥔 토큰과 핸들 꼴의 글을 결과에서 지운다(페이지의 글이라도 핸들 꼴이면 지워진다). 강제로 죽은 서버의 세션은 쉬는 세션 닫기(1시간)로만 닫힌다. 에이전트가 `eval`에 직접 쓴 글은 가림 규칙(`/`나 템플릿 치환이 없으면 그대로)대로 기록되므로, 에이전트가 어디선가 본 핸들을 `eval`에 넣으면 기록에 남는다.
+- 녹화: 화면은 가리지 못한다. 카드 번호와 일회용 코드 입력란의 숫자(동작 로그에서는 가린다), 사람이 에이전트 창에서 직접 로그인하는 과정, "비밀번호 보기"를 누른 화면은 그대로 찍힌다(사용자 결정 R10 B안: 녹화는 로컬에만 있고 14일 뒤 지워지는 것에 기댄다). 화면 끄기는 탭의 주 프레임 주소로만 판정하므로 다른 페이지 안의 iframe으로 뜬 끈 도메인은 찍히고(계획 사전 검토 C7), 끈 도메인에서도 동작 로그, 탐색 기록, (켰다면) 네트워크·콘솔 기록은 남는다. 콘솔 기록(`--record console`)은 페이지가 찍은 글을 그대로 남겨 토큰이나 입력값이 들어갈 수 있다(글 속의 http(s)·ws(s)·blob·data 주소만 쿼리, 조각, 계정 정보를 지운다). 네트워크 기록은 헤더와 본문을 남기지 않는다. 코어 API의 `recording.keep`, `recording.delete`, `recording.open`은 토큰 없이 소켓 소유자 검사만 한다(위 MCP 항목과 같은 수준).
+- 브리지 확장: 탭 전환을 알리려고 브리지의 서비스 워커가 `chrome.tabs.onActivated`를 듣는다. 확장이 명령줄로 로드되므로 사람 프로필에서도 듣고, 그 프로필에서는 아무도 바인딩을 걸지 않아 최근 탭 전환 50개(타깃 ID와 시각)를 메모리에만 쥐고 있다(누구에게도 넘기지 않는다). Chrome이 브리지 워커를 멈추면 데몬은 되살리지 못하고 새 탭, 세션 만들기와 닫기가 `bridge_asleep`으로 실패한다(H9. 브라우저를 다시 시작하면 돌아온다).
+- 내장 화면: 같은 사용자의 프로세스는 코어 API 소켓의 `recording.open`으로 사람 창에 이 화면을 띄울 수 있다(경로는 `recordings/r_…` 꼴만. 읽지는 못한다: 데이터는 파이프로만 온다). 바꾸는 요청의 사람 입력 판정은 브라우저만 하고 데몬은 다시 보지 않는다. 확장 프로그램이 이미 열린 화면 탭을 다시 불러오거나 복제하는 길(`tabs.reload`, `duplicate`, `goBack`, `sessions.restore`)은 막지 않았다: 다시 열린 화면은 읽기만 하고 바꾸는 요청은 사람 입력이 필요하다(시험 `extension_reopen_paths_change_nothing`). 사람이 이 화면에서 연 DevTools와 그 확장 패널(`devtools_page`)은 막지 않는다(사람이 연 도구다). **화면 전체·창 공유는 알아채지 못한다**(검토 M-3): 사람이 `getDisplayMedia`나 화상 회의에서 화면 전체나 브라우저 창을 공유하면 이 화면도 함께 나간다. `IsBeingCaptured`는 탭 단위 캡처만 센다. 탭 캡처도 시작 뒤 길게는 0.1초(감시 주기) 동안은 이미 그려진 내용이 찍힐 수 있다. 클릭 보호는 탭·창·문서 바뀜만 센다: 같은 자리에 1초 넘게 있던 단추를 사람이 다른 뜻으로 누르는 것은 막지 못한다. 화면의 설정 저장과 사람의 `config.toml` 손 편집이 수 밀리초 안에 겹치면 손 편집이 덮어써질 수 있다.
+- 확인: 같은 사용자의 프로세스는 코어 API 소켓으로 `confirm.respond`를 부를 수 있다(지금의 `session.create`로 더 넓은 세션을 만드는 것과 같은 수준). 셸과 손쉬운 사용 권한을 가진 에이전트는 확인 창 버튼을 OS로 누를 수 있다(`AXPress`). 페이지가 위치를 정해 연 팝업 같은 다른 앞쪽 창이 확인 창을 가리는 것은 막지 않는다(화면 속 화면 창만 막는다). 확인 창은 에이전트 창을 막지 않는다. 에이전트 창이 전체 화면이거나 다른 Space에 있을 때 확인 창의 자리는 재지 않았다. 확인 창이 사람 눈에 안 보이면 60초 뒤 거부된다(안전한 쪽). 저장소 쓰기의 출처 검사와 실행 사이에 짧은 틈이 있다(쿠키는 주소를 넣어 실행해 틈이 없다). 승인한 업로드 파일은 에이전트와 그 페이지가 읽는다. 업로드 경로가 묻기 전에 거부되었는지는 에이전트가 구분할 수 있어 파일이 있는지는 숨겨지지 않는다. 도구 호출을 60초 안팎에서 끊는 MCP 클라이언트는 확인을 기다린 명령의 결과를 못 볼 수 있다.
+- 에이전트 창 표시와 숨기기: 사람이 사람 프로필에 같은 테마 색을 고를 수 있다(창 제목은 다르다). 에이전트 창의 프로필 메뉴에는 그 에이전트 프로필 자신이 보인다. 실행 중 창이 하나도 없을 때 Dock을 누르면 마지막으로 쓴 에이전트 프로필의 창이 열릴 수 있다. 사람의 유일한 프로필을 지우면 업스트림이 다음 프로필로 넘어가는데 그것이 에이전트 프로필일 수 있다.
+- 브라우저 쪽 시험 훅(확인 창의 자동 답)은 GN 인자 `pegboard_test_hooks`가 켜진 개발·시험 빌드에만 있다. 사람에게 줄 빌드는 끈다.
+- 업데이트: 설치된 앱은 업데이트 EdDSA 키로 서명된 업데이트면 같은 개발자의 앱인지 보지 않고 설치한다(「Chromium 포크 전략」 절의 위험, 사용자 결정). 키가 새고 피드까지 빼앗기면 모든 설치본에 임의 코드가 들어갈 수 있고, 키를 잃으면 사람이 새 DMG로 다시 설치해야 한다. 공격자가 피드를 막거나 옛 서명 피드를 되풀이하면 앱은 새 판을 모른다. 구버전 경고가 21일 뒤 "오래됨"으로 알린다.
 - 배포 빌드에서는 브라우저가 데몬 환경에서 `PEGBOARD_TEST_*`를 모두 지우고(3c 작업 11), 데몬과 브라우저 쪽 시험 훅이 컴파일되지 않는다. 개발 빌드(임시 서명)를 같은 Mac에서 쓰면 배포 앱이 처음 켤 때 키체인을 한 번 묻는다.
 - 업데이트는 세션을 넘지 않는다: 앱이 다시 켜지면 에이전트 세션이 모두 끝난다(데몬 재시작과 같다). 사람의 탭은 복원된다.
-- 구버전 경고(3d): 알리기만 하고 막지 않는다. 판정은 사람 기기의 시계에 기댄다(시계가 틀리면 늦음·오래됨이 틀린다). 피드 상태는 우리가 서명하므로 우리가 틀린 상태를 서명하면 경고가 늦는다(`advisory`와 `publish`는 `upstream.py` 결과만 쓰고 손으로 고칠 길이 없다). Sparkle의 안전 모드(서명 확인 실패가 20일 넘게 이어지면 서명 없는 피드를 받는 것)는 키 교체 길 때문에 끄지 않았다: 그 피드의 상태는 브라우저가 무시하므로 그동안 새 정보가 없고, 21일 뒤 "오래됨"이 뜬다. 같은 사용자 권한의 프로세스는 저장 파일을 지우거나 닫은 시각을 고쳐 경고를 늦출 수 있지만, 알려진 판을 숨기지는 못한다.
-- 업스트림 추적(3d): 판 조회는 구글의 공개 엔드포인트(VersionHistory, chromiumdash) 둘에 기댄다. 꼴이 바뀌거나 한쪽이 멈추면 `check`가 "확인 못 함"·"Pending"을 알리고, 21일 넘게 새 Extended 판이 없으면 멈춤을 의심해 알린다. 브라우저 쪽 경고는 피드만 보므로 영향이 없다. 기한을 지키는지는 사람의 승인(게시)에 달렸다.
+- 구버전 경고: 알리기만 하고 막지 않는다. 판정은 사람 기기의 시계에 기댄다(시계가 틀리면 늦음·오래됨이 틀린다). 피드 상태는 우리가 서명하므로 우리가 틀린 상태를 서명하면 경고가 늦는다(`advisory`와 `publish`는 `upstream.py` 결과만 쓰고 손으로 고칠 길이 없다). Sparkle의 안전 모드(서명 확인 실패가 20일 넘게 이어지면 서명 없는 피드를 받는 것)는 키 교체 길 때문에 끄지 않았다: 그 피드의 상태는 브라우저가 무시하므로 그동안 새 정보가 없고, 21일 뒤 "오래됨"이 뜬다. 같은 사용자 권한의 프로세스는 저장 파일을 지우거나 닫은 시각을 고쳐 경고를 늦출 수 있지만, 알려진 판을 숨기지는 못한다.
+- 업스트림 추적: 판 조회는 구글의 공개 엔드포인트(VersionHistory, chromiumdash) 둘에 기댄다. 꼴이 바뀌거나 한쪽이 멈추면 `check`가 "확인 못 함"·"Pending"을 알리고, 21일 넘게 새 Extended 판이 없으면 멈춤을 의심해 알린다. 브라우저 쪽 경고는 피드만 보므로 영향이 없다. 기한을 지키는지는 사람의 승인(게시)에 달렸다.
 
 ---
 
 ## 12. 미확인 가정 모음
 
-0단계 스파이크의 입력이다. 판정의 근거는 [spike-findings.md](./spike-findings.md). 그 문서의 "설계 변경 제안" 9건은 사용자 승인을 받아 본문에 반영했다(2026-11-10).
+0단계 스파이크의 입력이다. 판정의 근거는 [spike-findings.md](./spike-findings.md).
 
-| # | 가정 | 틀리면 | 판정 (2026-11-10) |
+| # | 가정 | 틀리면 | 판정 |
 |---|---|---|---|
 | A1 | 가려진 탭에서도 CDP 자동화와 화면 캡처가 쓸 만하게 동작한다(또는 플래그나 패치로 그렇게 만들 수 있다) | 세션 모델을 다시 생각해야 한다. 가장 큰 위험 | 조건부. CDP 호출 2개로 해결. 화면 캡처(2b 작업 1 F4): 같은 창의 뒤쪽 탭, 최소화한 창, 가려진 창에서 스트림 프레임과 직접 캡처가 모두 온다. 다른 Space, 화면 잠금, 디스플레이 절전에서의 화면은 미확인(2b 수동 확인 P3, P4) |
 | A2 | CDP 프록시로 타깃을 걸러도 agent-browser가 정상 동작한다 | agent-browser에 패치를 얹거나 프록시 방식을 바꾼다 | 맞다 |
 | A3 | agent-browser가 전체 ws URL과 `--cdp-headers`만으로 우리 엔드포인트에 붙는다 | 프록시가 HTTP 탐색 경로도 구현한다 | 맞다 |
 | A4 | 최신 CDP에도 탭그룹 제어가 없다 | 있으면 `Pegboard` 도메인이 작아진다 (좋은 쪽) | 맞다 (Chrome 157) |
-| A5 | 확장 프로그램의 `chrome.tabGroups`와 타깃 ID 대응으로 포크 없이 탭그룹을 제어할 수 있다 | 1단계 MVP가 포크를 필요로 한다 | 조건부. 서비스 워커 수명 처리 필요. 1단계에서 확인: 브리지가 `pegboardd`와 연결을 유지해 2분 유휴 뒤에도 응답하고 (`bridge_still_answers_after_two_minutes_idle`), 탭그룹 생성과 탭 추가가 동작하며 (`group_and_tabs_land_in_agent_profile`, `create_opens_group_in_agent_window`), 사람 프로필의 타깃은 거부한다 (`bridge_refuses_targets_of_the_human_profile`) |
-| A6 | 브라우저가 자식 프로세스에 파이프 CDP를 넘기는 패치가 작다 | `pegboardd`가 브라우저의 부모가 되는 구성으로 바꾼다 | 맞다 (소스 읽기 기준). 3a에서 빌드로 확인: 업스트림 파일 2개, 15줄. 핸들러를 다시 시작할 수 있다 |
+| A5 | 확장 프로그램의 `chrome.tabGroups`와 타깃 ID 대응으로 포크 없이 탭그룹을 제어할 수 있다 | 1단계 MVP가 포크를 필요로 한다 | 조건부. 서비스 워커 수명 처리 필요. 브리지가 `pegboardd`와 연결을 유지해 2분 유휴 뒤에도 응답하고 (`bridge_still_answers_after_two_minutes_idle`), 탭그룹 생성과 탭 추가가 동작하며 (`group_and_tabs_land_in_agent_profile`, `create_opens_group_in_agent_window`), 사람 프로필의 타깃은 거부한다 (`bridge_refuses_targets_of_the_human_profile`) |
+| A6 | 브라우저가 자식 프로세스에 파이프 CDP를 넘기는 패치가 작다 | `pegboardd`가 브라우저의 부모가 되는 구성으로 바꾼다 | 맞다. 업스트림 파일 2개, 15줄. 핸들러를 다시 시작할 수 있다 |
 | A7 | CDP로 만든 별도 브라우저 컨텍스트는 같은 창의 탭그룹에 넣을 수 없다 | 넣을 수 있으면 세션별 쿠키 격리가 가능해진다 (좋은 쪽) | 맞다 |
 | A11 | 브라우저 수준 CDP 연결에서 타깃이 어느 프로필 것인지 확실히 구분할 수 있고, 특정 프로필에 탭과 창을 만들 수 있다 | 프로필 격리 대신 브라우저 인스턴스 분리로 물러선다 | 조건부. 탭 생성 가로채기로 대응 (결정 2) |
 | A13 | 열려 있는 프로필의 디렉터리를 복사해 새 프로필로 등록하면 로그인 상태가 유지된 채 동작한다. 브라우저를 끄지 않고 프로필을 만들고 지울 수 있다 | 복사를 상태 내보내기 방식으로 바꾸거나, 복사 전에 원본 프로필 창을 잠시 닫는다 | 맞다. 쿠키 반영 30초 주의 |
 | A14 | Chromium 동기화 클라이언트를 우리 서버에 붙일 수 있고, 구글 계정 의존을 감당할 만한 패치로 떼어 낼 수 있다. 3단계 전 조사에서 확인 | 동기화 범위를 줄이거나 직접 구현으로 물러선다 | 3단계 전 조사 |
 | A15 | 포크에서 크롬 웹 스토어 확장 설치가 되고 Bitwarden, 1Password 확장이 동작한다. 3단계 전 조사에서 확인 | 확장 설치 경로를 따로 마련한다. 데스크톱 앱 연동은 포기할 수 있다 | 3단계 전 조사 |
-| A12 | 프로필별로 쿠키, 저장소, 확장 프로그램, 사이트 권한, 설정이 나뉜다. 나뉘지 않는 항목의 목록을 만든다 | 새는 항목마다 대응을 정한다 | 목록 작성, 일부 미실시. 1단계에서 확인: 쿠키와 localStorage는 프로필별로 분리되어 에이전트가 사람 프로필의 값을 읽지 못한다 (`agent_cannot_read_human_cookies_or_storage`), 에이전트 프로필끼리도 분리된다 (`sessions_in_different_profiles_share_nothing`), 같은 프로필의 세션은 쿠키를 공유한다 (`sessions_in_one_profile_share_cookies_but_not_tabs`). 환경설정(홈 버튼, 기본 검색엔진, 다운로드 위치)은 프로필별로 나뉜다(수동 확인 M4, 2026-11-13). 다운로드 경로는 수동 확인 M5에서 기대와 달랐다(에이전트 프로필의 받은 파일이 `~/Downloads`에 생김). 에이전트 프로필의 다운로드를 막아 고쳤고 어디에도 저장되지 않는다(`agent_download_writes_no_file`, `download_policy_survives_reconnects`, `agent_cannot_reenable_downloads`). 사람 프로필은 그대로다(`human_downloads_still_work`) |
+| A12 | 프로필별로 쿠키, 저장소, 확장 프로그램, 사이트 권한, 설정이 나뉜다. 나뉘지 않는 항목의 목록을 만든다 | 새는 항목마다 대응을 정한다 | 목록 작성, 일부 미실시. 쿠키와 localStorage는 프로필별로 분리되어 에이전트가 사람 프로필의 값을 읽지 못한다 (`agent_cannot_read_human_cookies_or_storage`), 에이전트 프로필끼리도 분리된다 (`sessions_in_different_profiles_share_nothing`), 같은 프로필의 세션은 쿠키를 공유한다 (`sessions_in_one_profile_share_cookies_but_not_tabs`). 환경설정(홈 버튼, 기본 검색엔진, 다운로드 위치)은 프로필별로 나뉜다(수동 확인 M4). 다운로드 경로는 나뉘지 않는다: 에이전트 프로필이 받은 파일도 `~/Downloads`로 간다. 그래서 데몬이 다운로드를 맡는다(「남는 위험」 절). 사람 프로필은 그대로다(`human_downloads_still_work`) |
 | A8 | agent-browser의 동작 정책·확인이 `--cdp` 접속에서 동작한다 | `pegboardd`가 직접 판정한다 | 조건부. 내부 동작명으로만 매칭 |
 | A9 | agent-browser의 세션별 스트림 서버를 끌 수 있다 | 업스트림에 기여하거나 작은 패치를 얹는다 | 조건부. 끌 수 있으나 기본은 켜짐 |
-| A10 | Chromium 전체 빌드를 가진 장비로 감당할 수 있다 | CI 예산과 빌드 캐시 계획을 먼저 세운다 | 맞다. 전체 2시간 47분, 증분 89초. 3a: 전체 2시간 23분~2시간 44분(동시 작업 8개), 헤더 수정 증분 36초~2분 42초 |
+| A10 | Chromium 전체 빌드를 가진 장비로 감당할 수 있다 | CI 예산과 빌드 캐시 계획을 먼저 세운다 | 맞다. 수치는 「빌드와 배포 파이프라인」 절 |
 
 ---
 
@@ -1225,22 +1223,22 @@ MCP 도구: `pegboard_act`, `pegboard_extract`. 코어 API: `assist.act`, `assis
 
 - 어떤 일을 빠르게 하고 싶은가. 반복 작업인가(0층의 저장된 흐름으로 충분할 수 있다), 처음 보는 사이트의 탐색인가(1층이 필요하다).
 - Jev를 로컬에서 돌릴 수 있는가, 조건은 무엇인가.
-- 2단계가 끝난 뒤 실제 작업 몇 개로 재 보는 실험: 같은 일을 기존 경로와 `act` 경로로 했을 때의 시간, 토큰, 성공률.
+- 실제 작업 몇 개로 재 보는 실험: 같은 일을 기존 경로와 `act` 경로로 했을 때의 시간, 토큰, 성공률.
 
 ---
 
 ## 14. 북마크 프로필
 
-- 상태: 사용자 요구 (2026-11-11). **3-2에서 구현(2026-12-03, 사람 확인·canary 전)**: 화면 이름 "북마크 세트", 묶음 폴더 "기타 북마크/북마크 세트"(고정 UUID), 선택은 프로필 설정, 패치는 `bookmark_bar_view.cc` 17자리 + 갈고리 한 줄, 막대 메뉴 두 자리, 컨텍스트 메뉴 한 자리(58줄), 북마크바 밖의 북마크 화면(앱·맥 메뉴, 사이드 패널, 관리자)은 업스트림 그대로 [확인: 3-2 설계 11절, spike-findings.md "3-2단계 측정"]. 3-2단계 설계(2026-12-03, [3-2 설계](./plans/2026-12-03-phase3-2-bookmark-profiles-design.md))가 결정 8을 156 소스로 다시 확인하고 세부를 정했다: 북마크바 폴더를 가리키는 곳은 8곳이 아니라 17곳, 별표의 기본 위치는 업스트림의 저장 위치 제안자로(업스트림 0줄), 선택은 프로필 설정 `pegboard.bookmark_sets.selected`.
+- 구현: 화면 이름 "북마크 세트", 묶음 폴더 "기타 북마크/북마크 세트"(고정 UUID), 선택은 프로필 설정, 패치는 `bookmark_bar_view.cc` 17자리 + 갈고리 한 줄, 막대 메뉴 두 자리, 컨텍스트 메뉴 한 자리(58줄), 북마크바 밖의 북마크 화면(앱·맥 메뉴, 사이드 패널, 관리자)은 업스트림 그대로 [확인: spike-findings.md "3-2단계 측정"]. 세부는 [3-2 설계](./plans/2026-12-03-phase3-2-bookmark-profiles-design.md). 별표의 기본 위치는 업스트림의 저장 위치 제안자로(업스트림 0줄), 선택은 프로필 설정 `pegboard.bookmark_sets.selected`.
 - 요구: 브라우저 프로필 하나 안에서 북마크 묶음을 여러 개 쓴다. 북마크바 왼쪽 끝의 선택기에서 묶음을 고르면 북마크바가 그 묶음으로 바뀐다.
 
 ### 용어
 
-이 문서에서 "프로필"은 Chromium의 브라우저 프로필(쿠키, 설정, 확장 프로그램을 나누는 단위)이다. 여기서 말하는 **북마크 프로필**은 그것과 다른, 한 브라우저 프로필 안의 북마크 묶음이다. 북마크 프로필을 바꿔도 로그인 상태, 탭, 확장 프로그램은 바뀌지 않는다. 화면의 이름은 헷갈리지 않게 따로 정한다 → Q12.
+이 문서에서 "프로필"은 Chromium의 브라우저 프로필(쿠키, 설정, 확장 프로그램을 나누는 단위)이다. 여기서 말하는 **북마크 프로필**은 그것과 다른, 한 브라우저 프로필 안의 북마크 묶음이다. 북마크 프로필을 바꿔도 로그인 상태, 탭, 확장 프로그램은 바뀌지 않는다. 그래서 화면의 이름은 "북마크 세트"다.
 
 ### 결정 8. 북마크 프로필은 최상위 폴더로 표현하고, 북마크바가 보여 줄 폴더를 바꾼다
 
-**결정(제안)**: 북마크 저장소는 그대로 하나다. 북마크 프로필 하나는 전용 상위 폴더 아래의 폴더 하나다. 북마크바는 고정된 "북마크바 폴더" 대신 **지금 선택된 북마크 프로필의 폴더**를 보여 준다. 북마크바 왼쪽 끝에 선택기 버튼을 둔다.
+**결정**: 북마크 저장소는 그대로 하나다. 북마크 프로필 하나는 전용 상위 폴더 아래의 폴더 하나다. 북마크바는 고정된 "북마크바 폴더" 대신 **지금 선택된 북마크 프로필의 폴더**를 보여 준다. 북마크바 왼쪽 끝에 선택기 버튼을 둔다.
 
 ```
 북마크 저장소 (브라우저 프로필당 하나, 지금과 같음)
@@ -1256,32 +1254,26 @@ MCP 도구: `pegboard_act`, `pegboard_extract`. 코어 API: `assist.act`, `assis
 
 **이유**
 - 북마크의 저장, 편집, 가져오기와 내보내기, 검색, 동기화가 지금 구조 그대로 동작한다. 북마크 프로필은 동기화 입장에서 그냥 폴더라서, 6단계의 브라우저 동기화가 따로 손대지 않아도 기기 사이에 따라간다.
-- 북마크바 코드가 이미 "어느 폴더를 보여 줄지"를 값으로 다룬다. `chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc`는 북마크바 폴더를 `BookmarkParentFolder::BookmarkBarFolder()`로 가리키고, 이 타입은 고정 폴더뿐 아니라 일반 폴더도 담을 수 있다 [확인: 태그 `156.0.8078.96` 소스. 이 파일에서 8곳, `chrome/browser` 전체에서 파일 10개].
+- 북마크바 코드가 이미 "어느 폴더를 보여 줄지"를 값으로 다룬다. `chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc`는 북마크바 폴더를 `BookmarkParentFolder::BookmarkBarFolder()`로 가리키고, 이 타입은 고정 폴더뿐 아니라 일반 폴더도 담을 수 있다 [확인: Chromium 156 소스].
 - 북마크바 왼쪽에는 이미 버튼들이 있다(앱 바로가기, 관리 북마크 버튼, 저장된 탭그룹 막대와 구분선) [확인]. 선택기 버튼을 같은 자리에 추가하는 것은 기존 구조를 따르는 일이다.
-- 기존 북마크를 옮길 필요가 없다. 처음에는 북마크바 폴더가 "기본" 북마크 프로필이다.
+- 기존 북마크를 옮길 필요가 없다. 북마크바 폴더가 "기본" 북마크 프로필이다.
 
 **버린 대안**
 - *북마크 프로필마다 북마크 저장소를 따로 두기*: 가장 깔끔하게 나뉘지만 저장, 동기화, 북마크 관리자, 가져오기까지 "저장소는 하나"라는 전제를 고쳐야 한다. 혼자 유지하는 포크에서 감당할 패치가 아니다.
-- *확장 프로그램으로 구현*: 포크 없이 된다. 전환할 때 북마크바의 내용을 다른 폴더와 통째로 맞바꾸는 방식이다. 그러나 선택기를 북마크바 왼쪽 끝에 둘 수 없고(도구 모음 버튼이 된다), 전환할 때마다 북마크가 대량으로 이동해 동기화에 부담을 준다. 3단계 전까지 임시로 쓸 수는 있다.
+- *확장 프로그램으로 구현*: 포크 없이 된다. 전환할 때 북마크바의 내용을 다른 폴더와 통째로 맞바꾸는 방식이다. 그러나 선택기를 북마크바 왼쪽 끝에 둘 수 없고(도구 모음 버튼이 된다), 전환할 때마다 북마크가 대량으로 이동해 동기화에 부담을 준다.
 - *브라우저 프로필을 여러 개 만들어 북마크를 나누기*: 지금도 되지만 로그인과 탭까지 나뉜다. 요구는 "한 프로필에서"다.
 
-**패치 범위** [소스 읽기 기준, 빌드로 검증하지 않음]
-- 새 파일: 북마크 프로필 목록과 현재 선택을 관리하는 서비스, 선택기 버튼과 메뉴.
-- 업스트림 수정: `bookmark_bar_view.cc`의 북마크바 폴더 참조 8곳을 "현재 선택된 폴더"로 바꾼다. 북마크바 폴더를 직접 가리키는 나머지 파일들(끌어다 놓기, 메뉴, 별표 버튼의 기본 저장 위치)도 살펴야 한다.
-- 크기: 중간. 북마크바는 2,300줄짜리 업스트림 파일이고 자주 바뀌는 UI 코드라, 리베이스 때 충돌이 날 수 있는 패치다. 에이전트 기능과 무관한 첫 UI 패치이므로 패치 예산에서 따로 본다.
+**패치 범위**
+- 새 파일(`//pegboard/bookmarks`): 북마크 프로필 목록과 현재 선택을 관리하는 서비스, 선택기 버튼과 메뉴.
+- 업스트림 수정: `bookmark_bar_view.cc`의 북마크바 폴더 참조를 "현재 선택된 폴더"로 바꾼다.
+- 북마크바는 2,300줄짜리 업스트림 파일이고 자주 바뀌는 UI 코드라 리베이스 때 충돌이 날 수 있는 패치다. 에이전트 기능과 무관한 첫 UI 패치이므로 패치 예산에서 따로 본다.
 
 ### 동작
 
 - **전환**: 선택기에서 고르면 북마크바 내용이 그 폴더로 바뀐다. 탭, 창, 로그인은 그대로다.
-- **적용 범위 (사용자 결정, 2026-11-11)**: 선택은 브라우저 프로필 전체에 적용된다. 그 프로필의 모든 창에서 북마크바가 함께 바뀌고, 선택은 프로필 설정 값 하나로 저장한다. 브라우저 프로필이 다르면 선택도 따로다.
+- **적용 범위 (사용자 결정)**: 선택은 브라우저 프로필 전체에 적용된다. 그 프로필의 모든 창에서 북마크바가 함께 바뀌고, 선택은 프로필 설정 값 하나로 저장한다. 브라우저 프로필이 다르면 선택도 따로다.
 - **북마크 추가**: 별표 버튼과 "북마크바에 추가"는 현재 선택된 북마크 프로필에 저장한다.
 - **만들기와 관리**: 선택기 메뉴에서 새로 만들고 이름을 바꾸고 지운다. 지울 때는 안의 북마크를 함께 지울지 "기타 북마크"로 옮길지 묻는다. 북마크 관리자에서는 북마크 프로필이 폴더로 보이므로 끌어서 옮길 수 있다.
-- **주소창 제안과 북마크 검색**: 모든 북마크 프로필의 북마크가 나온다(잠정) → Q12.
-- **동기화**: 북마크 프로필과 그 안의 북마크는 동기화된다. 무엇을 선택했는지는 기기마다 따로 기억한다(잠정) → Q12.
+- **주소창 제안과 북마크 검색**: 모든 북마크 프로필의 북마크가 나온다.
+- **동기화**: 북마크 프로필과 그 안의 북마크는 동기화된다. 무엇을 선택했는지는 기기마다 따로 기억한다.
 - **에이전트 프로필**: 같은 기능이 그대로 있지만 에이전트는 북마크를 쓰지 않는다. CDP에는 북마크 메서드가 없으므로 [미확인] 에이전트가 사람의 북마크에 닿는 경로도 생기지 않는다.
-
-### 정해야 할 것 → Q12
-
-- 다른 북마크 프로필의 북마크가 주소창 제안에 나와도 되는가.
-- 화면에 쓸 이름. "프로필"은 브라우저 프로필과 겹친다.
-
