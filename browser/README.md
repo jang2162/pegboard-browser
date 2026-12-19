@@ -152,11 +152,12 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 | `pegboard/webui/ui_handler` | 메서드 목록 밖 거부, ★는 그 프레임의 사용자 활성화를 소비해야 나감, 탭이 앞으로 오거나 창이 활성화되거나 문서가 뜬 뒤 1초는 거부(`too_soon`, 100ms마다와 클릭 때 탭을 본다), 캡처 중에는 읽기 거부(`being_captured`, 페이지에 `pegboard-capture`), `showSession`(에이전트 탭만 앞으로), `copy`(4 KiB까지, 제어·서식·안 보이는 글자 없이, 클릭 필요) |
 | `pegboard/webui/ui_broker` | 요청 번호, 크기(64 KiB / 32 MiB / 프레임 8 MiB)·개수(페이지 16, 전체 64)·시간(15초, `recordings.get` 30초) 한도, 주인이 떠나면 기다리던 요청 실패와 페이지의 연결 표시 |
 | `pegboard/webui/open_ui`, `menu_mac.mm` | `openUi`와 앱 메뉴 "Pegboard 열기": 사람 창(없으면 새로)에 열고 같은 경로의 탭을 다시 쓴다. 경로는 ``, `recordings`, `recordings/r_…`, `confirmations`, `settings`만 |
-| `pegboard/webui/resources/` | `index.html`, `app.js`, `app.css`, `replay_view.js`(재생 보기 ES 모듈. 순정 모드의 루프백 재생 페이지도 같은 파일을 쓴다) |
+| `pegboard/webui/resources/` | `index.html`, `app.js`, `app.css`, `replay_view.js`(재생 보기 ES 모듈)와 `tokens.css`(색). 순정 모드의 루프백 재생 페이지도 뒤의 두 파일을 그대로 쓴다 |
 | `pegboard/webui/test_commands` | 시험 훅(시험 훅 빌드에만): `PEGBOARD_TEST_UI_COMMANDS=<파일>`의 명령(`open`, `eval`, `tabs`, `state`, `menu`)을 실행하고 `PEGBOARD_TEST_UI_LOG`에 쓴다 |
 | `patches/pegboard-ui.patch` | 확장 프로그램이 이 페이지를 열지(`ExtensionTabUtil::PrepareURLForNavigation`) 찍지(`ChromeExtensionsClient::IsCapturableURL`) 못하게, `chrome://feedback`과 같은 자리에 한 줄씩. 업스트림 2파일 6줄 |
 
 - 시험: `PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<앱> cargo test -p pegboard-core --test e2e_webui -- --ignored --test-threads=1`(GUI 세션, 41개, 약 2분, 시험이 파이프 주인이 되어 데몬을 흉내 낸다). 묶음 `webui`, `fork-core`에 들어 있다. 확장 프로그램 시험은 `crates/pegboard-core/tests/fixtures/ui-probe-extension`을 쓴다.
+- 색은 `tokens.css`에서만 정한다. 강조색은 로고 색(밝은 화면 `#3E63DD`, 어두운 화면 `#6B8BFF`)이고, 강조색으로 쓰는 글자는 같은 색조에서 밝기만 옮긴 `--accent-text`다. 값을 바꾸면 `python3 browser/scripts/test_webui_colors.py`로 대비(글자 4.5:1, 단추 테두리와 초점 3:1)를 확인한다. 두 화면의 재생 보기 규칙이 같은지도 이 시험이 본다.
 - 리베이스 때 볼 것: `rebase.sh check` 보고서의 "chrome://pegboard host upstream" 줄(업스트림에 같은 이름의 WebUI가 생기면 시작 때 `CHECK`로 죽는다)와 `rebase/watch`의 WebUI·CSP·확장·사용자 활성화 파일.
 - 사이드 패널은 없다(spike-findings "3-3 작업 10").
 

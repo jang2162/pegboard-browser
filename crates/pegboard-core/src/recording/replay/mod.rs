@@ -34,6 +34,8 @@ pub const TOKEN_TTL: Duration = Duration::from_secs(30 * 60);
 const INDEX_HTML: &str = include_str!("assets/index.html");
 const APP_JS: &str = include_str!("assets/app.js");
 const APP_CSS: &str = include_str!("assets/app.css");
+/// The colours, shared with the built-in Pegboard page.
+const TOKENS_CSS: &str = include_str!("../../../../../browser/pegboard/webui/resources/tokens.css");
 /// The replay view, shared with the built-in Pegboard page of the Chromium build.
 const REPLAY_VIEW_JS: &str =
     include_str!("../../../../../browser/pegboard/webui/resources/replay_view.js");
@@ -222,6 +224,7 @@ pub fn route(rest: &str) -> Route {
         "" => return Route::Page,
         "app.js" => return Route::Asset("app.js"),
         "app.css" => return Route::Asset("app.css"),
+        "tokens.css" => return Route::Asset("tokens.css"),
         "replay_view.js" => return Route::Asset("replay_view.js"),
         "favicon.svg" => return Route::Asset("favicon.svg"),
         "data" => return Route::Data,
@@ -366,6 +369,7 @@ async fn answer(inner: &Inner, method: &str, path: &str, hosts: &[String]) -> An
         Route::Page => Answer::ok("text/html; charset=utf-8", INDEX_HTML.into()),
         Route::Asset("app.js") => Answer::ok("text/javascript; charset=utf-8", APP_JS.into()),
         Route::Asset("app.css") => Answer::ok("text/css; charset=utf-8", APP_CSS.into()),
+        Route::Asset("tokens.css") => Answer::ok("text/css; charset=utf-8", TOKENS_CSS.into()),
         Route::Asset("replay_view.js") => {
             Answer::ok("text/javascript; charset=utf-8", REPLAY_VIEW_JS.into())
         }
@@ -541,6 +545,7 @@ mod tests {
         assert_eq!(route(""), Route::Page);
         assert_eq!(route("app.js"), Route::Asset("app.js"));
         assert_eq!(route("app.css"), Route::Asset("app.css"));
+        assert_eq!(route("tokens.css"), Route::Asset("tokens.css"));
         assert_eq!(route("replay_view.js"), Route::Asset("replay_view.js"));
         assert_eq!(route("favicon.svg"), Route::Asset("favicon.svg"));
         assert_eq!(route("data"), Route::Data);
@@ -594,7 +599,11 @@ mod tests {
         let (code, _, view) = get(port, &format!("{base}replay_view.js"));
         assert_eq!(code, 200);
         assert_eq!(view, REPLAY_VIEW_JS.as_bytes());
-        // The icon the page asks for is there.
+        // The colours and the icon the page asks for are there.
+        assert!(INDEX_HTML.contains(r#"<link rel="stylesheet" href="tokens.css">"#));
+        let (code, _, tokens) = get(port, &format!("{base}tokens.css"));
+        assert_eq!(code, 200);
+        assert_eq!(tokens, TOKENS_CSS.as_bytes());
         assert!(INDEX_HTML.contains(r#"<link rel="icon" type="image/svg+xml" href="favicon.svg">"#));
         let (code, _, icon) = get(port, &format!("{base}favicon.svg"));
         assert_eq!(code, 200);
@@ -792,6 +801,7 @@ mod tests {
                 "text/javascript; charset=utf-8",
             ),
             (format!("{base}app.css"), 200, "text/css; charset=utf-8"),
+            (format!("{base}tokens.css"), 200, "text/css; charset=utf-8"),
             (
                 format!("{base}replay_view.js"),
                 200,

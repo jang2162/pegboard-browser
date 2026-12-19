@@ -1,0 +1,54 @@
+/* The colours of chrome://pegboard and of the loopback replay page (which serves this same
+   file: crates/pegboard-core/src/recording/replay). Every colour is set here only; the rules
+   in the two app.css files use the names.
+
+   The accent is the logo's: #3E63DD on light, its light end #6B8BFF on dark. Text in the
+   accent uses --accent-text, the same hue darker (light) or lighter (dark): the logo's own
+   value is under 4.5:1 on a selected row. Kept, over --bg, --panel and the hover, press and
+   selected backgrounds: text 4.5:1 or more; --accent, --control-line and --focus 3:1 or more
+   against --bg and --panel. browser/scripts/test_webui_colors.py measures them. */
+:root {
+  --bg: #f6f7fa;
+  --panel: #ffffff;
+  --text: #1b1c22;
+  --muted: #5f626e;
+  --line: #dadce4;
+  --control-line: #858998;
+  --accent: #3e63dd;
+  --accent-text: #3355c8;
+  --failed: #c62828;
+  --denied: #985400;
+  /* A person's step: red-violet, away from the accent. */
+  --human: #8a3ab0;
+  /* Text on a --failed, --denied or --human background. */
+  --on-state: #ffffff;
+  /* The recorded screen's surround, black in both themes, and the words on it. */
+  --screen: #000000;
+  --on-screen: #dddddd;
+
+  --hover: color-mix(in srgb, var(--accent) 8%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 14%, transparent);
+  --button-hover: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  --button-press: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  --focus: var(--accent);
+
+  color-scheme: light dark;
+  accent-color: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141519;
+    --panel: #1d1f25;
+    --text: #ebecf1;
+    --muted: #a3a6b2;
+    --line: #363945;
+    --control-line: #737786;
+    --accent: #6b8bff;
+    --accent-text: #93aaff;
+    --failed: #ff6b6b;
+    --denied: #f0a650;
+    --human: #d59bf2;
+    --on-state: #141519;
+  }
+}

@@ -15,6 +15,7 @@ action("resources") {
     "resources/index.html",
     "resources/remote.js",
     "resources/replay_view.js",
+    "resources/tokens.css",
   ]
   outputs = [ "$target_gen_dir/resources.h" ]
   args = [ rebase_path(outputs[0], root_build_dir) ] +

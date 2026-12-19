@@ -1,30 +1,5 @@
-:root {
-  --bg: #f6f6f4;
-  --panel: #ffffff;
-  --text: #1d1d1b;
-  --muted: #6b6b66;
-  --line: #d9d9d4;
-  --accent: #2457c5;
-  --failed: #c62828;
-  --denied: #a35a00;
-  --human: #6a3fb5;
-  color-scheme: light dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161615;
-    --panel: #20201e;
-    --text: #ecece8;
-    --muted: #a0a09a;
-    --line: #3a3a36;
-    --accent: #7ea6ff;
-    --failed: #ff6b6b;
-    --denied: #f0a650;
-    --human: #b79cff;
-  }
-}
-
+/* The replay view's rules, the same as in chrome://pegboard's app.css
+   (browser/pegboard/webui/resources). Colours: tokens.css there, served here too. */
 * { box-sizing: border-box; }
 
 [hidden] { display: none !important; }
@@ -58,7 +33,7 @@ body {
 }
 
 #screen {
-  background: #000;
+  background: var(--screen);
   border-radius: 6px;
   min-height: 240px;
   display: flex;
@@ -68,7 +43,7 @@ body {
 }
 
 #frame { max-width: 100%; max-height: 70vh; display: block; }
-#no-frame { color: #ddd; font-size: 18px; margin: 0; padding: 40px; }
+#no-frame { color: var(--on-screen); font-size: 18px; margin: 0; padding: 40px; }
 #frame-info { color: var(--muted); margin: 6px 0; overflow-wrap: anywhere; min-height: 1.45em; }
 
 #controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
@@ -79,13 +54,17 @@ button {
   font: inherit;
   color: inherit;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 4px;
   padding: 3px 9px;
   cursor: pointer;
 }
 
-button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+button:hover:not(:disabled) { background: var(--button-hover); }
+button:active:not(:disabled) { background: var(--button-press); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 .tab { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #timeline {
@@ -109,10 +88,11 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
   color: var(--muted);
 }
 
-.mark.failed { color: #fff; background: var(--failed); border-color: var(--failed); }
-.mark.denied { color: #fff; background: var(--denied); border-color: var(--denied); }
-.mark.human { color: #fff; background: var(--human); border-color: var(--human); }
+.mark.failed, .mark.failed:hover { color: var(--on-state); background: var(--failed); border-color: var(--failed); }
+.mark.denied, .mark.denied:hover { color: var(--on-state); background: var(--denied); border-color: var(--denied); }
+.mark.human, .mark.human:hover { color: var(--on-state); background: var(--human); border-color: var(--human); }
 .mark[aria-current="true"] { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 1; }
+.mark:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; z-index: 2; }
 
 #list-pane { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; max-height: 85vh; overflow: auto; }
 #list-pane h2 { font-size: 14px; margin: 0 0 6px; }
@@ -126,7 +106,9 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
   border-radius: 4px;
   cursor: pointer;
 }
-#actions li[aria-current="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#actions li:hover { background: var(--hover); }
+#actions li[aria-current="true"] { background: var(--selected); }
+#actions li:focus-visible { outline-offset: -2px; }
 #actions .time { color: var(--muted); font-variant-numeric: tabular-nums; }
 #actions .what { overflow-wrap: anywhere; }
 #actions .failed .sign { color: var(--failed); }
