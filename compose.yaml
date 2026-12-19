@@ -15,6 +15,9 @@ services:
       context: .
       dockerfile: server/Dockerfile
     image: pegboard-server:local
+    # Never in a registry: `up` builds this checkout each time, also without --build, so an old
+    # image of the same name is not started after a git pull.
+    pull_policy: build
     restart: unless-stopped
     # Behind a proxy (Caddy, or the host's own): the proxy appends the client's address to
     # X-Forwarded-For. The image's default command does not trust it.

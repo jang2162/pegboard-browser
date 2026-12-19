@@ -2,7 +2,8 @@
 #   docker build -f server/Dockerfile -t pegboard-server:local .
 # No secret is in the image: the data (accounts, logs) lives in the /data volume.
 
-# Base images pinned by digest (the multi-platform index): update both together.
+# Base images pinned by digest (the multi-platform index): update both together, and
+# the Rust version with rust-toolchain.toml.
 FROM rust:1.99-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS build
 WORKDIR /src
 COPY . .

@@ -11,3 +11,22 @@ scripts
 .env.*
 compose.yaml
 **/*.log
+# The image fixes its own toolchain (server/Dockerfile); rustup would fetch this file's
+# components there.
+rust-toolchain.toml
+# Agent guidelines and their tools' files: a change there must not rebuild the image.
+.agents
+.claude
+.codex
+.guideline
+.opencode
+.orca
+.ruler
+.superpowers
+.worktrees
+.mcp.json
+AGENTS.md*
+guideline.json
+guideline-lock.json
+opencode.json*
+orca.yaml
