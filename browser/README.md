@@ -10,7 +10,7 @@ Chromium 소스는 이 저장소에 넣지 않는다. 여기에는 버전, 패�
 | `patches/series` | 패치 적용 순서. 한 줄에 패치 파일 이름 하나 |
 | `patches/*.patch` | 업스트림 파일 수정. 패치 하나 = 작업 브랜치의 커밋 하나. 머리말에 목적과 건드리는 파일 |
 | `pegboard/` | 트리의 `//pegboard/`로 복사되는 새 소스: `devtools/`(Pegboard CDP 도메인, 확인 메서드), `bootstrap/`(데몬 띄우기, 다시 띄우기, 포기 알림 띄우기), `ui/`(확인 창 `confirm_dialog`, 데몬 포기 알림 `daemon_notice`, 글 거르기 `display_text`, 키 창 기록 `window_focus`, 브라우저 쪽 시험 훅 `test_hooks`와 그 GN 인자 `test_hooks.gni`), `updater/`(Sparkle 업데이터: 실행 중에 앱의 `Sparkle.framework`를 읽고 앱 메뉴에 "업데이트 확인…"·"업데이트 채널"을 더한다. `--user-data-dir`로 띄운 인스턴스에서는 시작하지 않는다), `bookmarks/`(북마크 세트, 아래 "북마크 세트"), `browser_parts/`(부트스트랩 패치가 넣는 `MainParts`, 에이전트 프로필 표시·숨기기 `AgentProfiles`와 맥의 마지막 프로필 되돌리기, 로그인·비밀번호 기본값 `ProfileDefaults`), `common/`(에이전트 프로필 규칙 하나) |
-| `branding/` | 아이콘(`mac/app.icns`, `mac/Assets.car`)과 그 생성 스크립트. 트리의 `//pegboard/branding/`으로 복사된다 |
+| `branding/` | 로고 원본(`source/`), 아이콘(`mac/app.icns`, `mac/Assets.car`)과 웹 UI 로고(`webui/`), 그 생성 스크립트. 트리의 `//pegboard/branding/`으로 복사된다 |
 | `scripts/` | 아래 스크립트와 `rebrand-strings.py`(제품 이름 문자열), 그 시험 `test_rebrand_strings.py` |
 
 ## 처음부터 빌드
@@ -104,10 +104,20 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 
 ## 아이콘
 
-주황색 둥근 판에 구멍 격자와 페그 하나(`branding/icon.swift`). macOS 아이콘 격자(1024 중 824 본체, 바깥 여백과 그림자)를 따르고, 64px 미만은 3×3 격자와 큰 구멍으로 16px에서도 형태가 보인다. 바꾸려면 `icon.swift`를 고치고 `branding/make-icons.sh`를 돌린 뒤 결과 파일(`mac/app.icns`, `mac/Assets.car`, `webui/`)을 커밋한다.
+파란 둥근 판에 구멍 여덟 개, 그 사이로 들어온 에이전트 커서. 원본은 `branding/source/`의 SVG이고 나머지는 모두 거기서 만든다. 모양과 색은 원본에서만 바꾼다: SVG를 갈아 끼우고 `branding/make-icons.sh`를 돌린 뒤 결과 파일(`mac/app.icns`, `mac/Assets.car`, `webui/`, `../extension/bridge/icons/`)을 커밋한다.
 
-- 웹 UI 로고(3d 작업 1): `make-icons.sh`(웹 UI만은 `make-icons.sh webui`)가 Chromium 브랜딩의 제품 로고와 같은 경로·크기의 PNG를 `branding/webui/<트리 상대 경로>`에 만든다: `chrome/app/theme/default_{100,200}_percent/chromium/`의 `product_logo_32`(About 화면 `chrome://theme/current-channel-logo`), `product_logo_16`, `product_logo_name_22(_white)`와 `components/resources/default_{100,200}_percent/chromium/`의 `product_logo(_white)`(`chrome://version`, 밝은·어두운 화면), `favicon_product`, 그리고 `chrome/app/theme/default_{100,200}_percent/common/favicon_ntp.png`(새 탭 페이지의 탭 아이콘 `IDR_NTP_FAVICON`. Chrome과 Chromium이 같이 쓰는 단색 바퀴라 `common/`에 있다. 단색 Pegboard 로고로, Chromium이 테마에 맞춰 다시 칠한다). 이름이 든 로고는 아이콘 옆에 시스템 글꼴의 "Pegboard"다. `apply.sh`가 `rebrand-strings.py` 뒤에 `scripts/copy-webui-logos.py`로 트리의 같은 경로 파일을 덮어써 생성 커밋에 넣는다. 트리에 그 경로가 없거나 픽셀 크기가 다르면 아무것도 복사하지 않고 실패한다(업스트림이 파일을 옮기면 알아챈다). 시험: `python3 browser/scripts/test_copy_webui_logos.py`.
-- 벡터 로고(3d, 작업 1 뒤): `make-icons.sh`가 `branding/vector-logos.py`로 같은 `webui/` 아래에 SVG와 벡터 아이콘(`.icon`)도 만든다. WebUI 도구 막대(설정, 방문 기록, 다운로드, 확장 프로그램)의 어두운 화면 로고 `ui/webui/resources/images/chrome_logo_dark.svg`(밝은 화면은 위의 `current-channel-logo` PNG), `IDR_PRODUCT_LOGO_SVG`와 그 애니메이션(시작 소개, 프로필 선택, 검색 엔진 선택, 기본 브라우저 화면. 애니메이션은 멈춘 로고), 제품 벡터 아이콘(`components/vector_icons/chromium/product(_refresh).icon`, `components/omnibox/.../chrome_product.icon`·`product_chrome_refresh_old.icon`·`product_old.icon`, `chrome/app/vector_icons/chrome_product.icon`, `ui/message_center/.../chrome_product.icon`·`product_old.icon`: chrome:// 페이지 주소창 아이콘, 앱 메뉴의 "기본 브라우저로 설정", 정보 표시줄, 토스트, 알림 머리, 권한 창). 단색 아이콘은 판에 구멍을 뚫고 오른쪽 위 구멍에 페그 머리를 둔 꼴이다(호출한 쪽의 색으로 그린다). `copy-webui-logos.py`는 SVG는 같은 viewBox, 벡터 아이콘은 같은 CANVAS_DIMENSIONS 목록일 때만 복사한다. 손 패치 0줄. 시험: `e2e_branding`의 `vector_logos_are_pegboards`.
+| 원본 | 쓰는 곳 |
+|---|---|
+| `app-icon.svg` | 32px보다 큰 자리(`IDR_PRODUCT_LOGO_SVG`, 확장 아이콘 48·128px) |
+| `app-icon-macos.svg` | macOS 앱 아이콘(1024 중 824 판, 둘레는 투명) |
+| `favicon.svg` | 32px 이하의 작은 그림(구멍 셋과 커서). `chrome://pegboard`와 녹화 재생 화면의 탭 아이콘은 이 파일을 그대로 쓴다 |
+| `mark-small-current.svg` | 판 없는 작은 마크: 단색 벡터 아이콘, 어두운 도구 막대 로고(`#6B8BFF`), 새 탭 페이지의 탭 아이콘(`#141414`) |
+| `logo-light.svg`, `logo-dark.svg` | 이름이 든 로고(밝은·어두운 화면) |
+
+- 그리는 순서: `vector-logos.py --flat`이 원본에서 `mask`와 `paint-order`를 같은 모양의 경로로 펴고, `icon.swift`가 AppKit으로 PNG를 그린다. AppKit은 `paint-order`를 무시해 커서가 작아지고 `mask`를 거칠게 그리므로 원본을 바로 그리지 않는다.
+- `.icns`와 `Assets.car`에는 1x 16·32pt 칸을 넣지 않는다. `.icns`에 있으면 macOS 27이 아이콘을 줄여 회색 판 위에 얹는다. 없으면 큰 칸을 줄여 그린다. 레티나 16pt 칸은 작은 그림을 같은 여백 안에 넣은 것이다.
+- 웹 UI 로고(3d 작업 1): `make-icons.sh`(웹 UI만은 `make-icons.sh webui`)가 Chromium 브랜딩의 제품 로고와 같은 경로·크기의 PNG를 `branding/webui/<트리 상대 경로>`에 만든다: `chrome/app/theme/default_{100,200}_percent/chromium/`의 `product_logo_32`(About 화면 `chrome://theme/current-channel-logo`), `product_logo_16`, `product_logo_name_22(_white)`와 `components/resources/default_{100,200}_percent/chromium/`의 `product_logo(_white)`(`chrome://version`, 밝은·어두운 화면), `favicon_product`, 그리고 `chrome/app/theme/default_{100,200}_percent/common/favicon_ntp.png`(새 탭 페이지의 탭 아이콘 `IDR_NTP_FAVICON`. Chrome과 Chromium이 같이 쓰는 단색 바퀴라 `common/`에 있다. 단색 Pegboard 마크로, 탭 배경과 대비가 낮으면 Chromium이 테마 색으로 다시 칠한다). `product_logo_name_22`는 폭 97px이 자리의 한계라 이름이 든 로고가 21px 높이로 들어간다(로고 규격의 최소는 24px). `apply.sh`가 `rebrand-strings.py` 뒤에 `scripts/copy-webui-logos.py`로 트리의 같은 경로 파일을 덮어써 생성 커밋에 넣는다. 트리에 그 경로가 없거나 픽셀 크기가 다르면 아무것도 복사하지 않고 실패한다(업스트림이 파일을 옮기면 알아챈다). 시험: `python3 browser/scripts/test_copy_webui_logos.py`.
+- 벡터 로고(3d, 작업 1 뒤): `make-icons.sh`가 `branding/vector-logos.py`로 같은 `webui/` 아래에 SVG와 벡터 아이콘(`.icon`)도 만든다. WebUI 도구 막대(설정, 방문 기록, 다운로드, 확장 프로그램)의 어두운 화면 로고 `ui/webui/resources/images/chrome_logo_dark.svg`(밝은 화면은 위의 `current-channel-logo` PNG), `IDR_PRODUCT_LOGO_SVG`와 그 애니메이션(시작 소개, 프로필 선택, 검색 엔진 선택, 기본 브라우저 화면. 애니메이션은 멈춘 로고), 제품 벡터 아이콘(`components/vector_icons/chromium/product(_refresh).icon`, `components/omnibox/.../chrome_product.icon`·`product_chrome_refresh_old.icon`·`product_old.icon`, `chrome/app/vector_icons/chrome_product.icon`, `ui/message_center/.../chrome_product.icon`·`product_old.icon`: chrome:// 페이지 주소창 아이콘, 앱 메뉴의 "기본 브라우저로 설정", 정보 표시줄, 토스트, 알림 머리, 권한 창). 단색 아이콘은 작은 마크다(호출한 쪽의 색으로 그린다). 색 아이콘 `product_refresh.icon`은 형식에 그라데이션이 없어 판을 기본색 `#3E63DD` 하나로 칠한다. `copy-webui-logos.py`는 SVG는 같은 viewBox, 벡터 아이콘은 같은 CANVAS_DIMENSIONS 목록일 때만 복사한다. 손 패치 0줄. 시험: `e2e_branding`의 `vector_logos_are_pegboards`.
 - 버전 표시(3d 작업 1, `pegboard-version-ui.patch`): About 화면과 `chrome://version`은 앱 `Info.plist`의 `PegboardVersion`(`release.sh`가 넣는다)이 `<네 숫자>-pb.<숫자>` 꼴이면 그 값과 "공식 빌드"를, 없거나 꼴이 다르면 Chromium 판과 "개발자 빌드"를 보인다(`//pegboard/common/product_version`). 개발 빌드(`package-dev.sh`)에는 그 키가 없다. `version_info`와 사용자 에이전트는 그대로다. 
 
 ## 구버전 경고 (3d)

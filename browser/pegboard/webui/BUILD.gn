@@ -8,6 +8,7 @@ action("resources") {
   visibility = [ ":*" ]
   script = "embed_resources.py"
   inputs = [
+    "//pegboard/branding/source/favicon.svg",
     "resources/app.css",
     "resources/app.js",
     "resources/devices.js",

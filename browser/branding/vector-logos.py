@@ -2,28 +2,38 @@
 """Writes the Pegboard vector logos that replace Chromium's in the tree (phase 3d).
 
 Usage: vector-logos.py <out-dir>
+       vector-logos.py --flat <out-dir>
 
 <out-dir> (make-icons.sh passes branding/webui) mirrors tree paths, like the PNG logos there;
 apply.sh copies each file over the tree's file of the same path (scripts/copy-webui-logos.py,
 which checks that the tree has the file, with the same canvas sizes or SVG viewBox).
 
-The design is icon.swift's small one, flat: a rounded board, a 3 x 3 grid of holes, the top
-right hole holding the peg.
-  - monochrome .icon (drawn in the caller's colour): the board with the holes cut out; the peg is
-    a round head inside a wider hole, so the board, a gap and the head read as a peg in a hole
-  - the colour .icon and the SVGs: an orange board, dark holes, a white peg head on a short shaft
-    out of its hole (down and left)
-Everything is on a 24-unit grid scaled to each file's canvas. The output is the same every run.
+Every shape comes from the logo's own SVGs in source/ (never drawn again here):
+  - monochrome .icon (drawn in the caller's colour): the small mark, mark-small-current.svg
+  - the colour .icon: favicon.svg. The format has no gradient, so its plate is the logo's
+    primary colour, flat
+  - the SVGs: app-icon.svg as it is, and the small mark in the logo's colour for dark pages
+The output is the same every run.
+
+--flat writes the sources for icon.swift, which draws the PNGs: the same pictures without mask
+and paint-order, which AppKit's SVG renderer does not draw properly.
 """
 
+import copy
 import math
 import os
+import re
 import sys
+import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True
 
-# Tree path -> (kind, canvas sizes or SVG viewBox size). The sizes are the upstream file's
-# CANVAS_DIMENSIONS (one per representation, in order) or the SVG's viewBox.
+SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "source")
+SVG_NS = "http://www.w3.org/2000/svg"
+ET.register_namespace("", SVG_NS)
+
+# Tree path -> canvas sizes, the upstream file's CANVAS_DIMENSIONS (one per representation, in
+# order). All are shown at 24 px or less: the small mark.
 MONO_ICONS = {
     # vector_icons::kProductIcon (permission prompts, first-run dialogs)
     "components/vector_icons/chromium/product.icon": [24],
@@ -39,39 +49,25 @@ MONO_ICONS = {
     "ui/message_center/vector_icons/product_old.icon": [96],
 }
 COLOR_ICONS = {
-    # vector_icons::kProductRefreshIcon (default browser bubble and infobars, PDF infobar)
+    # vector_icons::kProductRefreshIcon (infobars, notifications, the default browser bubble)
     "components/vector_icons/chromium/product_refresh.icon": [24],
 }
+# Tree path -> (viewBox size, "color": app-icon.svg, or "dark": the small mark for dark pages).
 SVGS = {
-    # The dark-mode logo of the WebUI toolbars (settings, history, downloads, extensions, ...):
-    # white on the dark toolbar. Light mode uses chrome://theme/current-channel-logo (a PNG).
-    "ui/webui/resources/images/chrome_logo_dark.svg": (24, "white"),
+    # The dark-mode logo of the WebUI toolbars (settings, history, downloads, extensions, ...),
+    # 24 px. Light mode uses chrome://theme/current-channel-logo (a PNG).
+    "ui/webui/resources/images/chrome_logo_dark.svg": (24, "dark"),
     # IDR_PRODUCT_LOGO_SVG (intro, profile picker, search engine choice, default browser pages)
     "chrome/app/theme/chromium/product_logo.svg": (256, "color"),
     # IDR_PRODUCT_LOGO_ANIMATION_SVG (the intro's logo): the same logo, not animated
     "chrome/app/theme/chromium/product_logo_animation.svg": (160, "color"),
 }
 
-ORANGE = (232, 120, 40)
-ORANGE_TOP = (250, 160, 72)
-ORANGE_BOTTOM = (222, 98, 30)
-HOLE = (110, 42, 8)
-HEAD = (255, 255, 255)
-SHAFT = (236, 236, 240)
-
-# The geometry on a 24-unit canvas (icon.swift's small design: board inset, 3 x 3 holes).
-BOARD = (2.0, 2.0, 20.0, 20.0)
-BOARD_R = 4.5
-GRID = [6.8, 12.0, 17.2]
-HOLE_R = 1.7
-PEG = (17.2, 6.8)  # top right
-# Monochrome: the peg's hole is wider and the head sits in it.
-MONO_PEG_HOLE_R = 2.8
-MONO_HEAD_R = 1.7
-# Colour: the head out of its hole toward the viewer, down and left.
-HEAD_OFFSET = 5.2 * 0.36
-HEAD_R = 2.4
-SHAFT_W = 2.2
+PRIMARY = "#3E63DD"
+# The mark on a dark page (logo-dark.svg's), and on a light one in one colour (logo-light.svg's
+# name, mark-black.svg).
+ON_DARK = "#6B8BFF"
+BLACK = "#141414"
 
 HEADER = "// Pegboard logo, written by browser/branding/vector-logos.py (do not edit).\n"
 
@@ -82,56 +78,145 @@ def num(v):
     return "0" if s in ("-0", "") else s
 
 
-def holes():
-    return [(x, y) for y in GRID for x in GRID if (x, y) != PEG]
+def tag(el):
+    return el.tag.rpartition("}")[2]
 
 
-def head_centre():
-    return (PEG[0] - HEAD_OFFSET, PEG[1] + HEAD_OFFSET)
+def source(name):
+    return ET.parse(os.path.join(SOURCE, name)).getroot()
 
 
-def shaft_polygon():
-    """The shaft from the peg's hole to its head, as four corners (a straight band)."""
-    (x0, y0), (x1, y1) = PEG, head_centre()
-    dx, dy = x1 - x0, y1 - y0
-    length = math.hypot(dx, dy)
-    nx, ny = -dy / length * SHAFT_W / 2, dx / length * SHAFT_W / 2
-    return [(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)]
+def polygon(d):
+    """The corners of a path made of M, l and z only (the cursor)."""
+    if not re.fullmatch(r"M[^A-Za-z]+l[^A-Za-z]+z", d):
+        raise ValueError(f"not a simple polygon: {d}")
+    v = [float(n) for n in re.findall(r"-?(?:\d+\.?\d*|\.\d+)", d)]
+    points = [(v[0], v[1])]
+    for dx, dy in zip(v[2::2], v[3::2]):
+        points.append((points[-1][0] + dx, points[-1][1] + dy))
+    return points
+
+
+def distance(p, a, b):
+    """From the point p to the segment a-b."""
+    (px, py), (ax, ay), (bx, by) = p, a, b
+    dx, dy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
+def unmasked(mask, fill):
+    """What a rect of the given fill shows through the mark's mask: its white shapes. The mask
+    also has a black line around the cursor, which would cut the holes it touches; it touches
+    none, so there is nothing to cut. Checked here: a mark where it does must not pass."""
+    group = ET.Element(f"{{{SVG_NS}}}g", {"fill": fill})
+    circles, cursors = [], []
+    for el in mask.iter():
+        if tag(el) == "circle":
+            circles.append(el)
+        elif tag(el) == "path":
+            cursors.append(el)
+        elif tag(el) not in ("mask", "g"):
+            raise ValueError(f"unexpected <{tag(el)}> in a mask")
+    for cursor in cursors:
+        points = polygon(cursor.get("d"))
+        for c in circles:
+            centre = (float(c.get("cx")), float(c.get("cy")))
+            gap = min(distance(centre, a, b) for a, b in zip(points, points[1:] + points[:1]))
+            if gap <= float(c.get("r")) + float(cursor.get("stroke-width")) / 2:
+                raise ValueError("the cursor's outline cuts a hole: it needs a real path")
+    for c in circles:
+        group.append(ET.Element(c.tag, {k: c.get(k) for k in ("cx", "cy", "r")}))
+    for cursor in cursors:
+        group.append(ET.Element(cursor.tag, {"d": cursor.get("d")}))
+    return group
+
+
+def flat(root):
+    """The same picture without mask and paint-order."""
+    root = copy.deepcopy(root)
+    masks = {m.get("id"): m for m in root.iter() if tag(m) == "mask"}
+    for parent in list(root.iter()):
+        for i, el in reversed(list(enumerate(parent))):
+            if el.get("mask"):
+                parent[i] = unmasked(masks[el.get("mask")[len("url(#"):-1]], el.get("fill"))
+            elif el.get("paint-order") == "stroke" and tag(parent) != "mask":
+                # The stroke first, then the fill over it.
+                line, inside = copy.deepcopy(el), copy.deepcopy(el)
+                line.set("fill", "none")
+                for shape in (line, inside):
+                    del shape.attrib["paint-order"]
+                for name in ("stroke", "stroke-width", "stroke-linejoin"):
+                    del inside.attrib[name]
+                parent[i:i + 1] = [line, inside]
+    for parent in list(root.iter()):
+        for el in [e for e in parent if tag(e) == "mask"]:
+            parent.remove(el)
+    return root
+
+
+def shapes(el, k=1.0, dx=0.0, dy=0.0, fill=None):
+    """The drawn shapes under el, transforms applied: (kind, numbers, attributes, scale)."""
+    m = re.fullmatch(r"(?:translate\(([\d.]+) ([\d.]+)\) )?(?:scale\(([\d.]+)\))?",
+                     el.get("transform", ""))
+    if not m:
+        raise ValueError(f"unexpected transform: {el.get('transform')}")
+    dx, dy = dx + k * float(m[1] or 0), dy + k * float(m[2] or 0)
+    k *= float(m[3] or 1)
+    fill = el.get("fill", fill)
+    attrs = {"fill": fill, **{n: el.get(n) for n in ("stroke", "stroke-opacity", "stroke-width")}}
+    get = lambda name: float(el.get(name, 0))
+    if tag(el) == "circle":
+        yield "circle", (dx + k * get("cx"), dy + k * get("cy"), k * get("r")), attrs, k
+    elif tag(el) == "rect":
+        yield ("rect", (dx + k * get("x"), dy + k * get("y"), k * get("width"),
+                        k * get("height"), k * get("rx")), attrs, k)
+    elif tag(el) == "path":
+        yield "polygon", [(dx + k * x, dy + k * y) for x, y in polygon(el.get("d"))], attrs, k
+    elif tag(el) in ("svg", "g"):
+        for child in el:
+            yield from shapes(child, k, dx, dy, fill)
+    elif tag(el) != "defs":
+        raise ValueError(f"unexpected <{tag(el)}>")
+
+
+def icon_shape(kind, n):
+    """The .icon commands of one shape."""
+    if kind == "circle":
+        return ["CIRCLE, " + ", ".join(map(num, n)) + ","]
+    if kind == "rect":
+        return ["ROUND_RECT, " + ", ".join(map(num, n)) + ","]
+    moves = ["MOVE_TO"] + ["LINE_TO"] * (len(n) - 1)
+    return [f"{move}, {num(x)}, {num(y)}," for move, (x, y) in zip(moves, n)] + ["CLOSE,"]
+
+
+def argb(color, opacity=1.0):
+    parts = [round(255 * opacity)] + [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    return "PATH_COLOR_ARGB, " + ", ".join("0x%02X" % p for p in parts) + ","
 
 
 def icon_rep(canvas, color):
     """One .icon representation for a canvas of the given size."""
-    k = canvas / 24.0
     out = [f"CANVAS_DIMENSIONS, {canvas},"]
-    x, y, w, h = BOARD
     if not color:
-        # One even-odd path: board, holes (cut), the peg's wider hole (cut), its head (filled).
-        out.append(f"ROUND_RECT, {num(x * k)}, {num(y * k)}, {num(w * k)}, {num(h * k)}, "
-                   f"{num(BOARD_R * k)},")
-        for cx, cy in holes():
-            out.append(f"CIRCLE, {num(cx * k)}, {num(cy * k)}, {num(HOLE_R * k)},")
-        out.append(f"CIRCLE, {num(PEG[0] * k)}, {num(PEG[1] * k)}, {num(MONO_PEG_HOLE_R * k)},")
-        out.append(f"CIRCLE, {num(PEG[0] * k)}, {num(PEG[1] * k)}, {num(MONO_HEAD_R * k)},")
+        mark = flat(source("mark-small-current.svg"))
+        for kind, n, _, _ in shapes(mark, canvas / 64):
+            out += icon_shape(kind, n)
         return out
-    out.append("PATH_COLOR_ARGB, 0xFF, 0x%02X, 0x%02X, 0x%02X," % ORANGE)
-    out.append(f"ROUND_RECT, {num(x * k)}, {num(y * k)}, {num(w * k)}, {num(h * k)}, "
-               f"{num(BOARD_R * k)},")
-    out.append("NEW_PATH,")
-    out.append("PATH_COLOR_ARGB, 0xFF, 0x%02X, 0x%02X, 0x%02X," % HOLE)
-    for cx, cy in holes() + [PEG]:
-        out.append(f"CIRCLE, {num(cx * k)}, {num(cy * k)}, {num(HOLE_R * k)},")
-    out.append("NEW_PATH,")
-    out.append("PATH_COLOR_ARGB, 0xFF, 0x%02X, 0x%02X, 0x%02X," % SHAFT)
-    out.append("FILL_RULE_NONZERO,")
-    pts = shaft_polygon()
-    out.append(f"MOVE_TO, {num(pts[0][0] * k)}, {num(pts[0][1] * k)},")
-    for px, py in pts[1:]:
-        out.append(f"LINE_TO, {num(px * k)}, {num(py * k)},")
-    out.append("CLOSE,")
-    out.append("NEW_PATH,")
-    out.append("PATH_COLOR_ARGB, 0xFF, 0x%02X, 0x%02X, 0x%02X," % HEAD)
-    hx, hy = head_centre()
-    out.append(f"CIRCLE, {num(hx * k)}, {num(hy * k)}, {num(HEAD_R * k)},")
+    previous = None
+    for kind, n, attrs, k in shapes(flat(source("favicon.svg")), canvas / 96):
+        if attrs["stroke"] == PRIMARY:
+            continue  # the line around the cursor has the flat plate's colour: not seen
+        if attrs["stroke"]:
+            white = "#FFFFFF" if attrs["stroke"] == "#fff" else attrs["stroke"]
+            paint = [argb(white, float(attrs["stroke-opacity"])),
+                     f"STROKE, {num(float(attrs['stroke-width']) * k)},"]
+        else:
+            paint = [argb(PRIMARY if attrs["fill"].startswith("url(") else attrs["fill"])]
+        if paint != previous:
+            out += (["NEW_PATH,"] if previous else []) + paint
+        previous = paint
+        out += icon_shape(kind, n)
     return out
 
 
@@ -140,50 +225,41 @@ def icon_file(canvases, color):
     return HEADER + "\n" + "\n\n".join(reps) + "\n"
 
 
-def rgb(c):
-    return "#%02x%02x%02x" % c
-
-
 def svg_file(size, kind):
-    k = size / 24.0
-    x, y, w, h = BOARD
-    rect = (f'x="{num(x * k)}" y="{num(y * k)}" width="{num(w * k)}" height="{num(h * k)}" '
-            f'rx="{num(BOARD_R * k)}"')
+    """A source SVG in a viewBox of size x size, its own scaled to it."""
+    root = source("app-icon.svg") if kind == "color" else colored_mark(ON_DARK)
+    box = float(root.get("viewBox").split()[2])
+    out = ET.Element(f"{{{SVG_NS}}}svg", {
+        "viewBox": f"0 0 {size} {size}", "width": str(size), "height": str(size)})
+    group = ET.SubElement(out, f"{{{SVG_NS}}}g", {"transform": f"scale({size / box:.6g})"})
+    group.extend(list(root))
+    return text(out)
 
-    def circle_d(cx, cy, r):
-        # A circle as a path (two arcs), so holes can be cut with even-odd.
-        return (f"M{num((cx - r) * k)} {num(cy * k)}a{num(r * k)} {num(r * k)} 0 1 0 "
-                f"{num(2 * r * k)} 0a{num(r * k)} {num(r * k)} 0 1 0 {num(-2 * r * k)} 0z")
 
-    head = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" ' \
-           f'width="{size}" height="{size}">'
-    if kind == "white":
-        bw, bh, br = w * k, h * k, BOARD_R * k
-        bx, by = x * k, y * k
-        board = (f"M{num(bx + br)} {num(by)}h{num(bw - 2 * br)}a{num(br)} {num(br)} 0 0 1 "
-                 f"{num(br)} {num(br)}v{num(bh - 2 * br)}a{num(br)} {num(br)} 0 0 1 "
-                 f"{num(-br)} {num(br)}h{num(-(bw - 2 * br))}a{num(br)} {num(br)} 0 0 1 "
-                 f"{num(-br)} {num(-br)}v{num(-(bh - 2 * br))}a{num(br)} {num(br)} 0 0 1 "
-                 f"{num(br)} {num(-br)}z")
-        d = board + "".join(circle_d(cx, cy, HOLE_R) for cx, cy in holes())
-        d += circle_d(PEG[0], PEG[1], MONO_PEG_HOLE_R) + circle_d(PEG[0], PEG[1], MONO_HEAD_R)
-        return f'{head}<path fill="#fff" fill-rule="evenodd" d="{d}"/></svg>\n'
-    hx, hy = head_centre()
-    pts = " ".join(f"{num(px * k)},{num(py * k)}" for px, py in shaft_polygon())
-    parts = [
-        head,
-        '<defs><linearGradient id="pb" x1="0" y1="0" x2="0" y2="1">'
-        f'<stop offset="0" stop-color="{rgb(ORANGE_TOP)}"/>'
-        f'<stop offset="1" stop-color="{rgb(ORANGE_BOTTOM)}"/></linearGradient></defs>',
-        f'<rect {rect} fill="url(#pb)"/>',
-    ]
-    parts += [f'<circle cx="{num(cx * k)}" cy="{num(cy * k)}" r="{num(HOLE_R * k)}" '
-              f'fill="{rgb(HOLE)}"/>' for cx, cy in holes() + [PEG]]
-    parts.append(f'<polygon points="{pts}" fill="{rgb(SHAFT)}"/>')
-    parts.append(f'<circle cx="{num(hx * k)}" cy="{num(hy * k)}" r="{num(HEAD_R * k)}" '
-                 f'fill="{rgb(HEAD)}"/>')
-    parts.append("</svg>\n")
-    return "".join(parts)
+def colored_mark(color):
+    """The small mark, flat, in one colour."""
+    root = flat(source("mark-small-current.svg"))
+    for el in root.iter():
+        if el.get("fill") == "currentColor":
+            el.set("fill", color)
+    for el in [e for e in root if tag(e) == "defs"]:
+        root.remove(el)
+    return root
+
+
+def text(root):
+    return ET.tostring(root, encoding="unicode") + "\n"
+
+
+def mac_small():
+    """The small drawing in the frame of app-icon-macos.svg: an 824 px plate in 1024, clear
+    around it. macOS lays an icon without that margin on a grey plate."""
+    root = source("favicon.svg")
+    out = ET.Element(f"{{{SVG_NS}}}svg", {"viewBox": "0 0 1024 1024"})
+    group = ET.SubElement(out, f"{{{SVG_NS}}}g",
+                          {"transform": f"translate(100 100) scale({824 / 96})"})
+    group.extend(list(root))
+    return out
 
 
 def outputs():
@@ -198,16 +274,28 @@ def outputs():
     return files
 
 
+def flat_outputs():
+    """File name -> content, for icon.swift."""
+    names = ["app-icon.svg", "app-icon-macos.svg", "favicon.svg", "logo-light.svg",
+             "logo-dark.svg"]
+    files = {name: text(flat(source(name))) for name in names}
+    files["favicon-macos.svg"] = text(flat(mac_small()))
+    files["mark-small-black.svg"] = text(colored_mark(BLACK))
+    return files
+
+
 def main(argv):
-    if len(argv) != 2:
-        print(__doc__.strip().splitlines()[2], file=sys.stderr)
+    flat_only = argv[1:2] == ["--flat"]
+    if len(argv) != (3 if flat_only else 2):
+        print("\n".join(__doc__.strip().splitlines()[2:4]), file=sys.stderr)
         return 2
-    for path, text in outputs().items():
-        out = os.path.join(argv[1], path)
+    files = flat_outputs() if flat_only else outputs()
+    for path, content in files.items():
+        out = os.path.join(argv[-1], path)
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-    print(f"vector-logos: wrote {len(outputs())} files")
+            f.write(content)
+    print(f"vector-logos: wrote {len(files)} files")
     return 0
 
 

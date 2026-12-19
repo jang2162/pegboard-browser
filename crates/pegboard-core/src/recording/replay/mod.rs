@@ -38,6 +38,9 @@ const APP_CSS: &str = include_str!("assets/app.css");
 const REPLAY_VIEW_JS: &str =
     include_str!("../../../../../browser/pegboard/webui/resources/replay_view.js");
 
+/// The tab's icon: the logo's small drawing.
+const FAVICON_SVG: &str = include_str!("../../../../../browser/branding/source/favicon.svg");
+
 /// Sent with every answer.
 /// Trusted types with no policy: no string ever becomes HTML or script (3-3 review).
 pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
@@ -220,6 +223,7 @@ pub fn route(rest: &str) -> Route {
         "app.js" => return Route::Asset("app.js"),
         "app.css" => return Route::Asset("app.css"),
         "replay_view.js" => return Route::Asset("replay_view.js"),
+        "favicon.svg" => return Route::Asset("favicon.svg"),
         "data" => return Route::Data,
         _ => {}
     }
@@ -365,6 +369,7 @@ async fn answer(inner: &Inner, method: &str, path: &str, hosts: &[String]) -> An
         Route::Asset("replay_view.js") => {
             Answer::ok("text/javascript; charset=utf-8", REPLAY_VIEW_JS.into())
         }
+        Route::Asset("favicon.svg") => Answer::ok("image/svg+xml", FAVICON_SVG.into()),
         Route::Asset(_) | Route::NotFound => Answer::not_found(),
         // The page asks with HEAD whether its link still works: the checks above answer it.
         Route::Data if method == "HEAD" => Answer::ok("application/json", Vec::new()),
@@ -537,6 +542,7 @@ mod tests {
         assert_eq!(route("app.js"), Route::Asset("app.js"));
         assert_eq!(route("app.css"), Route::Asset("app.css"));
         assert_eq!(route("replay_view.js"), Route::Asset("replay_view.js"));
+        assert_eq!(route("favicon.svg"), Route::Asset("favicon.svg"));
         assert_eq!(route("data"), Route::Data);
         assert_eq!(
             route(&format!("frames/{t}/000001.jpg")),
@@ -588,6 +594,11 @@ mod tests {
         let (code, _, view) = get(port, &format!("{base}replay_view.js"));
         assert_eq!(code, 200);
         assert_eq!(view, REPLAY_VIEW_JS.as_bytes());
+        // The icon the page asks for is there.
+        assert!(INDEX_HTML.contains(r#"<link rel="icon" type="image/svg+xml" href="favicon.svg">"#));
+        let (code, _, icon) = get(port, &format!("{base}favicon.svg"));
+        assert_eq!(code, 200);
+        assert_eq!(icon, FAVICON_SVG.as_bytes());
         let (code, _, data) = get(port, &format!("{base}data"));
         assert_eq!(code, 200);
         let data = String::from_utf8(data).unwrap();
@@ -786,6 +797,7 @@ mod tests {
                 200,
                 "text/javascript; charset=utf-8",
             ),
+            (format!("{base}favicon.svg"), 200, "image/svg+xml"),
             (format!("{base}data"), 200, "application/json"),
             (format!("{base}frames/{T1}/000001.jpg"), 200, "image/jpeg"),
             (format!("{base}nothing"), 404, "text/plain; charset=utf-8"),

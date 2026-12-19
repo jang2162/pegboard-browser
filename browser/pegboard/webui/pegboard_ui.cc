@@ -116,6 +116,9 @@ public:
     if (path.ends_with(".js")) {
       return "text/javascript";
     }
+    if (path.ends_with(".svg")) {
+      return "image/svg+xml";
+    }
     if (path.ends_with(".css")) {
       return "text/css";
     }

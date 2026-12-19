@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Tests copy-webui-logos.py on a small fake tree.
+"""Tests copy-webui-logos.py on a small fake tree, and the logo files made by branding/.
 
 Usage: python3 browser/scripts/test_copy_webui_logos.py
 """
 
+import importlib.util
+import json
 import os
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zlib
 
 sys.dont_write_bytecode = True
@@ -175,6 +178,44 @@ class CopyWebuiLogosTest(unittest.TestCase):
         self.assertEqual(len(made), 11)
         for rel in made:
             self.assertEqual(read(out, rel), read(logos, rel), rel)
+
+
+class LogoSourcesTest(unittest.TestCase):
+    def setUp(self):
+        path = os.path.join(HERE, "..", "branding", "vector-logos.py")
+        spec = importlib.util.spec_from_file_location("vector_logos", path)
+        self.v = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.v)
+
+    def test_the_drawings_for_appkit_have_no_mask_or_paint_order(self):
+        for name, text in self.v.flat_outputs().items():
+            self.assertNotIn("mask", text, name)
+            self.assertNotIn("paint-order", text, name)
+            # The cursor is whole: its fill is drawn after its line, without one of its own.
+            cursors = [e for e in ET.fromstring(text).iter()
+                       if self.v.tag(e) == "path" and (e.get("d") or "").endswith("z")
+                       and e.get("d").startswith(("M41 39", "M36 34"))]
+            self.assertIsNone(cursors[-1].get("stroke"), name)
+            self.assertNotEqual(cursors[-1].get("fill"), "none", name)
+
+    def test_a_cursor_whose_outline_cuts_a_hole_is_refused(self):
+        root = self.v.source("mark-small-current.svg")
+        hole = next(e for e in root.iter() if self.v.tag(e) == "circle")
+        hole.set("cx", "34")
+        hole.set("cy", "34")
+        with self.assertRaises(ValueError):
+            self.v.flat(root)
+
+    def test_the_bridge_extension_has_the_icons_its_manifest_names(self):
+        bridge = os.path.join(HERE, "..", "..", "extension", "bridge")
+        with open(os.path.join(bridge, "manifest.json"), encoding="utf-8") as f:
+            icons = json.load(f)["icons"]
+        self.assertEqual(sorted(icons.values()),
+                         sorted("icons/" + n for n in os.listdir(os.path.join(bridge, "icons"))))
+        for px, name in icons.items():
+            with open(os.path.join(bridge, name), "rb") as f:
+                self.assertEqual(struct.unpack(">II", f.read(24)[16:24]), (int(px), int(px)))
+
 
 if __name__ == "__main__":
     unittest.main()
