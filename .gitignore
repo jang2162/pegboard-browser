@@ -13,3 +13,5 @@ __pycache__/
 /compose.override.yaml
 # A deployment's own values kept beside the checkout (never committed).
 /deploy/
+# Orca's personal issue command.
+/.orca/issue-command
