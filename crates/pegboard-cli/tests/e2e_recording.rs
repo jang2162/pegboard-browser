@@ -709,7 +709,7 @@ fn a_session_created_during_a_recorder_outage_is_recorded_once_it_ends() {
     assert_eq!(manifest(&dir)["screen"], "recorded");
 }
 
-// ---- frames around commands (task 4) ----
+// ---- frames around commands ----
 
 /// The recording's action entries.
 fn actions(dir: &Path) -> Vec<Value> {
@@ -1193,8 +1193,8 @@ fn median(v: &[i64]) -> f64 {
     }
 }
 
-/// Design 4.6: what the recording adds to a command, median at most 60 ms and at most 1 s
-/// (owner decision 2026-11-18: the after-command capture alone costs 20-40 ms in Chrome).
+/// Phase 2b design, "성능 기준": what the recording adds to a command, median at most 60 ms and at most
+/// 1 s (owner decision 2026-11-18: the after-command capture alone costs 20-40 ms in Chrome).
 /// The commands of spike S2, each run in pairs with the screen on and off (test hook; the
 /// order alternates), `PEGBOARD_OVERHEAD_REPS` pairs (default 20). Times are the entries'
 /// `durationMs` (the daemon's own measure, frames included). Prints a table, with where the
@@ -1314,7 +1314,7 @@ fn recording_overhead_meets_the_targets() {
     );
 }
 
-// ---- navigation log, human interventions, network and console (task 5) ----
+// ---- navigation log, human interventions, network and console ----
 
 /// Plays the person at the browser: a connection of the test's own, made straight to the
 /// browser (test-only knowledge of its port, from the home's `DevToolsActivePort`), not
@@ -2099,7 +2099,7 @@ fn diag_bridge_worker_stop_and_wake() {
     }
 }
 
-// Retention and the recording commands (task 6).
+// Retention and the recording commands.
 
 /// An RFC 3339 time `ago` before now.
 fn rfc3339_ago(ago: time::Duration) -> String {
@@ -2356,7 +2356,7 @@ fn delete_refuses_a_running_recording_and_removes_a_finished_one() {
     assert_eq!(code, 2, "{err}");
 }
 
-// The replay page (task 7).
+// The replay page.
 
 /// `recording open <rid>` with the open log hook: its exit code, stderr and the URL it logged
 /// (the last line of `log`).
@@ -2631,7 +2631,7 @@ fn socket_does_not_offer_ui_methods() {
     }
 }
 
-// ---- settings applied while recording (phase 3-3 task 7) ----
+// ---- settings applied while recording ----
 
 /// Saves the recording settings as the Pegboard page does (test hook `test.setSettings`).
 fn set_settings(home: &Home, handle: &str, domains: &[&str], max_age_days: u32) -> Value {

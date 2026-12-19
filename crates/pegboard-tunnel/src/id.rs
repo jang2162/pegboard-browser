@@ -1,4 +1,4 @@
-//! Member and account identities (design 6.2).
+//! Member and account identities (phase 4 design, "신원과 키").
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

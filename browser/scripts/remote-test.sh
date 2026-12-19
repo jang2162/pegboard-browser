@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # remote-test.sh <Pegboard.app> [suite ...]: runs the fork test suites (browser/rebase/suites;
-# default: all of them) on the test machine, in its GUI session (phase 3d design 5.5).
+# default: all of them) on the test machine, in its GUI session (phase 3d design, "시험 기기에서 시험").
 #
 #   1. preflight on the test machine: the screen is unlocked, no Pegboard or Chrome for Testing
 #      runs, the clipboard holds plain text or nothing. Otherwise it says what a person should do

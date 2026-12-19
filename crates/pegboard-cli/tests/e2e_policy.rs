@@ -563,7 +563,7 @@ fn bad_policy_options_exit_2() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Address rules (task 4). The shared browser resolves `PRIVATE_NAME` and `PUBLIC_LOOKING_NAME`
+// Address rules. The shared browser resolves `PRIVATE_NAME` and `PUBLIC_LOOKING_NAME`
 // to this machine's private LAN address and `LISTED_NAME`/`UNLISTED_NAME` to 127.0.0.1
 // (`host_rules`). `AddressServer` listens on two loopback ports and on the LAN address and
 // records every request it gets, so "blocked" is told from "reached" by the server, not only by

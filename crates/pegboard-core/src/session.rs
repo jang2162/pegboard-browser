@@ -236,7 +236,7 @@ struct Inner {
 /// The machine's rules in force, read by every judge. New sessions are checked against the
 /// rules as they are now (`for_new`); open sessions are judged by the strictest rules in
 /// force since the oldest of them began (`get`): tightening reaches them at once,
-/// loosening only from the next session (design 6.4.4). With no session open the two meet.
+/// loosening only from the next session (phase 5 design, "적용"). With no session open the two meet.
 #[derive(Clone, Default)]
 pub struct SharedRules(Arc<std::sync::RwLock<RulesInForce>>);
 
@@ -1977,7 +1977,7 @@ mod shared_rules_tests {
     use crate::sync::Rules;
     use pegboard_protocol::ActionClass;
 
-    /// Design 6.4.4: tightening reaches open sessions at once, loosening waits until no
+    /// Phase 5 design, "적용": tightening reaches open sessions at once, loosening waits until no
     /// session is open (security review, minor); new sessions are checked against the
     /// rules as they are now, and unreadable settings stop only new sessions.
     #[test]

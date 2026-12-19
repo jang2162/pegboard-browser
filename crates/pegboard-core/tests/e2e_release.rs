@@ -1,4 +1,4 @@
-//! The signed, notarized release app (phase 3c task 12): what a person installs, measured
+//! The signed, notarized release app: what a person installs, measured
 //! without any test hook, since a release build has none (the browser's are compiled out,
 //! `pegboard_test_hooks = false`; the daemon's too, `PEGBOARD_RELEASE_VERSION`). Every test
 //! needs `PEGBOARD_TEST_RELEASE_APP=<installed Pegboard.app>` (from the release DMG) and is

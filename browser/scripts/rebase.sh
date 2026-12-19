@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# rebase.sh: follows Chromium Extended Stable (phase 3d design 5.3, 5.4).
+# rebase.sh: follows Chromium Extended Stable (phase 3d design, "`rebase.sh check`",
+# "`rebase.sh run <판>`").
 #
 #   rebase.sh check     looks for a newer Extended Stable release and tries the patches on it
 #                       without building; writes target/rebase/<V>/{report.md,state.json} and
@@ -168,7 +169,7 @@ temporary_verdicts() {
 BAR_VIEW=chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
 BAR_SITE_RE='BookmarkParentFolder::BookmarkBarFolder\(\)|PermanentFolderType::kBookmarkBarNode|BookmarkNode::(Type::)?BOOKMARK_BAR([^A-Z_]|$)'
 # Upstream's chrome:// hosts: a page of its own named "pegboard" would collide with
-# chrome://pegboard (3-3 design 5.12; registering the host twice is a CHECK at start).
+# chrome://pegboard (phase 3-3 design, "리베이스와 감시"; registering the host twice is a CHECK at start).
 WEBUI_HOSTS=chrome/common/webui_url_constants.cc
 
 dry_run() {
@@ -204,7 +205,7 @@ dry_run() {
     printf '%s\t%s\t%s\n' "$name" "$result" "$(clean "$files")" >> "$out"
   done < <(series_names)
   # The bookmark bar's sites of "the bookmark bar folder" that pegboard-bookmark-sets.patch did
-  # not change (phase 3-2 design 5.8): a new one upstream added shows the default, quietly.
+  # not change (phase 3-2 design, "리베이스와 감시"): a new one upstream added shows the default, quietly.
   if GIT_INDEX_FILE="$idx" tg cat-file -e ":$BAR_VIEW" 2> /dev/null; then
     { GIT_INDEX_FILE="$idx" tg show ":$BAR_VIEW" | grep -cE "$BAR_SITE_RE" || true; } \
       > "${out%/*}/barsites.txt"
@@ -592,7 +593,7 @@ PY
   notify "$(cat "$tmp/notify.txt")"
 }
 
-# ---- run and adopt (design 5.4) ----
+# ---- run and adopt (phase 3d design, "`rebase.sh run <판>`") ----
 
 # The scripts run and adopt call: the worktree's own (its CHROMIUM_VERSION is V), or the tests'
 # fakes (PEGBOARD_REBASE_TOOLS_DIR).
@@ -942,7 +943,7 @@ swap_trees() {
   mv "$file.new" "$file"
 }
 
-# ---- schedule (design 5.6) ----
+# ---- schedule (phase 3d design, "일정") ----
 
 SCHEDULE_LABEL="app.pegboard.rebase-check"
 

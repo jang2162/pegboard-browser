@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """rebrand-strings.py <src>: the product name "Chromium" becomes "Pegboard" in the strings.
 
-Targets (design 4.7, B15): chrome/app/chromium_strings.grd,
+Targets (phase 3b design, "문자열과 아이콘", B15): chrome/app/chromium_strings.grd,
 components/components_chromium_strings.grd and every .xtb their <translations> name.
 
 - In each <message> body, "Chromium" becomes "Pegboard" except inside PROTECTED (the

@@ -26,7 +26,7 @@ pub struct RemoteState {
     pub root: [u8; 32],
     /// The last head this member verified.
     pub head: Head,
-    /// SSH aliases: `ssh-xxxxxxxx` → `ssh://…` (design 6.11).
+    /// SSH aliases: `ssh-xxxxxxxx` → `ssh://…` (phase 4 design, "SSH 보조 전송").
     #[serde(default)]
     pub ssh: BTreeMap<String, String>,
 }

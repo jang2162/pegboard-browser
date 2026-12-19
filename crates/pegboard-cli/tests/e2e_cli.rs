@@ -1239,7 +1239,7 @@ fn cli_through_a_symlink_finds_its_bundle() {
     );
 }
 
-/// Phase 4 (task 8): a session with an origin keeps it (filtered), its tab group says it is
+/// A session with an origin keeps it (filtered), its tab group says it is
 /// remote, and `files.get` returns a file of the session only with its token.
 #[test]
 #[ignore]

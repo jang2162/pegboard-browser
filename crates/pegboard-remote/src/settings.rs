@@ -1,11 +1,11 @@
-//! Settings sync, the remote half (phase 5 design S5, S6, 6.4): a device seals the synced
+//! Settings sync, the remote half (phase 5 design, S5, S6, "설정 동기화"): a device seals the synced
 //! settings with the account key, logs their hash and puts the blob on the server; every
 //! member fetches the blob the log names, checks it against its own verified log, opens it
 //! and writes what it read for the daemon (`synced.json` on a device, `synced-relay.json` on
 //! a relay, 0600). The daemon only tightens with them (`pegboard_core::sync`).
 //!
-//! What the server can do: hide a newer `settings.set` (as it can hide any tail, design 11)
-//! or withhold the blob. Then a member keeps what it last read. It cannot make a member
+//! What the server can do: hide a newer `settings.set` (as it can hide any tail, phase 4 design,
+//! "남는 위험") or withhold the blob. Then a member keeps what it last read. It cannot make a member
 //! read settings the log does not name, an older blob, or another account's.
 
 use crate::account::{append_entries, sync_log, sync_log_entries};
@@ -415,7 +415,7 @@ pub async fn publish(
 }
 
 /// After a member is removed: a new key epoch, and the settings sealed again with it, so the
-/// removed member cannot read what comes next (design 6.4.3). Nothing to do before the
+/// removed member cannot read what comes next (phase 5 design, "계정 키"). Nothing to do before the
 /// account has settings.
 pub async fn rotate_after_remove(
     home: &Path,

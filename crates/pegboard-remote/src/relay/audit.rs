@@ -1,4 +1,4 @@
-//! The relay's audit trail (design 6.7): `relay-audit.jsonl` in the pegboard home, 0600,
+//! The relay's audit trail (phase 4 design, "릴레이"): `relay-audit.jsonl` in the pegboard home, 0600,
 //! one JSON object a line, turned over at 10 MiB (one old file kept). Who (device ID and
 //! name), what (method, session ID, outcome; `argv[0]` of a command), never arguments,
 //! tokens or contents: the remote daemon's action log has those.
@@ -49,7 +49,7 @@ impl Audit {
     /// written in full, the rest of the window only counted, and the count is written as
     /// one `call.repeated {count, since, ...}` line once the window is over (at the next
     /// event). So a device calling fast cannot turn the audit over and push out what came
-    /// before (design 3a-53).
+    /// before (phase 5 design, item 3a-53).
     pub fn repeated(&self, key: String, event: &str, fields: serde_json::Value) {
         let now = Instant::now();
         {

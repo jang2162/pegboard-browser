@@ -1,5 +1,5 @@
-//! The account log (design 6.3, K3): a hash chain of signed entries that decides who is a
-//! member and who may use which relay. The server keeps it but cannot write it: every entry
+//! The account log (phase 4 design, "계정 기록", K3): a hash chain of signed entries that decides who
+//! is a member and who may use which relay. The server keeps it but cannot write it: every entry
 //! is signed by a device that was alive at that point, and every member replays the whole
 //! log from the root key it pinned.
 //!
@@ -83,7 +83,7 @@ impl Level {
 
 /// What the device that signs `relay.add` gets on that relay by the entry itself: the
 /// phase 4 rule, unchanged, so that an old `relay.add` read again by phase 5 code gives
-/// nothing new (review of task 2, I1).
+/// nothing new.
 pub const RELAY_ADD_LEVELS: [Level; 2] = [Level::Use, Level::Manage];
 
 /// The levels a phase 5 client grants the approver right after `relay.add`, as its own
@@ -548,7 +548,7 @@ pub struct State {
     epoch: u32,
     wraps: BTreeMap<MemberId, Wrap>,
     /// Every wrap the log ever gave, by epoch (a member reads an older epoch's settings
-    /// with it; review of task 3, I1).
+    /// with it).
     history: BTreeMap<u32, BTreeMap<MemberId, Wrap>>,
     /// A member that held the current epoch's key was removed since: no `settings.set` until
     /// a new epoch (phase 5 design S6).

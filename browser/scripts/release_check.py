@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """release_check.py: the Info.plist, entitlements and signature checks of release.sh's package
-stage (phase 3c design 4.2, 4.3). Standard library only; run with python3 -I.
+stage (phase 3c design, "묶기", "서명"). Standard library only; run with python3 -I.
 
     plist-write   <Info.plist> <bundle-version> <display> <feed-url> <public-key>
     plist-check   <Info.plist> <bundle-version> <display> <feed-url> <public-key> <chromium>
@@ -29,7 +29,7 @@ _spec = importlib.util.spec_from_file_location(
 appcast = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(appcast)
 
-# design 4.2: exactly these Sparkle keys, with these values (feed and key filled in).
+# phase 3c design, "묶기": exactly these Sparkle keys, with these values (feed and key filled in).
 SPARKLE_KEYS = {
     "SUFeedURL": None,
     "SUPublicEDKey": None,

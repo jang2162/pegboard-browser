@@ -1,5 +1,5 @@
-//! `pegboard relay stdio` (design 6.11): the relay's allow-list and caps between ssh's
-//! standard input and output and this machine's daemon. One request line, one answer line;
+//! `pegboard relay stdio` (phase 4 design, "SSH 보조 전송"): the relay's allow-list and caps between
+//! ssh's standard input and output and this machine's daemon. One request line, one answer line;
 //! 4 MiB a line; it ends with its input. No account needed.
 
 use super::audit::Audit;

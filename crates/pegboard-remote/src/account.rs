@@ -1,6 +1,6 @@
-//! A member's account, from the client's side (design 6.4, 6.9): logging in (as the first
-//! device with a bootstrap code, or by pairing), approving newcomers, keeping the verified
-//! log, and the log entries a person makes (remove, grant, rename).
+//! A member's account, from the client's side (phase 4 design, "짝짓기와 부트스트랩", "클라이언트"): logging in
+//! (as the first device with a bootstrap code, or by pairing), approving newcomers, keeping the
+//! verified log, and the log entries a person makes (remove, grant, rename).
 //!
 //! Every decision is made on the log this member verified from its pinned root. What the
 //! server says besides (presence, the newcomer's address) is shown, never trusted.
@@ -396,6 +396,7 @@ async fn handshake(ws: &mut Ws, p: &mut Pairing, wait: Duration) -> Result<(), R
 
 /// Joins an account as a newcomer: a new device (`pegboard login` without a bootstrap code)
 /// or a relay (`pegboard relay enroll`). `show_code` gets the code to show the person.
+// What the two callers (`login`, `relay enroll`) choose; each value is used once.
 #[allow(clippy::too_many_arguments)]
 pub async fn join(
     home: &Path,
@@ -482,7 +483,7 @@ pub async fn join(
     Ok(remote)
 }
 
-/// What the approving person is shown (design 4.3 T8).
+/// What the approving person is shown (phase 4 design, "위협과 대응", T8).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApproveRequest {
     pub kind: Kind,
@@ -682,13 +683,14 @@ pub async fn approve(
     let _ = tokio::time::timeout(Duration::from_secs(10), ws.next()).await;
     let _ = ws.close(None).await;
     // A new relay: the phase 5 defaults for the approver, as their own grant behind the
-    // version gate (design S4; review of task 2, I1). The relay reports its rules when it
+    // version gate (phase 5 design, S4). The relay reports its rules when it
     // first reads the log, right after joining.
     let defaults = hello.kind == Kind::Relay
         && grant_phase5_defaults(home, &api, &mut st, &id, Duration::from_secs(20))
             .await
             .is_ok();
-    // The newcomer gets the account key, so it can read the synced settings (design 6.4.3).
+    // The newcomer gets the account key, so it can read the synced settings (phase 5 design, "계정
+    // 키").
     crate::settings::wrap_after_add(home, &api, &mut st, Duration::from_secs(20)).await;
     Ok(Approved::Added {
         kind: hello.kind,
@@ -742,8 +744,8 @@ pub async fn remove(
     })
     .await?;
     tell_relays(&api, &st, &after, &entries).await;
-    // A new key epoch and the settings sealed again (design 6.4.3). A failure is said, and
-    // made good by the account role of a running daemon (or the next settings change): no
+    // A new key epoch and the settings sealed again (phase 5 design, "계정 키"). A failure is said,
+    // and made good by the account role of a running daemon (or the next settings change): no
     // settings are logged on a stale epoch.
     if let Err(e) = crate::settings::rotate_after_remove(home, &api, &mut st).await {
         eprintln!(
@@ -755,8 +757,8 @@ pub async fn remove(
 }
 
 /// After taking access away, this device opens a stream to each connected relay it may
-/// use: the handshake carries its head, so a relay the server did not tell (design 11,
-/// "tail hiding") fetches the log, and when the server keeps it from the relay, this device
+/// use: the handshake carries its head, so a relay the server did not tell (phase 4 design, "남는
+/// 위험", "tail hiding") fetches the log, and when the server keeps it from the relay, this device
 /// brings the entries itself inside the end-to-end channel; the relay then closes what it
 /// must. Failures change nothing.
 pub async fn tell_relays(

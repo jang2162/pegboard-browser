@@ -1,4 +1,4 @@
-//! One end-to-end stream from this device to a relay (design 6.6, 6.9): a WebSocket
+//! One end-to-end stream from this device to a relay (phase 4 design, "터널", "클라이언트"): a WebSocket
 //! through the server, Noise IK to the relay's key from the verified log, then core API
 //! requests and answers sealed in records.
 
@@ -55,8 +55,8 @@ fn major_minor(v: &str) -> String {
     v.split(['.', '-']).take(2).collect::<Vec<_>>().join(".")
 }
 
-/// Whether a relay of version `theirs` can serve this client (design 6.9: the core API types
-/// refuse unknown fields, so the major and minor versions must agree).
+/// Whether a relay of version `theirs` can serve this client (phase 4 design, "클라이언트": the core API
+/// types refuse unknown fields, so the major and minor versions must agree).
 pub fn versions_agree(ours: &str, theirs: &str) -> bool {
     major_minor(ours) == major_minor(theirs)
 }
@@ -110,7 +110,7 @@ impl Stream {
         Self::open_channel(api, verified, head, entries, relay, version, Channel::Core).await
     }
 
-    /// [`Stream::open_with`] on `channel` (phase 5 design 6.3): the relay judges the channel
+    /// [`Stream::open_with`] on `channel` (phase 5 design, "수준과 채널"): the relay judges the channel
     /// named inside the handshake by this device's levels in its verified log.
     pub async fn open_channel(
         api: &ServerApi,
@@ -357,7 +357,7 @@ async fn recv(ws: &mut Ws) -> Option<ClientFrame> {
 
 // ---- the blocking face the CLI and MCP use ----
 
-/// Where a command goes (design 6.9).
+/// Where a command goes (phase 4 design, "클라이언트").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Local,
@@ -523,7 +523,8 @@ impl RemoteCore {
 
 /// What the CLI, the MCP server and the daemon's account role do before each new stream:
 /// the log again (access taken away since is seen), then the stream on `channel`, bringing a
-/// relay kept behind the entries it lacks (`log_withheld`, design 3a-1). The verified log.
+/// relay kept behind the entries it lacks (`log_withheld`, phase 5 design, item 3a-1). The verified
+/// log.
 pub async fn open_after_sync(
     home: &std::path::Path,
     api: &ServerApi,

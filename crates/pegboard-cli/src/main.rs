@@ -415,7 +415,7 @@ fn main() {
     std::process::exit(code);
 }
 
-/// The legacy home's message when its daemon still runs (design 4.8).
+/// The legacy home's message when its daemon still runs (phase 3c design, "pegboard 홈 나누기").
 const LEGACY_DAEMON_RUNNING: &str =
     "an older pegboard daemon is running; quit Pegboard and try again";
 

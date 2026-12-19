@@ -1,4 +1,4 @@
-//! `pegboard-server` (design 6.5, K14): accounts, key-signed tokens, the account log, the
+//! `pegboard-server` (phase 4 design, "서버", K14): accounts, key-signed tokens, the account log, the
 //! pairing rendezvous and the tunnel broker. It connects members and keeps the log; it
 //! cannot sign log entries, read pairing codes or open the end-to-end channel.
 
@@ -69,7 +69,7 @@ pub struct Config {
     pub timings: Timings,
 }
 
-/// Times the tunnel and pairing use (design 8); the tests shorten them.
+/// Times the tunnel and pairing use (phase 4 design, "만드는 쪽에 맡긴 것과 정한 값"); the tests shorten them.
 #[derive(Clone, Copy, Debug)]
 pub struct Timings {
     /// How often the server pings a WebSocket.
@@ -243,7 +243,7 @@ impl App {
         false
     }
 
-    /// A removed member loses its tokens, sockets and streams at once (design 6.5).
+    /// A removed member loses its tokens, sockets and streams at once (phase 4 design, "서버").
     pub fn kick(&self, account: i64, member: &MemberId, ip: &str) {
         if self.hides_removals() {
             return;

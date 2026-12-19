@@ -23,7 +23,7 @@ pub const FILE: &str = "relay-sessions.json";
 /// Recordings remembered (the oldest are forgotten first).
 pub const MAX_ORIGINS: usize = 4096;
 /// Recordings remembered for one device: its newest. 20 members of an account at most
-/// (design 3a-16) stay within `MAX_ORIGINS`, so one device's sessions never push out
+/// (phase 5 design, item 3a-16) stay within `MAX_ORIGINS`, so one device's sessions never push out
 /// another's (only those of devices gone from the account can be).
 pub const MAX_PER_DEVICE: usize = 200;
 /// The largest file read; a bigger one is not read (nothing remembered).

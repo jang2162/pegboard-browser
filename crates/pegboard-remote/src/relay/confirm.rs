@@ -1,10 +1,11 @@
-//! The `confirm` channel (design S13, 6.7): the relay subscribes to its daemon's
+//! The `confirm` channel (phase 5 design, S13, "원격 확인"): the relay subscribes to its daemon's
 //! confirmations of the stream's device (`confirm.subscribe {origin: "d_…"}`, a socket
 //! connection of its own, opened at the device's first message), so the daemon counts the
 //! device as a responder for its own sessions only, and passes on only those of sessions the
 //! device made through this relay (checked again here). A device has one confirm stream on
-//! a relay: a new one replaces the old (design 3a-53). The device answers with `confirm.respond {confirmId, answer}`; the
-//! daemon gets it with `by: "remote:<device ID>"`, made here.
+//! a relay: a new one replaces the old (phase 5 design, item 3a-53). The device answers with
+//! `confirm.respond {confirmId, answer}`; the daemon gets it with `by: "remote:<device ID>"`, made
+//! here.
 //!
 //! To the device: `confirm.pending` (a `ConfirmRequired`: what the 3b window shows, the
 //! session, `expiresAt`) and `confirm.gone {confirmId, outcome}` notices, and the answers to

@@ -1,4 +1,4 @@
-//! `pegboard relay run` as its own process (task 10): it connects out and listens on no
+//! `pegboard relay run` as its own process: it connects out and listens on no
 //! port. Needs no browser.
 
 use pegboard_remote::account;
@@ -331,7 +331,7 @@ async fn browser_list_shows_log_members_and_server_presence() {
 }
 
 /// `--browser ssh://…` through a stand-in `ssh` on PATH that checks its arguments and runs
-/// the "remote" `pegboard relay stdio` here, with a fake daemon behind it (task 13).
+/// the "remote" `pegboard relay stdio` here, with a fake daemon behind it.
 #[tokio::test(flavor = "multi_thread")]
 async fn ssh_browser_runs_relay_stdio_with_the_relays_filter() {
     let dir = tempfile::Builder::new()

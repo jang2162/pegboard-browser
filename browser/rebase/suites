@@ -1,7 +1,7 @@
-# The test machine's standard suites (remote-test.sh, phase 3d design 5.5): one per line,
+# The test machine's standard suites (remote-test.sh, phase 3d design, "시험 기기에서 시험"): one per line,
 #   <name> | <time limit in seconds> | <environment> | <cargo test arguments>
 # {app} is the app under test on the test machine. Words may hold only A-Z a-z 0-9 _ = : { } . / -
-# fork-core: phase 3c task 12's fork regression (pegboard-core, with e2e_updater and e2e_branding:
+# fork-core: the fork regression (pegboard-core, with e2e_updater and e2e_branding:
 # the app must be packaged with PEGBOARD_DEV_SPARKLE=1). fork-cli: the CLI suite with the fork as
 # the daemon's browser. (The other pegboard-cli suites play the human through a stock Chrome's
 # DevToolsActivePort, which the fork does not write: they belong to the stock configuration.)

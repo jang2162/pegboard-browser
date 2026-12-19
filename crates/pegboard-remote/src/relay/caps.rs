@@ -21,7 +21,7 @@ struct File {
     remote: Caps,
 }
 
-/// The limits (defaults: design 8).
+/// The limits (defaults: phase 4 design, "만드는 쪽에 맡긴 것과 정한 값").
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Caps {
@@ -46,14 +46,14 @@ pub struct Caps {
     /// Whether a remote session may ask not to expire when idle.
     pub allow_no_expire: bool,
     /// Whether devices holding `credential.provide` (and `screen.view`) may open the
-    /// `credential` channel for login help (phase 5 design 9, question 5: on with the level,
-    /// this machine may turn it off). Like the whole file it is read when the relay starts:
+    /// `credential` channel for login help (phase 5 design, "사용자에게 물은 것", question 5: on with the
+    /// level, this machine may turn it off). Like the whole file it is read when the relay starts:
     /// turning it off takes effect once the relay restarts (`pegboard relay uninstall` and
     /// `install`, or a new `relay run`); `credential` streams already open stay until then.
     pub allow_login_help: bool,
     /// Whether a remote session's confirmation also shows on this machine's screen besides
     /// the device that made the session (phase 5 S13). Only `true` is accepted until the
-    /// daemon reads it (phase 5 task 8): `false` is refused as a setting error rather than
+    /// daemon reads it: `false` is refused as a setting error rather than
     /// quietly ignored.
     pub confirm_on_relay_screen: bool,
 }
@@ -131,7 +131,7 @@ pub fn load_from(path: &Path) -> Result<Caps, String> {
 }
 
 /// `relay.toml`'s caps narrowed by what the account's synced settings say about this relay
-/// (design 6.4.2): profiles both allow, classes either denies, the fewer sessions.
+/// (phase 5 design, "조이는 방향"): profiles both allow, classes either denies, the fewer sessions.
 pub fn with_synced(caps: &Caps, synced: Option<&pegboard_core::sync::SyncCaps>) -> Caps {
     let mut c = caps.clone();
     let Some(s) = synced else { return c };

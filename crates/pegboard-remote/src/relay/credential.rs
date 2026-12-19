@@ -1,8 +1,8 @@
-//! The `credential` channel (design 6.9): login help. It needs `credential.provide` and
-//! `screen.view`, and this machine may turn it off (`allow_login_help = false` in
-//! relay.toml: the channel does not open). Its messages come in phase 5 task 12; until then
-//! `assist.begin` checks its session's origin and, like the rest, answers as an unknown
-//! method.
+//! The `credential` channel (phase 5 design, "원격 로그인 도움"): login help. It needs
+//! `credential.provide` and `screen.view`, and this machine may turn it off
+//! (`allow_login_help = false` in relay.toml: the channel does not open). Its messages are not made
+//! yet (phase 5c); until then `assist.begin` checks its session's origin and, like the rest,
+//! answers as an unknown method.
 
 use super::channels::{own_session, Ctx};
 use super::filter::unknown_method;

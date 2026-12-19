@@ -349,7 +349,7 @@ pub fn list_files(dir: &Path) -> Vec<FileInfo> {
     files
 }
 
-/// The most `files.get` returns (as the MCP's screenshot images, design 6.10).
+/// The most `files.get` returns (as the MCP's screenshot images, phase 4 design, "코어 변경").
 pub const MAX_FILE_GET: u64 = 5 * 1024 * 1024;
 
 /// Whether `name` names a file directly inside a directory: one path component, not `.` or
@@ -532,7 +532,7 @@ struct Policy {
     clipboard_generation: u64,
     /// The profile may carry a clipboard denial in Chrome: set since a denial was set and
     /// until it was lifted by a reset. Closing (or losing) the connection does not lift it
-    /// (Task 7, measured), so a profile whose connection was lost is reset anew.
+    /// (measured on a real browser), so a profile whose connection was lost is reset anew.
     clipboard_maybe_denied: bool,
 }
 
@@ -787,8 +787,8 @@ impl Downloads {
             ),
         };
         if let Some(conn) = held {
-            // Closing the connection alone did not lift the denial when measured (second
-            // machine, Task 7: a session allowing the clipboard after denied ones could not
+            // Closing the connection alone did not lift the denial when measured on a
+            // real browser (a session allowing the clipboard after denied ones could not
             // write); the permissions are reset explicitly first, which Chrome takes only
             // while the profile is the default context (E).
             self.inner
@@ -1343,13 +1343,12 @@ impl Inner {
     }
 
     /// Cancels a download of the agent profile `context`. Chrome takes a context id only for
-    /// the profile that is the default context (measured for cancelling too, Task 5 runs at
-    /// cb39d0c and a2ced1c). A page can start this path at will, so when the cancel is
-    /// refused nothing more is tried: the only measured way to make the profile the default
-    /// is activating one of its tabs, which brings a window forward and can take the keys
-    /// the human is typing (a background tab is refused too). The download then runs on
-    /// into staging, within the profile's running cap, and is deleted when it ends (or by
-    /// the sweeper). Each outcome is counted (`cancel_counts`) and logged.
+    /// the profile that is the default context (measured for cancelling too). A page can start this
+    /// path at will, so when the cancel is refused nothing more is tried: the only measured way to
+    /// make the profile the default is activating one of its tabs, which brings a window forward
+    /// and can take the keys the human is typing (a background tab is refused too). The download
+    /// then runs on into staging, within the profile's running cap, and is deleted when it ends (or
+    /// by the sweeper). Each outcome is counted (`cancel_counts`) and logged.
     async fn cancel(&self, guid: &str, context: &str) {
         if !self.agents.is_agent(context) {
             return;

@@ -1,8 +1,6 @@
 # pegboard-browser 로드맵
 
-- 작성일: 2026-11-10
-- 상태: 사용자 승인 (2026-11-10). 0단계 검증 결과에 따라 고친다.
-- 포크 시점은 결정됐다(2026-11-10): 로컬 MVP 다음, 3단계.
+단계의 범위와 남은 일을 적는다. 측정값은 [spike-findings.md](./spike-findings.md), 설계와 계획은 `plans/` 에 있다.
 
 ## 순서를 정한 원칙
 
@@ -18,22 +16,22 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 |---|---|---|
 | 0 | 검증 스파이크 | 제품 없음. 미확인 가정 13개의 답 |
 | 1 | 로컬 MVP | 순정 Chromium에서 세션 생성, 탭그룹 격리, CLI로 제어, 동작 로그 |
-| 2 | MCP와 녹화 | 2a: MCP 서버와 세션 정책(완료). 2b: 화면 녹화와 재생(자동 시험 완료, 수동 확인 대기) |
-| 3 | Chromium 포크 v1 | 설치 가능한 Pegboard 브라우저 (macOS), 자동 업데이트. 3a(포크 뼈대), 3b(화면 패치), 3c(배포) 완료. 3d 남음 |
+| 2 | MCP와 녹화 | MCP 서버와 세션 정책(2a), 화면 녹화와 재생(2b). 남은 것: 사람 확인 |
+| 3 | Chromium 포크 v1 | 설치 가능한 Pegboard 브라우저 (macOS), 자동 업데이트. 남은 것: 다음 주 버전으로 올리기(3d) |
 | 3-2 | 북마크 프로필 | 북마크바 왼쪽 선택기로 북마크 묶음 전환 |
 | 3-3 | 내장 Pegboard 화면 | 주소 없이 브라우저 안에서 세션, 기록과 녹화 재생, 확인, 설정을 보는 화면 |
-| 4 | 릴레이와 호스팅 서버 | 원격 머신의 브라우저에 세션을 만들고 제어. 구현과 자동 시험 완료, 두 기기 실측·사람 확인·실제 배포 남음 |
-| 5 | 설정 동기화와 원격 편의 | Pegboard 설정 동기화, 원격 녹화 열람, 원격 화면 보기. 5a(동기화, 원격 녹화·확인, 기기 화면) 구현·자동 시험·두 기기 사람 확인 완료, canary 5(`156.0.8078.157-pb.5`, 2026-12-17)로 냄. 5b·5c 남음 |
+| 4 | 릴레이와 호스팅 서버 | 원격 머신의 브라우저에 세션을 만들고 제어. 남은 것: 두 기기 실측과 사람 확인, 실제 배포 |
+| 5 | 설정 동기화와 원격 편의 | Pegboard 설정 동기화, 원격 녹화 열람, 원격 화면 보기. 5a(동기화, 원격 녹화·확인, 기기 화면)는 canary `156.0.8078.157-pb.5`부터 들어 있다. 남은 것: 5b(원격 화면), 5c(로그인 도움) |
 | 6 | 브라우저 동기화 | 북마크, 방문 기록, 탭, 확장 프로그램, 환경설정이 기기 사이에 동기화 |
-| 7 | 확장과 강화 | 추가 OS, 팀 권한(터널 종단 간 암호화는 4단계로 당겼다) |
+| 7 | 확장과 강화 | 추가 OS, 팀 권한 |
 
 ---
 
 ## 0단계. 검증 스파이크
 
-**완료 (2026-11-10)**: 가정 13개 모두 판정했다. 맞다 7, 조건부 5, 목록 작성 1, 틀리다 0. 1단계 착수 조건(A1, A2, A5, A11)을 충족한다. 설계 변경 9건을 architecture.md에 반영했다. 미실시 항목(화면 잠금, 설정 누출 등)은 1단계 할 일로 넘겼다. 결과는 [spike-findings.md](./spike-findings.md).
+**상태**: 끝났다. 가정마다의 판정은 [architecture.md 「미확인 가정 모음」 절](./architecture.md#12-미확인-가정-모음), 근거는 [spike-findings.md](./spike-findings.md).
 
-**목적**: [architecture.md 12절](./architecture.md#12-미확인-가정-모음)의 가정 A1~A13에 답한다(A14, A15는 3단계 전 조사에서). 버릴 코드다.
+**목적**: [architecture.md 「미확인 가정 모음」 절](./architecture.md#12-미확인-가정-모음)의 가정 A1~A13에 답한다(A14, A15는 3단계 전 조사에서). 버릴 코드다.
 
 **할 일**
 
@@ -56,7 +54,7 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 
 ## 1단계. 로컬 MVP (포크 없음)
 
-**완료 (2026-11-13)**: 구현과 자동 시험은 끝났고 수동 확인 9개(M1~M7, M8, M8b)를 수행했다(데스크톱을 조작하는 에이전트가 수행, 결과는 [phase1-manual-checks.md](./phase1-manual-checks.md)). 8개는 기대대로였다. M5(다운로드 경로)에서 에이전트가 받은 파일이 macOS 사용자의 `~/Downloads`에 생기는 것을 발견했고, 에이전트 프로필의 다운로드를 막아 고쳤다(자동 시험 `agent_download_writes_no_file` 외 3개). 그 밖에 남은 것: M2는 전체 화면 Space로만 확인했다(창 모드로 두 번째 일반 데스크탑에 둔 경우는 하지 않았다). M8b의 타이핑은 사람이 아니라 합성 키 입력이었다.
+**상태**: 끝났다. 사람 확인은 [phase1-manual-checks.md](./phase1-manual-checks.md). 확인하지 못한 것: 창 모드로 두 번째 일반 데스크탑에 둔 경우(M2), 합성이 아닌 사람의 실제 타이핑(M8b).
 
 **목적**: 핵심 고리 하나를 끝까지 잇는다. 에이전트가 세션을 만들고, 탭그룹 안에서만 작업하고, 그 기록이 남는다.
 
@@ -75,12 +73,12 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 10. 세션 수명 처리: 세션을 붙인 직후 `stream disable`, 종료 때 `pegboardd`가 탭을 닫는다. 정책 판정은 `pegboardd`가 한다(2단계에서 확장).
 11. 0단계에서 못 한 확인: 화면 잠금과 다른 데스크톱 공간에서의 동작, 브라우저 설정과 다운로드 경로의 프로필 간 누출.
 
-**동작하는 것** (각 줄 끝: 자동 시험 / 수동 확인 대기)
-- `pegboard session create --name "조사"`를 실행하면 에이전트 프로필의 창에 "조사" 탭그룹이 생긴다. → 자동 시험: `create_opens_group_in_agent_window`, `two_sessions_with_the_same_name_get_separate_groups`(e2e_session), `full_flow`(e2e_cli). 화면 잠금, 다른 공간, 절전 중의 동작은 수동 확인 M1~M3에서 기대대로였다(2026-11-13).
+**동작하는 것** (각 줄 끝: 자동 시험)
+- `pegboard session create --name "조사"`를 실행하면 에이전트 프로필의 창에 "조사" 탭그룹이 생긴다. → 자동 시험: `create_opens_group_in_agent_window`, `two_sessions_with_the_same_name_get_separate_groups`(e2e_session), `full_flow`(e2e_cli). 화면 잠금, 다른 공간, 절전 중의 동작은 수동 확인 M1~M3에서 기대대로였다.
 - `pegboard --session s_x open ...`, `snapshot -i`, `click @e1`, `fill @e2 ...`가 그 탭그룹 안에서 동작한다. → 자동 시험: `drives_the_session_tab`(e2e_runner), `full_flow`. 가려진 탭에서의 속도는 `hidden_session_tab_click_is_fast`, `session_tab_stays_responsive_when_hidden`.
-- 세션 두 개를 동시에 돌려도 서로의 탭이 보이지 않는다. 사람 프로필의 탭과 로그인 상태는 에이전트에게 닿지 않는다. → 자동 시험: 격리 시험 묶음 e2e_isolation의 `agent_cannot_list_or_switch_to_human_tabs`, `agent_cannot_read_human_cookies_or_storage`, `new_tabs_always_open_in_the_agent_profile`, `sessions_in_one_profile_share_cookies_but_not_tabs`, `agent_cannot_reach_other_sessions_tabs_by_id`, `session_cannot_use_another_sessions_handle`, `escape_flags_and_commands_are_refused`, `agent_actions_do_not_change_the_humans_active_tab`(브라우저 안의 활성 탭과 `hasFocus`만 증명, OS 포커스는 M8b), `stream_port_is_closed_for_every_session`, e2e_isolated_world의 `universal_access_isolated_world_cannot_escape`, e2e_proxy의 `browser_level_cookie_read_is_refused_and_page_level_is_scoped`와 `created_tab_lands_in_agent_profile_even_when_human_window_is_active`("사람 창이 마지막 활성" 전제는 Chrome을 다시 실행해 새 사람 창을 여는 방식으로 만들고 컨텍스트 없는 `createTarget`으로 확인한다. 사람의 실제 클릭은 M8), `tab_created_in_another_context_is_refused`(프록시가 다른 프로필에 생긴 탭을 거부함). 사람이 탭그룹 사이로 탭을 끄는 경우(M6), 에이전트 창 닫기(M7), 사람 창 클릭 뒤의 `tab new`(M8), 에이전트 동작 중 맨 앞 앱(M8b)은 수동 확인에서 기대대로였다(2026-11-13).
+- 세션 두 개를 동시에 돌려도 서로의 탭이 보이지 않는다. 사람 프로필의 탭과 로그인 상태는 에이전트에게 닿지 않는다. → 자동 시험: 격리 시험 묶음 e2e_isolation의 `agent_cannot_list_or_switch_to_human_tabs`, `agent_cannot_read_human_cookies_or_storage`, `new_tabs_always_open_in_the_agent_profile`, `sessions_in_one_profile_share_cookies_but_not_tabs`, `agent_cannot_reach_other_sessions_tabs_by_id`, `session_cannot_use_another_sessions_handle`, `escape_flags_and_commands_are_refused`, `agent_actions_do_not_change_the_humans_active_tab`(브라우저 안의 활성 탭과 `hasFocus`만 증명, OS 포커스는 M8b), `stream_port_is_closed_for_every_session`, e2e_isolated_world의 `universal_access_isolated_world_cannot_escape`, e2e_proxy의 `browser_level_cookie_read_is_refused_and_page_level_is_scoped`와 `created_tab_lands_in_agent_profile_even_when_human_window_is_active`("사람 창이 마지막 활성" 전제는 Chrome을 다시 실행해 새 사람 창을 여는 방식으로 만들고 컨텍스트 없는 `createTarget`으로 확인한다. 사람의 실제 클릭은 M8), `tab_created_in_another_context_is_refused`(프록시가 다른 프로필에 생긴 탭을 거부함). 사람이 탭그룹 사이로 탭을 끄는 경우(M6), 에이전트 창 닫기(M7), 사람 창 클릭 뒤의 `tab new`(M8), 에이전트 동작 중 맨 앞 앱(M8b)은 수동 확인에서 기대대로였다.
 - 세션에서 한 동작이 `actions.jsonl`에 남고 `pegboard recording show`로 읽을 수 있다. → 자동 시험: `every_command_is_logged_with_url_and_outcome`, `password_text_never_reaches_the_log`와 가림 시험들(e2e_actionlog), `full_flow`.
-- `pegboard profile create work`로 프로필을 만들고 `session create --profile work`로 그 프로필의 창에서 세션을 연다. 기본 프로필과 로그인 상태가 섞이지 않는다. → 자동 시험: `named_profile_is_isolated_from_default`(e2e_session), `sessions_in_different_profiles_share_nothing`(e2e_isolation). 설정은 수동 확인 M4에서 새지 않았다(2026-11-13). 다운로드 경로는 M5에서 기대와 달랐다: 받은 파일이 사람이 쓰는 `~/Downloads`에 생긴다.
+- `pegboard profile create work`로 프로필을 만들고 `session create --profile work`로 그 프로필의 창에서 세션을 연다. 기본 프로필과 로그인 상태가 섞이지 않는다. → 자동 시험: `named_profile_is_isolated_from_default`(e2e_session), `sessions_in_different_profiles_share_nothing`(e2e_isolation). 설정은 수동 확인 M4에서 새지 않았다. 다운로드 경로는 나뉘지 않아 데몬이 다운로드를 맡는다(2a).
 - macOS에서만.
 
 **아직 안 되는 것**: MCP, 화면 녹화, 정책, 사람이 평소 쓰는 브라우저로서의 사용(순정 Chromium이라), 원격.
@@ -95,10 +93,10 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 
 **목적**: 에이전트가 실제로 붙어 쓸 수 있는 인터페이스와, 작업을 되돌아볼 수 있는 기록을 갖춘다.
 
-2단계는 커서 둘로 나눴다(사용자 결정, 2026-11-13): **2a**는 MCP와 세션 정책, **2b**는 화면 녹화와 재생. 프로필 복사(아래 10번)는 로그인 정보를 복제하는 일이라 따로 설계하기로 하고 2b 뒤로 미뤘다.
+둘로 나눈다(사용자 결정): **2a**는 MCP와 세션 정책, **2b**는 화면 녹화와 재생. 프로필 복사(아래 10번)는 로그인 정보를 복제하는 일이라 2b 뒤에 따로 설계한다.
 
 **할 일** (괄호는 맡은 단계)
-1. `pegboard mcp`: Pegboard 고유 도구와 브라우저 동작 도구. 도구 묶음 선택. (2a. 동작 도구는 agent-browser의 것을 중계하지 않고 허용 명령 문법에서 생성한다: architecture.md 7절)
+1. `pegboard mcp`: Pegboard 고유 도구와 브라우저 동작 도구. 도구 묶음 선택. (2a. 동작 도구는 agent-browser의 것을 중계하지 않고 허용 명령 문법에서 생성한다: architecture.md 「CLI와 MCP」 절)
 2. CLI와 MCP 동등성 시험: 같은 코어 API를 거치는지, 결과가 같은지. (2a)
 3. 화면 녹화: 탭별 화면 캡처, 변화 프레임 저장, 색인. (2b)
 4. 탐색 기록, 사람 개입 감지. (2b)
@@ -111,21 +109,20 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 
 ### 2a. MCP와 세션 정책
 
-**자동 시험 완료 (2026-11-14)**. 설계는 [plans/2026-11-13-phase2a-mcp-and-policy-design.md](./plans/2026-11-13-phase2a-mcp-and-policy-design.md), 실행 계획은 [plans/2026-11-13-phase2a-mcp-and-policy.md](./plans/2026-11-13-phase2a-mcp-and-policy.md). 손으로 하는 확인 N1~N4([phase2a-manual-checks.md](./phase2a-manual-checks.md))는 아직 하지 않았다.
+**남은 것**: 사람 확인 N1~N4([phase2a-manual-checks.md](./phase2a-manual-checks.md)). 설계는 [plans/2026-11-13-phase2a-mcp-and-policy-design.md](./plans/2026-11-13-phase2a-mcp-and-policy-design.md), 실행 계획은 [plans/2026-11-13-phase2a-mcp-and-policy.md](./plans/2026-11-13-phase2a-mcp-and-policy.md).
 
 **동작하는 것** (각 줄 끝: 자동 시험)
 - MCP 클라이언트 설정에 `pegboard mcp`를 넣으면 셸 없는 에이전트가 세션을 만들고 브라우저를 조종하고 자기 세션의 기록을 읽는다. 서버가 끝나면 자기가 만든 세션을 닫는다. → e2e_mcp의 `mcp_starts_the_daemon_and_creates_a_session`, `sessions_are_closed_when_stdin_closes`, `sessions_are_closed_on_sigterm`, `sessions_are_closed_on_sigint_and_sighup`, `a_client_that_stops_reading_still_ends_on_sigterm`, `stdin_end_during_a_running_call_ends_the_server`, `requests_written_before_stdin_closes_are_all_answered` 외.
 - MCP 명령은 CLI와 같은 길(`daemon::run_command`)을 가고 같은 입력이 거부된다. → e2e_mcp의 `cli_and_mcp_run_the_same_command_the_same_way`, `the_same_inputs_are_rejected_by_both`, `the_session_policy_applies_to_mcp_actions`, `secrets_typed_over_mcp_are_redacted_like_the_cli`, `page_text_carries_boundary_markers`, `screenshot_returns_an_image`, `downloads_are_told_in_mcp_results`.
-- 세션마다 정책이 붙고 에이전트는 넓히지 못한다(`state`, `upload`, `clipboard`는 기본 거부). → pegboard-cli e2e_policy의 `state_commands_need_allow_state`, `deny_eval_blocks_eval_and_wait_fn`, `second_session_cannot_widen_a_pinned_profile`, `upload_needs_allow_and_a_directory`, `upload_cannot_reach_outside_the_directory` 외. e2e_mcp의 `server_policy_is_attached_to_every_session`, `adopted_session_keeps_its_own_wider_policy`.
+- 세션마다 정책이 붙고 에이전트는 넓히지 못한다(`state`, `upload`는 사람에게 묻고 `clipboard`는 기본 거부). → pegboard-cli e2e_policy의 `state_commands_need_allow_state`, `deny_eval_blocks_eval_and_wait_fn`, `second_session_cannot_widen_a_pinned_profile`, `upload_needs_allow_and_a_directory`, `upload_cannot_reach_outside_the_directory` 외. e2e_mcp의 `server_policy_is_attached_to_every_session`, `adopted_session_keeps_its_own_wider_policy`.
 - 주소 규칙: 자기 포트는 늘 닫히고, 사설망은 열어야 열리고, 허용목록을 걸면 그 밖으로 나가지 못한다. → pegboard-cli e2e_policy의 `own_ports_are_never_reachable`, `private_network_is_closed_unless_allowed`, `public_name_resolving_to_a_private_address_is_blocked`, `redirect_to_private_address_is_blocked`, `allow_domain_closes_everything_else_including_localhost`, `pages_from_a_public_address_get_the_csp`, `workers_follow_the_rules_task_2_established` 외. pegboard-core e2e_policy의 `agent_cannot_turn_the_guard_off`, `the_human_profile_is_untouched`, `commands_are_refused_while_the_guard_is_down`, `created_tabs_wait_for_the_guard` 외.
 - 다운로드는 시작한 탭의 세션 파일 디렉터리로만 가고 한도를 넘거나 세션을 알 수 없으면 지워진다. → pegboard-cli e2e_policy의 `download_lands_in_the_session_files_dir_only`, `deny_download_writes_no_file_anywhere`, `oversized_download_is_dropped_and_reported`, pegboard-core e2e_policy의 `a_running_download_over_the_limit_is_cancelled`, `download_policy_is_reapplied_after_its_connection_drops` 외, e2e_isolation의 `agent_download_writes_no_file`, `unattributed_download_is_deleted`.
 - 클립보드는 허용하지 않은 세션에서 읽기도 쓰기도 막힌다. → pegboard-core e2e_clipboard의 `agent_cannot_write_the_clipboard_by_default`, `agent_cannot_read_the_clipboard_by_default`, `allow_clipboard_opens_it`, `new_tabs_popups_and_frames_are_covered`, `agent_scripts_cannot_run_before_the_shield`, `document_open_and_write_do_not_remove_the_shield` 외.
 - 쉬는 세션(마지막 명령 뒤 1시간)은 닫힌다. → e2e_cli의 `idle_session_is_closed_after_the_expiry`.
 - 격리 시험 묶음의 MCP 판: MCP 도구만 가진 에이전트가 사람 프로필, 다른 서버나 사람의 세션, 세션 밖의 브라우저, 더 넓은 정책, 토큰에 닿지 못한다. 시험마다 새 브라우저를 띄우며 이후 모든 단계에서 유지한다. → e2e_mcp_isolation의 `mcp_agent_cannot_list_or_switch_to_human_tabs`, `mcp_agent_cannot_read_human_cookies_or_storage`, `mcp_new_tabs_open_in_the_agent_profile_with_the_human_window_last_active`, `mcp_agent_cannot_reach_another_servers_session`, `mcp_agent_cannot_widen_its_policy`, `mcp_results_and_errors_never_carry_tokens_or_ports`, `mcp_agent_cannot_reach_pegboards_own_ports_or_the_private_network`, `mcp_agent_cannot_write_the_clipboard`, `mcp_download_lands_only_in_the_session_dir`, `killed_mcp_server_leaves_sessions_that_expire`, `mcp_upload_cannot_read_outside_its_upload_dir`, `mcp_page_content_markers_wrap_page_text_and_a_page_cannot_end_the_block`, `mcp_clipboard_denied_session_can_still_run_vitals`, `mcp_server_cannot_drive_a_cli_session_it_did_not_adopt`, `mcp_operator_mode_cannot_drive_other_sessions`.
-- 시험 브라우저: 격리 시험 묶음 말고는 시험 파일 하나가 브라우저 하나를 같이 쓴다(전체 실행의 브라우저 실행이 107번에서 37번으로 줄었다. 2a 작업 1).
+- 시험 브라우저: 격리 시험 묶음 말고는 시험 파일 하나가 브라우저 하나를 같이 쓴다.
 
 **2a가 남긴 것**
-- 확인 요청과 실시간 승인: 2a는 "사람이 세션을 만들 때 열지 않은 것은 거부"다(사용자 결정 D5). 브라우저 승인 창은 3단계(포크)의 일이다. 3b에서 만들었다: `upload`와 `state`의 기본이 묻기가 됐다.
 - `network route`(에이전트의 요청 가로채기): 데몬의 요청 가드와 함께 쓸 규칙을 설계해야 한다.
 - 브라우저 수준 자동 연결을 넘기지 않고 프록시가 흉내 내는 방식(1단계에서 넘어온 것).
 - 데몬이 띄우는 자식 프로세스(agent-browser, Chrome)에 열린 파일 기술자가 새지 않게 정리하기(1단계에서 넘어온 것).
@@ -138,11 +135,10 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 - 재지 않은 클립보드 경로: 오른쪽 클릭 메뉴, 사람의 직접 입력(수동 확인 N1, N2).
 - 탭을 그룹 사이로 끌었을 때 소속: 2a도 "소속은 탭을 따라간다"(사용자 결정 D4)이고, 세션을 닫으면 자기 탭만 닫는다. 그룹을 따라 소속이 바뀌게 할지는 정하지 않았다.
 - 토큰 없는 코어 API(`session list`, 기록 조회, `profile delete`, `browser stop`, 운영자용 `session.info_any`/`close_any`)의 권한 모델: 2a는 데몬에 호출자 구분을 넣지 않고 MCP 서버 프로세스가 구분한다.
-- 기록 보존 기간(2b).
 
 ### 2b. 녹화와 재생
 
-**자동 시험 완료 (2026-11-18), 수동 확인 대기.** 할 일 3, 4, 5, 6, 9. 설계: [2026-11-17-phase2b-recording-design.md](./plans/2026-11-17-phase2b-recording-design.md) (승인 2026-11-17, 만든 그대로 고침 2026-11-18). 실행 계획: [2026-11-17-phase2b-recording.md](./plans/2026-11-17-phase2b-recording.md). 측정: [spike-findings.md](./spike-findings.md) "2b단계 측정". 손으로 하는 확인 P1~P8([phase2b-manual-checks.md](./phase2b-manual-checks.md))은 아직 하지 않았다.
+**남은 것**: 사람 확인 P2~P8([phase2b-manual-checks.md](./phase2b-manual-checks.md)). 할 일 3, 4, 5, 6, 9. 설계: [2026-11-17-phase2b-recording-design.md](./plans/2026-11-17-phase2b-recording-design.md). 실행 계획: [2026-11-17-phase2b-recording.md](./plans/2026-11-17-phase2b-recording.md). 측정: [spike-findings.md](./spike-findings.md) "2b단계 측정".
 
 **동작하는 것** (각 줄 끝: 자동 시험. 실제 브라우저 시험은 `e2e_recording`, `e2e_replay`)
 - 세션을 만들면 설정 없이 세션 탭의 화면이 녹화된다(바뀔 때 초당 최대 2장). 사람 프로필의 탭은 찍히지 않는다. → `screen_frames_are_recorded_by_default`, `the_settled_screen_is_the_last_frame`, `hidden_tab_follows_the_measured_rule`, `human_profile_tab_is_never_recorded`, `session_create_does_not_wait_for_the_recorder`, `a_session_created_during_a_recorder_outage_is_recorded_once_it_ends`.
@@ -159,7 +155,7 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 - 네트워크 본문 기록: 민감 정보가 가장 많다. 메타데이터만 만들었다.
 - 화면 기록 전체를 끄는 사용자 설정: 설계에 없다(블랙박스는 늘 켜짐. 시험은 시험 훅 `test.setScreen`으로 끈다). 필요한지는 쓰면서 정한다.
 - 재지 못한 것: 다른 Space, 화면 잠금, 디스플레이 절전에서의 화면(수동 확인 P3, P4), 사람이 직접 한 입력의 사람 개입 표시(P5), 레티나 화면의 캡처 시간과 크기(P7), 무거운 페이지와 실제 사이트에서의 화면 끄기 규칙(back/forward 캐시 250ms), 실제 브라우저에서 브리지 워커가 다시 뜨는 경로(H9).
-- 2a 클립보드 시험 15개를 두 번째 기계의 클립보드에 텍스트가 아닌 내용이 있어 2b 동안 돌리지 못했다(2b는 클립보드 코드를 바꾸지 않았다). 수동 확인 P8에서 다시 돌린다.
+- 클립보드 시험 15개는 시험 기기의 클립보드에 텍스트가 아닌 내용이 있으면 시작을 거부한다. 수동 확인 P8에서 돌린다.
 - 사람 개입은 시간으로만 가린다(모두 "가능성"). 확실히 가르려면 포크(3단계)에서 브라우저가 입력의 출처를 알려 줘야 한다.
 - 브리지 워커를 되살리는 방법: 강제로 멈춘 워커는 어떤 방법으로도 다시 뜨지 않았다(H9). 3단계의 내장 브리지로 바꾸면 사라지는 문제다.
 - 화면 끄기의 iframe: 주 프레임 주소로만 판정한다. 다른 페이지 안의 iframe까지 끄려면 프레임별 판정이 필요하다.
@@ -170,11 +166,10 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 - 세션이 끝나면 `pegboard recording open`으로 무슨 일이 있었는지 화면과 함께 볼 수 있다. (2b)
 - `session create --temp-profile --from default`로 기본 프로필의 로그인을 가진 채 시작하고, 세션을 닫으면 그 프로필이 사라진다. (2b 뒤)
 
-**아직 안 되는 것**: 설치형 브라우저, 원격, 실시간 승인.
+**아직 안 되는 것**: 설치형 브라우저, 원격.
 
-**수동 확인에서 넘어온 것 (2026-11-13)**
-- (2a에서 고침) 다운로드 경로(M5): 에이전트가 받은 파일이 `~/Downloads`에 확인 창 없이 저장되던 것. 1단계에서 에이전트 프로필의 다운로드를 막았고, 2a에서 다운로드를 시작한 탭의 세션 파일 디렉터리로 받게 했다(README "세션 정책"). 참고: Chrome은 `browserContextId`를 그 시점에 기본 컨텍스트(마지막으로 활성이던 프로필)인 프로필에서만 찾는다. 정책은 건 연결이 닫히면 사라지고, 한 연결은 컨텍스트 하나의 정책만 쥔다. 그래서 프로필마다 데몬 수명 동안 열려 있는 연결을 따로 둔다.
-- (2a에서 고침) `pegboard tab new 'data:...'`이 `about:blank`로 열리던 것. 브리지가 빈 탭을 만든 뒤 CDP로 이동한다(시험 `tab_new_opens_a_data_url`).
+**수동 확인에서 나온 참고**
+- Chrome은 `browserContextId`를 그 시점에 기본 컨텍스트(마지막으로 활성이던 프로필)인 프로필에서만 찾는다. 정책은 건 연결이 닫히면 사라지고, 한 연결은 컨텍스트 하나의 정책만 쥔다. 그래서 프로필마다 데몬 수명 동안 열려 있는 연결을 따로 둔다.
 - 그룹에 탭이 하나뿐이면 사람이 그 탭을 끌 때 그룹 전체가 움직인다(Chrome의 동작). 그룹을 따라 소속을 바꿀지 정할 때 참고한다.
 
 ---
@@ -183,13 +178,18 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 
 **목적**: 사람이 평소에 쓰는 브라우저로 설치할 수 있게 한다. 확장 프로그램으로 우회하던 것을 내장 브리지로 바꾼다.
 
-**나눔 (사용자 결정, 2026-11-21)**: 3a(포크 뼈대: 할 일 1~4) → 3b(화면 패치: 5, 7) → 3c(배포: 8, 9) → 3d(유지: 10~12). 3a는 2026-11-24에 끝났다([3a 설계](./plans/2026-11-21-phase3a-fork-skeleton-design.md), 측정은 [spike-findings.md](./spike-findings.md) "3a 작업 10"). 3a에서 남은 것은 설계 문서의 "열린 항목"에 모았다. 3b는 2026-11-25에 끝났다([3b 설계](./plans/2026-11-25-phase3b-browser-ui-design.md), 측정은 spike-findings.md "3b 작업 6" ~ "3b 작업 11"). 남은 것은 3b 설계 10절 "열린 항목 (3c 이후)"에 모았고, 사람이 직접 보는 확인([phase3b-notes/manual-check.md](./plans/phase3b-notes/manual-check.md))은 2026-11-26에 했다. 3c는 2026-12-02에 끝났다([3c 설계](./plans/2026-11-26-phase3c-release-design.md), 측정은 spike-findings.md "3c 작업 6/7" ~ "3c 작업 14"): 첫 배포 빌드 `156.0.8078.109-pb.1`~`pb.3`을 깃허브 릴리스로 냈고 `pb.3`이 첫 안정판이다. 남은 것은 3c 설계 10절 "열린 항목". 3d는 [3d 설계](./plans/2026-12-02-phase3d-rebase-design.md)와 [3d 계획](./plans/2026-12-02-phase3d-rebase.md)(2026-12-02 작성, 작업 13개, 약 11~12일 어림)이다. 다음 Extended 주 버전은 157이 아니라 160이다(3d 설계 3절).
+**나눔 (사용자 결정)**: 3a(포크 뼈대: 할 일 1~4) → 3b(화면 패치: 5, 7) → 3c(배포: 8, 9) → 3d(유지: 10~12). 남은 것은 3d의 작업 11~13이다. 다음 Extended 주 버전은 157이 아니라 160이다.
 
-**착수 전**: 5절의 [미확인] 항목을 다시 조사한다. 다른 포크들의 패치 관리 방식, 릴리스 주기, 서명과 업데이트 방법. 가정 A14(동기화 엔진 재사용)와 A15(웹 스토어 확장, 비밀번호 관리 확장 동작)도 이때 확인한다.
+| 단계 | 설계 | 열린 항목 |
+|---|---|---|
+| 3a | [포크 뼈대](./plans/2026-11-21-phase3a-fork-skeleton-design.md) | 그 문서의 "열린 항목" |
+| 3b | [화면 패치](./plans/2026-11-25-phase3b-browser-ui-design.md) | 그 문서의 "열린 항목 (3c 이후)" |
+| 3c | [배포](./plans/2026-11-26-phase3c-release-design.md) | 그 문서의 "열린 항목" |
+| 3d | [유지](./plans/2026-12-02-phase3d-rebase-design.md), [계획](./plans/2026-12-02-phase3d-rebase.md) | 계획의 작업 11~13 |
 
 **할 일**
 1. ~~패치 저장소 구조: 버전 고정, `patches/`, `pegboard/`, 적용·빌드 스크립트.~~ 완료(3a, `browser/`).
-2. ~~패치: 브랜딩.~~ 완료(3a). 이름·번들 ID·사용자 데이터 경로. 3b에서 제품 이름 문자열(생성 커밋, 번역 포함)과 아이콘을 더했다. 웹 UI의 로고 그림과 일부 구글 문구는 남았다.
+2. ~~패치: 브랜딩.~~ 완료(3a). 이름·번들 ID·사용자 데이터 경로. 3b에서 제품 이름 문자열(생성 커밋, 번역 포함)과 아이콘을 더했다. 일부 구글 문구는 남았다.
 3. ~~패치: 코어 부트스트랩. 브라우저가 `pegboardd`를 띄우고 파이프 CDP를 넘긴다. 1단계의 "데몬이 부모" 구성을 뒤집는다.~~ 완료(3a). 데몬이 죽으면 1분에 3번까지 다시 띄운다. 3b에서 포기 알림("다시 시작" 버튼)을 더했다.
 4. ~~패치: `Pegboard` CDP 도메인(탭그룹, 에이전트 프로필 관리). 확장 프로그램 판 브리지를 대체한다.~~ 완료(3a). 순정 모드(개발·시험용)는 확장 판을 그대로 쓴다.
 5. ~~패치: 에이전트 탭그룹 표시, 확인 창.~~ 완료(3b). 표시는 탭그룹이 아니라 에이전트 창 전체(테마 색, 창 제목 "Pegboard 에이전트")이고 에이전트 프로필은 프로필 메뉴에서 숨는다. 확인 창은 `upload`, `state`를 그 세션의 에이전트 창에서 묻는다(초점을 가져가지 않는 자식 창, 60초 뒤 거부). 코어 API의 `confirm.*`로도 답할 수 있다. 업스트림 손 패치 증가 0줄.
@@ -197,8 +197,8 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 7. ~~패치: 구글 로그인 UI 정리, 내장 비밀번호 관리자 끄기.~~ 완료(3b). 로그인 허용, 비밀번호 저장 제안, 자동 로그인, 패스키 저장의 기본값을 끈다(사람이 다시 켤 수 있다).
 8. ~~빌드 파이프라인: CI 빌드, 캐시, `pegboard`와 agent-browser 동봉.~~ 완료(3c). CI가 아니라 개발 기기의 `browser/scripts/release.sh`다(서명 키와 업데이트 키가 그 기기의 키체인에만 있다). 배포 빌드 `out/Release`는 증분으로 남는다.
 9. ~~서명, 공증, 설치 패키지, 자동 업데이트, `stable`과 `canary` 채널.~~ 완료(3c). Developer ID 서명과 공증, DMG, Sparkle 2.10.1(EdDSA 서명한 appcast는 `gh-pages`, 파일은 깃허브 릴리스), 앱 메뉴의 "업데이트 확인…"·"업데이트 채널". 업스트림 손 패치 +9줄.
-10. 리베이스 자동화: 새 Extended Stable 태그와 보안 수정 릴리스 감지, 패치 적용 시도, 빌드와 시험, 결과 보고. **만듦(3d 작업 4~8)**: `rebase.sh check`(날마다 launchd), `run`, `adopt`, `remote-test.sh`. 156의 최신 패치 판(.129)으로는 손으로 옮겨 canary 4로 냈다(빌드 약 3시간). 자동화로 실제 판을 옮기는 것은 다음 156 패치 판에서(작업 11). `.157`(2026-12-15)은 160이 이미 Extended에 올라 `run`이 가장 새 판(160)만 받으므로 손으로 옮겨 canary 5로 냈다. 그래서 작업 11의 자동화 실전은 160(작업 12)에서 한다.
-11. 리베이스 예행연습: 다음 주 버전으로 한 번 올려 보고 걸린 시간을 기록한다. 160이 Extended(맥)에 오기를 기다린다(157~159는 Extended가 되지 않는다).
+10. 리베이스 자동화: 새 Extended Stable 태그와 보안 수정 릴리스 감지, 패치 적용 시도, 빌드와 시험, 결과 보고. `rebase.sh check`(날마다 launchd), `run`, `adopt`, `remote-test.sh`. 남은 것: 이 자동화로 실제 판을 옮겨 보기(160에서 한다).
+11. 리베이스 예행연습: 다음 주 버전으로 한 번 올려 보고 걸린 시간을 기록한다. 대상은 160이다(157~159는 Extended가 되지 않는다).
 12. ~~구버전 경고: 보안 수정 반영이 목표 기한을 넘기면 브라우저에 표시.~~ 완료(3d 작업 9, 10). 서명된 appcast의 업스트림 상태로 판정해 14일 늦음·21일 오래됨이면 사람 창에 알림. 업스트림 0줄. 리허설 피드로 배포 앱에서 확인.
 
 **동작하는 것**
@@ -215,13 +215,11 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 
 ## 3-2단계. 북마크 프로필
 
-**목적**: 브라우저 프로필 하나 안에서 북마크 묶음을 여러 개 쓰고, 북마크바 왼쪽의 선택기로 바꾼다. 설계는 architecture.md 14절.
+**목적**: 브라우저 프로필 하나 안에서 북마크 묶음을 여러 개 쓰고, 북마크바 왼쪽의 선택기로 바꾼다. 설계는 architecture.md 「북마크 프로필」 절.
 
-**설계와 계획 (2026-12-03)**: [3-2 설계](./plans/2026-12-03-phase3-2-bookmark-profiles-design.md)와 [3-2 계획](./plans/2026-12-03-phase3-2-bookmark-profiles.md)(작업 7개, 약 7.5일 어림, 빈 상태 빌드 없음). 결정은 작성자에게 맡겨졌고, 화면 이름 등 사용자가 볼 선택은 설계 7절에 모았다. 업스트림 손 패치 증가 60줄 이하(어림 약 52).
+**설계와 계획**: [3-2 설계](./plans/2026-12-03-phase3-2-bookmark-profiles-design.md)와 [3-2 계획](./plans/2026-12-03-phase3-2-bookmark-profiles.md).
 
-**전제**: 3단계(포크, 빌드와 배포 파이프라인)가 끝나 있어야 한다. 4단계와는 독립이라 순서를 바꿀 수 있다. 선택 범위는 브라우저 프로필 전체로 정해졌다. Q12의 나머지(주소창 제안, 화면 이름)는 제안값으로 진행한다.
-
-**진행 (2026-12-03)**: 작업 1~5 구현(할 일 1~3, 5의 자동 시험, 6). 할 일 4 중 별표·"모든 탭 북마크"는 현재 세트로, "북마크바에 추가"는 사이드 패널에만 있어 업스트림 그대로 두었다(3-2 설계 11절). 남은 것: 사람 확인(`docs/plans/phase3-2-notes/manual-check.md`), 안전·보안 검토, canary(게시는 승인 뒤).
+**상태**: canary `156.0.8078.157-pb.5`부터 들어 있다. 사람 확인 결과는 [목록](./plans/phase3-2-notes/manual-check.md). "북마크바에 추가"는 사이드 패널에만 있어 업스트림 그대로다.
 
 **할 일**
 1. 북마크 프로필 서비스: 전용 상위 폴더, 목록, 현재 선택. 선택은 브라우저 프로필의 설정 값 하나로 저장하고, 바뀌면 그 프로필의 모든 창 북마크바를 갱신한다.
@@ -236,26 +234,16 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 - 기존 북마크는 "기본"에 그대로 있다.
 - 6단계가 끝나면 북마크 프로필도 다른 기기로 동기화된다.
 
-**3단계 전에 쓰고 싶다면**: 확장 프로그램으로 임시 구현할 수 있다. 선택기는 북마크바가 아니라 도구 모음 버튼이 된다.
-
 ---
 
 ## 3-3단계. 내장 Pegboard 화면
 
-**목적**: CLI와 `recording open`의 로컬 웹 페이지 대신, 브라우저 안의 전용 화면(예: `chrome://pegboard`, 나중에 사이드 패널)에서 Pegboard를 다룬다. 다른 에이전트 브라우저의 "기록" 화면처럼 세션마다 동작 목록과 녹화 재생을 한 화면에 보인다. (사용자 요청, 2026-12-03)
+**목적**: CLI와 `recording open`의 로컬 웹 페이지 대신, 브라우저 안의 전용 화면(예: `chrome://pegboard`, 나중에 사이드 패널)에서 Pegboard를 다룬다. 다른 에이전트 브라우저의 "기록" 화면처럼 세션마다 동작 목록과 녹화 재생을 한 화면에 보인다. (사용자 요청)
 
-**설계와 계획 (2026-12-04)**: [3-3 설계](./plans/2026-12-04-phase3-3-builtin-ui-design.md)와 [3-3 계획](./plans/2026-12-04-phase3-3-builtin-ui.md)(작업 13개 중 사이드 패널 하나는 선택, 약 15~16.5일 어림, 빈 상태 빌드 없음). 결정은 작성자에게 맡겨졌고 사용자에게 물을 것은 설계 7절에 모았다. 데이터는 파이프 위 `Pegboard` 도메인의 역방향 요청으로만 오가고(새 리스너 없음, 포크에서는 루프백 재생 서버도 없어진다), 업스트림 손 패치 증가는 확장 프로그램의 열기·화면 찍기를 막는 10줄 이하(사이드 패널은 따로 10줄 이하). 2b 수동 확인 P1에서 나온 재생 문제 다섯을 작업 1에서 고친다. Chromium 작업은 3-2가 `main`에 병합된 뒤에 한다(패치 순서).
+**설계와 계획**: [3-3 설계](./plans/2026-12-04-phase3-3-builtin-ui-design.md)와 [3-3 계획](./plans/2026-12-04-phase3-3-builtin-ui.md). 데이터는 파이프 위 `Pegboard` 도메인의 역방향 요청으로만 오간다(새 리스너 없음, 포크에는 루프백 재생 서버도 없다).
 
-**전제**: 3-2 다음에 한다(사용자 결정, 2026-12-03). 3단계의 포크 위에서 만든다.
-
-**진행 (2026-12-04)**: 작업 1~9, 11, 13을 했고 12(canary)는 사용자 승인을 기다리며 10(사이드 패널)은 관문에서 멈췄다(아래). 실제 기간 하루(어림 15~16.5일, 대부분 시험 기기 시간). [측정은 spike-findings.md "3-3단계 측정"]
-- 2b P1의 재생 문제 다섯을 고쳤다(작업 1). 녹화기도 고쳤다: 사람 탐색 두 줄에 같은 시각, 끈 페이지를 떠나는 명령의 직후 캡처는 첫 그림을 기다린다.
-- 데몬 쪽 화면 통로 `ui`(작업 2), 설정을 화면에서 쓰고 바로 적용(작업 7: 끄는 도메인을 더하면 지금 탭이 곧바로 꺼지고, 빼면 다음 탐색부터).
-- `chrome://pegboard`(작업 3~6): 사람 일반 프로필에서만, 데이터는 `Pegboard` 도메인의 역방향 요청(`uiRequest`/`uiRespond`/`uiNotify`)으로만. 앱 메뉴 "Pegboard 열기", `Pegboard.openUi`. 업스트림은 `pegboard-ui.patch` 6줄(확장 프로그램의 열기·찍기), 합계 203줄.
-- `recording open`은 포크에서 이 화면으로 열고 루프백 재생 서버를 띄우지 않는다(작업 8). 순정 모드는 그대로.
-- 리베이스 감시에 화면이 기대는 파일과 호스트 `pegboard` 충돌 알림(작업 11). 159에 `pegboard-ui.patch`는 깨끗이 얹힌다.
-- 사이드 패널(작업 10, 선택): 업스트림 줄은 3줄 안팎(항목 ID, 동작 ID, WebUI 이름 목록)으로 관문 안이지만, 페이지를 상단 크롬 WebUI(`TopChromeWebUIController`)로 바꿔야 해서 탭 화면의 확대가 꺼지는 등 탭 쪽 동작이 바뀐다. 하지 않고 열린 항목으로 넘겼다.
-- 사람 확인은 [목록](./plans/phase3-3-notes/manual-check.md)만 있다(아직 안 함).
+**상태**: canary `156.0.8078.157-pb.5`부터 들어 있다. 사람 확인 결과는 [목록](./plans/phase3-3-notes/manual-check.md), 측정은 spike-findings.md "3-3단계 측정".
+- 열린 항목, 사이드 패널: 업스트림 줄은 3줄 안팎(항목 ID, 동작 ID, WebUI 이름 목록)으로 관문 안이지만, 페이지를 상단 크롬 WebUI(`TopChromeWebUIController`)로 바꿔야 해서 탭 화면의 확대가 꺼지는 등 탭 쪽 동작이 바뀐다.
 
 **할 일 (설계에서 확정)**
 1. 데이터 통로: 화면은 데몬의 녹화와 세션 정보를 브라우저와 데몬 사이의 통로로만 받는다. `127.0.0.1` 웹 서버로 노출하지 않는다.
@@ -272,9 +260,9 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 
 **목적**: 원격 머신의 브라우저를 로컬과 같은 명령으로 제어한다.
 
-**설계 (2026-12-04)**: [4단계 설계](./plans/2026-12-04-phase4-relay-design.md)와 [구현 계획](./plans/2026-12-04-phase4-relay.md). 작업 17개, 약 20일 어림. 터널 종단 간 암호화를 7단계에서 이 단계로 당겼다(설계 K1, [Q13](./open-questions.md#q13-원격-제어의-서버와-암호화)).
+**설계와 계획**: [4단계 설계](./plans/2026-12-04-phase4-relay-design.md)와 [구현 계획](./plans/2026-12-04-phase4-relay.md). 서버 띄우기는 [self-hosting.md](./self-hosting.md).
 
-**구현과 자동 시험 완료 (2026-12-07)**: 할 일 1~9. 만든 그대로는 [설계 13절](./plans/2026-12-04-phase4-relay-design.md#13-만든-그대로-작업-115-2026-12-07), 서버 띄우기는 [self-hosting.md](./self-hosting.md)(서버 머신에서 클론하고 `docker compose up -d --build`). 남은 것: 두 기기 실측과 사람 확인(계획 작업 16), 사용자의 서버에 실제 배포.
+**남은 것**: 두 기기 실측과 사람 확인(계획 작업 16), 사용자의 서버에 실제 배포.
 
 **할 일**
 1. 호스팅 서버 최소판: 계정, 기기 승인 흐름, 토큰, SQLite 저장.
@@ -294,15 +282,15 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 - 서버를 직접 띄워 쓸 수 있다.
 - 원격 세션의 녹화는 원격 머신에 남는다.
 
-**아직 안 되는 것**: 설정 동기화, 원격 녹화 열람, 화면 없는 서버.
+**아직 안 되는 것**: 화면 없는 서버.
 
 ---
 
 ## 5단계. 설정 동기화와 원격 편의
 
-**설계와 계획 (2026-12-04)**: [설계](./plans/2026-12-04-phase5-sync-design.md), [계획](./plans/2026-12-04-phase5-sync.md). 4단계와 3-3 병합 뒤 5a(동기화, 녹화, 확인, 기기) → 5b(원격 화면) → 5c(로그인 도움)로 나눠 낸다(제안).
+**설계와 계획**: [설계](./plans/2026-12-04-phase5-sync-design.md), [계획](./plans/2026-12-04-phase5-sync.md). 5a(동기화, 녹화, 확인, 기기) → 5b(원격 화면) → 5c(로그인 도움)로 나눠 낸다.
 
-**5a 완료 (2026-12-16, 계획 작업 1~9의 단계 4까지)**: 설정 동기화(조이기만, 계정 키로 봉인), 원격 녹화 열람, 원격 확인에 보는 기기에서 답하기, `chrome://pegboard`의 기기 화면(권한 주기·빼기, 폐기). 두 기기 사람 확인([목록과 결과 요약](./plans/phase5-notes/manual-check-5a.md#3-결과))에서 나온 버그 넷을 고쳤고(원격 확인 창이 닫히면 거부로 가던 것, 녹화 권한을 `manage`만으로 보여 주던 것, 주소와 화면이 어긋나던 것 둘) 고친 빌드로 다시 확인했다. canary 5a는 Chromium `156.0.8078.157`로 옮긴 뒤 `156.0.8078.157-pb.5`로 냈다(2026-12-17, 사용자 승인, 측정은 spike-findings.md "canary 5"). 남은 것: 재현되지 않은 두 건(원격 확인이 보는 기기에 뜨지 않음, 확인 창이 Enter로 승인됨)은 3절에 적어 둠. 다음은 5b(작업 10~11).
+**남은 것**: 5b(작업 10~11)와 5c. 5a의 사람 확인에서 재현되지 않은 두 건(원격 확인이 보는 기기에 뜨지 않음, 확인 창이 Enter로 승인됨)은 [결과](./plans/phase5-notes/manual-check-5a.md#3-결과)에 있다.
 
 **할 일**
 1. Pegboard 설정 동기화: 정책, 녹화 설정, 릴레이 별명. "서버 정책은 조이기만 한다" 규칙.
@@ -310,7 +298,7 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 3. 원격 화면 실시간 보기: 화면 프레임 스트림. 필요하면 직접 연결 추가.
 4. 원격에서 온 확인 요청을 로컬에서 승인.
 5. 릴레이 관리 화면(웹): 상태, 폐기, 접근 권한.
-6. 원격 로그인 도움 (사용자 요청, 2026-12-03): 원격 브라우저의 에이전트가 로그인이 필요한 페이지(예: 네이버)를 만나면, 그 원격 화면을 보고 있는 사람의 로컬 Pegboard가 로그인 정보를 제공한다. 원격 쪽에는 비밀번호 관리 확장이 없거나 로그인 정보를 주지 않는다. 로컬의 비밀번호 관리 확장(예: Bitwarden)으로 원격 페이지의 입력란을 채우고, 패스키는 로컬 인증기가 원격 페이지의 요청에 답한다. 설계에서 정할 것: 채운 비밀번호가 원격 머신과 에이전트에 어디까지 보이는지, 패스키 요청의 출처를 사람에게 어떻게 보이고 확인받는지, 원격 쪽 요청을 흉내 내 로컬 비밀번호를 빼내는 공격을 어떻게 막는지.
+6. 원격 로그인 도움 (사용자 요청): 원격 브라우저의 에이전트가 로그인이 필요한 페이지(예: 네이버)를 만나면, 그 원격 화면을 보고 있는 사람의 로컬 Pegboard가 로그인 정보를 제공한다. 원격 쪽에는 비밀번호 관리 확장이 없거나 로그인 정보를 주지 않는다. 로컬의 비밀번호 관리 확장(예: Bitwarden)으로 원격 페이지의 입력란을 채우고, 패스키는 로컬 인증기가 원격 페이지의 요청에 답한다. 설계에서 정할 것: 채운 비밀번호가 원격 머신과 에이전트에 어디까지 보이는지, 패스키 요청의 출처를 사람에게 어떻게 보이고 확인받는지, 원격 쪽 요청을 흉내 내 로컬 비밀번호를 빼내는 공격을 어떻게 막는지.
 
 **동작하는 것**
 - 한 머신에서 바꾼 정책이 다른 머신에 적용된다.
@@ -352,7 +340,6 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 
 - Linux, Windows 빌드와 서명, 릴레이 서비스 설치.
 - 화면 없는 서버에서의 원격 실행.
-- ~~터널 종단 간 암호화.~~ 4단계에서 했다(Noise IK).
 - 팀: 조직, 역할, 릴레이 접근 권한.
 - 프록시에서 부족했던 격리를 Chromium 내부로 옮기기.
 
@@ -360,7 +347,7 @@ Chromium 포크가 3단계에 오는 것은 포크를 미루려는 것이 아니
 
 ## 일정 없는 후보: 모델 연동
 
-architecture.md 13절의 보조 계층. 구상 단계이고 사용 사례가 정해지지 않아 단계 번호를 주지 않았다. 전부 `pegboardd` 안의 일이라 포크와 무관하고, 2단계가 끝나면 언제든 시작할 수 있다.
+architecture.md 「모델 연동」 절의 보조 계층. 구상 단계이고 사용 사례가 정해지지 않아 단계 번호를 주지 않았다. 전부 `pegboardd` 안의 일이라 포크와 무관하고, 2단계가 끝나면 언제든 시작할 수 있다.
 
 시작한다면 이 순서로 한다.
 1. 측정부터: 실제 작업 몇 개를 기존 경로로 돌려 왕복 횟수, 시간, 토큰을 잰다. 느린 곳이 어디인지 확인한다.
@@ -392,52 +379,16 @@ flowchart LR
 
 2, 3, 4단계는 1단계만 끝나면 서로 독립이다. 포크를 로컬 MVP 다음에 하기로 했으므로 번호 순서대로 간다. 원격이 더 급해지면 4단계를 3단계 앞에 둘 수 있다. 다만 릴레이가 설치형 브라우저를 띄우려면 3단계의 결과물이 필요하므로, 4단계를 먼저 하면 원격 머신에서도 순정 Chromium을 쓰게 된다.
 
-## 일정에 대해
+## 남은 단계의 어림
 
-단계별 기간은 여전히 적지 않았다. 0단계에서 얻은 것은 다음 실측뿐이고, 이것만으로 단계 기간을 쓰면 추측이다.
-
-- 0단계 전체: 하루 안에 끝났다(스크립트 작성과 실행 약 2시간, 그 뒤 Chromium 소스 준비와 빌드 대기 약 3시간 반).
-- Chromium: 빈 상태에서 실행 가능한 브라우저까지 약 3시간 20분, 증분 빌드 89초, 디스크 61GB.
-
-기간은 1단계 계획을 세울 때 작업 단위로 추정한다.
-
-### 진행 현황과 예상 기간 (2026-12-02)
-
-**실제로 걸린 기간** (에이전트가 구현과 검토를 하고 두 번째 맥에서 실제 브라우저 시험을 돌리는 방식)
-
-| 단계 | 기간 | 비고 |
+| 단계 | 어림 | 근거와 변수 |
 |---|---|---|
-| 0. 스파이크 | 2026-11-10, 하루 | |
-| 1. 로컬 MVP | 2026-11-11 ~ 11-13, 3일 | 작업 10개, 수동 확인 9개 |
-| 2a. MCP와 정책 | 2026-11-13 ~ 11-16, 4일 | 작업 11개, 측정 4회 |
-| 2b. 녹화와 재생 | 2026-11-17 ~ 11-18, 2일 | 작업 8개(자동 시험까지). 수동 확인 남음 |
-| 3a. 포크 뼈대 | 2026-11-21 ~ 11-24, 4일 | 작업 10개. Chromium 빌드는 작업 기기, 실제 브라우저 시험은 두 번째 맥. 빈 상태 빌드 두 번(2시간 23분, 2시간 44분) |
-| 3b. 화면 패치 | 2026-11-25, 하루 | 작업 11개(Rust 5, Chromium 5, 정리 1). 빈 상태 빌드 없음, 증분 빌드 30초~5분. 보안 검토 두 작업(업로드는 재검토까지). 사람이 보는 확인은 11-26 |
-| 3c. 배포 | 2026-11-26 ~ 12-02, 7일 | 작업 14개. 배포 빌드 빈 상태 한 번(약 2시간 28분), 그 뒤 증분. 리허설(나쁜 업데이트 다섯 경우)과 실제 피드 왕복. 사람이 한 일: 공증 프로필, 업데이트 키 둘, 키체인 측정 두 번, 설치와 업데이트 확인 |
-| 3d. 유지 (진행 중) | 2026-12-02 ~ | 작업 1~10 끝(12-03): 버전 표시·로고, 156 최신 패치 판으로 옮김(개발 1시간 39분 + 배포 1시간 25분, 충돌 0)과 canary 4, 리베이스 자동화, 피드 상태와 구버전 경고, 리허설. 보안 검토 세 번. `.157`은 손으로 옮겨 canary 5로 냄(12-17, 개발 1시간 52분 + 배포 2시간 0분, 충돌 0). 160이 Extended에 왔으므로(12-09) 다음은 작업 12(160) |
-
-**제품 MVP의 정의 (작성자 제안)**: 1단계의 "로컬 MVP"는 끝났다. 사람이 설치해서 평소 브라우저로 쓰고, 에이전트가 MCP로 붙고, 그 작업이 블랙박스처럼 남는 상태를 제품 MVP로 본다. 곧 **2b와 3단계까지**다.
-
-- 진행도: 작업량 기준 약 **85%** (0, 1, 2a, 3a, 3b, 3c 완료. 2b는 자동 시험까지 완료하고 수동 확인이 남았다. 남은 것은 2b 수동 확인과 3d). 작성자의 어림이다.
-- 남은 기간: 약 **1주**. 3d(리베이스 자동화, 예행연습, 구버전 경고) 며칠과 3c의 후속(버전 표시와 로고, canary 4). 3c는 예상(1~2주) 안이었다: 배포 빌드의 빈 상태 빌드는 한 번이었고, 시간은 사람이 해야 하는 단계(키 만들기, 키체인 답, 설치 확인)와 공증 기다림에 들었다. 수동 확인은 사용자 일정에 달렸다.
-
-**MVP 이후 (단계별 대략)**
-
-| 단계 | 예상 | 근거와 변수 |
-|---|---|---|
-| 3-2. 북마크 프로필 | 1~2주 | 포크 패치 하나와 UI. 리베이스 충돌 여부 |
-| 4. 릴레이와 호스팅 서버 | 2~4주 | 서버, 터널, 기기 승인. 새 구성요소가 셋 |
-| 5. 설정 동기화와 원격 편의 | 2~3주 | 4단계 위에 얹는다 |
 | 6. 브라우저 동기화 | 4~8주 | 가장 불확실. Chromium 동기화 프로토콜 조사 결과에 달렸다 |
 | 7. 확장과 강화 | 항목마다 1~3주 | 수요에 따라 고른다 |
 
-MVP 이후 3-2~6단계 합계는 약 **2.5~4.5개월**이다. 3단계 뒤로는 약 8주마다 리베이스에 며칠씩 든다.
-
-**이 숫자가 틀어지는 경우**
-- 지금까지의 속도는 브라우저 밖 코드(Rust)에서 나왔다. 3단계부터는 Chromium 빌드 한 번에 약 3시간이 들어 시행착오가 훨씬 비싸다.
-- 3단계의 서명·공증에는 Apple 개발자 계정이 필요하다(사용자가 준비할 일).
-- 측정에서 막히는 경우(2a의 클립보드처럼)는 며칠씩 늘어난다.
-- 사람 손이 필요한 수동 확인은 사용자 일정에 달렸다.
+- Chromium 을 고치는 일은 빌드 한 번에 2~3시간이 들어 시행착오가 비싸다.
+- 측정에서 막히면 며칠씩 늘어난다.
+- 사람 손이 필요한 확인은 사용자 일정에 달렸다.
 
 ## 혼자 개발한다는 전제에서
 

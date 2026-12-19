@@ -13,7 +13,7 @@ name = "pegboard-server"
 path = "src/main.rs"
 
 [features]
-# Hooks that let the tests play a hostile server (task 15). Never in a shipped build.
+# Hooks that let the tests play a hostile server. Never in a shipped build.
 hostile-test = []
 
 [dependencies]

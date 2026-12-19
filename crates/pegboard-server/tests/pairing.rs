@@ -1,4 +1,4 @@
-//! The pairing rendezvous through a real server (task 6).
+//! The pairing rendezvous through a real server.
 
 use pegboard_testkit::{Account, Api, RawWs, TestServer};
 use pegboard_tunnel::pair::{Answer, Hello, PairCode, Pairing, Role, Welcome};

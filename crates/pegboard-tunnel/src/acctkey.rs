@@ -68,7 +68,7 @@ impl AccountKey {
         self.epoch
     }
 
-    /// The key for one purpose (review of task 3: the account key itself is never an AEAD
+    /// The key for one purpose (the account key itself is never an AEAD
     /// key, so phase 6 can derive others).
     fn subkey(&self, purpose: &[u8]) -> Zeroizing<[u8; 32]> {
         let mut out = Zeroizing::new([0u8; 32]);

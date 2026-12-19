@@ -1237,7 +1237,7 @@ fn set_file_input_files_only_takes_files_from_the_sessions_directories() {
 
 /// A session that asks a person before an upload, even with an upload directory, gives its
 /// endpoint no directory at all: a client attached to it directly cannot set a file nobody
-/// approved (design 4.3; the approved copy's directory is opened only while its command
+/// approved (phase 3b design, "업로드"; the approved copy's directory is opened only while its command
 /// runs, by the daemon).
 #[test]
 #[ignore]

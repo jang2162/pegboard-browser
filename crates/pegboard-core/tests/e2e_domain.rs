@@ -1,4 +1,4 @@
-//! The Pegboard fork's own CDP domain (`Pegboard.*`, phase 3a task 8), measured on the fork.
+//! The Pegboard fork's own CDP domain (`Pegboard.*`), measured on the fork.
 //! Every test needs `PEGBOARD_TEST_BROWSER=fork:<Pegboard.app>` (read with test hooks on,
 //! which the tests turn on) and is skipped otherwise. Each test launches its own fork with
 //! its DevTools on a pipe whose parent end is the test (F13), and opens virtual connections
@@ -1060,7 +1060,7 @@ async fn tabs_made_right_after_a_new_profile_opens_stay() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Confirmation dialogs (phase 3b task 7): Pegboard.requestConfirmation / cancelConfirmation and
+// Confirmation dialogs: Pegboard.requestConfirmation / cancelConfirmation and
 // the event Pegboard.confirmationAnswered. What a dialog showed and how it ended is read from
 // the browser's test hook log (`PEGBOARD_TEST_DIALOG_LOG`).
 // ---------------------------------------------------------------------------------------------
@@ -1225,9 +1225,9 @@ async fn domain_refuses_confirmations_for_human_contexts() {
     cancel(&c, &cid(12)).await.unwrap();
 }
 
-/// The request's limits (design 4.5): the confirmId's shape and uniqueness, the action class,
-/// 40 detail rows, a label of 40 and a value of 1,000 characters, 16 open. Dialogs of one window
-/// wait their turn: cancelling the one up shows the next.
+/// The request's limits (phase 3b design, "브라우저 쪽"): the confirmId's shape and uniqueness, the
+/// action class, 40 detail rows, a label of 40 and a value of 1,000 characters, 16 open. Dialogs of
+/// one window wait their turn: cancelling the one up shows the next.
 #[tokio::test]
 #[ignore]
 async fn confirmation_limits_are_enforced() {
@@ -1967,7 +1967,7 @@ async fn the_session_name_cannot_pass_for_the_header() {
     );
 }
 
-// Phase 3b task 8: agent windows stand out, agent profiles stay out of the profile list. The
+// Agent windows stand out, agent profiles stay out of the profile list. The
 // browser does it by the agent profile rule from its start (//pegboard/browser_parts), with
 // or without a daemon.
 

@@ -1,6 +1,6 @@
 # 2a단계 수동 확인 (N1~N4)
 
-2a 자동 시험이 덮지 못하는 것, 사람의 손이나 실제 MCP 클라이언트가 필요한 것이다. 아직 수행하지 않았다. 수행하면 "실제 결과" 칸을 채우고, 기대와 다르면 README의 "알려진 한계"와 [architecture.md](./architecture.md) 11절 "남는 위험"에 한 줄씩 더한다. 준비와 정리는 [phase1-manual-checks.md](./phase1-manual-checks.md)의 "준비"와 같다(시험용 `PEGBOARD_HOME`, 시험 페이지 서버). 클립보드를 쓰는 항목(N1, N2)은 시작 전에 시스템 클립보드의 내용을 따로 저장해 두고 끝나면 되돌린다.
+2a 자동 시험이 덮지 못하는 것, 사람의 손이나 실제 MCP 클라이언트가 필요한 것이다. 아직 수행하지 않았다. 수행하면 "실제 결과" 칸을 채우고, 기대와 다르면 [known-limits.md](./guides/known-limits.md)와 [architecture.md](./architecture.md) 「남는 위험」 절에 한 줄씩 더한다. 준비와 정리는 [phase1-manual-checks.md](./phase1-manual-checks.md)의 "준비"와 같다(시험용 `PEGBOARD_HOME`, 시험 페이지 서버). 클립보드를 쓰는 항목(N1, N2)은 시작 전에 시스템 클립보드의 내용을 따로 저장해 두고 끝나면 되돌린다.
 
 ## 한눈에 보기
 
@@ -46,7 +46,7 @@ HTML
 |---|---|
 | 목적 | 열린 프로필의 클립보드 설정이 바뀔 때 데몬은 그 프로필이 기본 컨텍스트가 아니면 그 프로필의 탭 하나를 활성화한다(README). 이때 에이전트 창이 앞으로 나와 사람이 다른 앱에서 치던 키를 가져가는지 |
 | 절차 | 1. 사람 창(에이전트 창이 아닌 쪽)을 한 번 클릭해 사람 프로필을 마지막 활성으로 만든다. 2. 텍스트 편집기를 맨 앞에 두고 계속 입력한다. 3. 다른 터미널에서 [phase1-manual-checks.md](./phase1-manual-checks.md) M8b의 맨 앞 앱 기록 명령을 띄운다. 4. 또 다른 터미널에서: `pegboard profile create n3; s=$(pegboard session create --profile n3 \| head -1); pegboard session close "$s"; s=$(pegboard session create --profile n3 --allow clipboard \| head -1)` 5. 입력을 멈추고 기록을 멈춘다. 6. 텍스트 편집기의 글과 맨 앞 앱 기록을 본다 |
-| 기대 결과 | 문서에 적힌 대로 에이전트 창이 앞으로 나올 수 있다. 나왔는지, 나왔다면 입력하던 글자가 에이전트 창으로 갔는지(편집기의 글이 끊겼는지)를 적는다. 글자가 에이전트 창의 페이지에 들어갔다면 그 사실을 architecture.md 11절에 적는다 |
+| 기대 결과 | 문서에 적힌 대로 에이전트 창이 앞으로 나올 수 있다. 나왔는지, 나왔다면 입력하던 글자가 에이전트 창으로 갔는지(편집기의 글이 끊겼는지)를 적는다. 글자가 에이전트 창의 페이지에 들어갔다면 그 사실을 architecture.md 「남는 위험」 절에 적는다 |
 | 실제 결과 | 미수행 |
 
 ### N4. 실제 MCP 클라이언트에서 쓰기

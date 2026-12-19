@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""upstream.py: Chromium Extended Stable releases from two public sources (phase 3d design 5.2).
+"""upstream.py: Chromium Extended Stable releases from two public sources (phase 3d design, "업스트림 판 조회").
 
     upstream.py releases --channel extended --platform mac [--fixtures DIR]
         {"releases": [{"version", "milestone", "released", "commit"}, ...newest first],

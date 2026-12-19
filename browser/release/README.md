@@ -1,6 +1,6 @@
 # 배포: 사람이 한 번 하는 일
 
-`browser/scripts/release.sh`(3c 설계 4.1)는 서명 ID, 공증 자격 증명, 업데이트 키를 **읽기만** 한다. 만들고 허락하는 것은 사람이 개발 기기에서 한 번 한다. 에이전트는 이 단계들을 대신 하지 않고, 그 출력의 비밀을 받지 않는다. 저장소에는 비밀도 이름(서명 ID의 이름, 팀 ID, Apple ID, 깃허브 소유자)도 쓰지 않는다. 실행 때 키체인과 `gh`에서 찾는다.
+`browser/scripts/release.sh`는 서명 ID, 공증 자격 증명, 업데이트 키를 **읽기만** 한다. 만들고 허락하는 것은 사람이 개발 기기에서 한 번 한다. 에이전트는 이 단계들을 대신 하지 않고, 그 출력의 비밀을 받지 않는다. 저장소에는 비밀도 이름(서명 ID의 이름, 팀 ID, Apple ID, 깃허브 소유자)도 쓰지 않는다. 실행 때 키체인과 `gh`에서 찾는다.
 
 이 디렉터리:
 
@@ -8,7 +8,7 @@
 |---|---|
 | `config.sh` | 비밀이 아닌 배포 설정(공증 프로필 이름 `pegboard-notary`, 채널 이름, 확인 주기, appcast 파일 이름 등) |
 | `sparkle-public-ed-key` | 업데이트 키(EdDSA)의 **공개** 키 한 줄. 앱 `Info.plist`의 `SUPublicEDKey`가 된다 |
-| `sparkle-public-ed-key.rehearsal` | 리허설 피드(3c 작업 13) 전용 업데이트 키의 공개 키 한 줄. 리허설 앱만 이 키를 믿는다. 아래 5단계 뒤에 생긴다 |
+| `sparkle-public-ed-key.rehearsal` | 리허설 피드 전용 업데이트 키의 공개 키 한 줄. 리허설 앱만 이 키를 믿는다. 아래 5단계 뒤에 생긴다 |
 | `notices.sh` | 앱의 `Contents/Resources/Notices/`(라이선스 고지)를 만든다 |
 | `crate-notices.sh`, `crate_notices.py`, `about.toml` | `pegboard`와 agent-browser에 정적으로 링크된 Rust 크레이트의 고지(고정한 cargo-about, agent-browser는 고정한 태그 커밋의 `Cargo.lock`). 실행 파일이 이름을 가진 크레이트가 목록에 없으면 실패 |
 
@@ -42,7 +42,7 @@
 
    를 돌린다. 처음에는 macOS가 코드 서명 키와 Sparkle 키를 쓰게 할지 묻는다. 둘 다 **"항상 허용"**을 고르고 로그인 키체인 암호를 친다. 다시 돌려 `preflight: PASS`가 키체인 창 없이 나오면 끝이다. 배포(`release.sh canary <N>`)는 몇 시간 걸려 떼어 돌리므로, 그때 창이 뜨면 답할 사람이 없어 멈춘다. 그래서 배포 전에는 언제나 `preflight`를 터미널에서 먼저 돌린다.
 
-5. **리허설 키(3c 작업 13 전에만).** 리허설 피드와 리허설 DMG는 운영 키가 아닌 **따로 만든 키**로 서명한다. 그래서 리허설로 서명한 것은 설치된 운영 앱이 어떤 경우에도 받아들이지 않는다. 터미널에서
+5. **리허설 키(리허설 전에만).** 리허설 피드와 리허설 DMG는 운영 키가 아닌 **따로 만든 키**로 서명한다. 그래서 리허설로 서명한 것은 설치된 운영 앱이 어떤 경우에도 받아들이지 않는다. 터미널에서
 
    ```sh
    vendor/sparkle/bin/generate_keys --account pegboard-rehearsal
@@ -54,9 +54,24 @@
 
 ## 릴리스 내기
 
-명령과 단계, 다시 하기는 [../README.md](../README.md) "릴리스 (`release.sh`)". 순서: `preflight`를 터미널에서 → `release.sh canary <N>`(떼어 돌림) → 실제 기기에서 업데이트 확인 → `release.sh stable <N>`. 낸 릴리스는 공개 저장소에 영구히 남는다(첫 배포 빌드 `pb.1`~`pb.3`, 2026-12-02).
+명령과 단계, 다시 하기는 [../README.md](../README.md) "릴리스 (`release.sh`)". 순서: 아래 「내기 전에 볼 것」 → `preflight`를 터미널에서 → `release.sh canary <N>`(떼어 돌림) → 실제 기기에서 업데이트 확인 → `release.sh stable <N>`. 낸 릴리스는 공개 저장소에 영구히 남는다.
 
-## 피드 상태 갱신 (`advisory`, 3d)
+### 내기 전에 볼 것
+
+확인하지 못한 항목은 체크하지 않고 남은 일로 보고한다.
+
+- [ ] `CHANGELOG.md`에 이번 버전이 있다
+- [ ] `README.md`의 한 줄 설명이 저장소 About과 같다
+- [ ] `README.md`와 `docs/manual/en/`의 변경이 `README.ko.md`와 `docs/manual/ko/`에도 있다
+- [ ] 안정판으로 올린다면, README와 매뉴얼에서 「카나리 …부터」라고 적은 기능 가운데 이번 안정판에 들어간 것의 문구를 지웠다
+- [ ] `docs/manual/images/`의 화면이 지금 화면과 맞고, 모든 이미지에 alt가 있고, 개인 정보가 보이지 않는다
+- [ ] 설치 안내를 새 사용자 계정에서 그대로 따라 해 성공했다
+- [ ] 빠른 시작의 명령 출력이 실제와 같다
+- [ ] 요구 사항의 macOS 판과 칩이 이번 빌드와 맞다(`Info.plist`의 `LSMinimumSystemVersion`)
+- [ ] 문서의 모든 링크가 열리고 `TODO`나 빈 절이 없다
+- [ ] GitHub에서 밝은 화면과 어두운 화면으로 README를 보았다
+
+## 피드 상태 갱신 (`advisory`)
 
 appcast의 모든 항목에는 `pegboard:status`(피드를 서명한 때와 업스트림 Extended Stable 최근 판들, `upstream.py status`)가 같은 값으로 들어 있다. 설치된 앱의 구버전 경고는 이것을 서명된 피드 안에서만 읽는다. `publish`와 `stable`(promote)은 서명 전에 이 값을 새로 쓰고, 배포 앱의 `Info.plist` `PegboardUpdateStatus`에는 묶을 때의 값이 들어간다(조회가 안 되면 `package`가 멈춘다).
 
@@ -68,10 +83,10 @@ browser/scripts/release.sh advisory             # 상태 쓰기 → 서명 → �
 ```
 
 - 피드의 다른 것은 바뀌지 않는다. 새 `signedAt`이 지금 피드의 것보다 늦지 않으면 거부한다.
-- 이것도 게시다. 사용자가 `advisory`는 미리 허락했다(2026-12-02, 3d 설계 4절 "사용자 답"). 돌릴 때마다 보고한다. 새 판의 릴리스는 여전히 매번 승인을 받는다.
+- 이것도 게시다. 사용자가 `advisory`는 미리 허락했다. 돌릴 때마다 보고한다. 새 판의 릴리스는 여전히 매번 승인을 받는다.
 - `--feed rehearsal`은 리허설 피드와 리허설 키로 한다.
 
-
+## 낸 빌드에 문제가 있을 때
 
 낸 빌드 `N`에 문제가 있으면 appcast를 고치지 않고 다음처럼 한다(이미 받은 앱은 내려가지 않는다. 내리기는 Sparkle이 막는다).
 
@@ -80,7 +95,7 @@ browser/scripts/release.sh advisory             # 상태 쓰기 → 서명 → �
 
 appcast에서 항목을 지우는 `appcast.py remove`는 쓰지 않아도 된다. 쓰려면 지운 뒤 서명(`sign_update --disable-signing-warning`)·`appcast.py check`·푸시를 `publish`와 같은 순서로 손으로 해야 한다.
 
-## 날마다 확인 (launchd, 3d)
+## 날마다 확인 (launchd)
 
 `rebase.sh check`를 09:30과 로그인 때 돌리는 사용자 에이전트다. main을 병합한 뒤 main 체크아웃에서 한 번:
 
@@ -96,7 +111,7 @@ browser/scripts/rebase.sh schedule status
 
 ## 업데이트 키 보관
 
-설치된 앱은 업데이트 EdDSA 비밀 키로 서명된 업데이트면 **무엇이든** 설치한다. Sparkle 2는 EdDSA 서명이 맞으면 새 앱의 Apple 코드 서명이 유효한지만 보고, 같은 Developer ID 팀인지는 보지 않는다(Sparkle 2.10.1 `SUUpdateValidator.m`, 3c 작업 13 리허설에서 임시 서명 앱이 설치됨). 코드 서명 일치는 EdDSA가 틀릴 때의 대안(키 바꾸기)으로만 쓰인다. 그래서 이 키가 업데이트의 **유일한 신뢰 근거**다(사용자 결정, 2026-12-02).
+설치된 앱은 업데이트 EdDSA 비밀 키로 서명된 업데이트면 **무엇이든** 설치한다. Sparkle 2는 EdDSA 서명이 맞으면 새 앱의 Apple 코드 서명이 유효한지만 보고, 같은 Developer ID 팀인지는 보지 않는다(Sparkle 2.10.1 `SUUpdateValidator.m`, 3c 작업 13 리허설에서 임시 서명 앱이 설치됨). 코드 서명 일치는 EdDSA가 틀릴 때의 대안(키 바꾸기)으로만 쓰인다. 그래서 이 키가 업데이트의 **유일한 신뢰 근거**다(사용자 결정).
 
 - 운영 키(키체인 기본 계정)와 리허설 키(계정 `pegboard-rehearsal`)의 비밀 키는 **이 개발 기기의 로그인 키체인**과 **사용자의 오프라인 백업**(`~/macos-app-release`)에만 둔다. 둘째 오프라인 사본(다른 매체, 다른 장소)을 하나 더 두기를 권한다. 백업은 `vendor/sparkle/bin/generate_keys -x <파일>`(리허설 키는 `--account pegboard-rehearsal`를 더함)로 만들고 사람이 옮긴다.
 - 다른 기기, CI, 클라우드 동기화 폴더, 채팅, 이 저장소 어디에도 두지 않는다. 에이전트는 비밀 키를 내보내거나 읽지 않는다: 쓰는 길은 키체인에서 서명만 하는 `sign_update`뿐이다.

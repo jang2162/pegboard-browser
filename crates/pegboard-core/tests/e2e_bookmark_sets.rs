@@ -1,4 +1,4 @@
-//! Bookmark sets (phase 3-2, design 5.6): a person's profile shows one of several bookmark
+//! Bookmark sets (phase 3-2 design, "시험 훅"): a person's profile shows one of several bookmark
 //! folders on its bookmark bar, chosen from a selector at the bar's left. Measured on the fork
 //! through its browser-side test hook: the browser runs each line of the command file
 //! (`PEGBOARD_TEST_BOOKMARK_COMMANDS`) through the functions the bookmark manager, the bar
@@ -463,7 +463,7 @@ fn page(name: &str) -> String {
     format!("data:text/html,<title>{name}</title>{name}")
 }
 
-// --- Task 1: the set rules and the service ---
+// --- The set rules and the service ---
 
 /// Before the first set nothing is written: no container, and neither the bookmarks file
 /// nor the preferences hold anything of the sets.
@@ -941,7 +941,7 @@ async fn incognito_follows_the_original() {
     assert_eq!(selected(&f.state().await, "Default"), work);
 }
 
-// --- Task 2: the bookmark bar shows the selected set (pegboard-bookmark-sets.patch) ---
+// --- The bookmark bar shows the selected set (pegboard-bookmark-sets.patch) ---
 
 /// The window of `Default` (not incognito) in `state`.
 fn default_window(state: &Value) -> &Value {
@@ -1316,7 +1316,7 @@ async fn agent_window_bar_is_upstream() {
     assert_eq!(buttons(default_window(&st)), s(&["a"]));
 }
 
-// --- Task 3: the selector's menu and dialogs ---
+// --- The selector's menu and dialogs ---
 
 /// The selector menu's items: (label, enabled, checked); separators as "-".
 async fn menu(f: &Fork) -> Vec<(String, bool, bool)> {

@@ -63,7 +63,7 @@ impl Rig {
         }
     }
 
-    /// Runs an agent-browser command as `handle`, the way the README says (environment).
+    /// Runs an agent-browser command as `handle`, the way the manual says (environment).
     fn ab(&self, handle: &str, args: &[&str]) -> (i32, String, String) {
         self.home
             .run_limited(&[("PEGBOARD_SESSION", handle)], args, 90)
@@ -436,7 +436,8 @@ fn escape_flags_and_commands_are_refused() {
         "{out}"
     );
     // `session list` is a pegboard command, not an escape: it answers with ids and names only,
-    // never a token, so it gives no way into another session (see "알려진 한계" in the README).
+    // never a token, so it gives no way into another session (see `docs/guides/known-limits.md`,
+    // "연결과 권한").
     for args in [&["session", "list"][..], &["session", "list", "--json"][..]] {
         let (code, out, err) = rig.home.run(args);
         assert_eq!(code, 0, "{err}");

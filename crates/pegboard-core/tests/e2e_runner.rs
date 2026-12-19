@@ -669,7 +669,7 @@ fn wrong_tab_id_is_a_plain_failure_not_tab_gone() {
 }
 
 /// Not a gate: runs the commands an agent typically uses and prints, per command, whether
-/// it worked and which CDP methods the proxy refused meanwhile (the Task 7 compatibility
+/// it worked and which CDP methods the proxy refused meanwhile (a compatibility
 /// table). Run with --nocapture.
 #[test]
 #[ignore]
@@ -687,7 +687,7 @@ fn compatibility_matrix() {
         let frame_page = h.url("/frame");
         let mut rows = Vec::new();
         let mut refused_before = h.proxy.refused_methods();
-        // What Task 8 will do: `check`, then `new_tab` or `exec`.
+        // As the daemon does: `check`, then `new_tab` or `exec`.
         let run = |args: Vec<String>| {
             let h = &h;
             let info = &info;

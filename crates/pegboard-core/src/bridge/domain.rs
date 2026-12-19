@@ -303,8 +303,8 @@ fn names(v: &Value) -> Option<(String, String)> {
     Some((dir.to_string(), context.to_string()))
 }
 
-/// The browser as a responder of the confirmation broker (design 4.5): the domain shows a
-/// confirmation as a dialog in the window of the session's tab (`requestConfirmation`) and
+/// The browser as a responder of the confirmation broker (phase 3b design, "브라우저 쪽"): the domain
+/// shows a confirmation as a dialog in the window of the session's tab (`requestConfirmation`) and
 /// closes it again (`cancelConfirmation`); a person's answer comes back as the event
 /// `Pegboard.confirmationAnswered` (`serve_confirmations`). The domain sends the event only
 /// to the session that claimed it: the control connection.

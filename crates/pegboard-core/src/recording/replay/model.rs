@@ -474,6 +474,7 @@ fn checked_frame(name: Option<String>) -> Option<String> {
 
 /// The screen indexes under `<dir>/screen` (real directories named like a target id), and
 /// the frame files present in each (regular files with a frame's name).
+// One caller takes the pair apart at once: a named type would say no more than this comment.
 #[allow(clippy::type_complexity)]
 fn read_screens(
     dir: &Path,
@@ -735,6 +736,7 @@ fn visits(
 
 /// What the page shows around each action, for every tab. `moments[i]` is the moment
 /// action `i` is judged at (see `moments`).
+// Every argument is a part of the recording already read; one caller passes them all.
 #[allow(clippy::too_many_arguments)]
 fn views(
     manifest: &Manifest,

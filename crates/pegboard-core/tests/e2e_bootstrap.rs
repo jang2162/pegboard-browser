@@ -1,5 +1,5 @@
-//! The Pegboard app starts pegboardd itself and hands it the DevTools pipe (phase 3a task 9,
-//! design 4.2, F8, F11). Every test needs `PEGBOARD_TEST_APP=<Pegboard.app>` (a bundle made
+//! The Pegboard app starts pegboardd itself and hands it the DevTools pipe (phase 3a design,
+//! "패치", F8, F11). Every test needs `PEGBOARD_TEST_APP=<Pegboard.app>` (a bundle made
 //! by `browser/scripts/package-dev.sh`, read with test hooks on, which the tests turn on)
 //! and is skipped otherwise. Each test opens its own instance of the app the way a person
 //! does (`open -n -a`), with a temporary `--user-data-dir` and `PEGBOARD_HOME`, and talks
@@ -8,7 +8,7 @@
 //! Run in a GUI session: `PEGBOARD_TEST_APP=<app> cargo test -p pegboard-core --test
 //! e2e_bootstrap -- --ignored --test-threads=1`.
 //!
-//! Phase 3b task 10: when the browser gives up restarting the daemon it shows the person a
+//! When the browser gives up restarting the daemon it shows the person a
 //! notice with a restart button (`//pegboard/ui/daemon_notice.h`), seen through the
 //! browser's dialog log and answered by its answer hook (test hooks of the browser).
 use std::collections::HashMap;
@@ -832,7 +832,7 @@ fn giving_up_shows_a_notice_without_taking_focus() {
     assert_eq!(&e["keyWindowProfileAt200ms"], before, "{e}");
     assert_eq!(e["appActiveAt0"], e["appActiveBefore"], "{e}");
     assert_eq!(e["appActiveAt200ms"], e["appActiveBefore"], "{e}");
-    // Phase 3c task 11: 닫기 is drawn as the default button and by its own state (enabled),
+    // 닫기 is drawn as the default button and by its own state (enabled),
     // although the notice's window is never active.
     let looks = e["buttonsLook"].as_array().unwrap_or_else(|| panic!("{e}"));
     let close = looks.iter().find(|b| b["label"] == "닫기").unwrap();
@@ -969,7 +969,7 @@ fn an_external_link_opens_in_a_persons_profile() {
     assert!(cookie.contains("who=person"), "{cookie:?}");
 }
 
-// ---- 3-3 task 8: recording open shows chrome://pegboard; no replay server on the fork ----
+// ---- recording open shows chrome://pegboard; no replay server on the fork ----
 
 /// On the fork the daemon listens for the session proxy only: no loopback replay server, with
 /// or without a session, and before and after `recording open`.

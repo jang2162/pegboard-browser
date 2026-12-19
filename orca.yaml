@@ -3,9 +3,14 @@
 # package.json 이 없어 prepare 가 없으므로 여기서 만든다(전역 guideline-manage 와 ruler 가 필요하다).
 # 셋업 셸은 mise 를 활성화하지 않았을 수 있어 shims 에서도 찾는다. 그래도 없으면 경고만 남긴다:
 # wait-for-setup 이라 셋업이 실패하면 에이전트가 시작하지 않는다. apply 자체의 실패는 그대로 실패다.
+# target/dev.env 는 browser/scripts 가 읽는 기기 설정이다(git 이 무시한다). 원본 체크아웃에 있으면 복사한다.
 scripts:
   setup: |
     set -e
+    if [ -n "${ORCA_ROOT_PATH:-}" ] && [ -f "$ORCA_ROOT_PATH/target/dev.env" ] && [ ! -e target/dev.env ]; then
+      mkdir -p target
+      cp -p "$ORCA_ROOT_PATH/target/dev.env" target/dev.env
+    fi
     if ! command -v guideline >/dev/null 2>&1; then
       shims="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"
       if [ -d "$shims" ]; then

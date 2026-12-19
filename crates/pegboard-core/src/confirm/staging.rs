@@ -1,4 +1,4 @@
-//! The copies an upload that asks a person is shown and sends (design 4.3, TOCTOU).
+//! The copies an upload that asks a person is shown and sends (phase 3b design, "업로드", TOCTOU).
 //!
 //! Before the question is asked, each file is opened without following a symbolic link and
 //! checked on its descriptor (`upload::open_checked`); then, within the copy budgets
@@ -261,6 +261,8 @@ fn free_bytes(path: &Path) -> std::io::Result<u64> {
     if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
+    // `statvfs` fields are narrower than `u64` on macOS and not on Linux: the casts are needed
+    // on one of them.
     #[allow(clippy::unnecessary_cast)]
     Ok((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
 }

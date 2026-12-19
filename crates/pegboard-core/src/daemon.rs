@@ -117,9 +117,10 @@ async fn probe(sessions: &SessionManager, id: &SessionId) -> Probe {
 ///   own `error` string or pegboard's own error, never output.
 ///
 /// A command the policy leaves to a person (`Verdict::Ask`) waits for an answer through
-/// `confirm` (design 4.2): denied, it is refused with `policy_denied` and `data.reason`;
-/// approved, it runs held to what the person was shown (`StatePin`), and its result says
-/// `"confirmed": {"by": …}`. Either way its log entry carries `confirm`.
+/// `confirm` (phase 3b design, "확인 중개자"): denied, it is refused with `policy_denied` and
+/// `data.reason`; approved, it runs held to what the person was shown (`StatePin`), and its result
+/// says `"confirmed": {"by": …}`. Either way its log entry carries `confirm`.
+// The daemon's parts are passed one by one, so a test can run a command without a daemon.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_command(
     sessions: &SessionManager,
@@ -148,6 +149,7 @@ pub async fn run_command(
 /// `run_command`, awaiting `after_exec` between the command and the check of the focused
 /// element (a test hook).
 #[doc(hidden)]
+// The arguments of `run_command` and the hook.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_command_with_hook(
     sessions: &SessionManager,
@@ -741,8 +743,8 @@ fn question_place(
 }
 
 /// The files of an upload that asks a person (`upload <selector> <file>...`), each with
-/// where it may be (design 4.3): a bare name is looked up in the upload directory and the
-/// session's files (without an upload directory, the session's files only) and must be
+/// where it may be (phase 3b design, "업로드"): a bare name is looked up in the upload directory and
+/// the session's files (without an upload directory, the session's files only) and must be
 /// directly inside one of them; an absolute path is taken only by a session without an
 /// upload directory, and must not be inside pegboard's home or the browser's user data
 /// directory (`upload::check_absolute`). At most `MAX_UPLOAD_FILES`. Checked again on the

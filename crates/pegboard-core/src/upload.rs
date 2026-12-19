@@ -21,7 +21,7 @@ pub const MAX_PATH_BYTES: usize = 1023;
 /// outside a command: its upload directory and its own files when uploads go unasked
 /// (`--allow upload`, or a person allowed them for the rest of a session that has an upload
 /// directory); none otherwise. A session that asks opens only the approved copies, and only
-/// while the approved command runs (design 4.3).
+/// while the approved command runs (phase 3b design, "업로드").
 pub fn standing_dirs(policy: &SessionPolicy, files: PathBuf, granted: bool) -> Vec<PathBuf> {
     let unasked =
         policy.allow.contains(&ActionClass::Upload) || (granted && policy.upload_dir.is_some());

@@ -584,9 +584,9 @@ pub fn relay_forget(paths: &Paths) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// `pegboard browser list` (design 6.9): this machine's browser, then the account's relays.
-/// Names, kinds and access come from the verified log; online, version and last seen are the
-/// server's word.
+/// `pegboard browser list` (phase 4 design, "클라이언트"): this machine's browser, then the account's
+/// relays. Names, kinds and access come from the verified log; online, version and last seen are
+/// the server's word.
 pub fn browser_list(paths: &Paths, json: bool, details: bool) -> Result<(), RpcError> {
     let mut rows: Vec<serde_json::Value> = Vec::new();
     let local = pegboard_core::api::Client::connect(paths).and_then(|mut c| {

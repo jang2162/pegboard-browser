@@ -1,11 +1,11 @@
-//! Phase 3b task 6: the product name in the browser's own strings is Pegboard, in English and
+//! The product name in the browser's own strings is Pegboard, in English and
 //! in a translation (the generated `rebrand-strings (generated)` commit, which also rewrites
 //! the translation IDs; if those were wrong the Korean page would fall back to English).
-//! Task 9: sign-in to the browser and the built-in password manager are off by default
+//! Sign-in to the browser and the built-in password manager are off by default
 //! (`//pegboard/browser_parts/profile_defaults.h`), in every profile, from the first window.
-//! Phase 3c task 10: the help page shows no Chromium update status (Sparkle updates the app;
+//! The help page shows no Chromium update status (Sparkle updates the app;
 //! Chromium's own updater is not in the app, so its check could only fail).
-//! Phase 3d task 1: chrome://version and the help page show the release version
+//! chrome://version and the help page show the release version
 //! (`<Chromium>-pb.<N>`, "Official Build") only when the app's `Info.plist` has a well-formed
 //! `PegboardVersion` (release builds; the tests put it in an APFS clone of the app), the user
 //! agent is the same either way, and the web UI's product logos are Pegboard's
@@ -891,7 +891,7 @@ fn svg_data_url(tree_path: &str) -> String {
     )
 }
 
-/// The vector logos (3d, after task 1): in dark mode the WebUI toolbar (settings) shows
+/// The vector logos: in dark mode the WebUI toolbar (settings) shows
 /// `chrome://resources/images/chrome_logo_dark.svg`, and it is the committed Pegboard SVG;
 /// `IDR_PRODUCT_LOGO_SVG` (the profile picker's `picker_logo.svg`) is too.
 #[tokio::test]

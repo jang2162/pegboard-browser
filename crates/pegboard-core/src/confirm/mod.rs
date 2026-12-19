@@ -1,13 +1,13 @@
 //! The confirmation broker: a command that asks a person waits here for an answer
-//! (design 4.2).
+//! (phase 3b design, "확인 중개자").
 //!
 //! The broker holds the table of waiting confirmations, the clock and the race between
 //! responders: API subscribers (`confirm.subscribe`, any configuration) and the browser
 //! (the fork's `Pegboard` domain). A subscriber answers for every session, or, scoped to an
 //! origin (`confirm.subscribe {origin: "d_…"}`, the relay for one device), only for the
-//! sessions that device made through the relay (phase 5 design 3a-53). The first answer ends a confirmation; a late one is
-//! `confirm_not_found`. A confirmation also ends when its time is up, when its session
-//! closes or the daemon stops, and when nobody is left who could answer it.
+//! sessions that device made through the relay (phase 5 design, item 3a-53). The first answer ends
+//! a confirmation; a late one is `confirm_not_found`. A confirmation also ends when its time is up,
+//! when its session closes or the daemon stops, and when nobody is left who could answer it.
 
 pub mod details;
 pub mod staging;
@@ -41,7 +41,7 @@ pub const MAX_SUBSCRIBERS: usize = 8;
 /// Subscribers scoped to one origin at once (a relay's stream and, for a moment, the one it
 /// replaces), and scoped subscribers in all. Counted apart from `MAX_SUBSCRIBERS`, so no
 /// device's streams take the places of the machine's own subscribers or of other devices'
-/// (an account has at most 20 members, design 3a-16).
+/// (an account has at most 20 members, phase 5 design, item 3a-16).
 pub const MAX_PER_ORIGIN: usize = 2;
 pub const MAX_SCOPED_SUBSCRIBERS: usize = 40;
 
@@ -242,7 +242,7 @@ impl Table {
 
 /// Whether a person may allow `class` for the rest of the session. An upload grant makes
 /// every later upload of the session go unasked: only a session bound to an upload
-/// directory may have one (design 4.3), and one whose policy is unknown may not.
+/// directory may have one (phase 3b design, "업로드"), and one whose policy is unknown may not.
 fn grantable(lookup: Option<&PolicyLookup>, session: &SessionId, class: ActionClass) -> bool {
     class != ActionClass::Upload
         || lookup
@@ -821,7 +821,7 @@ pub fn confirm_method(
 /// device whose answer the relay passes on (`remote:<device id>`, phase 5 S13; a `by` that
 /// is not a device's ID never parses). A client never answers as the browser, the page or a
 /// session grant. The socket cannot tell the relay from another local client, so `remote:`
-/// is what the caller claims (design 11): it widens nothing (any local client already
+/// is what the caller claims (phase 5 design, "남는 위험"): it widens nothing (any local client already
 /// answers as `api`), and the log and screens show it as the relay's word.
 fn api_answer_by(by: Option<ConfirmBy>) -> Result<ConfirmBy, RpcError> {
     match by {

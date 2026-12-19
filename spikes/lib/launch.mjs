@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 export const SPIKES = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const OUT = join(SPIKES, 'out');
-// CHROME wins; otherwise the newest chrome-* under ~/.agent-browser/browsers (as the README says).
+// CHROME wins; otherwise the newest chrome-* under ~/.agent-browser/browsers (as
+// docs/guides/development.md says).
 function newestChrome() {
   const base = join(homedir(), '.agent-browser/browsers');
   // Only folders named chrome-<digits.digits...>, compared numerically (157.0.8103.78 > 157.0.8103.9).

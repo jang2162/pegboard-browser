@@ -1,5 +1,5 @@
-//! The pairing rendezvous (design 6.4). The server picks a four-digit channel, then carries
-//! opaque messages between the newcomer (no account yet) and one approving device. It
+//! The pairing rendezvous (phase 4 design, "짝짓기와 부트스트랩"). The server picks a four-digit channel,
+//! then carries opaque messages between the newcomer (no account yet) and one approving device. It
 //! cannot read them, and it never learns the code's secret.
 //!
 //! A channel is used once: when either side leaves, it is gone. It lives 10 minutes and
