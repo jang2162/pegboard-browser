@@ -1,0 +1,64 @@
+<!-- source: docs/manual/en/how-to/review-recordings.md @ v156.0.8078.157-pb.5 -->
+# 녹화 살펴보기
+
+에이전트가 세션에서 무엇을 했는지 알아봅니다. 에이전트 세션을 쓰는 모든 사람을 위한 문서입니다.
+
+Pegboard는 모든 세션을 기록합니다. 따로 켤 필요가 없습니다. 녹화는 이 맥에만 남습니다.
+
+## 녹화에 남는 것
+
+| 부분 | 기본 | 내용 |
+| --- | --- | --- |
+| 동작 기록 | 켜짐 | 명령, 가린 인자, 결과, 시각, 페이지 주소 |
+| 화면 | 켜짐 | 세션 탭의 그림. 초당 최대 두 장, 명령이 끝날 때마다 한 장 |
+| 방문한 페이지 | 켜짐 | 탭이 열리고 닫힌 것, 주소가 바뀐 것 |
+| 네트워크 | 꺼짐 | 요청의 방법, 주소, 상태, 크기, 시간. 헤더와 본문은 남기지 않습니다 |
+| 콘솔 | 꺼짐 | 콘솔 메시지와 페이지 오류 |
+
+마지막 둘은 세션에 `--record network,console`을 줘서 켭니다.
+
+> [!WARNING]
+> 그림은 가리지 않습니다. 카드 번호, 일회용 코드, 글자로 보이는 비밀번호가 화면에 있던 그대로 남습니다. 콘솔 메시지에도 비밀이 들어갈 수 있습니다.
+
+그림을 남기고 싶지 않은 사이트는 [`screen_off_domains`](../configuration.md#recording)에 넣으세요.
+
+## 녹화를 찾아 열기
+
+```bash
+pegboard recording list
+pegboard recording list --failed
+pegboard recording show <recording-id>
+pegboard recording open <recording-id>
+```
+
+`show`는 동작 기록을 출력합니다. `open`은 재생 화면을 엽니다.
+
+- 안정판에서는 기본 브라우저에 링크가 열립니다. 링크는 이 맥에서만 30분 동안 됩니다.
+- 카나리 `156.0.8078.157-pb.5`부터는 `chrome://pegboard`에서 재생합니다.
+
+재생은 첫 실패나 거부, 사람이 개입했을 수 있는 동작의 직전에서 시작합니다. 시간축의 표시나 좌우 화살표 키로 동작 사이를 옮기세요.
+
+## 남기고, 지우고, 정리하기
+
+Pegboard는 녹화가 끝난 지 14일이 지나면 지웁니다. 전체 녹화가 5 GB를 넘으면 오래된 그림부터 지웁니다. 한도는 [설정](../configuration.md#recording)에서 바꾸세요.
+
+```bash
+pegboard recording keep <recording-id>
+pegboard recording unkeep <recording-id>
+pegboard recording delete <recording-id>
+pegboard recording prune --dry-run
+```
+
+남기기로 한 녹화는 이 규칙으로 지워지지 않고, 크기도 세지 않습니다.
+
+## 세션이 만든 파일 저장하기
+
+받은 파일, 스크린샷, PDF는 녹화가 아니라 세션의 것입니다. 세션을 닫으면 지워집니다. 먼저 목록을 보고 필요한 것을 복사하세요.
+
+```bash
+pegboard files list
+```
+
+파일은 `~/Library/Application Support/Pegboard Agent/sessions/<session-id>/files`에 있습니다.
+
+다음: [프로필로 로그인 나누기](separate-logins.md)
