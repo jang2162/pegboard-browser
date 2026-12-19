@@ -1,0 +1,5 @@
+# The Rust version of the workspace: formatting and lints change with it. server/Dockerfile
+# builds with its own image of the same version; update both together.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
