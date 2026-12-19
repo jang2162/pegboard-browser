@@ -140,9 +140,9 @@ rm -rf "$PEGBOARD_HOME" /tmp/pegboard-2b-site /tmp/pegboard-2b-frames.py
 
 | | |
 |---|---|
-| 목적 | 재생 화면이 설계 4.8절대로 보이는지. 자동 시험(`e2e_replay`)은 심은 녹화로 DOM을 읽는다. 사람이 실제 녹화를 보고 쓸 만한지는 보지 않는다 |
+| 목적 | 재생 화면이 2b 설계 「재생 화면」 절대로 보이는지. 자동 시험(`e2e_replay`)은 심은 녹화로 DOM을 읽는다. 사람이 실제 녹화를 보고 쓸 만한지는 보지 않는다 |
 | 절차 | 1. `export PEGBOARD_SESSION="$(pegboard session create --name p1 --url http://127.0.0.1:8765/anim.html \| head -1)"` 2. `pegboard click '#btn'; pegboard click '#btn'` 3. `pegboard click '#missing'` (실패) 4. `pegboard cookies set a b` (거부, `policy_denied`) 5. `pegboard tab new http://127.0.0.1:8765/counter.html; pegboard click '#btn'` 6. `pegboard open http://localhost:8765/off.html; sleep 2; pegboard open http://127.0.0.1:8765/anim.html` 7. 2초 기다린 뒤 사람이 에이전트 창에서 anim 페이지가 보이는 탭의 "counter" 링크를 누른다(사람 개입). 3초 기다린다. 8. `pegboard session close "$PEGBOARD_SESSION"` 9. `R=$(latest_rec); python3 /tmp/pegboard-2b-frames.py $R` 10. 화면 없음을 보려고 프레임 하나를 지운다: `f=$(ls "$PEGBOARD_HOME/recordings/$R/screen"/*/0*.jpg \| head -3 \| tail -1); rm "$f"; echo "$f"` 11. `pegboard recording open $R` 12. 열린 페이지에서: 시작 위치를 본다. 시간축의 ✗를 한 번, 한 번 더 누른다. ⛔와 👤도 같이. 좌우 화살표 키를 몇 번 누른다. 탭 단추를 바꾼다. 6의 off 페이지 동작과 10에서 지운 프레임의 동작으로 간다. 13. 31분 뒤 같은 탭을 새로 고친다 |
-| 사용자 확인에서 나온 문제 (3-3 설계 전, 일부 기록) | 사용자가 재생 화면을 보고 다섯을 알렸다: (1) 탭 단추에 주소 대신 ID, (2) 동작 이름이 두 번("click click #btn"), (3) 시간축에서 ✗와 ⛔가 겹침, (4) 화면을 끈 도메인의 명령에 직후 화면이 없음, (5) 사람의 링크 클릭의 "직전"이 화면 없음. 원인과 고침은 [3-3 설계](./plans/2026-12-04-phase3-3-builtin-ui-design.md) 3절 표와 5.7, 작업은 [3-3 계획](./plans/2026-12-04-phase3-3-builtin-ui.md) 작업 1. 나머지 기대 결과의 판정은 기록되지 않았다 |
+| 사용자 확인에서 나온 문제 (3-3 설계 전, 일부 기록) | 사용자가 재생 화면을 보고 다섯을 알렸다: (1) 탭 단추에 주소 대신 ID, (2) 동작 이름이 두 번("click click #btn"), (3) 시간축에서 ✗와 ⛔가 겹침, (4) 화면을 끈 도메인의 명령에 직후 화면이 없음, (5) 사람의 링크 클릭의 "직전"이 화면 없음. 원인과 고침은 [3-3 설계](./plans/2026-12-04-phase3-3-builtin-ui-design.md) 「지금 상황」 절의 표와 「재생 고치기」 절, 작업은 [3-3 계획](./plans/2026-12-04-phase3-3-builtin-ui.md) 작업 1. 나머지 기대 결과의 판정은 기록되지 않았다 |
 | 3-3의 고침 (2026-12-04) | 다섯 모두 작업 1에서 고쳤다(자동 시험으로만 확인, 사람의 다시 보기는 [3-3 사람 확인 목록](./plans/phase3-3-notes/manual-check.md)). (1) 탭 단추는 호스트나 "탭 n"/"팝업 · 호스트", ID는 쓰지 않는다. (2) 동작 이름은 한 번. (3) 같은 때의 표시는 세 줄까지 나누고 넘치면 "+n" 묶음(누르면 목록). (4) 끈 도메인에 머문 명령은 앞뒤 모두 "화면 기록 꺼짐"(📷 빗금 표시). 끈 페이지를 **떠나는** 명령은 녹화기가 첫 그림을 기다려(500ms 한도) 직후를 찍고, 없으면 3초 안의 늦은 프레임을 "직후 캡처 없음 · <시각>의 화면"으로 보인다. (5) 사람 탐색은 그 탐색 줄의 시각으로 판정해 "직전"이 그 전 페이지의 그림이다(지난 녹화도 고쳐진다). 포크에서는 이 재생 화면이 `chrome://pegboard/recordings/<id>` 안에 있다 |
 | 기대 결과 | 11: 기본 브라우저(에이전트 창이 아님)에 페이지가 열리고 터미널에 `opened <id> in the default browser (the link works for 30 minutes)`. 머리글에 `세션 "p1"`, 명령·실패 1·거부 1·사람 개입 1 이상. 12: 처음에 `click #missing`이 골라져 있고 그 직전 화면(anim 페이지)이 보인다. ✗를 한 번 누르면 직전, 같은 표시를 또 누르면 직후 화면. ⛔ 동작은 프레임 이름이 없어 그 시각의 탭 화면이 보인다. 👤는 "사람 개입: … (가능성)". 화살표로 동작이 하나씩 움직인다. 탭 단추에 `127.0.0.1` 두 개(또는 탭마다 호스트)가 있고 바꾸면 그 탭의 화면이 나온다. off 페이지에 있던 동작에서는 그림 대신 "화면 기록 꺼짐", 지운 프레임에서는 "화면 없음". 빨간 "OFF PAGE" 그림은 어디에도 없다. `fill`처럼 가린 값이 있으면 `[redacted]`와 🔒. 13: "녹화를 열 수 없습니다…" 안내(링크 30분). 보기 불편하거나 헷갈리는 곳을 그대로 적는다 |
 | 실제 결과 | 미수행 |
@@ -160,7 +160,7 @@ rm -rf "$PEGBOARD_HOME" /tmp/pegboard-2b-site /tmp/pegboard-2b-frames.py
 
 | | |
 |---|---|
-| 목적 | 잠금과 절전 중에 화면 스트림과 직후 캡처가 오는지, 명령이 느려지지 않는지. 작업 1에서 재지 못했다(spike-findings V1 "미측정", 설계 5절) |
+| 목적 | 잠금과 절전 중에 화면 스트림과 직후 캡처가 오는지, 명령이 느려지지 않는지. 작업 1에서 재지 못했다(spike-findings V1 "미측정", 2b 설계 「위험과 측정할 것」 절) |
 | 절차 | 잠금: 1. `export PEGBOARD_SESSION="$(pegboard session create --name p3-lock --url http://127.0.0.1:8765/anim.html \| head -1)"` 2. `rm -f /tmp/pegboard-m-loop.log; nohup /tmp/pegboard-m-loop.sh > /tmp/pegboard-m-loop.log 2>&1 &` 3. 곧바로 화면을 잠근다(Control+Command+Q). 4. 2분 넘게 기다렸다가 잠금을 푼다. 5. `cat /tmp/pegboard-m-loop.log; pegboard session close "$PEGBOARD_SESSION"; python3 /tmp/pegboard-2b-frames.py $(latest_rec)` 절전: 6. 새 세션 `p3-sleep`으로 1~2를 하고 곧바로 `pmset displaysleepnow`. 7. 2분 뒤 키를 눌러 깨운다(암호를 물으면 푼다). 8. 5와 같다. 스파이크(원자료): 9. `cd spikes && npm ci && node 40-screencast.mjs --auto --with-lock --with-sleep --only=locked,display-sleep` (스크립트가 잠그고 알림음을 낸다. 사람이 잠금을 푼다. 10분까지 기다린다) |
 | 기대 결과 | 명령: `failures: 0`, 소요 시간이 평소와 비슷하다(직후 캡처가 500ms 제한에 걸리면 한 명령이 500ms쯤 늘고 그 탭은 30초 동안 건너뛴다). 화면: 측정이 없으므로 그대로 적는다: 잠긴 동안 `after=yes`인지 `-`인지, 10초 칸의 `change` 수, 재생 화면에서 그 구간의 그림이 페이지인지 "화면 없음"인지. 화면이 남지 않으면 known-limits.md의 "다른 Space, 화면 잠금, 디스플레이 절전" 줄을 결과로 바꾼다. 9의 표(V1, V2 행)를 spike-findings에 옮긴다 |
 | 실제 결과 | 미수행 |
@@ -196,9 +196,9 @@ rm -rf "$PEGBOARD_HOME" /tmp/pegboard-2b-site /tmp/pegboard-2b-frames.py
 
 | | |
 |---|---|
-| 목적 | 배율 2 화면에서 직후 캡처가 가로 1280 이하로 줄어드는지, 크기와 명령 지연이 배율 1의 측정과 비슷한지. 레티나 기기가 없어 재지 못했다(F3, 설계 4.6절) |
+| 목적 | 배율 2 화면에서 직후 캡처가 가로 1280 이하로 줄어드는지, 크기와 명령 지연이 배율 1의 측정과 비슷한지. 레티나 기기가 없어 재지 못했다(F3, 2b 설계 「성능 기준」 절) |
 | 절차 | 레티나 Mac에서(`system_profiler SPDisplaysDataType \| grep -i retina`로 확인. 외장 모니터가 배율 1이면 창을 내장 화면에 둔다). 1. 준비의 시험 페이지로 `export PEGBOARD_SESSION="$(pegboard session create --name p7 --url http://127.0.0.1:8765/anim.html \| head -1)"`, `pegboard eval "devicePixelRatio"`가 2인지 본다. 2. `pegboard click '#btn'` 다섯 번, `pegboard session close "$PEGBOARD_SESSION"` 3. `R=$(latest_rec); for f in $(ls "$PEGBOARD_HOME/recordings/$R/screen"/*/0*.jpg \| head -5); do sips -g pixelWidth -g pixelHeight "$f" \| tail -2; ls -l "$f" \| awk '{print $5}'; done` 4. `grep '"after"' "$PEGBOARD_HOME/recordings/$R/screen"/*/index.jsonl \| head -3` 5. 저장소 루트에서 `cargo test -p pegboard-cli --release --test e2e_recording recording_overhead_meets_the_targets -- --ignored --nocapture` (창을 레티나 화면에 둔 채) 6. 스파이크: `cd spikes && node 40-screencast.mjs --only=v3` 와 `node 42-disk.mjs --minutes 10` |
-| 기대 결과 | 3: 그림 가로가 1280 이하(스트림 프레임과 `after` 캡처 모두). 4: `width`가 1280 이하. 5: 통과(명령마다 중앙값 60ms 이하, 최대 1초 이하). 표를 설계 4.6절과 spike-findings "작업 4"에 "레티나" 열로 더한다. 6: V3 표와 10분 디스크 양(배율 1의 30분 197MB와 비교)을 spike-findings에 적는다. 넘으면 그 사실을 known-limits.md의 레티나 줄에 적는다 |
+| 기대 결과 | 3: 그림 가로가 1280 이하(스트림 프레임과 `after` 캡처 모두). 4: `width`가 1280 이하. 5: 통과(명령마다 중앙값 60ms 이하, 최대 1초 이하). 표를 2b 설계 「성능 기준」 절과 spike-findings "작업 4"에 "레티나" 열로 더한다. 6: V3 표와 10분 디스크 양(배율 1의 30분 197MB와 비교)을 spike-findings에 적는다. 넘으면 그 사실을 known-limits.md의 레티나 줄에 적는다 |
 | 실제 결과 | 미수행 |
 
 ### P8. 2a 클립보드 시험을 텍스트 클립보드로 다시
