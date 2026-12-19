@@ -1,4 +1,4 @@
-//! Tunnel brokering through a real server (task 6).
+//! Tunnel brokering through a real server.
 
 use pegboard_testkit::{Account, Api, RawWs, TestServer};
 use pegboard_tunnel::channel::{self, AcceptPayload, Channel, OpenPayload};

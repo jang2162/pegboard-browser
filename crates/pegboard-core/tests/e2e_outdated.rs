@@ -1,4 +1,4 @@
-//! The outdated-version notice (phase 3d task 10, design 5.8): the updater's judge reads the
+//! The outdated-version notice (phase 3d design, "구버전 경고"): the updater's judge reads the
 //! Info.plist's PegboardUpdateStatus and the statuses of signed feeds (here fed through the
 //! test hook PEGBOARD_TEST_UPDATE_STATUS, one status per line, as if read from a verified
 //! feed), and shows the person a notice when this Chromium lacks an upstream release older

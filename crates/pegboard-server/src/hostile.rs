@@ -1,4 +1,4 @@
-//! Test-only hooks that make this server misbehave (task 15): the end-to-end checks must
+//! Test-only hooks that make this server misbehave: the end-to-end checks must
 //! hold against a server an attacker controls. Compiled only with the `hostile-test`
 //! feature, which no shipped build enables.
 

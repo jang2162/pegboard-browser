@@ -1151,7 +1151,7 @@ async fn an_upload_through_a_ref_into_an_iframe_is_refused() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The fork's confirmation dialog (phase 3b task 7). Answers come from the browser's answer
+// The fork's confirmation dialog. Answers come from the browser's answer
 // hook, by session name; nobody subscribes to `confirm.*`, so the dialog is the only responder.
 // ---------------------------------------------------------------------------------------------
 
@@ -1396,7 +1396,7 @@ fn looks(entry: &Value, field: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// Phase 3c task 11: 거부 is drawn as the default button (prominent), 허용 is not.
+/// 거부 is drawn as the default button (prominent), 허용 is not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn deny_is_drawn_as_the_default_button() {
@@ -1429,11 +1429,11 @@ async fn deny_is_drawn_as_the_default_button() {
     rig.finish().await;
 }
 
-/// Phase 3c task 11: right after the dialog shows, its buttons are drawn locked (disabled);
+/// Right after the dialog shows, its buttons are drawn locked (disabled);
 /// once the lock ends (1 s) they are drawn as usual, also while the browser is not the active
 /// app (the person works elsewhere: Finder is made active first). macOS draws every button of
-/// an inactive window disabled unless the button opts out, so before task 11 the buttons
-/// looked locked (and alike) all the time.
+/// an inactive window disabled unless the button opts out; without that the buttons
+/// look locked (and alike) all the time.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn locked_buttons_look_locked() {

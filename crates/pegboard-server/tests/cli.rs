@@ -1,4 +1,4 @@
-//! The `pegboard-server` binary: serve, TLS or plain HTTP, admin commands (task 7).
+//! The `pegboard-server` binary: serve, TLS or plain HTTP, admin commands.
 
 use pegboard_testkit::{Account, TestCa, TestServer};
 use std::io::{BufRead, BufReader, Write};

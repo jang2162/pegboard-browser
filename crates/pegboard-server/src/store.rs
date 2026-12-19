@@ -1,5 +1,5 @@
-//! The server's SQLite store (design 6.5): accounts, the account logs, a member cache that
-//! the logs can always rebuild, token hashes, relay presence and the audit trail. One
+//! The server's SQLite store (phase 4 design, "서버"): accounts, the account logs, a member cache
+//! that the logs can always rebuild, token hashes, relay presence and the audit trail. One
 //! connection, WAL, `user_version` for the schema. Every query that reads an account's data
 //! names that account.
 

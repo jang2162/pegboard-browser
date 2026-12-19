@@ -332,7 +332,7 @@ const AUDIT_TEXT: [(&str, usize); 17] = [
     ("reason", 300),
     ("error", 300),
 ];
-/// The audit fields kept (counts; `count` is `call.repeated`'s, design 3a-59).
+/// The audit fields kept (counts; `count` is `call.repeated`'s, phase 5 design, item 3a-59).
 const AUDIT_NUMBERS: [&str; 3] = ["seq", "theirs", "count"];
 
 #[derive(Deserialize)]

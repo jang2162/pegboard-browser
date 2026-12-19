@@ -1,4 +1,4 @@
-//! Phase 3a task 1: do several browser-target sessions (`Target.attachToBrowserTarget`) over
+//! Do several browser-target sessions (`Target.attachToBrowserTarget`) over
 //! ONE websocket behave like separate CDP connections? The answer decides how the connection
 //! multiplexer routes messages. Each test prints one `OBSERVED ...` line; run with
 //! `-- --ignored --nocapture --test-threads=1` and copy those lines into the findings.
@@ -6,7 +6,7 @@
 //! These tests talk raw JSON over a single websocket (`RawLink`), not through `CdpConn`, so
 //! nothing here hides a routing difference. With `PEGBOARD_TEST_BROWSER=fork:<Pegboard.app>`
 //! (and `PEGBOARD_TEST_HOOKS`) the same tests run on the fork over its DevTools pipe
-//! (`--remote-debugging-pipe`) instead: F7's premise checked on the fork (phase 3a task 7).
+//! (`--remote-debugging-pipe`) instead: F7's premise (phase 3a design) checked on the fork.
 mod common;
 
 use std::path::Path;
@@ -822,7 +822,7 @@ async fn proxy_allowlist_behaves_the_same_on_a_browser_session() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Phase 3a task 3: every connection of the daemon rides its one `BrowserLink`.
+// Every connection of the daemon rides its one `BrowserLink`.
 // ---------------------------------------------------------------------------------------------
 
 /// A virtual connection of a browser's link, spoken to in raw JSON. Messages that are not the

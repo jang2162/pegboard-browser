@@ -137,9 +137,9 @@ fn removed_member_cannot_open_the_next_epoch() {
     assert!(acctkey::unwrap(&old, &log.st.account, 2, &bid, &b).is_err());
 }
 
-/// Review of task 3, I1: between a new epoch and the re-sealed settings, an existing member
+/// Between a new epoch and the re-sealed settings, an existing member
 /// still reads the old blob with the old epoch's key from the log; a member that joined in
-/// between has no key for it (task 4 then applies the strictest defaults).
+/// between has no key for it (settings sync then applies the strictest defaults).
 #[test]
 fn old_epoch_settings_stay_readable_for_members_that_held_that_epoch() {
     let mut log = Log::new();

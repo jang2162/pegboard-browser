@@ -1488,8 +1488,8 @@ impl Inner {
         // are awaited only after the resume. Both are renderer-side commands: a held target
         // with no live renderer yet (a popup without opener, one that navigates to another
         // site or to a download) answers them only once its navigation goes on, which the
-        // resume allows, so awaiting them first held such a popup forever (second machine,
-        // Task 7). The session keeps them in order and hands them to the renderer when it
+        // resume allows, so awaiting them first held such a popup forever (measured on a
+        // real browser). The session keeps them in order and hands them to the renderer when it
         // comes, before its first document runs.
         let shield = run_immediately.map(|run_immediately| {
             let enable = conn.send_now("Page.enable", json!({}), s);

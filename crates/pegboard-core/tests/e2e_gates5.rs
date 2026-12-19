@@ -1,5 +1,5 @@
-//! Phase 5 gates G3, G5 and G7 (plan Task 1 steps 2, 4 and 6; design section 7 items 3, 5
-//! and 7): measurements, not checks. Each test prints one-line results starting with `GATE `
+//! Phase 5 gates G3, G5 and G7 (phase 5 design, "위험과 측정할 것", G3, G5
+//! and G7): measurements, not checks. Each test prints one-line results starting with `GATE `
 //! (`grep '^GATE '` collects them) and passes as long as it could measure; only a failed
 //! measurement panics.
 //!
@@ -250,6 +250,7 @@ const FULFILLED: &str = "<!doctype html><meta charset=\"utf-8\"><title>pegboard-
 /// profile, `Fetch.enable` (every URL, request stage), optionally the service-worker bypass,
 /// the cache off, then the navigation. The first GET document is fulfilled with fixed bytes;
 /// every other paused request is failed.
+// The arguments are what differs between the runs; a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 async fn intercept_run(
     conn: &CdpConn,

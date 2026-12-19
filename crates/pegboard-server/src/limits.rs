@@ -1,4 +1,4 @@
-//! Rate limits in memory (design 6.5): token buckets per key (an IP or an account) and a
+//! Rate limits in memory (phase 4 design, "서버"): token buckets per key (an IP or an account) and a
 //! failure counter that blocks a key for a while.
 
 use std::collections::HashMap;
@@ -93,7 +93,7 @@ impl Failures {
     }
 }
 
-/// The server's limits (design 8).
+/// The server's limits (phase 4 design, "만드는 쪽에 맡긴 것과 정한 값").
 pub struct Limits {
     /// Pairing channels opened, per IP: 10 an hour.
     pub pair_open: Bucket,

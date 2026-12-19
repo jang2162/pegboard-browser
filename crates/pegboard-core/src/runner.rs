@@ -91,7 +91,7 @@ pub fn find_agent_browser() -> Result<PathBuf, RpcError> {
 /// Where `find_agent_browser` looks, given this executable's canonical path (symbolic
 /// links resolved, so a `pegboard` on `PATH` that links into the app finds the app's):
 /// - `<X>.app/Contents/Helpers/agent-browser` when the executable is
-///   `<X>.app/Contents/Helpers/pegboard` (the app bundle's layout, design 4.2); a bare
+///   `<X>.app/Contents/Helpers/pegboard` (the app bundle's layout, phase 3c design, "묶기"); a bare
 ///   binary's own directory is never searched;
 /// - with `build_repo` (a development build, `crate::BUILD_REPO`):
 ///   `vendor/agent-browser/agent-browser` under the executable's directory, and the same

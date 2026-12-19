@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# release.sh: builds, signs, notarizes and publishes Pegboard (phase 3c design 4.1).
+# release.sh: builds, signs, notarizes and publishes Pegboard (phase 3c design, "`release.sh`와 작업
+# 디렉터리").
 #
 #   release.sh preflight [<N>] [--feed rehearsal]   checks what a release needs, in the foreground
 #   release.sh canary <N> [--feed rehearsal] [--dry-run] [--new-feed]   preflight build package notarize dmg publish
 #   release.sh stable <N> [--dry-run]   promote: build N, already out as canary, becomes stable
 #   release.sh advisory [--feed rehearsal] [--dry-run]   the feed's upstream status only: written
-#                       again into every item, signed, checked, pushed (phase 3d design 5.8)
+#                       again into every item, signed, checked, pushed (phase 3d design, "구버전 경고")
 #
 # --dry-run (publish and promote only; canary needs PEGBOARD_RELEASE_FROM=publish): does every
 # local step for real (checks, signing the DMG and the appcast, a local commit in the work
 # directory's gh-pages copy) but changes nothing on GitHub: it prints the gh release and
 # git push commands it would run instead, and neither makes nor removes publish.done/promote.done.
 #
-# --feed rehearsal (phase 3c task 13 only): the app's SUFeedURL is the rehearsal feed
+# --feed rehearsal (rehearsals only): the app's SUFeedURL is the rehearsal feed
 # (.../rehearsal/appcast.xml) and the work directory is target/release-pegboard/rehearsal-<N>/;
 # publish refuses such a build for the real appcast. A rehearsal has its own update key (the
 # keychain account REHEARSAL_KEY_ACCOUNT, public half in sparkle-public-ed-key.rehearsal): the
@@ -415,7 +416,7 @@ stage_build() {
   [ -d "$PEGBOARD_SRC/$(out_dir_for release)/Pegboard.app" ] || die "the release build has no Pegboard.app"
 }
 
-# ---- package (design 4.2, 4.3) ----
+# ---- package (phase 3c design, "묶기", "서명") ----
 
 # Sets DISPLAY_VERSION, BUNDLE_VERSION and TAG of build N of the tree's Chromium version.
 release_versions() {
@@ -451,9 +452,9 @@ identity_team_to() {
   printf '%s\n' "$team" > "$file"
 }
 
-# Info.plist of the app (design 4.2): versions and exactly the Sparkle keys of the table, and
-# PegboardUpdateStatus: the upstream releases now (phase 3d design 5.8), the outdated notice's
-# baseline until the app reads a newer signed feed. No lookup, no package.
+# Info.plist of the app (phase 3c design, "묶기"): versions and exactly the Sparkle keys of the table,
+# and PegboardUpdateStatus: the upstream releases now (phase 3d design, "구버전 경고"), the outdated
+# notice's baseline until the app reads a newer signed feed. No lookup, no package.
 write_info_plist() {
   local app="$1" feed="$2" key status
   key="$(update_public_key)" || exit 1
@@ -507,7 +508,7 @@ make_entitlements() {
   done
 }
 
-# Checks a signed app (design 4.2 end). <team-file> holds the identity's team.
+# Checks a signed app (phase 3c design, "묶기" end). <team-file> holds the identity's team.
 verify_app() {
   local app="$1" team_file="$2" feed="$3" out fw
   python3 -I "$SCRIPTS_DIR/release_check.py" bundle-layout "$app"
@@ -603,7 +604,7 @@ stage_package() {
   echo "package: $app ($(du -sh "$app" | awk '{print $1}'), $(($(date +%s) - start)) s)"
 }
 
-# ---- notarize and dmg (design 4.4) ----
+# ---- notarize and dmg (phase 3c design, "공증과 DMG") ----
 
 # The CDHash of a signed file or bundle: what a notarization ticket is for.
 cdhash() {
@@ -764,7 +765,7 @@ stage_dmg() {
   echo "dmg: $dmg ($(du -h "$dmg" | awk '{print $1}')), sha256 $(awk '{print $1}' "$dmg.sha256")"
 }
 
-# ---- publish and promote (design 4.5) ----
+# ---- publish and promote (phase 3c design, "appcast와 게시") ----
 # Nothing reaches GitHub before every local check passed; each change on GitHub goes through
 # on_github, which --dry-run turns into a printed line. The update key is used only through
 # sign_update (from the keychain; never exported, never on a command line).
@@ -1202,7 +1203,7 @@ run_release() {
   run_stages "$from" "$stages" "$to" 2>&1 | tee -a "$WORK/release.log"
 }
 
-# ---- advisory (phase 3d design 5.8) ----
+# ---- advisory (phase 3d design, "구버전 경고") ----
 
 # The appcast's pegboard:status written again with the upstream releases now, signed and pushed:
 # what the installed apps' outdated notice reads. Nothing else in the feed changes (appcast.py

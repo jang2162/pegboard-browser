@@ -1,5 +1,5 @@
-// Spike 41 (phase 2b, design section 5 item 3): which signals tell a person's input (H1-H5) apart from the
-// agent's commands and page scripts (H6, H7). Same tab throughout, steps alternate.
+// Spike 41 (phase 2b design, "위험과 측정할 것" item 3): which signals tell a person's input (H1-H5) apart
+// from the agent's commands and page scripts (H6, H7). Same tab throughout, steps alternate.
 //
 // Signals collected per step:
 //   cdp   R's own page session: Page.frameRequestedNavigation (reason), Page.frameStartedNavigating

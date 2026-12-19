@@ -1,4 +1,4 @@
-//! The server's HTTP API: bootstrap, tokens, the log, presence, audit and limits (task 5).
+//! The server's HTTP API: bootstrap, tokens, the log, presence, audit and limits.
 
 use pegboard_server::store::Store;
 use pegboard_server::{App, Config};

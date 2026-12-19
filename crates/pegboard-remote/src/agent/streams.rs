@@ -27,7 +27,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 /// Streams the agent holds at once: the server lets a device have 16, and the CLI and the
 /// MCP server keep some for themselves.
 pub const MAX_AGENT_STREAMS: usize = 12;
-/// `screen` streams at once (design 6.2).
+/// `screen` streams at once (phase 5 design, "로컬 데몬의 계정 역할").
 pub const MAX_SCREEN: usize = 2;
 /// `credential` streams at once (one login help).
 pub const MAX_CREDENTIAL: usize = 1;

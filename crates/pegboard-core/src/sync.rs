@@ -1,8 +1,8 @@
-//! Pegboard settings sync that only tightens (phase 5 design S7, 6.4): the synced settings'
+//! Pegboard settings sync that only tightens (phase 5 design, S7, "설정 동기화"): the synced settings'
 //! shape, the machine's own `[policy]` table, and the one function that combines them.
 //!
 //! The effective rules of a machine are `tighten(local, synced)`: field by field the
-//! narrower of the two (design 6.4.2). A request for more than the effective rules is
+//! narrower of the two (phase 5 design, "조이는 방향"). A request for more than the effective rules is
 //! refused (`policy_denied`, `data.syncCap`), never narrowed quietly; the two exceptions are
 //! the same as the relay caps': `deny` classes are added and `no_localhost` is forced.
 //! Sizes on disk, paths, allowed domains and profile names are never synced.
@@ -12,7 +12,7 @@
 //! machine may be a device of one account and a relay of another, and each only tightens);
 //! this module only reads them. A file that does not read is taken as
 //! "synced settings exist but cannot be read": new sessions are refused until it does
-//! (design 3a-19).
+//! (phase 5 design, item 3a-19).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ pub struct SyncCaps {
     pub max_sessions: Option<u32>,
 }
 
-/// The synced settings (design 6.4.1). Unknown fields are refused.
+/// The synced settings (phase 5 design, "꼴"). Unknown fields are refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SyncedSettings {
@@ -470,7 +470,7 @@ pub fn synced_rules(synced: &Synced) -> Rules {
     r
 }
 
-/// The one tightening (design 6.4.2): each field the narrower of the two.
+/// The one tightening (phase 5 design, "조이는 방향"): each field the narrower of the two.
 pub fn tighten(local: &Rules, synced: &Rules) -> Rules {
     Rules {
         deny: union(&local.deny, &synced.deny),

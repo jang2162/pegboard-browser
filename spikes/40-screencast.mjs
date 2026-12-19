@@ -1,6 +1,7 @@
-// Spike 40 (phase 2b, design section 5 items 1 and 4, plus the event order the screen-off rule needs):
-// screencast frames and direct captures by window state (V1, V2), frame size (V3), ack modes (V4),
-// another connection's start/stop (V5), and the order of navigation events and new-document frames (S6).
+// Spike 40 (phase 2b design, "위험과 측정할 것" items 1 and 4, plus the event order the screen-off rule
+// needs): screencast frames and direct captures by window state (V1, V2), frame size (V3), ack
+// modes (V4), another connection's start/stop (V5), and the order of navigation events and
+// new-document frames (S6).
 //
 // One tab of an `Agent` profile on a scratch user-data-dir. Connection F holds the focus-keeping session
 // (`Emulation.setFocusEmulationEnabled`, `Page.setWebLifecycleState active`); connection R plays the

@@ -1,6 +1,6 @@
-//! The end-to-end channel (design 6.6, K1, K2): Noise `IK_25519_ChaChaPoly_BLAKE2s` between
-//! a client device (the initiator, which knows the relay's static key from the verified log)
-//! and a relay (which learns the device's true static key from the handshake). The server
+//! The end-to-end channel (phase 4 design, "터널", K1, K2): Noise `IK_25519_ChaChaPoly_BLAKE2s`
+//! between a client device (the initiator, which knows the relay's static key from the verified
+//! log) and a relay (which learns the device's true static key from the handshake). The server
 //! carries the handshake and the records and sees neither the plain text nor who asked
 //! (the device's identity travels encrypted).
 //!
@@ -30,7 +30,7 @@ const HEAD_MORE: u8 = 0x01;
 const HEAD_CREDIT: u8 = 0x10;
 const MAX_HANDSHAKE_PAYLOAD: usize = 4096;
 
-/// The channels a stream can carry (phase 5 design 6.3).
+/// The channels a stream can carry (phase 5 design, "수준과 채널").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Channel {
@@ -89,7 +89,7 @@ impl Channel {
 
     /// The levels the relay names in its accept on this channel: on `core` only the ones a
     /// phase 4 device can read (use, manage), so that a newer relay never sends an old
-    /// device a value it refuses (review of task 2, I3); on a phase 5 channel only the ones
+    /// device a value it refuses; on a phase 5 channel only the ones
     /// that channel needs.
     pub fn accept_levels(self, held: &[Level]) -> Vec<Level> {
         held.iter()
@@ -318,7 +318,7 @@ impl Initiator {
 
 /// An open end-to-end session: seals application messages into records and opens them.
 /// It is bound to the channel named inside its handshake: credit records belong to the
-/// screen's alone (phase 5 design 6.3).
+/// screen's alone (phase 5 design, "수준과 채널").
 pub struct Session {
     t: Option<Box<snow::TransportState>>,
     partial: Vec<u8>,
@@ -748,7 +748,7 @@ mod tests {
     }
 
     /// The session is bound to the channel inside its handshake: credit only on `screen`,
-    /// whichever way the record is opened (phase 5 task 6).
+    /// whichever way the record is opened.
     #[test]
     fn credit_is_bound_to_the_sessions_channel() {
         let (dev, relay) = (MemberKeys::generate(), MemberKeys::generate());

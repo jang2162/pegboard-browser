@@ -1,5 +1,5 @@
-//! Where a command goes (design 6.9, K12): this machine's daemon, or a relay's through the
-//! end-to-end channel. A session handle names its browser (`@r_…`); `--browser` must agree.
+//! Where a command goes (phase 4 design, "클라이언트", K12): this machine's daemon, or a relay's through
+//! the end-to-end channel. A session handle names its browser (`@r_…`); `--browser` must agree.
 
 use pegboard_core::api::Client;
 use pegboard_core::paths::Paths;
@@ -121,8 +121,8 @@ pub fn core_for(paths: &Paths, browser: Option<&str>, at: Option<&str>) -> Resul
     }
 }
 
-/// `--browser ssh://…`, or a handle's `@ssh-…` (design 6.11): `ssh … pegboard relay stdio`.
-/// The URL is remembered so that the handle's alias finds it again.
+/// `--browser ssh://…`, or a handle's `@ssh-…` (phase 4 design, "SSH 보조 전송"):
+/// `ssh … pegboard relay stdio`. The URL is remembered so that the handle's alias finds it again.
 fn ssh_core(paths: &Paths, spec: &str, flag: Option<&Target>) -> Result<Core, RpcError> {
     use pegboard_remote::ssh::{self, SshCore, SshTarget};
     let t = if spec.starts_with("ssh://") {

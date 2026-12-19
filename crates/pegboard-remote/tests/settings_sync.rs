@@ -1,4 +1,4 @@
-//! Settings sync end to end (phase 5 task 4): a device seals and logs them, the other
+//! Settings sync end to end: a device seals and logs them, the other
 //! members open and write them, the server keeps bytes it cannot read or swap.
 
 mod common;

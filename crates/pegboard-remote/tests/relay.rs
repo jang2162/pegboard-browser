@@ -1,4 +1,4 @@
-//! The relay against a real server and a fake daemon (task 10).
+//! The relay against a real server and a fake daemon.
 
 mod common;
 
@@ -133,7 +133,7 @@ async fn relay_checks_the_noise_key_not_the_open_frame() {
     assert!(rig.fake.methods().is_empty(), "{:?}", rig.fake.methods());
 }
 
-/// Review of task 2, I2: the relay judges the channel named inside the end-to-end
+/// The relay judges the channel named inside the end-to-end
 /// handshake. The server's frame says `core`; a device that names another channel inside is
 /// refused (no phase 5 channel is served yet).
 #[tokio::test]
@@ -143,7 +143,7 @@ async fn relay_judges_the_channel_inside_the_handshake() {
     use pegboard_tunnel::frame::ClientFrame;
     let rig = Rig::new().await;
     // A device with `use` alone: the server's frame says `core` (it always does), the
-    // handshake names another channel, and that one is judged (phase 5 task 6).
+    // handshake names another channel, and that one is judged.
     let d = rig.device("laptop-2", true).await;
     let st = d.state(Kind::Device).unwrap();
     let api = account::api_for(&d.home(), &d.store, &st).unwrap();
@@ -833,7 +833,7 @@ async fn per_call_overhead_is_measured() {
     );
 }
 
-// ---- the ssh path (task 13) ----
+// ---- the ssh path ----
 
 fn stdio_run(
     paths: Paths,

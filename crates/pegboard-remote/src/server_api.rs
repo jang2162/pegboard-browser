@@ -1,5 +1,5 @@
-//! The server's HTTP API as a member uses it (design 6.5): a key-signed token (cached in a
-//! 0600 file until a minute before it expires, dropped on a 401), the account log, presence
+//! The server's HTTP API as a member uses it (phase 4 design, "서버"): a key-signed token (cached in
+//! a 0600 file until a minute before it expires, dropped on a 401), the account log, presence
 //! and the pairing sockets.
 
 use crate::error::RemoteError;

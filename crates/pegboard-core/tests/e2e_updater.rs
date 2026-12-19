@@ -1,11 +1,12 @@
-//! The app's Sparkle updater (`//pegboard/updater`, phase 3c task 9, design 4.6), seen through
+//! The app's Sparkle updater (`//pegboard/updater`, phase 3c design, "업데이터"), seen through
 //! the browser's updater log (`PEGBOARD_TEST_UPDATER_LOG`, test hooks builds only). Every test
 //! needs `PEGBOARD_TEST_APP=<Pegboard.app>` made by `PEGBOARD_DEV_SPARKLE=1
 //! browser/scripts/package-dev.sh` (Sparkle in `Contents/Frameworks`) and is skipped otherwise.
 //!
 //! Each test works on its own APFS clone of that app, with the release `Info.plist`'s Sparkle
-//! keys (design 4.2) but a feed nobody serves (`https://pegboard.invalid/appcast.xml`), signed
-//! again ad hoc. The updater's checks never reach a feed: the log shows what Sparkle would use.
+//! keys (phase 3c design, "묶기") but a feed nobody serves (`https://pegboard.invalid/appcast.xml`),
+//! signed again ad hoc. The updater's checks never reach a feed: the log shows what Sparkle would
+//! use.
 //!
 //! The tests change the user defaults of `app.pegboard.browser` (Sparkle's own keys, the
 //! channel, a planted `SUFeedURL`): each saves the domain first and puts it back at the end.
@@ -289,7 +290,8 @@ fn checked(entry: &Value) -> Vec<String> {
 
 /// With Sparkle and the test hook that lifts the `--user-data-dir` rule, the updater starts
 /// with the `Info.plist`'s feed and settings and puts its items in the application menu; they
-/// are still there, in the same main menu, after the first window opened (design 5, risk 6).
+/// are still there, in the same main menu, after the first window opened (phase 3c design, "위험과 측정할
+/// 것", risk 6).
 #[test]
 #[ignore]
 fn updater_starts_with_sparkle_and_reads_the_plist() {

@@ -213,7 +213,7 @@ async fn allow_for_session_needs_the_offer() {
 
 /// An upload allowed for the rest of a session lets every later upload through unasked;
 /// without the session's upload directory that would be any file, so the broker itself
-/// refuses it, whatever the asker offered (design 4.3).
+/// refuses it, whatever the asker offered (phase 3b design, "업로드").
 #[tokio::test(start_paused = true)]
 async fn an_upload_grant_needs_the_sessions_upload_dir() {
     let b = broker();

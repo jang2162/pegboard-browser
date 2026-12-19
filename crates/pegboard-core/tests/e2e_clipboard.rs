@@ -1,4 +1,4 @@
-//! End-to-end tests of the clipboard defences (phase 2a, Task 7), on the shared browser (see
+//! End-to-end tests of the clipboard defences (phase 2a design, "클립보드"), on the shared browser (see
 //! common). They touch the real system clipboard (macOS `pbcopy`/`pbpaste`): each test saves
 //! it, puts a marker in it, and puts the saved text back when it ends, also when it fails
 //! (a guard dropped on unwinding). A clipboard that holds anything but plain text is never
@@ -641,8 +641,8 @@ const RECORD_KEYS: &str = "(()=>{if(!window.__keys){window.__keys=[];const r=e=>
 /// The clipboard keys one session sends (`Input.dispatchKeyEvent` with `commands`) act in
 /// that session's tab only: another session's tab in the same agent profile and every other
 /// page (the human's included) get no event, a paste lands in the sender's text field only
-/// and a copy takes the sender's selection. The tabs are background tabs in the fork (spike
-/// findings, 3a task 10): on macOS a Cmd shortcut of a real keyboard goes to the window's
+/// and a copy takes the sender's selection. The tabs are background tabs in the fork (measured,
+/// `docs/spike-findings.md`): on macOS a Cmd shortcut of a real keyboard goes to the window's
 /// active tab, which this would catch if a CDP key took that route.
 #[test]
 #[ignore]

@@ -1,4 +1,4 @@
-//! The tunnel broker (design 6.6, K15). A relay keeps one outbound WebSocket; each client
+//! The tunnel broker (phase 4 design, "터널", K15). A relay keeps one outbound WebSocket; each client
 //! stream is its own WebSocket. The server joins them by a stream number, within one
 //! account only, and moves Noise messages it cannot read.
 //!
@@ -638,6 +638,8 @@ pub async fn client_socket(
     }))
 }
 
+// The state of one client stream, moved into its task: the queue and the byte counts are shared
+// with the relay's side.
 #[allow(clippy::too_many_arguments)]
 async fn client_run(
     app: Arc<App>,
@@ -783,6 +785,7 @@ async fn client_run(
 
 /// Passes one DATA payload of a client to its relay (held until ACCEPT); the reason when
 /// that ends the stream.
+// Borrowed parts of `client_run`'s state.
 #[allow(clippy::too_many_arguments)]
 fn forward_client_data(
     app: &App,

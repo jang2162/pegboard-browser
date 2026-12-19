@@ -188,7 +188,7 @@ async fn cli_against_a_compose_server() {
     let (rc, _, err) = dev.run(&["session", "close", &handle]);
     assert_eq!(rc, 0, "{err}");
 
-    // Settings sync (phase 5 task 4): the device seals and logs them, the server keeps the
+    // Settings sync (phase 5): the device seals and logs them, the server keeps the
     // blob, the relay opens them and writes its synced file.
     use pegboard_remote::{account, keystore::FileStore, settings, state};
     let store = FileStore::new(dev.keys.clone());

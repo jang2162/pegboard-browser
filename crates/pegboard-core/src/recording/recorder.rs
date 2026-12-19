@@ -52,8 +52,8 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(250);
 /// How long `begin_session` (inside `session create`) waits for the tabs' attach. An attach
 /// is four or five round trips on a local socket (tens of ms); the bound only keeps a slow
 /// or unreachable browser from delaying the session, whose tabs the connection task
-/// attaches later anyway. 300 ms is what one command may lose at most (design 4.6 allows
-/// 1 s in the worst case).
+/// attaches later anyway. 300 ms is what one command may lose at most (phase 2b design, "성능 기준"
+/// allows 1 s in the worst case).
 const BEGIN_WAIT: Duration = Duration::from_millis(300);
 /// How long `watch_first` (inside `session create`, before the first tab is navigated)
 /// waits to attach. A first connection and an attach take tens of ms; past this the tab is
@@ -153,7 +153,7 @@ fn capture_params(metrics: Option<&Value>) -> Option<Value> {
     Some(params)
 }
 
-/// The stream's settings (design 4.2; F7 kept them).
+/// The stream's settings (phase 2b design, "화면 기록"; F7 kept them).
 fn screencast_params() -> Value {
     json!({ "format": "jpeg", "quality": 60, "maxWidth": 1280, "everyNthFrame": 1 })
 }
@@ -2927,7 +2927,7 @@ mod tests {
         assert!(PAINTED_JS.contains("getEntriesByName('first-contentful-paint', 'paint')"));
     }
 
-    // ---- command frames (task 4) ----
+    // ---- command frames ----
 
     #[tokio::test(start_paused = true)]
     async fn bounded_gives_up_at_the_limit() {
@@ -3432,8 +3432,8 @@ mod tests {
         (r, id)
     }
 
-    /// The bound of design 4.6 holds whatever the browser does: no answer at all, or an
-    /// answer whose earlier events are never handled.
+    /// The bound of phase 2b design, "성능 기준" holds whatever the browser does: no answer at all, or
+    /// an answer whose earlier events are never handled.
     #[tokio::test]
     async fn a_command_never_waits_longer_than_the_capture_limit() {
         let cap = CAPTURE_LIMIT + Duration::from_millis(100);
@@ -3522,7 +3522,7 @@ mod tests {
         assert!(t.elapsed() < Duration::from_millis(20), "{:?}", t.elapsed());
     }
 
-    // ---- settings changed while recording (3-3 task 7) ----
+    // ---- settings changed while recording ----
 
     /// Puts `new` in force in the rig's recorder as the daemon does (`apply_settings`).
     fn change_settings(r: &Recorder, new: RecordingConfig) {
@@ -3684,7 +3684,7 @@ mod tests {
         );
     }
 
-    // ---- navigation, people, extras (task 5) ----
+    // ---- navigation, people, extras ----
 
     fn lines<T: serde::de::DeserializeOwned>(manifest: &ManifestHandle, file: &str) -> Vec<T> {
         read_jsonl(&manifest.dir().join(file)).unwrap()

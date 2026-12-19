@@ -5,8 +5,11 @@
 //! the word after a value flag as its value even when that word is `--` (after which it reads
 //! flags again). So nothing is passed on unless the grammar below declares it: a known
 //! command as the first word, then only that form's flags (with their verified arity) and
-//! positional arguments of a declared kind. Every arity was checked against the real parser
-//! (see the Task 7 report). Anything else is refused with the offending word named.
+//! positional arguments of a declared kind. Every arity was checked against the real parser:
+//! a stand-in for a session's agent-browser daemon (its unix socket, pid and version files)
+//! logs the request the unmodified CLI sends for a command line, and the parsed fields show
+//! which words each flag took. Check again this way when agent-browser's version or the grammar
+//! changes. Anything else is refused with the offending word named.
 //!
 //! The rules that keep a word from being read as a global flag:
 //! - a word starting with '-' must be a declared flag of the form (a negative number in a

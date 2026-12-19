@@ -1,4 +1,4 @@
-// Spike 42 (phase 2b, design section 5 item 5): disk use of one recorded session.
+// Spike 42 (phase 2b design, "위험과 측정할 것" item 5): disk use of one recorded session.
 // A test server hands out a text page, a page with many pictures and a CSS animation page in turn. Every
 // 20 s the tab navigates, every 2 s it scrolls, every 5 s a simulated command runs with a direct capture
 // before and after it. The stream (R's own session, JPEG 60, maxWidth 1280, acked at once) is thinned to

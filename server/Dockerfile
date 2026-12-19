@@ -1,4 +1,5 @@
-# The Pegboard server image (design 6.12). Built from this repository, never published:
+# The Pegboard server image (phase 4 design, "컨테이너와 자체 호스팅"). Built from this repository,
+# never published:
 #   docker build -f server/Dockerfile -t pegboard-server:local .
 # No secret is in the image: the data (accounts, logs) lives in the /data volume.
 

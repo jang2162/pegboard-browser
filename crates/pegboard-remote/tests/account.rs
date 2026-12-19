@@ -1,4 +1,4 @@
-//! The client's account commands against a real server (task 9).
+//! The client's account commands against a real server.
 
 mod common;
 
@@ -479,7 +479,7 @@ async fn client_never_logs_secrets() {
     }
 }
 
-/// Review of task 2, I1: approving a relay gives the approver use and manage by the entry,
+/// Approving a relay gives the approver use and manage by the entry,
 /// and the phase 5 defaults by a grant of their own once every member reports phase 5.
 #[tokio::test]
 async fn approving_a_relay_grants_the_phase5_defaults_by_their_own_entry() {

@@ -1,5 +1,5 @@
 //! What a confirmation shows a person, and what pins the command to what was shown
-//! (design 4.4).
+//! (phase 3b design, "state").
 //!
 //! Every value an agent chooses (a cookie's name, a key, a session's name) goes through
 //! `display_text`, so control, format and bidirectional characters cannot make it look like
@@ -275,8 +275,8 @@ pub fn human_size(n: u64) -> String {
     }
 }
 
-/// What an upload shows and what pins it (design 4.3, B7): where the files go first (the
-/// tab's host, cut from the left like a cookie's, and its origin), then each file's real
+/// What an upload shows and what pins it (phase 3b design, "업로드", B7): where the files go first
+/// (the tab's host, cut from the left like a cookie's, and its origin), then each file's real
 /// path, whole, and its size. It is held like a storage write: when it runs, the tab must
 /// still be at the shown origin (`StatePin::Origin`), else `stale`. A path that would not show exactly as it is
 /// (escaped or cut) is `Unexpected`: the daemon refuses such a path before it asks.

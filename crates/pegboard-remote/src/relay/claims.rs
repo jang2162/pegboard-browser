@@ -1,5 +1,5 @@
 //! Heads a relay was shown but cannot get from the server, and the entries devices bring for
-//! them (design 11, "tail hiding"; review I1, N1–N3).
+//! them (phase 4 design, "남는 위험", "tail hiding").
 //!
 //! The relay's canonical log is only ever what the server gives and the relay verifies. A
 //! device that shows a newer head makes a *claim*; the entries it brings (inside the

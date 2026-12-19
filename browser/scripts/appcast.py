@@ -27,7 +27,7 @@ The appcast is written from a parsed model by one renderer, so a file this tool 
 only where the model changed (promote drops one line). Every write leaves the file unsigned:
 Sparkle's sign_update --disable-signing-warning signs it afterwards (it only appends a
 sparkle-signatures comment; without the flag it writes the XML again), and a
-signed file must not be changed again without signing it again. The rules (phase 3c design 4.5):
+signed file must not be changed again without signing it again. The rules (phase 3c design, "appcast와 게시"):
 - N and sparkle:version only grow, across channels, and removing an item does not lower them
   (the channel's pegboard:highest keeps the largest N and version ever added): no downgrade
   item, no reused N.
@@ -37,7 +37,7 @@ signed file must not be changed again without signing it again. The rules (phase
   SUFeedURL must be that same feed: a rehearsal build never enters the real appcast.
 - Items have exactly the elements and attributes below: nothing that changes how Sparkle
   installs (criticalUpdate, installationType, releaseNotesLink, deltas, ...).
-- pegboard:status (phase 3d design 5.8), the upstream releases when the feed was signed, for the
+- pegboard:status (phase 3d design, "구버전 경고"), the upstream releases when the feed was signed, for the
   app's outdated-version notice: inside the signed feed, the same in every item (or in none: a
   feed from before 3d), in one canonical JSON form, and its signedAt only moves forward.
 """

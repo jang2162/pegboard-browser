@@ -1,7 +1,7 @@
-//! The SSH path without a server (design 6.11, K20): `ssh -T -o BatchMode=yes [-p port]
-//! -- [user@]host <pegboard> relay stdio`, core API lines over its standard input and
-//! output. ssh does the authentication and the encryption; the remote `pegboard relay
-//! stdio` applies the relay's allow-list and caps all the same.
+//! The SSH path without a server (phase 4 design, "SSH 보조 전송", K20):
+//! `ssh -T -o BatchMode=yes [-p port] -- [user@]host <pegboard> relay stdio`, core API lines over
+//! its standard input and output. ssh does the authentication and the encryption; the remote
+//! `pegboard relay stdio` applies the relay's allow-list and caps all the same.
 
 use crate::client::CoreLink;
 use pegboard_protocol::{codes, Request, Response, RpcError};

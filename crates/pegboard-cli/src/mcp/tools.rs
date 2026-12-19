@@ -35,7 +35,7 @@ pub struct ToolDef {
     pub input_schema: Value,
 }
 
-/// What a tool does when called. Task 10 adds the browser action tools here.
+/// What a tool does when called.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     SessionCreate,

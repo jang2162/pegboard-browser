@@ -1,6 +1,6 @@
 //! Starting the browser and its daemon (moved from the CLI so that the relay can do it too,
-//! design 6.10). Stock: the daemon is started, and it launches Chrome. Fork: the Pegboard
-//! app is opened (`open -b`), and it starts the daemon.
+//! phase 4 design, "코어 변경"). Stock: the daemon is started, and it launches Chrome. Fork: the
+//! Pegboard app is opened (`open -b`), and it starts the daemon.
 
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;

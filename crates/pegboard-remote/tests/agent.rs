@@ -1,4 +1,4 @@
-//! The daemon's account role (phase 5 task 5).
+//! The daemon's account role (phase 5 design, "로컬 데몬의 계정 역할").
 
 mod common;
 
@@ -138,7 +138,7 @@ async fn agent_seals_settings_again_after_a_key_change_that_did_not() {
     assert_eq!((r.epoch, r.version), (2, 2));
 }
 
-// ---- the confirm streams and the other channels (phase 5 task 5 and 6) ----
+// ---- the confirm streams and the other channels ----
 
 use common::{pair, start_relay, Member, Ui};
 use pegboard_core::confirm::ConfirmAsk;

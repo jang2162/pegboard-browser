@@ -1,5 +1,5 @@
 //! TLS for `serve`: a certificate and key from PEM files, read at start and again on
-//! `SIGHUP` (design 6.5, K14). TLS 1.2 and 1.3.
+//! `SIGHUP` (phase 4 design, "서버", K14). TLS 1.2 and 1.3.
 
 use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use std::path::{Path, PathBuf};

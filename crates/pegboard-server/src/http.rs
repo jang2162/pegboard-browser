@@ -1,4 +1,4 @@
-//! The HTTP API (design 6.5). JSON everywhere; errors are `{"error":{"code","message"}}`;
+//! The HTTP API (phase 4 design, "서버"). JSON everywhere; errors are `{"error":{"code","message"}}`;
 //! another account's things answer exactly as missing ones do.
 
 use crate::auth::{authed, Authed};

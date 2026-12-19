@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # release-sign.sh <app> <identity-sha1> <entitlements-dir>: signs a release Pegboard.app with a
-# Developer ID Application identity, inside out (phase 3c design 4.3), without --deep.
+# Developer ID Application identity, inside out (phase 3c design, "서명"), without --deep.
 #
 # <entitlements-dir> holds the entitlement files to sign with: app-entitlements.plist,
 # helper-renderer-entitlements.plist and helper-gpu-entitlements.plist (release.sh makes them
@@ -8,7 +8,7 @@
 #
 # Order and options (Chromium's: chrome/installer/mac/signing/parts.py, the Chromium-branded
 # configuration: no provisioning profile, no extra requirements; that tool is not built for this
-# build, so this script follows its parts list, design 3 approach B):
+# build, so this script follows its parts list, phase 3c design, "결정 사항" approach B):
 #   1. Sparkle.framework: Autoupdate, Updater.app, then the framework. Sparkle ships them ad hoc
 #      signed; Autoupdate carries a com.apple.application-identifier entitlement that is not
 #      ours, so nothing of Sparkle's signature is preserved (no --preserve-metadata).

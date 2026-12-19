@@ -1,4 +1,4 @@
-//! The server as an attacker (task 15, design 4.3, 6.14): it rewrites OPEN, injects and
+//! The server as an attacker (phase 4 design, "위협과 대응", "시험"): it rewrites OPEN, injects and
 //! flips DATA, forges and withholds log entries, tampers with pairing, lies about presence
 //! and replays a stream. Each time no request reaches the relay's daemon, and the server
 //! never sees a request in the clear.
@@ -552,7 +552,8 @@ async fn hostile_replayed_stream() {
 }
 
 /// The server hides a removal from the relay (no notice, its log cut at the old head); the
-/// removing device tells the relay itself by opening a stream with its newer head (design 11).
+/// removing device tells the relay itself by opening a stream with its newer head (phase 4 design,
+/// "남는 위험").
 #[tokio::test]
 async fn removal_reaches_the_relay_through_the_removing_device() {
     let rig = Rig::new().await;

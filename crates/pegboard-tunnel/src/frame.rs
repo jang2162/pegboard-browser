@@ -1,4 +1,4 @@
-//! Tunnel frames (design 6.6): one WebSocket binary message is one frame.
+//! Tunnel frames (phase 4 design, "터널"): one WebSocket binary message is one frame.
 //!
 //! Server ↔ relay: `[u8 kind][u32 stream, big-endian][content]`, many streams on one
 //! connection. Server ↔ client: `[u8 kind][content]`, one stream per connection. The

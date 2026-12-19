@@ -1,5 +1,5 @@
-//! Pairing with a short code (design 6.4, K5): the newcomer shows `NNNN-XXXXXX` (a channel
-//! the server chose and a 30-bit secret from the OS), a person types it on an approving
+//! Pairing with a short code (phase 4 design, "짝짓기와 부트스트랩", K5): the newcomer shows `NNNN-XXXXXX`
+//! (a channel the server chose and a 30-bit secret from the OS), a person types it on an approving
 //! device, and the two run SPAKE2 through the server. The SPAKE2 key, through HKDF, is the
 //! PSK of a Noise `NNpsk0` handshake: a wrong code (or a server in the middle, which gets a
 //! single online guess) breaks that handshake, and every later message is sealed by it.

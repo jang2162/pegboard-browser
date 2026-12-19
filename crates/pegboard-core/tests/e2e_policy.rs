@@ -509,7 +509,7 @@ fn created_tabs_wait_for_the_guard() {
         assert_eq!(h.manager.info(&info.id).unwrap().targets, before);
         guard_back(&h).await;
         // The reconnect dropped the client's connection (a default session denies the
-        // clipboard: its agents connect again after the guard, Task 7); a new one is made.
+        // clipboard: its agents connect again after the guard); a new one is made.
         let c = common::client(&ep).await;
         let r = c
             .send("Target.createTarget", json!({ "url": "about:blank" }), None)
@@ -1341,8 +1341,8 @@ fn an_unattributed_running_download_is_cancelled() {
 // ---- Phase 5: the machine's rules reach open sessions ----
 
 /// Tightened rules apply to a session that is already open (the guard asks them on every
-/// request); loosened again, the open session keeps them (design 3a-24: open sessions are
-/// judged by the strictest rules seen while they are open) and only a session made after
+/// request); loosened again, the open session keeps them (phase 5 design, item 3a-24: open sessions
+/// are judged by the strictest rules seen while they are open) and only a session made after
 /// they all closed gets the looser rules.
 #[test]
 #[ignore]

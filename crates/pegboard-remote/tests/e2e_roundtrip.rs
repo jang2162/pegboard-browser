@@ -1,4 +1,4 @@
-//! The whole remote path in one process (task 15): two accounts, three devices, three
+//! The whole remote path in one process: two accounts, three devices, three
 //! relays with fake daemons; bootstrap, pairing, grants, sessions, commands, files,
 //! revocation and reconnection.
 

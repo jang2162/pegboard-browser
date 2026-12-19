@@ -33,7 +33,7 @@ impl Paths {
     }
 
     /// Directory of the copies an upload that asks a person is shown and sends
-    /// (`<home>/sessions/<id>/confirm`, design 4.3). See `ensure_session_confirm`.
+    /// (`<home>/sessions/<id>/confirm`, phase 3b design, "업로드"). See `ensure_session_confirm`.
     pub fn session_confirm_dir(&self, id: &SessionId) -> PathBuf {
         self.home.join("sessions").join(&id.0).join("confirm")
     }
@@ -43,7 +43,8 @@ impl Paths {
         self.home.join("sessions")
     }
 
-    /// Directories an upload's absolute path may not point into (design 4.3, security review):
+    /// Directories an upload's absolute path may not point into (phase 3b design, "업로드", security
+    /// review):
     /// - pegboard's home: every session's files, downloads, recordings and confirmation
     ///   copies, the settings, the state, the stock browser's user data;
     /// - the default home (`~/Library/Application Support/Pegboard Agent`) and its
@@ -86,7 +87,8 @@ impl Paths {
 /// `~/<this>` holds the default home and the fork's user data directory.
 const SUPPORT_DIR: &str = "Library/Application Support";
 
-/// The default home: `~/Library/Application Support/<this>` (design 4.8, R17).
+/// The default home: `~/Library/Application Support/<this>` (phase 3c design, "pegboard 홈 나누기",
+/// R17).
 pub const HOME_DIR_NAME: &str = "Pegboard Agent";
 /// The fork's user data directory, and pegboard's home before 3c (the legacy home).
 pub const LEGACY_HOME_DIR_NAME: &str = "Pegboard";
@@ -94,8 +96,8 @@ pub const LEGACY_HOME_DIR_NAME: &str = "Pegboard";
 pub const MOVING_DIR_NAME: &str = "Pegboard Agent.moving";
 /// Left in the legacy home once its entries have moved: where they went.
 pub const MOVED_NOTE: &str = "pegboard-home-moved.txt";
-/// Names pegboard owned in the legacy home, moved one by one (design 4.8). Every other
-/// name there is the browser's (`Default/`, `Local State`, `PegboardAgent*/`, ...).
+/// Names pegboard owned in the legacy home, moved one by one (phase 3c design, "pegboard 홈 나누기").
+/// Every other name there is the browser's (`Default/`, `Local State`, `PegboardAgent*/`, ...).
 pub const LEGACY_ENTRIES: &[&str] = &[
     "sessions",
     "recordings",
@@ -902,9 +904,9 @@ mod tests {
         assert_browsers_entries_stay(&legacy);
     }
 
-    /// `downloads/` and `agent-browser.json` move with the home when they are real (task 12
-    /// found them left behind), but a symlink in their place is unlinked, never moved or
-    /// followed: the new home's daemon writes there.
+    /// `downloads/` and `agent-browser.json` move with the home when they are real (left
+    /// behind, the new home would start without them), but a symlink in their place is unlinked,
+    /// never moved or followed: the new home's daemon writes there.
     #[test]
     fn migration_moves_remade_entries_and_drops_links_in_their_place() {
         let (tmp, support) = support_with_legacy();
