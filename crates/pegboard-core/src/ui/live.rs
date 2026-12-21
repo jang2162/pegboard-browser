@@ -170,12 +170,23 @@ struct State {
     /// This device holds `screen.input` on the relay: when the stream opened, and not lost
     /// since (the relay said so, or the log read again).
     may_input: bool,
+    /// Grows with every turning off (a release, the relay's off, the screen gone, the level
+    /// lost, the remote's `control_off`): a "조작" answered after one does not turn it on.
+    off_gen: u64,
     /// Something (credit, a request) last went to the relay.
     sent_at: Instant,
     /// Last asked anything.
     touched: Instant,
     /// Frame requests waiting now.
     fetching: usize,
+}
+
+impl State {
+    /// Control off here (and any "조작" still waiting for its answer stays off).
+    fn turn_off(&mut self) {
+        self.control = false;
+        self.off_gen += 1;
+    }
 }
 
 struct Live {
@@ -393,20 +404,22 @@ async fn read_notices(
                 {
                     let mut st = l.state.lock().unwrap();
                     st.gone = true;
-                    st.control = false;
+                    st.turn_off();
                 }
                 l.changed.notify_waiters();
                 changed();
             }
-            // Only ever off. A notice of another form is dropped, as a bad frame is.
+            // Only ever off, whatever else it says: its form decides only whether the level
+            // went (one this side cannot read is taken as `daemon`: a relay that adds a field
+            // does not leave control on here).
             "screen.control.off" => {
-                let Ok(off) = OffNotice::deserialize(&params) else {
-                    continue;
-                };
+                let why = OffNotice::deserialize(&params)
+                    .map(|o| o.why)
+                    .unwrap_or(OffWhy::Daemon);
                 let release = {
                     let mut st = l.state.lock().unwrap();
-                    st.control = false;
-                    if off.why == OffWhy::Revoked {
+                    st.turn_off();
+                    if why == OffWhy::Revoked {
                         // No `screen.control` at the relay any more: a release sends nothing.
                         st.may_input = false;
                         st.control_asked = false;
@@ -547,6 +560,7 @@ impl LiveScreens {
                 control: false,
                 control_asked: false,
                 may_input,
+                off_gen: 0,
                 sent_at: Instant::now(),
                 touched: Instant::now(),
                 fetching: 0,
@@ -633,7 +647,7 @@ impl LiveScreens {
     pub async fn control(&self, stream: &str) -> Result<Value, UiError> {
         let live = self.get(stream)?;
         live.touch();
-        {
+        let gen = {
             let mut st = live.state.lock().unwrap();
             if !st.may_input {
                 return Err(UiError::new(
@@ -645,12 +659,36 @@ impl LiveScreens {
                 return Err(UiError::bad_params("no frame was shown yet"));
             }
             st.control_asked = true;
-        }
+            st.off_gen
+        };
         live.call("screen.control", json!({ "on": true }))
             .await
             .map_err(screen_error)?;
-        live.state.lock().unwrap().control = true;
-        Ok(json!({ "on": true }))
+        {
+            let mut st = live.state.lock().unwrap();
+            // Turned off while the relay answered (its off notice and this answer come on
+            // separate ways and may be read in either order): it stays off, there too.
+            if !st.may_input {
+                // The level went meanwhile: the relay turned control off with it and has no
+                // `screen.control` for this device any more.
+                return Err(UiError::new(
+                    "not_allowed",
+                    "this device may not control that screen (screen.input)",
+                ));
+            }
+            if st.off_gen == gen {
+                st.control = true;
+                return Ok(json!({ "on": true }));
+            }
+        }
+        if live
+            .call("screen.control", json!({ "on": false }))
+            .await
+            .is_err()
+        {
+            live.end();
+        }
+        Err(control_off())
     }
 
     /// `remote.screen.state {stream}`: what the page shows of it, `{control, mayInput}`
@@ -677,7 +715,7 @@ impl LiveScreens {
                 told = true;
             }
             st.may_input = false;
-            st.control = false;
+            st.turn_off();
             st.control_asked = false;
         }
         if told {
@@ -710,7 +748,7 @@ impl LiveScreens {
             .into_iter()
             .filter(|l| {
                 let mut st = l.state.lock().unwrap();
-                st.control = false;
+                st.turn_off();
                 st.control_asked
             })
             .collect();
@@ -755,7 +793,7 @@ impl LiveScreens {
             Ok(v) => Ok(json!({ "logged": v.get("logged").and_then(Value::as_u64) })),
             Err(e) => {
                 if e.code == codes::CONTROL_OFF {
-                    live.state.lock().unwrap().control = false;
+                    live.state.lock().unwrap().turn_off();
                 }
                 Err(screen_error(e))
             }

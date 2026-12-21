@@ -285,7 +285,8 @@ export function liveScreen(page, browser, session, lost) {
     try {
       // From this click only: the browser checks that a person's input came with it.
       await page.request('remote.screen.control', {stream});
-      if (!alive) return;
+      // The level went while the answer came: view only stays.
+      if (!alive || !mayInput) return;
       setControl(true);
       frame.focus();
     } catch (e) {
@@ -310,21 +311,23 @@ export function liveScreen(page, browser, session, lost) {
     checkAgain = false;
     const asked = stream;
     const epoch = controlEpoch;
+    // What the read says of control: false (off), or null (nothing).
+    let on = null;
     try {
       const r = await page.request('remote.screen.state', {stream: asked});
-      if (!alive || stream !== asked) return;
-      if (r && r.mayInput === false) loseInput();
-      if (r && r.control === false && controlling && epoch === controlEpoch) {
-        setControl(false, CONTROL_ENDED);
+      if (alive && stream === asked) {
+        if (r && r.mayInput === false) loseInput();
+        if (r && r.control === false) on = false;
       }
     } catch (e) {
       // The stream ended: no control on it (its images fail and it opens again).
-      if (alive && stream === asked && controlling && epoch === controlEpoch &&
-          e && e.code === 'not_found') {
-        setControl(false, CONTROL_ENDED);
-      }
-    } finally {
-      checking = false;
+      if (alive && stream === asked && e && e.code === 'not_found') on = false;
+    }
+    checking = false;
+    if (on === false && controlling) {
+      // Read before control went on again: read once more rather than end what came after.
+      if (epoch === controlEpoch) setControl(false, CONTROL_ENDED);
+      else checkAgain = true;
     }
     if (checkAgain) check();
   }

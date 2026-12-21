@@ -595,6 +595,16 @@ async fn control_that_ends_on_the_far_side_reaches_the_page() {
         json!({ "control": true, "mayInput": true })
     );
     // Off on the remote daemon's socket.
+    let offs = || {
+        rig.fake
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, p)| m == "screen.control" && p["on"] == false)
+            .count()
+    };
+    let offs_before = offs();
     told.lock().unwrap().clear();
     rig.fake.screen.set_control(&id, false).await.unwrap();
     // At most two of the relay's 2 s asks: one asked before control went on does not count.
@@ -609,6 +619,12 @@ async fn control_that_ends_on_the_far_side_reaches_the_page() {
     eprintln!("off on the remote daemon reached the page in {took:?}");
     assert!(rig.fake.screen.control.check_agent(&id).is_ok());
     assert!(rig.audit().contains(r#""why":"daemon""#));
+    // The viewing side's own off (it makes both sides agree, 3a-100) reached the remote
+    // before control goes on again: it cannot end what comes next.
+    until("the viewing side's off at the remote", || {
+        offs() > offs_before
+    })
+    .await;
     // On again from the page; then this device loses screen.input.
     on(page.clone(), stream.clone()).await;
     assert!(rig.fake.screen.control.check_agent(&id).is_err());

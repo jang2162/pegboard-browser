@@ -834,3 +834,100 @@ async fn a_gone_or_ended_screen_is_told_to_the_pages() {
     until("told again", || told_count(&told) > before).await;
     assert_eq!(live.state(&id).unwrap_err().code, "not_found");
 }
+
+/// The relay's off notice is read before the answer to a person's "조작" sent just before it
+/// (they come on separate ways): control stays off, and an off goes to the relay as well.
+#[tokio::test]
+async fn an_off_read_before_the_answer_to_control_keeps_it_off() {
+    let b = Backend::default();
+    let (live, told) = counted();
+    let (id, mut far) = opened(&live, &b, true).await;
+    show_one(&live, &id, &mut far, 1).await;
+    drain(&mut far, ok);
+    let asking = live.control(&id);
+    tokio::pin!(asking);
+    // The request leaves; it is not answered yet.
+    let reply = loop {
+        tokio::select! {
+            _ = &mut asking => panic!("answered before the relay did"),
+            s = far.sent.recv() => match s {
+                Some(ScreenSend::Call { method, params, reply }) => {
+                    assert_eq!((method, params), ("screen.control", json!({ "on": true })));
+                    break reply;
+                }
+                Some(ScreenSend::Credit(_)) => {}
+                None => panic!("closed"),
+            },
+        }
+    };
+    far.notices.send(off("daemon")).await.unwrap();
+    until("the off read", || told_count(&told) > 0).await;
+    let _ = reply.send(Ok(json!({ "on": true })));
+    let (r, seen) = answering(&mut far, ok, asking).await;
+    assert_eq!(r.unwrap_err().code, "control_off");
+    assert_eq!(live.state(&id).unwrap()["control"], false);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let all: Vec<String> = seen.into_iter().chain(drain(&mut far, ok)).collect();
+    assert!(
+        all.iter().any(|s| s == r#"screen.control {"on":false}"#),
+        "{all:?}"
+    );
+    // The same when the level went meanwhile: not allowed, and nothing goes (the relay has
+    // no screen.control for this device any more).
+    let asking = live.control(&id);
+    tokio::pin!(asking);
+    let reply = loop {
+        tokio::select! {
+            _ = &mut asking => panic!("answered before the relay did"),
+            s = far.sent.recv() => match s {
+                Some(ScreenSend::Call { method: "screen.control", reply, .. }) => break reply,
+                Some(_) => {}
+                None => panic!("closed"),
+            },
+        }
+    };
+    far.notices.send(off("revoked")).await.unwrap();
+    until("the level gone", || {
+        live.state(&id).is_ok_and(|v| v["mayInput"] == false)
+    })
+    .await;
+    let _ = reply.send(Ok(json!({ "on": true })));
+    let (r, seen) = answering(&mut far, ok, asking).await;
+    assert_eq!(r.unwrap_err().code, "not_allowed");
+    assert!(
+        seen.iter().all(|s| !s.contains("screen.control")),
+        "{seen:?}"
+    );
+    assert_eq!(live.state(&id).unwrap()["control"], false);
+}
+
+/// A `screen.control.off` this side cannot read (a field a later relay adds, no `why`, an
+/// unknown `why`) still turns control off: only `revoked` needs its form.
+#[tokio::test]
+async fn an_off_of_another_form_still_turns_control_off() {
+    let b = Backend::default();
+    let (live, told) = counted();
+    let (id, mut far) = opened(&live, &b, true).await;
+    show_one(&live, &id, &mut far, 1).await;
+    for params in [
+        json!({ "why": "daemon", "since": 3 }),
+        json!({}),
+        json!({ "why": "later" }),
+        json!(null),
+    ] {
+        let (r, _) = answering(&mut far, ok, live.control(&id)).await;
+        r.unwrap();
+        let before = told_count(&told);
+        far.notices
+            .send(("screen.control.off".into(), params.clone()))
+            .await
+            .unwrap();
+        until("told", || told_count(&told) > before).await;
+        assert_eq!(
+            live.state(&id).unwrap(),
+            json!({ "control": false, "mayInput": true }),
+            "{params}"
+        );
+        drain(&mut far, ok);
+    }
+}
