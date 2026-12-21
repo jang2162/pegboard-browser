@@ -214,6 +214,7 @@
 | `confirmations` | 원격 확인이 오고 감(답, 끝남, 마감, 스트림 끊김, 전달 실패로 돌아옴, 릴레이 이름 바뀜) — 로컬과 같은 토픽 | `overview` (`pending`, `remotePending`) |
 | `devices` | 이 화면이 계정을 바꿨을 때(성공·실패 모두) | `account.members`, `remote.browsers` |
 | `settings` | `settings.sync.set`, `policy.local.set` 저장 | `settings.sync.get`, `policy.local.get`, `settings.get` |
+| `screens` | 실시간 원격 화면의 조작이 저쪽에서 꺼짐, 화면이 그만 보임, 스트림 끝(5b, 설계 3a-100. 토픽 6개, 메서드 34개) | `remote.screen.state` |
 
 다른 기기가 기록을 바꾼 것은 알림이 오지 않는다(데몬이 기록 변화를 화면에 알리지 않음). 기기 화면은 보이는 동안 30초마다 다시 읽는다.
 
