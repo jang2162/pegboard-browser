@@ -97,15 +97,18 @@ export async function remoteGroups(page, remote) {
 
 // The session's live screen (remote_screen.js) when this machine holds screen.view there: the
 // one shown already when it is the same session (it keeps its stream, control and focus
-// across the view's renders), else a new one. None otherwise.
+// across the view's renders), else a new one. None otherwise (also when screen.view went
+// while it showed). A screen that could not open for want of a level has the view drawn
+// again, so that the session's card and the screen follow the levels read anew.
 function liveOf(page, b, s) {
   const key = String(b.browser) + '/' + String(s.id);
   const current = page.state.live;
-  if (current && current.key === key) return current.root;
+  const views = (b.levels || []).includes('screen.view');
+  if (current && current.key === key && views) return current.root;
   if (current) current.destroy();
   page.state.live = null;
-  if (!(b.levels || []).includes('screen.view')) return null;
-  page.state.live = liveScreen(page, b, s);
+  if (!views) return null;
+  page.state.live = liveScreen(page, b, s, () => page.renderUnlessEditing());
   return page.state.live.root;
 }
 

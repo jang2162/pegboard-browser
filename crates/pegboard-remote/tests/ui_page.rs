@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use common::Rig;
 use pegboard_core::confirm::ConfirmAsk;
 use pegboard_core::ui::remote::{PersonAsker, Question, RemotePage};
-use pegboard_core::ui::{UiAnswer, UiError};
+use pegboard_core::ui::{Topic, UiAnswer, UiError};
 use pegboard_protocol::{ActionClass, ConfirmAnswer, ConfirmBy, ConfirmOutcome, SessionId};
 use pegboard_remote::account;
 use pegboard_remote::agent::{AccountAgent, AgentOpts};
@@ -54,6 +54,26 @@ fn page_timed(
     m: &common::Member,
     live: pegboard_core::ui::live::LiveTimings,
 ) -> (Arc<RemotePage>, Arc<Dialog>) {
+    page_with(m, live, |_| {})
+}
+
+/// `page_of` whose topics told to the open pages are kept.
+fn page_told(m: &common::Member) -> (Arc<RemotePage>, Arc<Mutex<Vec<Topic>>>) {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let t = told.clone();
+    let (page, _) = page_with(
+        m,
+        pegboard_core::ui::live::LiveTimings::default(),
+        move |topic| t.lock().unwrap().push(topic),
+    );
+    (page, told)
+}
+
+fn page_with(
+    m: &common::Member,
+    live: pegboard_core::ui::live::LiveTimings,
+    notify: impl Fn(Topic) + Send + Sync + 'static,
+) -> (Arc<RemotePage>, Arc<Dialog>) {
     let agent = AccountAgent::start_with(
         m.home(),
         Box::new(FileStore::new(m.dir.path().join("keys"))),
@@ -69,7 +89,7 @@ fn page_timed(
     let page = Arc::new(
         RemotePage::with_timings(
             Some(dialog.clone() as Arc<dyn PersonAsker>),
-            |_| {},
+            notify,
             Duration::from_secs(2),
             Duration::ZERO,
         )
@@ -499,4 +519,129 @@ async fn a_still_remote_page_keeps_its_screen_open() {
         }
     }
     assert_eq!(page.live_screens(), 1);
+}
+
+/// The page's `remote.screen.state` of `stream`, once the pages were told a screen changed
+/// and it says `want` (within `limit`); how long that took.
+async fn state_becomes(
+    page: &RemotePage,
+    told: &Mutex<Vec<Topic>>,
+    stream: &str,
+    want: Value,
+    limit: Duration,
+) -> Duration {
+    let started = std::time::Instant::now();
+    loop {
+        let heard = told.lock().unwrap().contains(&Topic::Screens);
+        if heard {
+            let got = json_of(
+                page.call("remote.screen.state", json!({ "stream": stream }))
+                    .await,
+            );
+            if got == want {
+                return started.elapsed();
+            }
+        }
+        assert!(
+            started.elapsed() < limit,
+            "the page did not learn {want} in {limit:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Control a person turned on from the page ends on the far side, and the page learns it in
+/// seconds (design 3a-100; manual check 8a): turned off on the remote daemon (as a process
+/// of that machine can, 3a-81), and this device losing `screen.input` (the relay turns it
+/// off; the page then shows view only and control cannot come back). The agent goes on in
+/// both cases.
+#[tokio::test]
+async fn control_that_ends_on_the_far_side_reaches_the_page() {
+    let rig = Rig::new().await;
+    let b = rig.device("phone", true).await;
+    account::grant(
+        &rig.a.home(),
+        &rig.a.store,
+        "office-mac",
+        "phone",
+        vec![Level::ScreenView, Level::ScreenInput],
+        true,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let sid = session_by(&rig, &b).await;
+    let id = SessionId(sid.clone());
+    let (page, told) = page_told(&b);
+    let open = json!({ "browser": rig.relay_id.to_string(), "sessionId": sid });
+    let stream = json_of(page.call("remote.screen.open", open).await)["stream"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    frame_of(&rig, &page, &stream, 1).await.unwrap();
+    let on = |page: Arc<RemotePage>, stream: String| async move {
+        json_of(
+            page.call("remote.screen.control", json!({ "stream": stream }))
+                .await,
+        )
+    };
+    on(page.clone(), stream.clone()).await;
+    assert!(rig.fake.screen.control.check_agent(&id).is_err());
+    assert_eq!(
+        json_of(
+            page.call("remote.screen.state", json!({ "stream": stream }))
+                .await
+        ),
+        json!({ "control": true, "mayInput": true })
+    );
+    // Off on the remote daemon's socket.
+    told.lock().unwrap().clear();
+    rig.fake.screen.set_control(&id, false).await.unwrap();
+    // At most two of the relay's 2 s asks: one asked before control went on does not count.
+    let took = state_becomes(
+        &page,
+        &told,
+        &stream,
+        json!({ "control": false, "mayInput": true }),
+        Duration::from_secs(8),
+    )
+    .await;
+    eprintln!("off on the remote daemon reached the page in {took:?}");
+    assert!(rig.fake.screen.control.check_agent(&id).is_ok());
+    assert!(rig.audit().contains(r#""why":"daemon""#));
+    // On again from the page; then this device loses screen.input.
+    on(page.clone(), stream.clone()).await;
+    assert!(rig.fake.screen.control.check_agent(&id).is_err());
+    told.lock().unwrap().clear();
+    account::grant(
+        &rig.a.home(),
+        &rig.a.store,
+        "office-mac",
+        "phone",
+        vec![Level::ScreenInput],
+        false,
+    )
+    .await
+    .unwrap();
+    let took = state_becomes(
+        &page,
+        &told,
+        &stream,
+        json!({ "control": false, "mayInput": false }),
+        Duration::from_secs(10),
+    )
+    .await;
+    eprintln!("losing screen.input reached the page in {took:?}");
+    until("the agent goes on", || {
+        rig.fake.screen.control.check_agent(&id).is_ok()
+    })
+    .await;
+    let e = page
+        .call("remote.screen.control", json!({ "stream": stream }))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_allowed", "{e:?}");
+    // The view goes on.
+    frame_of(&rig, &page, &stream, 2).await.unwrap();
+    assert!(!rig.fake.screen.control.is_on(&id));
 }

@@ -14,12 +14,17 @@
 //! The relay sends (notices): `screen.frame {seq, w, h, jpeg, targetId}` only against credit
 //! (records `0x10`: the device gives 2, then 1 a frame it drew; without credit only the
 //! latest frame is kept), `screen.targets {targetId, targets}` when the session's tabs
-//! change, `screen.gone {code}` when the daemon stops showing (the device may open again).
+//! change, `screen.gone {code}` when the daemon stops showing (the device may open again),
+//! `screen.control.off {why}` when control this stream turned on is off (design 3a-100).
 //!
 //! The relay asks its daemon for frames (`screen.next`, a long wait) for as long as the
 //! stream lives, credit or not: that renews a person's control (design 3a-81). When the
 //! stream ends, or the device loses `screen.input`, control the stream turned on is turned
-//! off at once.
+//! off at once. Control that ends while the stream lives is told to the device: `revoked`
+//! (it lost `screen.input`; told once it is lost, control on or not), `daemon` (a
+//! `screen.next` asked after control went on says it is off: the lease ran out, the session
+//! ended, or a process of that machine turned it off on the daemon's socket), `gone` (the
+//! daemon stopped showing; the relay turns it off). The notice has no way to say "on".
 
 use super::channels::{allowed, audit_call, invalid, own_session, reply, Ctx};
 use super::filter::unknown_method;
@@ -29,6 +34,7 @@ use pegboard_tunnel::log::Level;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 /// The most frames a device may have asked for and not got (it gives 2, then 1 a frame).
 pub const MAX_CREDIT: u32 = 64;
@@ -155,9 +161,13 @@ pub fn decide(ctx: &Ctx, bound: Option<&str>, req: &Request) -> Result<Step, Rpc
     }
 }
 
+/// A `screen.next` answer and when it was asked (what it says of control counts only when
+/// it was asked after control went on).
+pub type Polled = (Instant, Result<Value, RpcError>);
+
 /// The daemon's frames for the stream's session, asked one after the other.
 struct Poller {
-    rx: mpsc::Receiver<Result<Value, RpcError>>,
+    rx: mpsc::Receiver<Polled>,
     task: JoinHandle<()>,
 }
 
@@ -179,6 +189,7 @@ impl Poller {
                     p["targetId"] = t.clone().into();
                 }
                 let link = link.clone();
+                let asked = Instant::now();
                 let r = match tokio::task::spawn_blocking(move || link.call("screen.next", p)).await
                 {
                     Ok(r) => r,
@@ -195,7 +206,7 @@ impl Poller {
                     }
                 }
                 // Waits while the stream has not taken the one before (it keeps the latest).
-                if tx.send(r).await.is_err() || failed {
+                if tx.send((asked, r)).await.is_err() || failed {
                     return;
                 }
             }
@@ -215,10 +226,15 @@ pub struct ScreenStream {
     told: Option<Value>,
     /// This stream turned control on (and not off since).
     control: bool,
+    /// When the daemon last confirmed control on for this stream.
+    control_at: Option<Instant>,
+    /// The device held `screen.input` when its levels were last seen.
+    input: bool,
 }
 
 impl ScreenStream {
     pub fn new(ctx: Ctx) -> ScreenStream {
+        let input = ctx.peer.levels.contains(&Level::ScreenInput);
         ScreenStream {
             ctx,
             session: None,
@@ -226,6 +242,8 @@ impl ScreenStream {
             pending: None,
             told: None,
             control: false,
+            control_at: None,
+            input,
         }
     }
 
@@ -252,6 +270,7 @@ impl ScreenStream {
             }
             Step::Control { on, answer } => {
                 self.control = on;
+                self.control_at = on.then(Instant::now);
                 answer
             }
             Step::Answer(v) => v,
@@ -261,28 +280,50 @@ impl ScreenStream {
     }
 
     /// The next answer of the daemon (never, while nothing is shown).
-    pub async fn polled(&mut self) -> Option<Result<Value, RpcError>> {
+    pub async fn polled(&mut self) -> Option<Polled> {
         match self.poller.as_mut() {
             Some(p) => p.rx.recv().await,
             None => std::future::pending().await,
         }
     }
 
-    /// Takes an answer of the daemon: what to tell the device at once (the tabs when they
-    /// changed, or that the screen is gone); a frame is kept until there is credit for it.
-    pub fn on_polled(&mut self, r: Option<Result<Value, RpcError>>) -> Option<Value> {
-        let v = match r {
-            Some(Ok(v)) => v,
-            Some(Err(e)) => {
+    /// Takes an answer of the daemon: what to tell the device at once (that control this
+    /// stream turned on is off, the tabs when they changed, or that the screen is gone); a
+    /// frame is kept until there is credit for it.
+    pub async fn on_polled(&mut self, r: Option<Polled>) -> Vec<Value> {
+        let mut out = Vec::new();
+        let (asked, v) = match r {
+            Some((asked, Ok(v))) => (asked, v),
+            Some((_, Err(e))) => {
                 self.poller = None;
                 self.pending = None;
-                return Some(notice("screen.gone", json!({ "code": e.code })));
+                // Nothing renews the lease now: off at once, and the device told so.
+                if self.control_off("gone").await {
+                    out.push(off_notice("gone"));
+                }
+                out.push(notice("screen.gone", json!({ "code": e.code })));
+                return out;
             }
             None => {
                 self.poller = None;
-                return None;
+                return out;
             }
         };
+        // The daemon has it off (lease, session end, or turned off on its socket): asked
+        // after control went on, so an answer from before cannot end what came after it.
+        if self.control
+            && v.get("control") == Some(&Value::Bool(false))
+            && self.control_at.is_some_and(|at| asked >= at)
+        {
+            self.control = false;
+            self.control_at = None;
+            self.ctx.audit.event(
+                "screen.control.off",
+                json!({ "device": self.ctx.peer.device, "sessionId": self.session,
+                        "why": "daemon", "ok": true }),
+            );
+            out.push(off_notice("daemon"));
+        }
         if let Some(jpeg) = v.get("jpeg").and_then(Value::as_str) {
             let w = v["w"].as_u64().filter(|n| (1..=16_384).contains(n));
             let h = v["h"].as_u64().filter(|n| (1..=16_384).contains(n));
@@ -299,9 +340,9 @@ impl ScreenStream {
         let tabs = json!({ "targetId": v["targetId"], "targets": v["targets"] });
         if self.told.as_ref() != Some(&tabs) {
             self.told = Some(tabs.clone());
-            return Some(notice("screen.targets", tabs));
+            out.push(notice("screen.targets", tabs));
         }
-        None
+        out
     }
 
     /// The kept frame, when there is credit for it (the credit is taken).
@@ -312,13 +353,17 @@ impl ScreenStream {
         None
     }
 
-    /// The device's levels now: control it turned on ends when `screen.input` is gone.
-    pub async fn levels(&mut self, levels: Vec<Level>) {
-        let lost = !levels.contains(&Level::ScreenInput);
+    /// The device's levels now: control it turned on ends when `screen.input` is gone. What
+    /// to tell the device: `screen.control.off {why: "revoked"}` once, when it lost the level.
+    pub async fn levels(&mut self, levels: Vec<Level>) -> Option<Value> {
+        let input = levels.contains(&Level::ScreenInput);
         self.ctx.peer.levels = levels;
-        if lost {
+        let lost = self.input && !input;
+        self.input = input;
+        if !input {
             self.control_off("revoked").await;
         }
+        lost.then(|| off_notice("revoked"))
     }
 
     /// The stream ends: control it turned on ends with it.
@@ -327,13 +372,15 @@ impl ScreenStream {
         self.control_off(why).await;
     }
 
-    async fn control_off(&mut self, why: &str) {
+    /// Turns off control this stream turned on; whether it was on.
+    async fn control_off(&mut self, why: &str) -> bool {
         if !self.control {
-            return;
+            return false;
         }
         self.control = false;
+        self.control_at = None;
         let Some(session) = self.session.clone() else {
-            return;
+            return true;
         };
         let link = self.ctx.link.clone();
         let s = session.clone();
@@ -346,7 +393,13 @@ impl ScreenStream {
             "screen.control.off",
             json!({ "device": self.ctx.peer.device, "sessionId": session, "why": why, "ok": ok }),
         );
+        true
     }
+}
+
+/// The notice that control this stream turned on is off (it can say nothing else).
+fn off_notice(why: &str) -> Value {
+    notice("screen.control.off", json!({ "why": why }))
 }
 
 #[cfg(test)]
@@ -366,17 +419,20 @@ mod tests {
         assert_eq!(c.get(), MAX_CREDIT);
     }
 
-    fn frame(seq: u64) -> Option<Result<Value, RpcError>> {
-        Some(Ok(json!({
-            "seq": seq, "w": 4, "h": 3, "jpeg": format!("frame{seq}"),
-            "targetId": "T1", "targets": ["T1"],
-        })))
+    fn frame(seq: u64) -> Option<Polled> {
+        Some((
+            Instant::now(),
+            Ok(json!({
+                "seq": seq, "w": 4, "h": 3, "jpeg": format!("frame{seq}"),
+                "targetId": "T1", "targets": ["T1"],
+            })),
+        ))
     }
 
     /// Without credit nothing is sent and only the latest frame is kept; each credit sends
     /// one frame.
-    #[test]
-    fn frames_go_only_against_credit_and_the_latest_is_kept() {
+    #[tokio::test]
+    async fn frames_go_only_against_credit_and_the_latest_is_kept() {
         let d = tempfile::tempdir().unwrap();
         let c = ctx(
             Arc::new(Link::default()),
@@ -386,11 +442,12 @@ mod tests {
         );
         let mut s = ScreenStream::new(c);
         let mut credit = Credit::default();
-        let told = s.on_polled(frame(1)).unwrap();
-        assert_eq!(told["method"], "screen.targets");
-        assert!(s.on_polled(frame(2)).is_none());
+        let told = s.on_polled(frame(1)).await;
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["method"], "screen.targets");
+        assert!(s.on_polled(frame(2)).await.is_empty());
         assert!(s.ready(&mut credit).is_none());
-        s.on_polled(frame(3));
+        s.on_polled(frame(3)).await;
         credit.add(2);
         let f = s.ready(&mut credit).unwrap();
         assert_eq!(f["params"]["seq"], 3);
@@ -399,10 +456,120 @@ mod tests {
             "one frame was kept, one sent"
         );
         assert_eq!(credit.get(), 1);
-        s.on_polled(frame(4));
+        s.on_polled(frame(4)).await;
         assert_eq!(s.ready(&mut credit).unwrap()["params"]["seq"], 4);
-        s.on_polled(frame(5));
+        s.on_polled(frame(5)).await;
         assert!(s.ready(&mut credit).is_none());
+    }
+
+    /// A stream bound to session `s_aaaaaaaa` (no poller) whose device holds `levels`, the
+    /// daemon answering `screen.control`.
+    fn bound(link: &Arc<Link>, levels: Vec<Level>, home: &std::path::Path) -> ScreenStream {
+        link.answer("session.info_any", Ok(session("s_aaaaaaaa", Some(D1), "t")));
+        link.answer("screen.control", Ok(json!({ "on": true })));
+        let mut s = ScreenStream::new(ctx(link.clone(), D1, levels, home));
+        s.session = Some("s_aaaaaaaa".into());
+        s
+    }
+
+    fn polled_at(asked: Instant, control: bool) -> Option<Polled> {
+        Some((
+            asked,
+            Ok(json!({ "seq": 0, "targetId": "T1", "targets": ["T1"], "control": control })),
+        ))
+    }
+
+    fn methods(out: &[Value]) -> Vec<String> {
+        out.iter()
+            .map(|v| format!("{} {}", v["method"].as_str().unwrap(), v["params"]))
+            .collect()
+    }
+
+    /// A `screen.next` asked after control went on that says it is off (the lease ran out,
+    /// the session ended, or a process of that machine turned it off) is told to the device
+    /// once; one asked before control went on says nothing of it (design 3a-100).
+    #[tokio::test]
+    async fn control_the_daemon_has_off_is_told_once() {
+        let d = tempfile::tempdir().unwrap();
+        let link = Arc::new(Link::default());
+        let mut s = bound(&link, vec![Level::ScreenView, Level::ScreenInput], d.path());
+        let before = Instant::now();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        s.request(request("screen.control", json!({ "on": true })))
+            .await;
+        assert!(s.control);
+        // Asked before control went on: an answer about the time before.
+        let out = s.on_polled(polled_at(before, false)).await;
+        assert!(
+            methods(&out).iter().all(|m| !m.contains("control")),
+            "{out:?}"
+        );
+        assert!(s.control);
+        // On: nothing to tell.
+        let out = s.on_polled(polled_at(Instant::now(), true)).await;
+        assert!(out.is_empty(), "{out:?}");
+        let out = s.on_polled(polled_at(Instant::now(), false)).await;
+        assert_eq!(methods(&out), [r#"screen.control.off {"why":"daemon"}"#]);
+        assert!(!s.control);
+        let out = s.on_polled(polled_at(Instant::now(), false)).await;
+        assert!(out.is_empty(), "told once: {out:?}");
+        let audit = std::fs::read_to_string(s.ctx.audit.path()).unwrap();
+        assert!(audit.contains(r#""why":"daemon""#), "{audit}");
+    }
+
+    /// Losing `screen.input` turns control off at the daemon and is told to the device once,
+    /// control on or not; keeping it tells nothing.
+    #[tokio::test]
+    async fn losing_screen_input_is_told_once() {
+        let d = tempfile::tempdir().unwrap();
+        let link = Arc::new(Link::default());
+        let both = vec![Level::ScreenView, Level::ScreenInput];
+        let mut s = bound(&link, both.clone(), d.path());
+        assert!(s.levels(both.clone()).await.is_none());
+        s.request(request("screen.control", json!({ "on": true })))
+            .await;
+        assert_eq!(link.calls_of("screen.control"), 1);
+        let told = s.levels(vec![Level::ScreenView]).await.unwrap();
+        assert_eq!(told, off_notice("revoked"));
+        assert_eq!(
+            link.calls_of("screen.control"),
+            2,
+            "turned off at the daemon"
+        );
+        assert!(s.levels(vec![Level::ScreenView]).await.is_none());
+        // Without control on, losing it again is told again.
+        assert!(s.levels(both).await.is_none());
+        assert_eq!(
+            s.levels(vec![Level::ScreenView]).await,
+            Some(off_notice("revoked"))
+        );
+        assert_eq!(link.calls_of("screen.control"), 2);
+    }
+
+    /// The daemon stops showing while control is on: the relay turns it off (nothing renews
+    /// the lease) and says so before the screen is gone.
+    #[tokio::test]
+    async fn a_gone_screen_turns_control_off() {
+        let d = tempfile::tempdir().unwrap();
+        let link = Arc::new(Link::default());
+        let mut s = bound(&link, vec![Level::ScreenView, Level::ScreenInput], d.path());
+        s.request(request("screen.control", json!({ "on": true })))
+            .await;
+        let gone = RpcError {
+            code: codes::TAB_GONE.into(),
+            message: "gone".into(),
+            data: None,
+        };
+        let out = s.on_polled(Some((Instant::now(), Err(gone)))).await;
+        assert_eq!(
+            methods(&out),
+            [
+                r#"screen.control.off {"why":"gone"}"#.to_string(),
+                format!(r#"screen.gone {{"code":"{}"}}"#, codes::TAB_GONE),
+            ]
+        );
+        assert_eq!(link.calls_of("screen.control"), 2);
+        assert!(!s.control);
     }
 
     #[test]

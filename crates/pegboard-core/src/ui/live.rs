@@ -28,6 +28,11 @@
 //! - `remote.screen.close {stream}` closes it, as does a stream nobody touched for `LIVE_IDLE`
 //!   (the page went without saying so): the relay then turns off the control that stream
 //!   turned on (design 3a-81).
+//! - Control can end on the far side too (the relay's `screen.control.off {why}`: this
+//!   device lost `screen.input`, the lease ran out, the remote turned it off, the screen is
+//!   gone), and the stream can end. Then the open pages are told (`Topic::Screens`, no
+//!   content) and read `remote.screen.state {stream}`: `{control, mayInput}` (design
+//!   3a-100). That notice only ever turns control off: nothing the relay sends turns it on.
 //!
 //! What the relay sends is read as this module's types only: a frame that is not a JPEG of the
 //! size it says, larger than `MAX_LIVE_FRAME_BYTES` or numbered out of order is dropped.
@@ -72,8 +77,8 @@ const CALL_LIMIT: Duration = Duration::from_secs(15);
 
 /// A `screen` stream to a relay, opened by the backend (the account role) for the page.
 pub struct ScreenLink {
-    /// The relay's notices on it (`screen.frame`, `screen.targets`, `screen.gone`), as
-    /// method and params. Ends when the stream does.
+    /// The relay's notices on it (`screen.frame`, `screen.targets`, `screen.gone`,
+    /// `screen.control.off`), as method and params. Ends when the stream does.
     pub notices: mpsc::Receiver<(String, Value)>,
     /// What goes to the relay. Dropping it closes the stream.
     pub send: mpsc::UnboundedSender<ScreenSend>,
@@ -162,6 +167,9 @@ struct State {
     /// Control was ever asked for on this stream: a release sends it off (only these: a
     /// stream without `screen.input` has no `screen.control` at the relay).
     control_asked: bool,
+    /// This device holds `screen.input` on the relay: when the stream opened, and not lost
+    /// since (the relay said so, or the log read again).
+    may_input: bool,
     /// Something (credit, a request) last went to the relay.
     sent_at: Instant,
     /// Last asked anything.
@@ -174,8 +182,6 @@ struct Live {
     /// The relay (`r_…`) and the session it shows.
     relay: String,
     session_id: String,
-    /// This device held `screen.input` on the relay when the stream opened.
-    may_input: bool,
     send: Mutex<Option<mpsc::UnboundedSender<ScreenSend>>>,
     state: Mutex<State>,
     changed: Notify,
@@ -232,10 +238,14 @@ struct Table {
     opening: usize,
 }
 
+/// Tells the open pages that a live screen's state changed (`Topic::Screens`).
+pub type ScreensChanged = Arc<dyn Fn() + Send + Sync>;
+
 /// The live screens of the page.
 pub struct LiveScreens {
     table: Arc<Mutex<Table>>,
     timings: LiveTimings,
+    changed: ScreensChanged,
 }
 
 impl Default for LiveScreens {
@@ -289,6 +299,25 @@ struct FrameNotice {
     target_id: String,
 }
 
+/// Why control ended on the far side (`screen.control.off`).
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum OffWhy {
+    /// This device lost `screen.input` on the relay.
+    Revoked,
+    /// The remote daemon has it off (lease, session end, turned off there).
+    Daemon,
+    /// The remote stopped showing the screen.
+    Gone,
+}
+
+/// A `screen.control.off` notice: why, and nothing else (no field can turn control on).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OffNotice {
+    why: OffWhy,
+}
+
 /// The frame of a `screen.frame` notice: a JPEG of the size it says, within the limits;
 /// `None` for anything else (dropped).
 fn checked_frame(params: &Value) -> Option<(u64, Frame)> {
@@ -319,13 +348,15 @@ fn checked_frame(params: &Value) -> Option<(u64, Frame)> {
 }
 
 /// Takes the relay's notices for `live` until the stream ends or nobody asked anything of
-/// it for `idle`; then it is taken out of `table`.
+/// it for `idle`; then it is taken out of `table`. A change of what the page shows (control
+/// off, the screen gone, the stream ended) is told with `changed`.
 async fn read_notices(
     live: Weak<Live>,
     id: String,
     table: Weak<Mutex<Table>>,
     mut notices: mpsc::Receiver<(String, Value)>,
     idle: Duration,
+    changed: ScreensChanged,
 ) {
     let tick = (idle / 4).max(Duration::from_millis(50));
     loop {
@@ -359,8 +390,42 @@ async fn read_notices(
                 l.changed.notify_waiters();
             }
             "screen.gone" => {
-                l.state.lock().unwrap().gone = true;
+                {
+                    let mut st = l.state.lock().unwrap();
+                    st.gone = true;
+                    st.control = false;
+                }
                 l.changed.notify_waiters();
+                changed();
+            }
+            // Only ever off. A notice of another form is dropped, as a bad frame is.
+            "screen.control.off" => {
+                let Ok(off) = OffNotice::deserialize(&params) else {
+                    continue;
+                };
+                let release = {
+                    let mut st = l.state.lock().unwrap();
+                    st.control = false;
+                    if off.why == OffWhy::Revoked {
+                        // No `screen.control` at the relay any more: a release sends nothing.
+                        st.may_input = false;
+                        st.control_asked = false;
+                    }
+                    st.control_asked
+                };
+                // Off at the relay as well: a person's "조작" answered just before this
+                // notice was read would otherwise be on there and off here.
+                if release {
+                    tokio::spawn(async move {
+                        if l.call("screen.control", json!({ "on": false }))
+                            .await
+                            .is_err()
+                        {
+                            l.end();
+                        }
+                    });
+                }
+                changed();
             }
             // The session's tabs: the page reads them from `remote.sessions`.
             _ => {}
@@ -368,6 +433,7 @@ async fn read_notices(
     }
     if let Some(l) = live.upgrade() {
         l.end();
+        changed();
     }
     if let Some(t) = table.upgrade() {
         let mut t = t.lock().unwrap();
@@ -413,7 +479,14 @@ impl LiveScreens {
         LiveScreens {
             table: Arc::default(),
             timings,
+            changed: Arc::new(|| {}),
         }
+    }
+
+    /// Tells the open pages with `changed` when a live screen's state changes.
+    pub fn with_changed(mut self, changed: ScreensChanged) -> LiveScreens {
+        self.changed = changed;
+        self
     }
 
     /// The streams open now.
@@ -462,7 +535,6 @@ impl LiveScreens {
         let live = Arc::new(Live {
             relay: relay.to_string(),
             session_id: session_id.to_string(),
-            may_input,
             send: Mutex::new(Some(link.send)),
             state: Mutex::new(State {
                 latest: None,
@@ -474,6 +546,7 @@ impl LiveScreens {
                 gone: false,
                 control: false,
                 control_asked: false,
+                may_input,
                 sent_at: Instant::now(),
                 touched: Instant::now(),
                 fetching: 0,
@@ -489,6 +562,7 @@ impl LiveScreens {
             Arc::downgrade(&self.table),
             link.notices,
             self.timings.idle,
+            self.changed.clone(),
         ));
         Ok(json!({ "stream": id }))
     }
@@ -559,14 +633,14 @@ impl LiveScreens {
     pub async fn control(&self, stream: &str) -> Result<Value, UiError> {
         let live = self.get(stream)?;
         live.touch();
-        if !live.may_input {
-            return Err(UiError::new(
-                "not_allowed",
-                "this device may not control that screen (screen.input)",
-            ));
-        }
         {
             let mut st = live.state.lock().unwrap();
+            if !st.may_input {
+                return Err(UiError::new(
+                    "not_allowed",
+                    "this device may not control that screen (screen.input)",
+                ));
+            }
             if st.shown.is_none() {
                 return Err(UiError::bad_params("no frame was shown yet"));
             }
@@ -577,6 +651,38 @@ impl LiveScreens {
             .map_err(screen_error)?;
         live.state.lock().unwrap().control = true;
         Ok(json!({ "on": true }))
+    }
+
+    /// `remote.screen.state {stream}`: what the page shows of it, `{control, mayInput}`
+    /// (read when the pages are told a screen changed). A stream that ended: `not_found`.
+    pub fn state(&self, stream: &str) -> Result<Value, UiError> {
+        let live = self.get(stream)?;
+        let st = live.state.lock().unwrap();
+        if st.ended {
+            return Err(no_stream());
+        }
+        Ok(json!({ "control": st.control, "mayInput": st.may_input }))
+    }
+
+    /// This device no longer holds `screen.input` on `relay` (the log read again): its
+    /// streams there may not control any more (the relay turns control off itself).
+    pub fn lose_input(&self, relay: &str) {
+        let mut told = false;
+        for l in self.table.lock().unwrap().streams.values() {
+            if l.relay != relay {
+                continue;
+            }
+            let mut st = l.state.lock().unwrap();
+            if st.may_input || st.control {
+                told = true;
+            }
+            st.may_input = false;
+            st.control = false;
+            st.control_asked = false;
+        }
+        if told {
+            (self.changed)();
+        }
     }
 
     /// `remote.screen.release {stream?}`: control off on that stream, or on every one; sent

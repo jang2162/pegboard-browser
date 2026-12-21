@@ -22,7 +22,7 @@ struct UiMethod {
   bool change;
 };
 
-inline constexpr std::array<UiMethod, 33> kUiMethods = {{
+inline constexpr std::array<UiMethod, 34> kUiMethods = {{
     {"overview", false},
     {"recordings.list", false},
     {"recordings.get", false},
@@ -61,6 +61,9 @@ inline constexpr std::array<UiMethod, 33> kUiMethods = {{
     {"remote.screen.release", false},
     {"remote.screen.input", true},
     {"remote.screen.close", false},
+    // Design 3a-100: what a live screen shows now ({control, mayInput}), read when
+    // a uiNotify names "screens".
+    {"remote.screen.state", false},
 }};
 
 // The live remote screen's methods the handler treats on their own.
@@ -81,8 +84,8 @@ inline std::optional<UiMethod> FindUiMethod(std::string_view name) {
 }
 
 // What a uiNotify may name; any other topic is dropped.
-inline constexpr std::array<std::string_view, 5> kUiTopics = {
-    "sessions", "confirmations", "recordings", "settings", "devices"};
+inline constexpr std::array<std::string_view, 6> kUiTopics = {
+    "sessions", "confirmations", "recordings", "settings", "devices", "screens"};
 
 }  // namespace pegboard::webui
 

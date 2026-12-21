@@ -392,6 +392,7 @@ impl Screen {
     /// `screen.next`: the session's next frame after `after`, waiting up to `max_wait`.
     /// The screen shows `target` or, without one, the tab it shows already, else the
     /// session's last; a frame is handed out only while its tab is still the session's.
+    /// The answer says whether a person controls the session now (`control`).
     pub async fn next(
         &self,
         id: &SessionId,
@@ -455,6 +456,10 @@ impl Screen {
             // Nothing new in time: no picture.
             None => out["seq"] = after.into(),
         }
+        // Whether a person controls the session now, as it is after the wait: the relay
+        // tells the viewer when control it turned on is off here (the lease ran out, a
+        // `screen.control {on: false}` on this socket, design 3a-100).
+        out["control"] = self.control.is_on(id).into();
         Ok(out)
     }
 

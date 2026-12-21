@@ -54,6 +54,9 @@ pub const METHODS: &[(&str, Change)] = &[
     ("remote.screen.release", Read),
     ("remote.screen.input", Writes),
     ("remote.screen.close", Read),
+    // Design 3a-100: what a live screen shows now (control, may control), read when the
+    // pages are told a screen changed.
+    ("remote.screen.state", Read),
 ];
 
 /// The method's kind; `None` for a method the page may not call.

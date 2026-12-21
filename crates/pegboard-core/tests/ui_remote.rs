@@ -107,6 +107,8 @@ fn method_lists_match_including_phase5() {
         ("remote.screen.release", false),
         ("remote.screen.input", true),
         ("remote.screen.close", false),
+        // 3a-100: a read.
+        ("remote.screen.state", false),
     ] {
         assert!(
             daemon.contains(&(m.to_string(), change)),

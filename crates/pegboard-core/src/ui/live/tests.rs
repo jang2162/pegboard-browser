@@ -663,3 +663,174 @@ async fn a_still_view_keeps_its_stream_alive() {
     }
     assert!(drain(&mut far, ok).iter().all(|s| s == "credit 1"));
 }
+
+// ---- control that ends on the far side (design 3a-100) ----
+
+/// A `LiveScreens` that counts how often the pages were told a screen changed.
+fn counted() -> (LiveScreens, Arc<std::sync::atomic::AtomicUsize>) {
+    let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let t = told.clone();
+    let live = LiveScreens::new(quick()).with_changed(Arc::new(move || {
+        t.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    (live, told)
+}
+
+fn told_count(told: &std::sync::atomic::AtomicUsize) -> usize {
+    told.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Waits (up to 2 s) until `f` holds.
+async fn until(what: &str, f: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what} did not happen");
+}
+
+fn off(why: &str) -> (String, Value) {
+    ("screen.control.off".into(), json!({ "why": why }))
+}
+
+/// The relay says control it turned on is off (the lease ran out, the remote turned it off):
+/// off here at once, the pages are told and read it, and the off goes to the relay as well
+/// (a person's "조작" answered just before would be on there and off here otherwise).
+#[tokio::test]
+async fn a_far_side_off_is_told_to_the_pages() {
+    let b = Backend::default();
+    let (live, told) = counted();
+    let (id, mut far) = opened(&live, &b, true).await;
+    show_one(&live, &id, &mut far, 1).await;
+    let (r, _) = answering(&mut far, ok, live.control(&id)).await;
+    r.unwrap();
+    drain(&mut far, ok);
+    assert_eq!(
+        live.state(&id).unwrap(),
+        json!({ "control": true, "mayInput": true })
+    );
+    let before = told_count(&told);
+    far.notices.send(off("daemon")).await.unwrap();
+    until("told", || told_count(&told) > before).await;
+    assert_eq!(
+        live.state(&id).unwrap(),
+        json!({ "control": false, "mayInput": true })
+    );
+    let e = live
+        .input(&id, 1, json!([{ "type": "move", "x": 1, "y": 1 }]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "control_off");
+    match tokio::time::timeout(Duration::from_secs(2), far.sent.recv()).await {
+        Ok(Some(ScreenSend::Call {
+            method,
+            params,
+            reply,
+        })) => {
+            assert_eq!((method, params), ("screen.control", json!({ "on": false })));
+            let _ = reply.send(Ok(json!({ "on": false })));
+        }
+        _ => panic!("no off went to the relay"),
+    }
+    // Control can be turned on again by a person.
+    let (r, _) = answering(&mut far, ok, live.control(&id)).await;
+    r.unwrap();
+    assert_eq!(live.state(&id).unwrap()["control"], true);
+}
+
+/// Losing `screen.input` (the relay's `revoked`, or the log read again): view only, control
+/// cannot come back on this stream, and no off goes (the relay has no `screen.control` for
+/// this device any more).
+#[tokio::test]
+async fn a_lost_screen_input_leaves_the_screen_view_only() {
+    let b = Backend::default();
+    let (live, told) = counted();
+    let (id, mut far) = opened(&live, &b, true).await;
+    show_one(&live, &id, &mut far, 1).await;
+    let (r, _) = answering(&mut far, ok, live.control(&id)).await;
+    r.unwrap();
+    drain(&mut far, ok);
+    far.notices.send(off("revoked")).await.unwrap();
+    until("told", || told_count(&told) > 0).await;
+    assert_eq!(
+        live.state(&id).unwrap(),
+        json!({ "control": false, "mayInput": false })
+    );
+    assert_eq!(live.control(&id).await.unwrap_err().code, "not_allowed");
+    let (r, seen) = answering(&mut far, ok, live.release(None)).await;
+    r.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        seen.iter()
+            .chain(drain(&mut far, ok).iter())
+            .all(|s| !s.contains("screen.control")),
+        "{seen:?}"
+    );
+    // The log read again says the same of another stream of the relay.
+    let (id2, mut far2) = opened(&live, &b, true).await;
+    show_one(&live, &id2, &mut far2, 1).await;
+    let before = told_count(&told);
+    live.lose_input(RELAY);
+    assert!(told_count(&told) > before);
+    assert_eq!(live.state(&id2).unwrap()["mayInput"], false);
+    assert_eq!(live.control(&id2).await.unwrap_err().code, "not_allowed");
+}
+
+/// Nothing the relay sends turns control on: an off notice of another form, a notice that
+/// says "on", or any other name is dropped (failure condition 10: on only from a person's
+/// input).
+#[tokio::test]
+async fn no_notice_turns_control_on() {
+    let b = Backend::default();
+    let (live, _) = counted();
+    let (id, mut far) = opened(&live, &b, true).await;
+    show_one(&live, &id, &mut far, 1).await;
+    for n in [
+        ("screen.control".to_string(), json!({ "on": true })),
+        ("screen.control.on".to_string(), json!({})),
+        (
+            "screen.control.off".to_string(),
+            json!({ "why": "daemon", "on": true }),
+        ),
+        ("screen.control.off".to_string(), json!({ "why": "on" })),
+        ("screen.control.off".to_string(), json!({ "on": true })),
+        off("daemon"),
+    ] {
+        far.notices.send(n).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        live.state(&id).unwrap(),
+        json!({ "control": false, "mayInput": true })
+    );
+    let e = live
+        .input(&id, 1, json!([{ "type": "move", "x": 1, "y": 1 }]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "control_off");
+    // Control was never asked for: no off went either (only the credit for the frame).
+    assert_eq!(drain(&mut far, ok), ["credit 2", "credit 1"]);
+}
+
+/// The screen gone, or the stream ended, while control is on: off, and the pages are told.
+#[tokio::test]
+async fn a_gone_or_ended_screen_is_told_to_the_pages() {
+    let b = Backend::default();
+    let (live, told) = counted();
+    let (id, mut far) = opened(&live, &b, true).await;
+    show_one(&live, &id, &mut far, 1).await;
+    let (r, _) = answering(&mut far, ok, live.control(&id)).await;
+    r.unwrap();
+    far.notices
+        .send(("screen.gone".into(), json!({ "code": "tab_gone" })))
+        .await
+        .unwrap();
+    until("told", || told_count(&told) > 0).await;
+    assert_eq!(live.state(&id).unwrap()["control"], false);
+    let before = told_count(&told);
+    drop(far);
+    until("told again", || told_count(&told) > before).await;
+    assert_eq!(live.state(&id).unwrap_err().code, "not_found");
+}

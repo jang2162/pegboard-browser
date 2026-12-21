@@ -1228,7 +1228,7 @@ impl Served<'_> {
 
     /// The `screen` channel: the device's requests answered, the daemon's frames passed on
     /// against the device's credit (the latest kept meanwhile). Control the stream turned on
-    /// ends with it. Idle is counted from the device's last record (a request or credit),
+    /// ends with it; control that ends while it lives is told to the device. Idle is counted from the device's last record (a request or credit),
     /// not from the daemon's answers, which come every 2 s at most: a device gone silent
     /// does not keep control.
     async fn screen(
@@ -1254,9 +1254,14 @@ impl Served<'_> {
                 if req.method == LOG_METHOD {
                     break "bad_request".to_string();
                 }
-                match self.still_allowed() {
+                let told = match self.still_allowed() {
                     Ok(l) => screen.levels(l).await,
                     Err(why) => break why,
+                };
+                if let Some(out) = told {
+                    if let Err(why) = send_json(self.shared, self.id, &mut session, &out) {
+                        break why;
+                    }
                 }
                 let resp = screen.request(req).await;
                 if let Err(why) = send_response(self.shared, self.id, &mut session, &resp) {
@@ -1279,14 +1284,16 @@ impl Served<'_> {
                 }
                 _ = tokio::time::sleep_until(heard + idle) => break "idle".to_string(),
                 p = screen.polled() => {
-                    match self.still_allowed() {
-                        Ok(l) => screen.levels(l).await,
+                    let mut out: Vec<serde_json::Value> = match self.still_allowed() {
+                        Ok(l) => screen.levels(l).await.into_iter().collect(),
                         Err(why) => break why,
-                    }
-                    if let Some(out) = screen.on_polled(p) {
-                        if let Err(why) = send_json(self.shared, self.id, &mut session, &out) {
-                            break why;
-                        }
+                    };
+                    out.extend(screen.on_polled(p).await);
+                    if let Some(why) = out
+                        .iter()
+                        .find_map(|o| send_json(self.shared, self.id, &mut session, o).err())
+                    {
+                        break why;
                     }
                 }
             }

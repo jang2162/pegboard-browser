@@ -2836,3 +2836,201 @@ async fn remote_header_strip_is_outside_the_image() {
         assert_eq!(v["pwned"], json!(false), "{v}");
     }
 }
+
+// ---- manual check 5b fixes: what the page says when control ends (design 3a-100) ----
+
+/// What the live screen's fake daemon answers can be changed while the page runs.
+#[derive(Clone)]
+struct LiveKnobs {
+    /// This machine's levels on office.
+    levels: Arc<Mutex<Vec<&'static str>>>,
+    /// `remote.screen.state`'s answer.
+    state: Arc<Mutex<Value>>,
+    /// Frames are the test JPEG while true (else a PNG: no image).
+    jpeg: Arc<std::sync::atomic::AtomicBool>,
+    /// `remote.screen.open` is `not_allowed` while true.
+    refuse_open: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl LiveKnobs {
+    fn new(levels: &[&'static str]) -> LiveKnobs {
+        LiveKnobs {
+            levels: Arc::new(Mutex::new(levels.to_vec())),
+            state: Arc::new(Mutex::new(json!({ "control": false, "mayInput": true }))),
+            jpeg: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            refuse_open: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    fn daemon(&self) -> Arc<Answerer> {
+        let base = screen_daemon("n", &[], self.jpeg.clone());
+        let k = self.clone();
+        Arc::new(move |method: &str, p: &Value| match method {
+            "remote.browsers" => {
+                let mut v = base(method, p)?;
+                v["browsers"][0]["levels"] = json!(*k.levels.lock().unwrap());
+                Ok(v)
+            }
+            "remote.screen.open" if k.refuse_open.load(std::sync::atomic::Ordering::SeqCst) => {
+                Err(("not_allowed".into(), "no screen.view".into()))
+            }
+            "remote.screen.state" => Ok(k.state.lock().unwrap().clone()),
+            _ => base(method, p),
+        })
+    }
+}
+
+const CONTROL_STATE: &str = "document.querySelector('[data-live]').dataset.control";
+
+async fn control_on(c: &CdpConn, s: &str) {
+    click(c, s, ".live button.control").await;
+    until(
+        c,
+        s,
+        "document.querySelector('[data-live]').dataset.control === 'on' ? 1 : null",
+    )
+    .await;
+}
+
+/// Control that ends because the tab went to the background (another tab in front, then
+/// back) says "조작이 꺼졌습니다" under the picture once the tab is back, and the button is
+/// "조작" again (manual check 4a, 4b). The same after "조작 끝".
+#[tokio::test]
+#[ignore]
+async fn ended_control_says_so_when_the_tab_comes_back() {
+    let k = LiveKnobs::new(&["use", "screen.view", "screen.input"]);
+    let Some((_f, c, s, d, _o, target, ctx)) = live_page(k.daemon()).await else {
+        return;
+    };
+    tokio::time::sleep(SETTLE).await;
+    control_on(&c, &s).await;
+    let opened = d.asked("remote.screen.open").len();
+    let (other, _) = tab_in(&c, &ctx, "about:blank").await;
+    c.send("Target.activateTarget", json!({ "targetId": other }), None)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    c.send("Target.activateTarget", json!({ "targetId": target }), None)
+        .await
+        .unwrap();
+    // Back in front: the stream opened again (hidden, it was closed) and a frame came.
+    for _ in 0..100 {
+        if d.asked("remote.screen.open").len() > opened {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(d.asked("remote.screen.open").len() > opened, "opened again");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(eval(&c, &s, CONTROL_STATE, false).await, json!("off"));
+    assert_eq!(
+        texts(&c, &s, ".live button.control").await,
+        ["조작"],
+        "the button"
+    );
+    assert_eq!(
+        texts(&c, &s, ".live .live-state").await,
+        ["조작이 꺼졌습니다"]
+    );
+    // "조작 끝" says the same.
+    tokio::time::sleep(SETTLE).await;
+    control_on(&c, &s).await;
+    click(&c, &s, ".live button.control").await;
+    until(
+        &c,
+        &s,
+        "document.querySelector('[data-live]').dataset.control === 'off' ? 1 : null",
+    )
+    .await;
+    assert_eq!(
+        texts(&c, &s, ".live .live-state").await,
+        ["조작이 꺼졌습니다"]
+    );
+}
+
+/// Control that ends on the far side reaches the page when the daemon names "screens": the
+/// page reads remote.screen.state and turns control off (the relay turned it off, the remote
+/// did, the lease ran out; manual check 8a). Without screen.input any more the view is view
+/// only and cannot turn control on. A state that says "on" never turns control on.
+#[tokio::test]
+#[ignore]
+async fn control_ended_on_the_far_side_reaches_the_page() {
+    let k = LiveKnobs::new(&["use", "screen.view", "screen.input"]);
+    let Some((_f, c, s, d, owner, _t, _ctx)) = live_page(k.daemon()).await else {
+        return;
+    };
+    let screens = || async {
+        owner
+            .send("Pegboard.uiNotify", json!({ "topics": ["screens"] }), None)
+            .await
+            .unwrap();
+    };
+    tokio::time::sleep(SETTLE).await;
+    // A state saying "on" while control is off: nothing turns on.
+    *k.state.lock().unwrap() = json!({ "control": true, "mayInput": true });
+    screens().await;
+    d.wait_asked("remote.screen.state").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(eval(&c, &s, CONTROL_STATE, false).await, json!("off"));
+    assert!(d.asked("remote.screen.control").is_empty());
+    // On; then the far side ends it.
+    control_on(&c, &s).await;
+    *k.state.lock().unwrap() = json!({ "control": false, "mayInput": true });
+    screens().await;
+    until(
+        &c,
+        &s,
+        "document.querySelector('[data-live]').dataset.control === 'off' ? 1 : null",
+    )
+    .await;
+    assert_eq!(
+        d.asked("remote.screen.state").last().unwrap(),
+        &json!({ "stream": STREAM })
+    );
+    assert_eq!(texts(&c, &s, ".live button.control").await, ["조작"]);
+    assert_eq!(
+        texts(&c, &s, ".live .live-state").await,
+        ["조작이 꺼졌습니다"]
+    );
+    // On again; then this device loses screen.input.
+    tokio::time::sleep(SETTLE).await;
+    control_on(&c, &s).await;
+    *k.state.lock().unwrap() = json!({ "control": false, "mayInput": false });
+    screens().await;
+    until(
+        &c,
+        &s,
+        "document.querySelector('.live button.control') ? null : 1",
+    )
+    .await;
+    assert_eq!(eval(&c, &s, CONTROL_STATE, false).await, json!("off"));
+    let bar = texts(&c, &s, ".live .live-bar").await.join("");
+    assert!(bar.contains("보기만"), "{bar}");
+    assert_eq!(
+        texts(&c, &s, ".live .live-state").await,
+        ["조작이 꺼졌습니다"]
+    );
+}
+
+/// A live screen whose screen.view went (it opens again and is refused) has its view drawn
+/// again: no live screen, and the session's card offers "자세히", not "화면 보기" (manual
+/// check 8b).
+#[tokio::test]
+#[ignore]
+async fn a_lost_screen_view_redraws_the_session_card() {
+    let k = LiveKnobs::new(&["use", "screen.view", "recording.read"]);
+    let Some((_f, c, s, _d, _o, _t, _ctx)) = live_page(k.daemon()).await else {
+        return;
+    };
+    let card = ".card.session.remote .actions button";
+    assert!(texts(&c, &s, card).await.contains(&"화면 보기".to_string()));
+    *k.levels.lock().unwrap() = vec!["use", "recording.read"];
+    k.refuse_open
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    // The stream ends (no image twice), opens again in 2 s and is refused.
+    k.jpeg.store(false, std::sync::atomic::Ordering::SeqCst);
+    until(&c, &s, "document.querySelector('[data-live]') ? null : 1").await;
+    let buttons = texts(&c, &s, card).await;
+    assert!(buttons.contains(&"자세히".to_string()), "{buttons:?}");
+    assert!(!buttons.contains(&"화면 보기".to_string()), "{buttons:?}");
+}

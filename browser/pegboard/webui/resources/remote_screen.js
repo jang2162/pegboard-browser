@@ -14,7 +14,11 @@
 //   the daemon checks it against that image and sends it with the tab that image showed.
 //   Control ends when the frame loses the focus, the window or
 //   tab goes to the background, the button is pressed again, or the view closes (the browser
-//   also lets go itself when the tab leaves the front or is captured).
+//   also lets go itself when the tab leaves the front or is captured). It also ends on the
+//   far side (this device lost screen.input, the remote turned it off, its lease ran out):
+//   the daemon tells the page ("screens") and the page reads remote.screen.state. Once
+//   control was on, the line under the picture says "조작이 꺼졌습니다" when it ends, also
+//   after the stream opened again; without screen.input any more the view is view only.
 // - The stream closes when the view closes or the tab is hidden, and opens again when it is
 //   shown (2 s, then twice as long each time up to 15 s, as the page's other reads).
 //
@@ -36,6 +40,9 @@ const MAX_DELTA = 10000;
 const MAX_KEY = 32;
 const BUTTONS = ['left', 'middle', 'right'];
 const RETRYABLE = ['timeout', 'daemon_unavailable', 'busy', 'page_gone', 'offline'];
+// What the line says once control that was on ended (whatever ended it).
+const CONTROL_ENDED = '조작이 꺼졌습니다';
+const VIEW_ONLY = '보기만(이 기기에 원격 화면 조작 권한이 없습니다)';
 // What a live screen's error says (by its code only).
 const SCREEN_ERROR = {
   timeout: '제때 답이 없습니다',
@@ -69,14 +76,15 @@ function clamp(v, lo, hi) {
 
 /**
  * The live screen of session `session` (remote.sessions' form) of the relay `browser`
- * (remote.browsers' form): {key, root, destroy()}.
+ * (remote.browsers' form): {key, root, destroy()}. `lost()` is called when the screen
+ * cannot be opened for want of a level (the view reads the levels again).
  */
-export function liveScreen(page, browser, session) {
+export function liveScreen(page, browser, session, lost) {
   const {el, button, plain, nameText} = page;
   const relay = String(browser.browser);
   const sessionId = String(session.id);
   const levels = Array.isArray(browser.levels) ? browser.levels : [];
-  const mayInput = levels.includes('screen.input');
+  let mayInput = levels.includes('screen.input');
   const targets = (Array.isArray(session.targets) ? session.targets : [])
                       .map(String)
                       .filter((t) => TARGET_ID.test(t));
@@ -109,6 +117,10 @@ export function liveScreen(page, browser, session) {
   let timer = null;
   let target = null;
   let controlling = false;
+  // Grows each time control goes on: a state read from before does not end it.
+  let controlEpoch = 0;
+  // What the line says when the stream opens (again): control that was on ended.
+  let ended = null;
 
   const say = (text) => {
     said.textContent = text;
@@ -131,7 +143,8 @@ export function liveScreen(page, browser, session) {
       stream = id;
       n = 0;
       fails = 0;
-      say('원격 화면');
+      say(ended || '원격 화면');
+      ended = null;
       next();
     } catch (e) {
       if (!alive) return;
@@ -142,6 +155,8 @@ export function liveScreen(page, browser, session) {
         say('이 세션의 화면을 볼 수 없습니다(세션이 끝났거나 탭이 없습니다)');
       } else {
         say('화면을 열지 못했습니다: ' + screenError(e));
+        // The levels changed (screen.view taken): the view draws itself again with them.
+        if (e && e.code === 'not_allowed' && lost) lost();
       }
     }
   }
@@ -198,7 +213,8 @@ export function liveScreen(page, browser, session) {
 
   // ---- control ----
 
-  const control = mayInput ? button('조작', () => toggle(), 'control') : null;
+  let control = mayInput ? button('조작', () => toggle(), 'control') : null;
+  const viewOnly = el('span', 'muted', VIEW_ONLY);
   if (control) {
     control.setAttribute('aria-pressed', 'false');
     // Pressing it does not take the focus from the picture (that would end control first,
@@ -206,7 +222,17 @@ export function liveScreen(page, browser, session) {
     control.addEventListener('mousedown', (e) => e.preventDefault());
     bar.append(control);
   } else {
-    bar.append(el('span', 'muted', '보기만(이 기기에 원격 화면 조작 권한이 없습니다)'));
+    bar.append(viewOnly);
+  }
+
+  // This device may not control the screen any more: view only, for as long as it shows.
+  function loseInput() {
+    if (controlling) setControl(false, CONTROL_ENDED);
+    mayInput = false;
+    if (control) {
+      control.replaceWith(viewOnly);
+      control = null;
+    }
   }
   if (targets.length > 1) {
     const pick = el('select', 'live-tab');
@@ -226,7 +252,14 @@ export function liveScreen(page, browser, session) {
   }
 
   function setControl(on, why) {
+    const was = controlling;
     controlling = on;
+    if (on) {
+      controlEpoch += 1;
+      ended = null;
+    } else if (was) {
+      ended = CONTROL_ENDED;
+    }
     root.dataset.control = on ? 'on' : 'off';
     if (control) {
       control.textContent = on ? '조작 끝' : '조작';
@@ -240,7 +273,7 @@ export function liveScreen(page, browser, session) {
     }
     say(on ? '조작 중: 마우스와 키보드가 원격 탭으로 갑니다. 에이전트의 명령은 멈추지만, ' +
                  '친 글은 원격 페이지와 에이전트가 볼 수 있습니다. 비밀번호는 로그인 도움으로 넘기세요.' :
-             (why || '원격 화면'));
+             (why || (was ? CONTROL_ENDED : '원격 화면')));
   }
 
   async function toggle() {
@@ -248,7 +281,7 @@ export function liveScreen(page, browser, session) {
       release();
       return;
     }
-    if (!stream || !shown) return;
+    if (!stream || !shown || !mayInput) return;
     try {
       // From this click only: the browser checks that a person's input came with it.
       await page.request('remote.screen.control', {stream});
@@ -256,8 +289,44 @@ export function liveScreen(page, browser, session) {
       setControl(true);
       frame.focus();
     } catch (e) {
+      // No screen.input any more (here or at the relay): view only from now on.
+      if (e && e.code === 'not_allowed') loseInput();
       say('조작을 켜지 못했습니다: ' + screenError(e));
     }
+  }
+
+  // The daemon said a live screen changed: control may have ended on the far side (this
+  // device lost screen.input, the remote turned it off, the lease ran out, the screen went).
+  // Only ever turns control off here.
+  let checking = false;
+  let checkAgain = false;
+  async function check() {
+    if (!alive || !stream) return;
+    if (checking) {
+      checkAgain = true;
+      return;
+    }
+    checking = true;
+    checkAgain = false;
+    const asked = stream;
+    const epoch = controlEpoch;
+    try {
+      const r = await page.request('remote.screen.state', {stream: asked});
+      if (!alive || stream !== asked) return;
+      if (r && r.mayInput === false) loseInput();
+      if (r && r.control === false && controlling && epoch === controlEpoch) {
+        setControl(false, CONTROL_ENDED);
+      }
+    } catch (e) {
+      // The stream ended: no control on it (its images fail and it opens again).
+      if (alive && stream === asked && controlling && epoch === controlEpoch &&
+          e && e.code === 'not_found') {
+        setControl(false, CONTROL_ENDED);
+      }
+    } finally {
+      checking = false;
+    }
+    if (checkAgain) check();
   }
 
   function release(why) {
@@ -317,7 +386,7 @@ export function liveScreen(page, browser, session) {
       await page.request('remote.screen.input', {stream, n: on, events});
     } catch (e) {
       if (e && e.code === 'control_off') {
-        setControl(false, '조작이 꺼졌습니다');
+        setControl(false, CONTROL_ENDED);
       } else if (e && e.code !== 'needs_click') {
         say('입력을 보내지 못했습니다: ' + screenError(e));
       }
@@ -402,8 +471,8 @@ export function liveScreen(page, browser, session) {
   frame.addEventListener('keydown', key('keydown'));
   frame.addEventListener('keyup', key('keyup'));
   // Control ends with the focus.
-  frame.addEventListener('blur', () => release());
-  const onWindowBlur = () => release();
+  frame.addEventListener('blur', () => release(CONTROL_ENDED));
+  const onWindowBlur = () => release(CONTROL_ENDED);
   const onVisibility = () => {
     if (document.hidden) {
       clearTimeout(timer);
@@ -418,7 +487,10 @@ export function liveScreen(page, browser, session) {
   document.addEventListener('visibilitychange', onVisibility);
   // The browser let go (the tab left the front, the window went to the background, capture).
   const letGo = addWebUiListener('pegboard-control', () => {
-    if (controlling) setControl(false, '조작이 꺼졌습니다');
+    if (controlling) setControl(false, CONTROL_ENDED);
+  });
+  const changed = addWebUiListener('pegboard-changed', (topics) => {
+    if (Array.isArray(topics) && topics.includes('screens')) check();
   });
 
   open();
@@ -434,6 +506,7 @@ export function liveScreen(page, browser, session) {
       window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('visibilitychange', onVisibility);
       removeWebUiListener(letGo);
+      removeWebUiListener(changed);
     },
   };
 }

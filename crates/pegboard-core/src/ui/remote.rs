@@ -558,7 +558,7 @@ impl Remote {
 struct Inner {
     backend: RwLock<Option<Arc<dyn RemoteBackend>>>,
     asker: Option<Arc<dyn PersonAsker>>,
-    notify: Box<dyn Fn(Topic) + Send + Sync>,
+    notify: Arc<dyn Fn(Topic) + Send + Sync>,
     ask_timeout: Duration,
     answer_guard: Duration,
     timings: RemoteTimings,
@@ -587,6 +587,12 @@ impl Drop for RemotePage {
             t.abort();
         }
     }
+}
+
+/// What tells the open pages that a live screen changed.
+fn screens_changed(notify: &Arc<dyn Fn(Topic) + Send + Sync>) -> super::live::ScreensChanged {
+    let notify = notify.clone();
+    Arc::new(move || notify(Topic::Screens))
 }
 
 fn no_account() -> UiError {
@@ -1062,11 +1068,13 @@ impl RemotePage {
         ask_timeout: Duration,
         answer_guard: Duration,
     ) -> RemotePage {
+        let notify: Arc<dyn Fn(Topic) + Send + Sync> = Arc::new(notify);
+        let live = super::live::LiveScreens::default().with_changed(screens_changed(&notify));
         RemotePage {
             inner: Arc::new(Inner {
                 backend: RwLock::new(None),
                 asker,
-                notify: Box::new(notify),
+                notify,
                 ask_timeout,
                 answer_guard,
                 timings: RemoteTimings::default(),
@@ -1076,7 +1084,7 @@ impl RemotePage {
                 questions: Mutex::new(HashMap::new()),
                 one_change: tokio::sync::Mutex::new(()),
                 forward: Mutex::new(None),
-                live: super::live::LiveScreens::default(),
+                live,
             }),
         }
     }
@@ -1091,9 +1099,10 @@ impl RemotePage {
 
     /// Other live screen timings (tests). Before the page is shared or given its backend.
     pub fn with_live_timings(mut self, timings: super::live::LiveTimings) -> RemotePage {
-        Arc::get_mut(&mut self.inner)
-            .expect("timings are set before the page is shared")
-            .live = super::live::LiveScreens::new(timings);
+        let inner =
+            Arc::get_mut(&mut self.inner).expect("timings are set before the page is shared");
+        inner.live =
+            super::live::LiveScreens::new(timings).with_changed(screens_changed(&inner.notify));
         self
     }
 
@@ -1153,18 +1162,17 @@ impl RemotePage {
     fn observe(&self, view: &AccountView) {
         *self.inner.observed_at.lock().unwrap() = Some(Instant::now());
         // A live screen of a relay this device may not view any more closes (the relay
-        // closes it too, design 3a-26).
+        // closes it too, design 3a-26); one it may not control any more stops being
+        // controllable (the relay turns control off too, 3a-81).
         for relay in self.inner.live.relays() {
             let alive = view
                 .member(&relay)
                 .is_some_and(|m| m.alive && m.kind == MemberKind::Relay);
-            if !alive
-                || !view
-                    .levels(&relay, &view.me)
-                    .iter()
-                    .any(|l| l == "screen.view")
-            {
+            let levels = view.levels(&relay, &view.me);
+            if !alive || !levels.iter().any(|l| l == "screen.view") {
                 self.inner.live.close_all(Some(&relay));
+            } else if !levels.iter().any(|l| l == "screen.input") {
+                self.inner.live.lose_input(&relay);
             }
         }
         let mut frames = self.inner.frames.lock().unwrap();
@@ -1444,6 +1452,10 @@ impl RemotePage {
             "remote.screen.close" => {
                 let p: StreamParams = params(p)?;
                 self.inner.live.close(&p.stream).map(UiAnswer::Json)
+            }
+            "remote.screen.state" => {
+                let p: StreamParams = params(p)?;
+                self.inner.live.state(&p.stream).map(UiAnswer::Json)
             }
             _ => Err(UiError::bad_params("unknown method")),
         }
