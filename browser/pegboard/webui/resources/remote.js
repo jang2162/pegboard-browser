@@ -7,6 +7,8 @@
 // daemon (display_text), and goes in with textContent only: never a link, never HTML. The
 // profile shown is the remote machine's browser profile directory (3a-8).
 
+import {liveScreen} from '/remote_screen.js';
+
 // A relay's member id: "r_" and 16 of [a-z2-7]; a session's id: "s_" and 8.
 export const RELAY_ID = /^r_[a-z2-7]{16}$/;
 export const SESSION_ID = /^s_[a-z2-7]{8}$/;
@@ -44,7 +46,9 @@ function remoteSessionCard(page, b, s) {
     actions.append(button('녹화 보기', () => page.go('recordings', recording, relay)));
   }
   if (SESSION_ID.test(String(s.id))) {
-    actions.append(button('자세히', () => page.go('remote', null, relay, String(s.id))));
+    // With screen.view the session's view shows its live screen (task 10b).
+    const word = levels.includes('screen.view') ? '화면 보기' : '자세히';
+    actions.append(button(word, () => page.go('remote', null, relay, String(s.id))));
   }
   card.append(actions);
   return card;
@@ -91,6 +95,42 @@ export async function remoteGroups(page, remote) {
   return out;
 }
 
+// The session's live screen (remote_screen.js) when this machine holds screen.view there: the
+// one shown already when it is the same session (it keeps its stream, control and focus
+// across the view's renders), else a new one. None otherwise (also when screen.view went
+// while it showed). A screen that could not open for want of a level has the view drawn
+// again, so that the session's card and the screen follow the levels read anew.
+function liveOf(page, b, s) {
+  const key = String(b.browser) + '/' + String(s.id);
+  const current = page.state.live;
+  const views = (b.levels || []).includes('screen.view');
+  if (current && current.key === key && views) return current.root;
+  if (current) current.destroy();
+  page.state.live = null;
+  if (!views) return null;
+  page.state.live = liveScreen(page, b, s, () => page.renderUnlessEditing());
+  return page.state.live.root;
+}
+
+function dropLive(page) {
+  if (page.state.live) page.state.live.destroy();
+  page.state.live = null;
+}
+
+// Puts `before`, the live screen and `after` in `main`; a live screen already there stays
+// where it is (moving it would take its focus, and with it the control).
+function place(main, before, live, after) {
+  if (live && live.parentNode === main) {
+    for (const c of [...main.children]) {
+      if (c !== live) c.remove();
+    }
+    live.before(...before);
+    live.after(...after);
+  } else {
+    main.replaceChildren(...before, ...(live ? [live] : []), ...after);
+  }
+}
+
 /** The view of one remote session (/remote/<relay>/<session>). */
 export async function renderRemoteSession(page, main, relay, sessionId) {
   const {el, button, plain} = page;
@@ -101,6 +141,7 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
     const back = button('← 지금', () => page.go('now'));
     const b = (remote.browsers || []).find((x) => String(x.browser) === relay);
     if (remote.noAccount || !b) {
+      dropLive(page);
       main.replaceChildren(back, el('p', 'muted', '이 릴레이는 계정에 없습니다'));
       return;
     }
@@ -108,12 +149,15 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
     if (page.state.view !== 'remote' || page.state.sessionId !== sessionId) return;
     const head = el('h2', null, '원격 · ' + plain(b.name, 61) + ' · ' + sessionId);
     if (got.error) {
+      dropLive(page);
       main.replaceChildren(back, head, el('p', 'error', '읽지 못했습니다: ' + page.errorWithMessage(got.error)));
       return;
     }
     const s = got.sessions.find((x) => String(x.id) === sessionId);
-    main.replaceChildren(back, head, el('p', 'muted', presenceLine(page, b)),
-                         s ? remoteSessionCard(page, b, s) : el('p', 'muted', '이 세션은 끝났거나 없습니다'));
+    if (!s) dropLive(page);
+    const live = s ? liveOf(page, b, s) : null;
+    place(main, [back, head, el('p', 'muted', presenceLine(page, b))], live,
+          [s ? remoteSessionCard(page, b, s) : el('p', 'muted', '이 세션은 끝났거나 없습니다')]);
   } catch (e) {
     page.failed(main, e, seq);
   }

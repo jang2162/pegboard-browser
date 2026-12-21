@@ -13,7 +13,7 @@ use super::claims::{Canon, Claims, Events, Status};
 use super::confirm::{Confirms, Feed};
 use super::filter::{self, DaemonLink, Peer};
 use super::recording::Origins;
-use super::screen::Credit;
+use super::screen::{Credit, ScreenStream};
 use crate::account;
 use crate::error::RemoteError;
 use crate::keystore::KeyStore;
@@ -41,6 +41,10 @@ const MAX_STREAMS: usize = 32;
 /// Streams of one device at once (the server's per-device limit, phase 4), so no device
 /// takes the relay's places from the others, even during its handshakes.
 const MAX_DEVICE_STREAMS: usize = 16;
+/// `screen` streams of one device at once (the account role opens two, design 3a-32), and
+/// on the relay at once (design 3a-88).
+pub const MAX_DEVICE_SCREENS: usize = 2;
+pub const MAX_SCREENS: usize = 4;
 
 #[derive(Clone, Debug)]
 pub struct Opts {
@@ -791,8 +795,31 @@ async fn stream_task(
     // The channel is the one inside the end-to-end handshake, not the server's frame (which
     // the server could change; design 3a-13).
     let ch = open.channel;
-    if let Some(h) = shared.streams.lock().unwrap().get_mut(&id) {
-        h.channel = Some(ch);
+    let screens = {
+        let mut streams = shared.streams.lock().unwrap();
+        if let Some(h) = streams.get_mut(&id) {
+            h.channel = Some(ch);
+        }
+        let screen = |h: &&StreamHandle| h.channel == Some(Channel::Screen);
+        (
+            streams
+                .values()
+                .filter(screen)
+                .filter(|h| h.device == said)
+                .count(),
+            streams.values().filter(screen).count(),
+        )
+    };
+    // Each `screen` stream keeps one of the daemon's socket connections asking for frames:
+    // a few devices may not take the places the machine's own CLI and agents need
+    // (design 3a-88).
+    if ch == Channel::Screen {
+        if screens.0 > MAX_DEVICE_SCREENS {
+            return refuse("busy", "too many screen streams of this device".into());
+        }
+        if screens.1 > MAX_SCREENS {
+            return refuse("busy", "too many screen streams".into());
+        }
     }
     // Heads (design 11). A head the relay knows (the canonical log's, or a complete brought
     // chain's) must have the same hash. One beyond: fetch; if the server does not give it, a
@@ -962,6 +989,8 @@ async fn stream_task(
     };
     if ch == Channel::Confirm {
         stream.confirm(session, rx, first).await
+    } else if ch == Channel::Screen {
+        stream.screen(session, rx, first, credit).await
     } else {
         stream.requests(session, rx, first, credit).await
     }
@@ -976,6 +1005,26 @@ async fn recv_message(
     credit: &mut Credit,
 ) -> Result<Vec<u8>, String> {
     loop {
+        match recv_record(session, rx, idle).await? {
+            Record::Message(m) => return Ok(m),
+            Record::Credit(n) => credit.add(n),
+        }
+    }
+}
+
+/// What came from the device: a whole message, or credit.
+enum Record {
+    Message(Vec<u8>),
+    Credit(u32),
+}
+
+/// The next whole message or credit record of a stream. `Err`: why the stream ends.
+async fn recv_record(
+    session: &mut Session,
+    rx: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+    idle: Option<Duration>,
+) -> Result<Record, String> {
+    loop {
         let rec = match idle {
             Some(t) => match tokio::time::timeout(t, rx.recv()).await {
                 Err(_) => return Err("idle".into()),
@@ -987,9 +1036,9 @@ async fn recv_message(
             return Err("closed".into());
         };
         match session.open_with_credit(&rec) {
-            Ok(Opened::Message(m)) => return Ok(m),
+            Ok(Opened::Message(m)) => return Ok(Record::Message(m)),
             Ok(Opened::Partial) => continue,
-            Ok(Opened::Credit(n)) => credit.add(n),
+            Ok(Opened::Credit(n)) => return Ok(Record::Credit(n)),
             Err(_) => return Err("bad_record".into()),
         }
     }
@@ -1112,7 +1161,7 @@ impl Served<'_> {
     }
 
     /// A request-and-answer channel: `core` (phase 4's filter), `recording`, `admin`,
-    /// `screen`, `credential`.
+    /// `credential`.
     async fn requests(
         &self,
         mut session: Session,
@@ -1175,6 +1224,82 @@ impl Served<'_> {
                 Err(why) => return why,
             };
         }
+    }
+
+    /// The `screen` channel: the device's requests answered, the daemon's frames passed on
+    /// against the device's credit (the latest kept meanwhile). Control the stream turned on
+    /// ends with it; control that ends while it lives is told to the device. Idle is counted from the device's last record (a request or credit),
+    /// not from the daemon's answers, which come every 2 s at most: a device gone silent
+    /// does not keep control.
+    async fn screen(
+        &self,
+        mut session: Session,
+        mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+        first: Vec<u8>,
+        mut credit: Credit,
+    ) -> String {
+        let levels = match self.still_allowed() {
+            Ok(l) => l,
+            Err(why) => return why,
+        };
+        let mut screen = ScreenStream::new(self.ctx(levels));
+        let mut next = Some(first);
+        let idle = self.shared.opts.stream_idle;
+        let mut heard = tokio::time::Instant::now();
+        let why = loop {
+            if let Some(msg) = next.take() {
+                let Ok(req) = serde_json::from_slice::<Request>(&msg) else {
+                    break "bad_request".to_string();
+                };
+                if req.method == LOG_METHOD {
+                    break "bad_request".to_string();
+                }
+                let told = match self.still_allowed() {
+                    Ok(l) => screen.levels(l).await,
+                    Err(why) => break why,
+                };
+                if let Some(out) = told {
+                    if let Err(why) = send_json(self.shared, self.id, &mut session, &out) {
+                        break why;
+                    }
+                }
+                let resp = screen.request(req).await;
+                if let Err(why) = send_response(self.shared, self.id, &mut session, &resp) {
+                    break why;
+                }
+            }
+            if let Some(frame) = screen.ready(&mut credit) {
+                if let Err(why) = send_json(self.shared, self.id, &mut session, &frame) {
+                    break why;
+                }
+            }
+            tokio::select! {
+                r = recv_record(&mut session, &mut rx, None) => {
+                    heard = tokio::time::Instant::now();
+                    match r {
+                        Ok(Record::Message(m)) => next = Some(m),
+                        Ok(Record::Credit(n)) => credit.add(n),
+                        Err(why) => break why,
+                    }
+                }
+                _ = tokio::time::sleep_until(heard + idle) => break "idle".to_string(),
+                p = screen.polled() => {
+                    let mut out: Vec<serde_json::Value> = match self.still_allowed() {
+                        Ok(l) => screen.levels(l).await.into_iter().collect(),
+                        Err(why) => break why,
+                    };
+                    out.extend(screen.on_polled(p).await);
+                    if let Some(why) = out
+                        .iter()
+                        .find_map(|o| send_json(self.shared, self.id, &mut session, o).err())
+                    {
+                        break why;
+                    }
+                }
+            }
+        };
+        screen.end(&why).await;
+        why
     }
 
     /// The `confirm` channel: long-lived (no idle limit), the daemon's notices passed on as

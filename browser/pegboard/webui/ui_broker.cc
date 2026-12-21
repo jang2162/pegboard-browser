@@ -97,6 +97,15 @@ void UiBroker::RequestFrame(int page, const std::string &browser,
   Send(page, "recordings.frame", json.value_or("{}"), std::move(done));
 }
 
+void UiBroker::RequestLive(int page, const std::string &stream, int number,
+                           FrameCallback done) {
+  base::DictValue params;
+  params.Set("stream", stream);
+  params.Set("n", number);
+  std::optional<std::string> json = base::WriteJson(params);
+  Send(page, std::string(kScreenFrame), json.value_or("{}"), std::move(done));
+}
+
 void UiBroker::Send(int page, const std::string &method,
                     const std::string &params,
                     std::variant<JsonCallback, FrameCallback> done) {

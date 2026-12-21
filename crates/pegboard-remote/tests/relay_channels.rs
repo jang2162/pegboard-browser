@@ -11,7 +11,7 @@ use pegboard_remote::client::Stream;
 use pegboard_remote::keystore::KeyStore;
 use pegboard_remote::relay::filter::unknown_method;
 use pegboard_remote::relay::run::Opts;
-use pegboard_testkit::fake::{recording_summary, Fake};
+use pegboard_testkit::fake::{recording_summary, tiny_jpeg, Fake, FAKE_TARGET};
 use pegboard_tunnel::channel::Channel;
 use pegboard_tunnel::log::Level;
 use pegboard_tunnel::{Kind, MemberId};
@@ -577,12 +577,15 @@ async fn screen_and_credential_refuse_another_devices_session() {
             .await
             .unwrap_err();
         assert_eq!(none.code, codes::SESSION_NOT_FOUND);
-        // Its own session passes the checks (served from task 10 and 12 on).
+        // Its own session passes the checks: the screen opens; input needs it open
+        // first; login help is served from task 12 on.
         let mut own = open_on(&rig, &d1, ch).await.unwrap();
-        assert_eq!(
-            own.call(m, json!({ "sessionId": sid })).await.unwrap_err(),
-            unknown_method(m)
-        );
+        let r = own.call(m, json!({ "sessionId": sid })).await;
+        match m {
+            "screen.open" => assert_eq!(r.unwrap(), json!({})),
+            "screen.input" => assert_eq!(r.unwrap_err().code, codes::INVALID_PARAMS),
+            _ => assert_eq!(r.unwrap_err(), unknown_method(m)),
+        }
     }
     // Input needs `screen.input`.
     grant(&rig, "laptop-2", &[Level::ScreenInput], false).await;
@@ -999,4 +1002,513 @@ async fn one_device_holds_at_most_16_streams_on_the_relay() {
     assert!(rig.audit().contains("too many streams of this device"));
     // Another device still opens.
     assert!(open_on(&rig, &d2, Channel::Recording).await.is_ok());
+}
+
+// ---- the screen channel (phase 5 task 10) ----
+
+/// Reads a stream until the answer to request `id`; the notices that came first with it.
+async fn answer_of(s: &mut Stream, id: u64) -> (Result<Value, RpcError>, Vec<Value>) {
+    let mut notices = Vec::new();
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(10), s.next_message())
+            .await
+            .expect("an answer within 10 s")
+            .expect("the stream is open");
+        if m.get("method").is_some() {
+            notices.push(m);
+            continue;
+        }
+        assert_eq!(m["id"], id, "{m}");
+        let r = match m.get("error").filter(|e| !e.is_null()) {
+            Some(e) => Err(serde_json::from_value(e.clone()).unwrap()),
+            None => Ok(m["result"].clone()),
+        };
+        return (r, notices);
+    }
+}
+
+async fn ask_screen(s: &mut Stream, method: &str, params: Value) -> Result<Value, RpcError> {
+    let id = s.send_request(method, params).await.unwrap();
+    answer_of(s, id).await.0
+}
+
+/// A screen stream of `m` showing session `sid`.
+async fn screen_of(rig: &Rig, m: &Member, sid: &str) -> Stream {
+    let mut s = open_on(rig, m, Channel::Screen).await.unwrap();
+    assert_eq!(
+        ask_screen(&mut s, "screen.open", json!({ "sessionId": sid }))
+            .await
+            .unwrap(),
+        json!({})
+    );
+    s
+}
+
+fn push(fake: &Fake) -> usize {
+    fake.casts.push(&tiny_jpeg(1280, 800), 640.0, 400.0)
+}
+
+/// Feeds frames until the relay asked its daemon for them (the screencast is open).
+async fn cast_open(fake: &Fake) {
+    for _ in 0..500 {
+        if push(fake) > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the relay did not ask for the screen");
+}
+
+/// The `screen.frame` notices that came within `t`, frames pushed meanwhile.
+async fn frames_within(fake: &Fake, s: &mut Stream, t: Duration) -> Vec<Value> {
+    let deadline = tokio::time::Instant::now() + t;
+    let mut got = Vec::new();
+    let reading = async {
+        while let Ok(Ok(m)) = tokio::time::timeout_at(deadline, s.next_message()).await {
+            if m["method"] == "screen.frame" {
+                got.push(m["params"].clone());
+            }
+        }
+    };
+    let feeding = async {
+        while tokio::time::Instant::now() < deadline {
+            push(fake);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+    };
+    tokio::join!(reading, feeding);
+    got
+}
+
+/// Frames go to the device only against its credit (`0x10`): none without, one a credit.
+#[tokio::test]
+async fn screen_frames_flow_only_with_credit() {
+    let rig = Rig::new().await;
+    let d = device_with(&rig, "laptop-2", &[Level::Use, Level::ScreenView]).await;
+    let info = session_of(&rig, &d).await;
+    let sid = info["id"].as_str().unwrap();
+    let mut s = screen_of(&rig, &d, sid).await;
+    cast_open(&rig.fake).await;
+    // No credit: frames come to the relay, none to the device.
+    let none = frames_within(&rig.fake, &mut s, Duration::from_millis(1200)).await;
+    assert!(none.is_empty(), "{} frames without credit", none.len());
+    assert!(
+        rig.fake.methods().iter().any(|m| m == "screen.next"),
+        "the relay asked for frames meanwhile"
+    );
+    // Two credits: two frames, then none.
+    s.send_credit(2).await.unwrap();
+    let two = frames_within(&rig.fake, &mut s, Duration::from_millis(1500)).await;
+    assert_eq!(two.len(), 2, "{two:?}");
+    let f = &two[0];
+    assert_eq!((f["w"].clone(), f["h"].clone()), (json!(1280), json!(800)));
+    assert_eq!(f["targetId"], FAKE_TARGET);
+    let jpeg = data_encoding::BASE64
+        .decode(f["jpeg"].as_str().unwrap().as_bytes())
+        .unwrap();
+    assert_eq!(jpeg, tiny_jpeg(1280, 800));
+    assert!(two[1]["seq"].as_u64() > two[0]["seq"].as_u64());
+    let more = frames_within(&rig.fake, &mut s, Duration::from_millis(1000)).await;
+    assert!(more.is_empty(), "{} frames past the credit", more.len());
+    // One more credit: one more frame.
+    s.send_credit(1).await.unwrap();
+    let one = frames_within(&rig.fake, &mut s, Duration::from_millis(1000)).await;
+    assert_eq!(one.len(), 1);
+    assert!(one[0]["seq"].as_u64() > two[1]["seq"].as_u64());
+}
+
+/// Without `screen.input`, control and input are not there (as unknown methods) and never
+/// reach the daemon; with it, input still needs control on.
+#[tokio::test]
+async fn input_without_screen_input_level_is_refused() {
+    let rig = Rig::new().await;
+    let d = device_with(&rig, "laptop-2", &[Level::Use, Level::ScreenView]).await;
+    let info = session_of(&rig, &d).await;
+    let sid = info["id"].as_str().unwrap();
+    let mut s = screen_of(&rig, &d, sid).await;
+    cast_open(&rig.fake).await;
+    let click = json!([{ "type": "click", "x": 10, "y": 10 }]);
+    for (m, p) in [
+        ("screen.control", json!({ "on": true })),
+        ("screen.control", json!({ "sessionId": sid, "on": true })),
+        ("screen.input", json!({ "events": click })),
+        ("screen.input", json!({ "sessionId": sid, "events": click })),
+    ] {
+        assert_eq!(
+            ask_screen(&mut s, m, p).await.unwrap_err(),
+            unknown_method(m)
+        );
+    }
+    let methods = rig.fake.methods();
+    assert!(
+        !methods
+            .iter()
+            .any(|m| m == "screen.control" || m == "screen.input"),
+        "{methods:?}"
+    );
+    let id = SessionId(sid.into());
+    assert!(!rig.fake.screen.control.is_on(&id));
+    assert!(rig
+        .fake
+        .casts
+        .sent_of("Input.dispatchMouseEvent")
+        .is_empty());
+    // With the level, input still needs control on (the daemon says so).
+    grant(&rig, "laptop-2", &[Level::ScreenInput], true).await;
+    let mut s2 = screen_of(&rig, &d, sid).await;
+    let e = ask_screen(&mut s2, "screen.input", json!({ "events": click }))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, codes::CONTROL_OFF);
+    assert!(rig
+        .fake
+        .casts
+        .sent_of("Input.dispatchMouseEvent")
+        .is_empty());
+    // Another device's session is no session, also for control.
+    let other = device_with(
+        &rig,
+        "phone",
+        &[Level::Use, Level::ScreenView, Level::ScreenInput],
+    )
+    .await;
+    let mut o = open_on(&rig, &other, Channel::Screen).await.unwrap();
+    let e = ask_screen(
+        &mut o,
+        "screen.control",
+        json!({ "sessionId": sid, "on": true }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, codes::SESSION_NOT_FOUND);
+    assert!(!rig.fake.screen.control.is_on(&id));
+}
+
+/// Control from a device pauses the agent of that session (`human_control` on its
+/// commands); a person's clicks reach the tab and are logged with the device; when the
+/// stream ends the relay turns control off at once, and the agent goes on.
+#[tokio::test]
+async fn control_pauses_the_agent_and_ends_with_the_stream() {
+    let rig = Rig::new().await;
+    let d = device_with(
+        &rig,
+        "laptop-2",
+        &[Level::Use, Level::ScreenView, Level::ScreenInput],
+    )
+    .await;
+    let info = session_of(&rig, &d).await;
+    let (sid, tok) = (
+        info["id"].as_str().unwrap().to_string(),
+        info["token"].clone(),
+    );
+    let id = SessionId(sid.clone());
+    let exec = json!({ "sessionId": sid, "argv": ["get", "url"], "token": tok, "timeoutMs": 1000 });
+    let mut core = open_on(&rig, &d, Channel::Core).await.unwrap();
+    core.call("command.exec", exec.clone()).await.unwrap();
+
+    let mut s = screen_of(&rig, &d, &sid).await;
+    cast_open(&rig.fake).await;
+    s.send_credit(2).await.unwrap();
+    assert!(
+        !frames_within(&rig.fake, &mut s, Duration::from_millis(500))
+            .await
+            .is_empty()
+    );
+    let on = ask_screen(&mut s, "screen.control", json!({ "on": true }))
+        .await
+        .unwrap();
+    assert_eq!(on["on"], true);
+    assert!(rig.fake.screen.control.is_on(&id));
+    let e = core.call("command.exec", exec.clone()).await.unwrap_err();
+    assert_eq!(e.code, codes::HUMAN_CONTROL);
+    // A click in the frame's pixels lands at the page's CSS pixels; the log names the
+    // device the channel proved.
+    let r = ask_screen(
+        &mut s,
+        "screen.input",
+        json!({ "events": [{ "type": "click", "x": 640, "y": 400 }] }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["logged"], 1);
+    let pressed = rig.fake.casts.sent_of("Input.dispatchMouseEvent");
+    assert_eq!(
+        (pressed[0]["x"].clone(), pressed[0]["y"].clone()),
+        (json!(320.0), json!(200.0))
+    );
+    let human = rig.fake.human.lock().unwrap().clone();
+    assert_eq!(human.len(), 1);
+    assert_eq!(
+        (human[0].0.as_str(), human[0].1.as_str()),
+        (sid.as_str(), FAKE_TARGET)
+    );
+    assert_eq!(human[0].2.device, id_of(&d).to_string());
+    // A device cannot name another device for the log.
+    let seen = rig.fake.seen.lock().unwrap().clone();
+    let passed = seen
+        .iter()
+        .rev()
+        .find(|(m, _)| m == "screen.input")
+        .unwrap();
+    assert_eq!(
+        passed.1.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["device", "events", "sessionId"]
+    );
+
+    // The stream ends: control ends with it (not only when the lease runs out).
+    s.close().await;
+    let t0 = std::time::Instant::now();
+    while rig.fake.screen.control.is_on(&id) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(3),
+            "control outlived its stream"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    core.call("command.exec", exec).await.unwrap();
+    assert!(rig.audit().contains("screen.control.off"));
+}
+
+/// What a person types is in no output on the way: not the relay's audit, not an error,
+/// not the daemon's log of the input.
+#[tokio::test]
+async fn screen_input_key_text_is_in_no_output() {
+    let secret = "s3cr3t-Pa55w0rd-9f8e";
+    let rig = Rig::new().await;
+    let d = device_with(
+        &rig,
+        "laptop-2",
+        &[Level::Use, Level::ScreenView, Level::ScreenInput],
+    )
+    .await;
+    let info = session_of(&rig, &d).await;
+    let sid = info["id"].as_str().unwrap().to_string();
+    let mut s = screen_of(&rig, &d, &sid).await;
+    cast_open(&rig.fake).await;
+    s.send_credit(1).await.unwrap();
+    assert!(
+        !frames_within(&rig.fake, &mut s, Duration::from_millis(500))
+            .await
+            .is_empty()
+    );
+    ask_screen(&mut s, "screen.control", json!({ "on": true }))
+        .await
+        .unwrap();
+    let mut events = Vec::new();
+    for c in secret.chars() {
+        events.push(json!({ "type": "keydown", "key": c.to_string(), "code": "KeyA", "text": c.to_string() }));
+        events.push(json!({ "type": "keyup", "key": c.to_string(), "code": "KeyA" }));
+    }
+    ask_screen(&mut s, "screen.input", json!({ "events": events }))
+        .await
+        .unwrap();
+    // Too long as one key's text: refused without quoting it.
+    let e = ask_screen(
+        &mut s,
+        "screen.input",
+        json!({ "events": [{ "type": "keydown", "key": "a", "code": "KeyA", "text": secret }] }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, codes::INVALID_PARAMS);
+    assert!(!format!("{e:?}").contains("s3cr3t"), "{e:?}");
+    // Not on the channel's list: refused as unknown, nothing quoted.
+    let e = ask_screen(&mut s, "screen.type", json!({ "text": secret }))
+        .await
+        .unwrap_err();
+    assert_eq!(e, unknown_method("screen.type"));
+    s.close().await;
+    let audit = rig.audit();
+    assert!(audit.contains("screen.input"), "the input call is audited");
+    assert!(!audit.contains("s3cr3t"), "{audit}");
+    let logged = format!("{:?}", rig.fake.human.lock().unwrap());
+    assert!(!logged.contains("s3cr3t"), "{logged}");
+    assert!(logged.contains("Keys"), "{logged}");
+    // The relay's own files hold none either.
+    for entry in walk(&rig.relay.home()) {
+        let bytes = std::fs::read(&entry).unwrap_or_default();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("s3cr3t"),
+            "{}",
+            entry.display()
+        );
+    }
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Each `screen` stream keeps a daemon socket connection asking for frames: a device holds
+/// two at once, the relay four (design 3a-88); over that the stream is refused (`busy`).
+#[tokio::test]
+async fn screen_streams_are_capped_per_device_and_relay() {
+    let rig = Rig::new().await;
+    let lv = [Level::Use, Level::ScreenView];
+    let d1 = device_with(&rig, "laptop-2", &lv).await;
+    let d2 = device_with(&rig, "phone", &lv).await;
+    let d3 = device_with(&rig, "tablet", &lv).await;
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        held.push(open_on(&rig, &d1, Channel::Screen).await.unwrap());
+    }
+    let e = open_on(&rig, &d1, Channel::Screen)
+        .await
+        .err()
+        .expect("a third screen stream of one device is refused");
+    assert_eq!(e.code, codes::RELAY_REFUSED, "{e:?}");
+    assert!(rig
+        .audit()
+        .contains("too many screen streams of this device"));
+    // Other channels of that device still open.
+    open_on(&rig, &d1, Channel::Core)
+        .await
+        .unwrap()
+        .close()
+        .await;
+    for _ in 0..2 {
+        held.push(open_on(&rig, &d2, Channel::Screen).await.unwrap());
+    }
+    let e = open_on(&rig, &d3, Channel::Screen)
+        .await
+        .err()
+        .expect("a fifth screen stream on the relay is refused");
+    assert_eq!(e.code, codes::RELAY_REFUSED, "{e:?}");
+    assert!(rig.audit().contains("too many screen streams\""));
+    // A closed one frees its place.
+    held.pop().unwrap().close().await;
+    let mut opened = None;
+    for _ in 0..100 {
+        if let Ok(s) = open_on(&rig, &d3, Channel::Screen).await {
+            opened = Some(s);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(opened.is_some(), "the freed place is taken again");
+}
+
+/// A viewing device that goes silent loses its stream, and the control it turned on, after
+/// the idle limit, although the daemon keeps answering the relay's polls with frames; a
+/// device that keeps sending credit keeps its stream.
+#[tokio::test]
+async fn a_silent_screen_device_loses_control_after_the_idle_limit() {
+    let rig = Rig::with(
+        Opts {
+            check_binary: None,
+            stream_idle: Duration::from_millis(1500),
+            ..Opts::default()
+        },
+        None,
+    )
+    .await;
+    let d = device_with(
+        &rig,
+        "laptop-2",
+        &[Level::Use, Level::ScreenView, Level::ScreenInput],
+    )
+    .await;
+    let info = session_of(&rig, &d).await;
+    let sid = info["id"].as_str().unwrap().to_string();
+    let id = SessionId(sid.clone());
+
+    // Sends credit every 300 ms for 3 s: still open, control still on.
+    let mut s = screen_of(&rig, &d, &sid).await;
+    cast_open(&rig.fake).await;
+    ask_screen(&mut s, "screen.control", json!({ "on": true }))
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        push(&rig.fake);
+        s.send_credit(1).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert!(rig.fake.screen.control.is_on(&id));
+    assert!(!rig.audit().contains("screen.control.off"));
+
+    // Silent from here; the daemon's frames keep the relay's polls answered.
+    let t0 = std::time::Instant::now();
+    while rig.fake.screen.control.is_on(&id) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "a silent device kept control"
+        );
+        push(&rig.fake);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let audit = rig.audit();
+    assert!(
+        audit.contains("screen.control.off") && audit.contains("idle"),
+        "{audit}"
+    );
+}
+
+/// `screen.input` may name the tab of the frame the device shows: the relay checks it as a
+/// tab's id and passes it on, and the daemon refuses the input when its screen shows
+/// another tab (design 3a-98).
+#[tokio::test]
+async fn screen_input_carries_the_tab_the_device_sees() {
+    let rig = Rig::new().await;
+    let d = device_with(
+        &rig,
+        "laptop-2",
+        &[Level::Use, Level::ScreenView, Level::ScreenInput],
+    )
+    .await;
+    let info = session_of(&rig, &d).await;
+    let sid = info["id"].as_str().unwrap().to_string();
+    let mut s = screen_of(&rig, &d, &sid).await;
+    cast_open(&rig.fake).await;
+    ask_screen(&mut s, "screen.control", json!({ "on": true }))
+        .await
+        .unwrap();
+    let click = |target: Value| json!({ "targetId": target, "events": [{ "type": "click", "x": 640, "y": 400 }] });
+    let passed = || {
+        rig.fake
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _)| m == "screen.input")
+            .map(|(_, p)| p.clone())
+            .collect::<Vec<_>>()
+    };
+    // The tab shown: passed on with it, and taken.
+    let r = ask_screen(&mut s, "screen.input", click(json!(FAKE_TARGET)))
+        .await
+        .unwrap();
+    assert_eq!(r["logged"], 1);
+    assert_eq!(passed().last().unwrap()["targetId"], FAKE_TARGET);
+    // Another tab: the daemon refuses it, nothing is pressed.
+    let pressed = rig.fake.casts.sent_of("Input.dispatchMouseEvent").len();
+    let e = ask_screen(
+        &mut s,
+        "screen.input",
+        click(json!("FEDCBA9876543210FEDCBA9876543210")),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, codes::TAB_GONE);
+    assert_eq!(
+        rig.fake.casts.sent_of("Input.dispatchMouseEvent").len(),
+        pressed
+    );
+    // Not a tab's id: refused by the relay, never at the daemon.
+    let n = passed().len();
+    for bad in [json!("../x"), json!(7), json!("A".repeat(65))] {
+        let e = ask_screen(&mut s, "screen.input", click(bad.clone()))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, codes::INVALID_PARAMS, "{bad}");
+    }
+    assert_eq!(passed().len(), n);
 }

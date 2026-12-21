@@ -34,6 +34,11 @@ pub mod codes {
     /// A file asked for by name is not there, not a plain file, or too big.
     pub const FILE_NOT_FOUND: &str = "file_not_found";
     pub const FILE_TOO_LARGE: &str = "file_too_large";
+    /// A person controls the session's tab from a remote screen (phase 5 S16): the agent's
+    /// commands are refused until they hand it back.
+    pub const HUMAN_CONTROL: &str = "human_control";
+    /// Remote screen input while control is not on for the session.
+    pub const CONTROL_OFF: &str = "control_off";
     // Remote control (phase 4).
     /// This device is not in an account (`pegboard login`).
     pub const NOT_LOGGED_IN: &str = "not_logged_in";

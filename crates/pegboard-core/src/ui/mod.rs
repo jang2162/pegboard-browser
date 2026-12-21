@@ -11,6 +11,7 @@
 //! the daemon's own functions (`UiBackend`), never through the socket's dispatch.
 
 pub mod history;
+pub mod live;
 pub mod methods;
 pub mod policy;
 pub mod remote;
@@ -252,16 +253,20 @@ pub enum Topic {
     Settings,
     /// The account's members, their levels and the relays' state (phase 5 `/devices`).
     Devices,
+    /// A live remote screen's state (`remote.screen.state`: control ended on the far side,
+    /// the stream ended; design 3a-100).
+    Screens,
 }
 
 impl Topic {
     /// Every topic (the browser keeps the same list, `kUiTopics`).
-    pub const ALL: [Topic; 5] = [
+    pub const ALL: [Topic; 6] = [
         Topic::Sessions,
         Topic::Confirmations,
         Topic::Recordings,
         Topic::Settings,
         Topic::Devices,
+        Topic::Screens,
     ];
 
     pub fn name(self) -> &'static str {
@@ -271,6 +276,7 @@ impl Topic {
             Topic::Recordings => "recordings",
             Topic::Settings => "settings",
             Topic::Devices => "devices",
+            Topic::Screens => "screens",
         }
     }
 }

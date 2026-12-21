@@ -1,7 +1,8 @@
 //! The phase 5 channels on the relay (design 6.3, S10, S13, S19): each channel has its own
 //! allow-list of messages and its own origin checks. `core` keeps phase 4's list
-//! (`filter::ALLOWED`, unchanged); `confirm` is served by its own loop (`confirm.rs`). A
-//! message outside a channel's list answers exactly as an unknown method does.
+//! (`filter::ALLOWED`, unchanged); `confirm` and `screen` are served by loops of their own
+//! (`confirm.rs`, `screen.rs`). A message outside a channel's list answers exactly as an
+//! unknown method does.
 //!
 //! The channel and the levels were judged when the stream opened, by the channel named inside
 //! the end-to-end handshake (never the server's frame); each request is judged again here.
@@ -22,9 +23,8 @@ pub const RECORDING: [&str; 3] = ["recording.list", "recording.model", "recordin
 pub const CONFIRM: [&str; 2] = ["confirm.list", "confirm.respond"];
 /// `admin` (level `manage`).
 pub const ADMIN: [&str; 2] = ["relay.audit.tail", "relay.status"];
-/// `screen` (level `screen.view`; input also `screen.input`): checked, not served yet
-/// (phase 5 task 10).
-pub const SCREEN: [&str; 2] = ["screen.open", "screen.input"];
+/// `screen` (level `screen.view`; control and input also `screen.input`).
+pub const SCREEN: [&str; 3] = ["screen.open", "screen.control", "screen.input"];
 /// `credential` (levels `credential.provide` and `screen.view`): checked, not served yet
 /// (phase 5 task 12).
 pub const CREDENTIAL: [&str; 4] = [
@@ -121,9 +121,8 @@ pub fn handle(channel: Channel, ctx: &Ctx, req: &Request) -> Response {
         match channel {
             Channel::Recording => super::recording::decide(ctx, req),
             Channel::Admin => super::admin::decide(ctx, req),
-            Channel::Screen => super::screen::decide(ctx, req),
             Channel::Credential => super::credential::decide(ctx, req),
-            Channel::Core | Channel::Confirm => Err(unknown_method(m)),
+            Channel::Core | Channel::Confirm | Channel::Screen => Err(unknown_method(m)),
         }
     };
     audit_call(&ctx.audit, channel, &ctx.peer, req, &out);

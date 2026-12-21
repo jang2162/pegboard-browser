@@ -291,6 +291,19 @@ pub const ALLOWED_METHODS: &[&str] = &[
 
 const NOT_ALLOWED: &str = "not allowed in a pegboard session";
 
+/// What a client's request gets while a person controls the session's tab from a remote
+/// screen (phase 5 S16).
+pub const HUMAN_CONTROL_REFUSED: &str =
+    "human_control: a person controls this session's tab from a remote screen; the agent's \
+     commands are refused until they hand it back";
+
+/// Whether a client's request waits for the person while they control the session: all but
+/// letting a new tab that waits for its debugger start (a popup the person opened would hang
+/// otherwise; it does nothing to a page).
+pub fn refused_under_human_control(method: &str) -> bool {
+    method != "Runtime.runIfWaitingForDebugger"
+}
+
 /// The screen stream, which the daemon runs on its own connection for the recording (phase
 /// 2b). An agent neither starts, stops nor acknowledges one (`ALLOWED_METHODS` must not
 /// name them; a test pins it).

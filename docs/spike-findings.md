@@ -2033,3 +2033,11 @@ test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - 시험 기기 `e2e_release`(DMG에서 꺼낸 서명 앱, `browser/rebase/suites`에 한 줄을 임시로 더해 `remote-test.sh`로): **6/6 통과**(92초).
 - `--dry-run` 뒤 게시(사용자 승인 2026-12-17): 107초(Pages 46초 포함). 프리릴리스 `v156.0.8078.157-pb.5`(대상 커밋 `2c77836`), appcast 항목 5 `canary`, `pegboard:highest` 4 → 5, 항목 4(stable) 그대로. 따로 확인: 공개 주소에서 다시 받은 DMG의 SHA-256이 같음, Pages의 `appcast.xml`이 `gh-pages`와 바이트까지 같고 `appcast.py check --signed` 통과.
 
+### 5b 작업 10: 원격 화면과 조작 (2026-12-18)
+
+- 개발 증분 빌드: `//pegboard`만 바뀌어 29초(링크 포함). 손 패치 그대로(업스트림 파일 27, 203줄, 증가 0).
+- 시험 기기(개발 앱): 첫 바퀴 `fork-core` 393 통과·3 실패, `fork-cli` 16/16. 실패 셋: (1) `e2e_screen`이 "10초 안에 그림 없음": 가만히 있는 페이지는 screencast가 첫 그림 뒤에 새 그림을 내지 않는데 시험이 두 번째 그림을 기다렸다(고친 뒤 첫 그림 10ms, 다시 그리기 0번. 첫 그림이 안 오면 `Page.captureScreenshot`으로 세 번까지 다시 그리게 하는 보강은 남김). (2) 페이지가 `/remote/…`에 있어 상대 경로 `live/…`가 `index.html`로 풀림. (3) 페이지 자신의 blur 처리기가 먼저 `release`를 보내 브라우저가 거둘 조작이 없었음(시험이 페이지 쪽 release를 막고 브라우저의 것을 본다). 고친 뒤 `webui` 48/48, `remote-ui` 26/26, `screen` 1/1.
+- 변형(시험 기기, 하나씩 넣고 증분 빌드): C++ 9개(활성화 검사, 탭이 물러날 때 거두기, 조작 없을 때 입력 거절, `remote.screen.control`의 ★, JPEG만, 앞자리 0, 스트림 ID 꼴), JS 3개(사람 사건만, 고정 오류 문구, 입력의 그림 번호), 안내 문구, 데몬 `command.exec`의 `human_control` 검사 두 줄 모두 이름 붙인 시험이 잡았다. `if (false)`는 `-Wunreachable-code`, 쓰이지 않는 변수는 `-Wunused-variable`로 빌드가 막히므로 변형은 런타임에 거짓인 조건(`&& method.empty()`)으로 넣는다.
+- 정한 값(설계 3a 81~99): 조작은 6초 임대이고 스트림이 끝나면 곧바로 꺼짐, 화면 스트림은 릴레이에서 기기당 2·전체 4, 보는 쪽 2, 입력은 어느 1초에도 60개, 프레임 한 변 4096 이하, 가만히 있는 화면은 60초마다 빈 신용으로 스트림 유지, 입력은 보여 준 그림 번호와 그 탭 ID를 싣고 원격이 탭이 다르면 거절.
+- G7(서버를 거친 두 기기의 지연과 대역폭)은 작업 11의 두 기기 확인에서 잰다.
+

@@ -57,6 +57,8 @@ const ERROR_WORD = {
   offline: '릴레이가 꺼져 있습니다',
   outdated: '옛 판 구성원이 있습니다. 그 릴레이·기기를 업데이트한 뒤 다시 하세요',
   remote_failed: '원격에서 실패했습니다',
+  // Task 10b: the live remote screen.
+  control_off: '원격 화면 조작이 꺼져 있습니다',
 };
 // A device's levels on a relay (the account's log).
 const LEVEL_WORD = {
@@ -257,6 +259,8 @@ const state = {
   overview: null,
   classDefaults: {},
   replay: null,
+  // The remote session view's live screen (remote_screen.js): {key, root, destroy}.
+  live: null,
   refresh: null,
   captured: false,
   // A change notice or a view's timer came while the person was editing (editing()): the
@@ -339,6 +343,11 @@ function route(moveFocus) {
     state.replay.destroy();
     state.replay = null;
   }
+  // A live remote screen closes with its view (and opens again when it is routed to).
+  if (state.live) {
+    state.live.destroy();
+    state.live = null;
+  }
   if (state.refresh) {
     clearInterval(state.refresh);
     state.refresh = null;
@@ -361,6 +370,10 @@ function route(moveFocus) {
 function render() {
   // Nothing is shown while the daemon is away or the tab is being captured.
   if (!state.connected || state.captured) {
+    if (state.live) {
+      state.live.destroy();
+      state.live = null;
+    }
     $('app').replaceChildren();
     return Promise.resolve();
   }

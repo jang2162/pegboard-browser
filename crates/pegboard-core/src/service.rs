@@ -129,6 +129,9 @@ pub struct Daemon {
     _proxy: Arc<ProxyServer>,
     /// Commands that ask a person wait here (`confirm.*`).
     confirm: Arc<ConfirmBroker>,
+    /// The sessions' live screens for this machine's relay, and who controls their tabs
+    /// (`screen.*`, phase 5 S12, S16).
+    screen: crate::screen::Screen,
     /// Tells the built-in Pegboard page what changed (fork only).
     ui_notifier: Option<UiNotifier>,
     /// The page's phase 5a methods (remote browsers, the account), answered with the
@@ -522,6 +525,9 @@ impl Daemon {
             }))
             .await?,
         );
+        // While a person controls a session's tab from a remote screen, its clients wait.
+        let human_control = Arc::new(crate::screen::HumanControl::default());
+        proxy.set_human_control(human_control.clone());
         let profiles = Profiles::load(&paths)?;
         // The settings read at start, then those the Pegboard page saves (`apply_settings`).
         let recording = LiveConfig::new(recording);
@@ -544,6 +550,13 @@ impl Daemon {
             paths.clone(),
             recorder.clone(),
             replay.iter().map(|r| r.port()).collect(),
+        );
+        let screen = crate::screen::Screen::new(
+            human_control,
+            Arc::new(crate::screen::LinkCasts {
+                link: browser.link.clone(),
+                recorder: recorder.clone(),
+            }),
         );
         // Once, here: it is what lets the runner tell `tab_gone` from other failures.
         runner.set_session_targets_provider(sessions.targets_fn());
@@ -578,6 +591,7 @@ impl Daemon {
                 replay,
                 _proxy: proxy,
                 confirm,
+                screen,
                 ui_notifier,
                 remote_page,
                 history: History::default(),
@@ -926,6 +940,14 @@ impl Daemon {
                 to_value(self.close_open_slot(id, slot, p.keep_tabs).await?)
             }
             "command.exec" => to_value(self.exec(params(p)?).await?),
+            // Phase 5 (S12, S14-S16): the live screen of a session for this machine's relay
+            // (its `screen` channel decides which device may see and control which
+            // session). Never offered over MCP; no CLI command.
+            "screen.next" | "screen.input" | "screen.control" => {
+                crate::screen::screen_method(&self.screen, &DaemonScreen(self), method, p)
+                    .await
+                    .unwrap_or_else(|| Err(internal("not a screen method")))
+            }
             // Owner methods: answering a person's confirmations from outside the browser
             // (any client of the socket; not offered over MCP, no CLI command).
             // `confirm.subscribe` is served by the API connection itself.
@@ -1359,6 +1381,8 @@ impl Daemon {
         // First: a command waiting for a person holds the session's log, which the close
         // takes below. Its question ends now (`cancelled`), so the command ends and lets go.
         self.confirm.cancel_session(&id);
+        // A person's control and the live screen end with the session.
+        self.screen.end_session(&id).await;
         if let Err(e) = self.runner.detach(&id).await {
             eprintln!("pegboard: {}: {}", e.code, e.message);
         }
@@ -1420,10 +1444,14 @@ impl Daemon {
         let slot = self.authorize(&id, p.token.as_deref())?;
         checked_timeout(p.timeout_ms)?;
         checked_argv_size(&p.argv)?;
+        // A person controls the session's tab from a remote screen: the agent waits (S16).
+        self.screen.control.check_agent(&id)?;
         // Counted from here, so the session is not closed for idleness under the command.
         let _active = Active::begin(&slot);
         // One command at a time per session; other sessions are not held up.
         let mut log = begin_command(&slot, &id).await?;
+        // Again: a person may have taken control while this waited for the command before.
+        self.screen.control.check_agent(&id)?;
         let result = run_command(
             &self.sessions,
             &self.runner,
@@ -1468,6 +1496,25 @@ impl Daemon {
             let _ = tokio::time::timeout(SESSION_CLOSE_LIMIT, finish).await;
         }
         self.browser.close().await;
+    }
+}
+
+/// The daemon as the screen methods see it: open sessions' tabs, and their action logs.
+struct DaemonScreen<'a>(&'a Daemon);
+
+impl crate::screen::ScreenSessions for DaemonScreen<'_> {
+    fn targets(&self, id: &SessionId) -> Result<Vec<String>, RpcError> {
+        let slot = self.0.open_slot(id)?;
+        if slot.closing.load(Ordering::SeqCst) {
+            return Err(no_session(id));
+        }
+        Ok(self.0.sessions.info(id)?.targets)
+    }
+
+    fn log_input(&self, id: &SessionId, target: &str, inputs: Vec<crate::actionlog::HumanInput>) {
+        if let Ok(slot) = self.0.open_slot(id) {
+            crate::screen::write_inputs(slot.log.clone(), id, target, inputs);
+        }
     }
 }
 

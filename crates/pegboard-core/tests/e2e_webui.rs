@@ -508,10 +508,15 @@ async fn method_lists_match() {
     serve_start(&owner, &mut events).await;
     use pegboard_core::ui::methods::{Change, METHODS};
     // Without a person's input (before any: an input stays usable for a few seconds): a
-    // change stops in the browser, a read goes through.
+    // change stops in the browser, a read goes through. Live screen input (task 10b) stops
+    // in the browser both times: no control was turned on in this page.
+    let input = "remote.screen.input";
     for (method, change) in METHODS {
         let asked = ask(&c, &s, method, "{}", false);
-        if *change == Change::Change {
+        if *method == input {
+            let got = asked.await.unwrap();
+            assert_eq!(got["err"]["code"], "control_off", "{method}: {got}");
+        } else if *change == Change::Change {
             let got = asked.await.unwrap();
             assert_eq!(got["err"]["code"], "needs_click", "{method}: {got}");
         } else {
@@ -521,6 +526,11 @@ async fn method_lists_match() {
         }
     }
     for (method, _) in METHODS {
+        if *method == input {
+            let got = ask(&c, &s, method, "{}", true).await.unwrap();
+            assert_eq!(got["err"]["code"], "control_off", "{method}: {got}");
+            continue;
+        }
         // With it: every method of the daemon's list reaches the daemon.
         let asked = ask(&c, &s, method, "{}", true);
         let r = expect_request(&owner, &mut events, method).await;

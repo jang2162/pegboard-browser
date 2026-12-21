@@ -95,6 +95,12 @@ public:
                     const std::string &recording_id, const std::string &name,
                     FrameCallback done);
 
+  // Asks the owner for the next frame of live remote screen `stream` (form
+  // checked by the caller), the page's image `number`, for `page` (phase 5
+  // task 10b: remote.screen.frame; the daemon waits up to 2 s for it).
+  void RequestLive(int page, const std::string &stream, int number,
+                   FrameCallback done);
+
   // From the domain (the owner's own calls; the handler checked it is the
   // owner).
   void SetOwner(UiOwner *owner);

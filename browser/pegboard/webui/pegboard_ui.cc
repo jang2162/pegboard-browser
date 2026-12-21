@@ -45,6 +45,10 @@ bool IsUpperHex(char c) {
 
 bool IsDigit(char c) { return base::IsAsciiDigit(c); }
 
+bool IsLowerHex(char c) {
+  return base::IsAsciiDigit(c) || (c >= 'a' && c <= 'f');
+}
+
 // The built-in resource of `path`; index.html for anything that is no
 // resource (the page's own paths: /, /recordings/<id>, /settings, ...).
 const Resource &ResourceFor(std::string_view path) {
@@ -85,9 +89,12 @@ constexpr std::pair<Directive, const char *> kCsp[] = {
     {Directive::TrustedTypes, "trusted-types;"},
 };
 
-// chrome://pegboard's data: the built-in resources, and the recordings'
-// frames for the Pegboard page that asks (wc_getter), counted against that
-// page and never for a tab being captured.
+// chrome://pegboard's data: the built-in resources, the recordings' frames and
+// the live remote screens' frames (live/) for the Pegboard page that asks
+// (wc_getter), counted against that page and never for a tab being captured.
+// A live frame is served only when the daemon's bytes are a JPEG, as
+// image/jpeg, never cached (AllowCaching: no-cache; chrome:// responses do not
+// enter the HTTP cache) and kept nowhere but in memory.
 class PegboardDataSource : public content::URLDataSource {
 public:
   PegboardDataSource() = default;
@@ -106,6 +113,10 @@ public:
       ServeFrame(path, wc_getter, std::move(done));
       return;
     }
+    if (path.starts_with("live/")) {
+      ServeLive(path, wc_getter, std::move(done));
+      return;
+    }
     const Resource &r = ResourceFor(path);
     std::move(done).Run(base::MakeRefCounted<base::RefCountedStaticMemory>(
         base::as_byte_span(r.bytes)));
@@ -122,7 +133,7 @@ public:
     if (path.ends_with(".css")) {
       return "text/css";
     }
-    if (path.ends_with(".jpg")) {
+    if (path.ends_with(".jpg") || path.starts_with("/live/")) {
       return "image/jpeg";
     }
     return "text/html";
@@ -146,6 +157,46 @@ public:
   std::string GetCrossOriginResourcePolicy() override { return "same-origin"; }
 
 private:
+  // The page in `contents` that may get a frame: 0 for none, or while it is
+  // being captured.
+  static int FramePage(const content::WebContents::Getter &wc_getter) {
+    content::WebContents *contents =
+        wc_getter.is_null() ? nullptr : wc_getter.Run();
+    const int page = contents ? UiHandler::PageOf(contents) : 0;
+    if (!page || contents->IsBeingCaptured()) {
+      return 0;
+    }
+    return page;
+  }
+
+  static void ServeLive(const std::string &path,
+                        const content::WebContents::Getter &wc_getter,
+                        GotDataCallback done) {
+    std::string stream;
+    int number = 0;
+    const int page = ParseLivePath(path, &stream, &number)
+                         ? FramePage(wc_getter)
+                         : 0;
+    if (!page) {
+      std::move(done).Run(nullptr);
+      return;
+    }
+    UiBroker::Get().RequestLive(
+        page, stream, number,
+        base::BindOnce(
+            [](GotDataCallback done,
+               base::expected<std::string, UiError> frame) {
+              // Nothing but a JPEG from the daemon becomes the image.
+              if (!frame.has_value() || !IsJpeg(*frame)) {
+                std::move(done).Run(nullptr);
+                return;
+              }
+              std::move(done).Run(base::MakeRefCounted<base::RefCountedString>(
+                  std::move(*frame)));
+            },
+            std::move(done)));
+  }
+
   static void ServeFrame(const std::string &path,
                          const content::WebContents::Getter &wc_getter,
                          GotDataCallback done) {
@@ -224,6 +275,39 @@ bool ParseFramePath(std::string_view path, std::string *browser,
   *recording_id = std::string(id);
   *name = std::string(frame);
   return true;
+}
+
+bool ParseLivePath(std::string_view path, std::string *stream, int *number) {
+  // live/ v_<16 of 0-9a-f> / <1 to 9 digits, no leading zero>
+  constexpr std::string_view kPrefix = "live/";
+  if (!path.starts_with(kPrefix)) {
+    return false;
+  }
+  std::string_view rest = path.substr(kPrefix.size());
+  if (rest.size() < 20 || rest.substr(0, 2) != "v_" || rest[18] != '/') {
+    return false;
+  }
+  const std::string_view id = rest.substr(0, 18);
+  if (!AllOf(id.substr(2), IsLowerHex)) {
+    return false;
+  }
+  const std::string_view n = rest.substr(19);
+  if (n.empty() || n.size() > 9 || n[0] == '0' || !AllOf(n, IsDigit)) {
+    return false;
+  }
+  int value = 0;
+  for (char c : n) {
+    value = value * 10 + (c - '0');
+  }
+  *stream = std::string(id);
+  *number = value;
+  return true;
+}
+
+bool IsJpeg(std::string_view bytes) {
+  return bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
+         static_cast<unsigned char>(bytes[1]) == 0xD8 &&
+         static_cast<unsigned char>(bytes[2]) == 0xFF;
 }
 
 PegboardUI::PegboardUI(content::WebUI *web_ui)

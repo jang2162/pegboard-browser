@@ -14,6 +14,7 @@ action("resources") {
     "resources/devices.js",
     "resources/index.html",
     "resources/remote.js",
+    "resources/remote_screen.js",
     "resources/replay_view.js",
     "resources/tokens.css",
   ]

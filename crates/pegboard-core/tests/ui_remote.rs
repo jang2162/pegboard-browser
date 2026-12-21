@@ -99,6 +99,16 @@ fn method_lists_match_including_phase5() {
         ("settings.sync.set", true),
         ("policy.local.get", false),
         ("policy.local.set", true),
+        // Task 10b: control on and input are changes; open, frames, release and close are
+        // not (letting go is never refused).
+        ("remote.screen.open", false),
+        ("remote.screen.frame", false),
+        ("remote.screen.control", true),
+        ("remote.screen.release", false),
+        ("remote.screen.input", true),
+        ("remote.screen.close", false),
+        // 3a-100: a read.
+        ("remote.screen.state", false),
     ] {
         assert!(
             daemon.contains(&(m.to_string(), change)),
@@ -158,7 +168,18 @@ struct Seen {
     respond_fails: bool,
     synced: Option<SyncedSettings>,
     sync_sets: Vec<SyncedSettings>,
+    /// The relays a live screen was opened to (`open_screen`).
+    screen_opens: Vec<String>,
+    /// `open_screen` opens a stream (else the session is not found); the far ends kept.
+    screen_ok: bool,
+    screen_far: Vec<ScreenFar>,
 }
+
+/// The relay's end of a live screen stream: its notices, and what the page sent.
+type ScreenFar = (
+    mpsc::Sender<(String, Value)>,
+    mpsc::UnboundedReceiver<pegboard_core::ui::live::ScreenSend>,
+);
 
 type Answer = dyn Fn(&str, &Value) -> Result<Value, RpcError> + Send + Sync;
 
@@ -221,6 +242,26 @@ impl RemoteBackend for FakeBackend {
     async fn change(&self, change: &AccountChange) -> Result<(), RpcError> {
         self.seen.lock().unwrap().changes.push(change.clone());
         Ok(())
+    }
+    async fn open_screen(
+        &self,
+        relay: &str,
+        _session_id: &str,
+        _target_id: Option<&str>,
+    ) -> Result<pegboard_core::ui::live::ScreenLink, RpcError> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.screen_opens.push(relay.into());
+        if seen.screen_ok {
+            let (notice_tx, notices) = mpsc::channel(4);
+            let (send, sent) = mpsc::unbounded_channel();
+            seen.screen_far.push((notice_tx, sent));
+            return Ok(pegboard_core::ui::live::ScreenLink { notices, send });
+        }
+        Err(RpcError {
+            code: pegboard_protocol::codes::SESSION_NOT_FOUND.into(),
+            message: "no such session".into(),
+            data: None,
+        })
     }
     async fn sync_get(&self) -> Result<Option<SyncedSettings>, RpcError> {
         Ok(self.seen.lock().unwrap().synced.clone())
@@ -1655,4 +1696,67 @@ async fn the_synced_settings_dialog_hides_nothing() {
         let q = r.asker.shown.lock().unwrap()[2 + n].request_params();
         assert_eq!(q["details"][0]["value"], line, "{n}");
     }
+}
+
+/// A live remote screen opens only to a relay this device holds `screen.view` on in the
+/// verified log read now: without it no stream is opened at all (task 10b, design 3a-94),
+/// with it the stream is asked for.
+#[tokio::test]
+async fn a_live_screen_opens_only_with_screen_view() {
+    let r = rig(None);
+    let open = json!({ "browser": HOME, "sessionId": "s_abcdefgh" });
+    let e = r
+        .page
+        .call("remote.screen.open", open.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_allowed", "{e:?}");
+    assert!(r.backend.seen.lock().unwrap().screen_opens.is_empty());
+    // A relay this device may use and manage, but not view: refused too.
+    let e = r
+        .page
+        .call(
+            "remote.screen.open",
+            json!({ "browser": OFFICE, "sessionId": "s_abcdefgh" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_allowed", "{e:?}");
+    assert!(r.backend.seen.lock().unwrap().screen_opens.is_empty());
+    r.backend.view.lock().unwrap().grants[1]
+        .levels
+        .push("screen.view".into());
+    let e = r.page.call("remote.screen.open", open).await.unwrap_err();
+    assert_eq!(e.code, "not_found", "{e:?}");
+    assert_eq!(r.backend.seen.lock().unwrap().screen_opens, vec![HOME]);
+}
+
+/// A live screen closes as soon as the verified log, read again for anything, says this
+/// device may not view that relay any more; and every one closes when this device is in no
+/// account (design 3a-94).
+#[tokio::test]
+async fn a_live_screen_closes_when_screen_view_goes() {
+    let r = rig(None);
+    r.backend.view.lock().unwrap().grants[1]
+        .levels
+        .push("screen.view".into());
+    r.backend.seen.lock().unwrap().screen_ok = true;
+    let open = json!({ "browser": HOME, "sessionId": "s_abcdefgh" });
+    json_of(r.page.call("remote.screen.open", open.clone()).await).await;
+    assert_eq!(r.page.live_screens(), 1);
+    // The log still grants it: the screen stays.
+    json_of(r.page.call("account.members", json!({})).await).await;
+    assert_eq!(r.page.live_screens(), 1);
+    r.backend.view.lock().unwrap().grants[1]
+        .levels
+        .retain(|l| l != "screen.view");
+    json_of(r.page.call("account.members", json!({})).await).await;
+    assert_eq!(r.page.live_screens(), 0, "closed with the level");
+    // Its stream to the relay is closed too (the relay turns its control off).
+    let (_, mut sent) = r.backend.seen.lock().unwrap().screen_far.remove(0);
+    while let Ok(_credit) = sent.try_recv() {}
+    assert!(matches!(
+        sent.try_recv(),
+        Err(mpsc::error::TryRecvError::Disconnected)
+    ));
 }

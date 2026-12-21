@@ -24,6 +24,15 @@ bool ParseFramePath(std::string_view path,
                     std::string* recording_id,
                     std::string* name);
 
+// Whether `path` (after chrome://pegboard/) is a frame of a live remote screen as
+// the page asks for one (phase 5 task 10b, design S38): live/v_<16 of 0-9a-f>/<n>,
+// `n` 1 to 999999999 without a leading zero (the page's count of the images it
+// asked for). Fills the stream and the number.
+bool ParseLivePath(std::string_view path, std::string* stream, int* number);
+
+// Whether `bytes` start as a JPEG does (FF D8 FF): what a live frame must be.
+bool IsJpeg(std::string_view bytes);
+
 // chrome://pegboard (3-3 design 5.4): its data source (the built-in
 // resources and the recordings' frames, with a CSP that allows only its own
 // scripts and Trusted Types without a policy) and its message handler.

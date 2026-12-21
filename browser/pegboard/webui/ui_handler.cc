@@ -8,6 +8,8 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/strings/utf_string_conversion_utils.h"
@@ -73,6 +75,28 @@ bool ShowsPlainly(const std::string &text) {
   return true;
 }
 
+// Whether live screen input `params` holds an event a person's press makes
+// (down, click, keydown), or anything that is not a list of events of the other
+// kinds (move, up, wheel, keyup): such input is sent only with a person's input.
+bool HasPress(const std::string &params) {
+  std::optional<base::Value> v =
+      base::JSONReader::Read(params, base::JSON_PARSE_RFC);
+  const base::ListValue *events =
+      v && v->is_dict() ? v->GetDict().FindList("events") : nullptr;
+  if (!events) {
+    return true;
+  }
+  for (const base::Value &e : *events) {
+    const std::string *type = e.is_dict() ? e.GetDict().FindString("type")
+                                          : nullptr;
+    if (!type || !(*type == "move" || *type == "up" || *type == "wheel" ||
+                   *type == "keyup")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 UiHandler::UiHandler() : page_(UiBroker::Get().NewPage()) {
@@ -80,6 +104,8 @@ UiHandler::UiHandler() : page_(UiBroker::Get().NewPage()) {
 }
 
 UiHandler::~UiHandler() {
+  // The page goes: a live screen's control it held ends.
+  LetGo(false);
   // What waits for an answer is dropped before the broker fails it.
   weak_factory_.InvalidateWeakPtrs();
   for (auto it = Handlers().begin(); it != Handlers().end(); ++it) {
@@ -109,14 +135,36 @@ void UiHandler::Watch() {
   if ((in_front && !in_front_) || (window_active && !window_active_)) {
     settled_at_ = base::TimeTicks::Now() + kSettle;
   }
+  const bool captured = contents->IsBeingCaptured();
+  // A live screen's control is the person's only while this tab is theirs: it
+  // is let go when the tab leaves the front, its window stops being the active
+  // one, or the tab is captured.
+  const bool lost =
+      !in_front || (window_active_ && !window_active) || captured;
   in_front_ = in_front;
   window_active_ = window_active;
-  const bool captured = contents->IsBeingCaptured();
   if (captured != captured_) {
     captured_ = captured;
     if (IsJavascriptAllowed()) {
       FireWebUIListener("pegboard-capture", base::Value(captured));
     }
+  }
+  if (lost) {
+    LetGo(true);
+  }
+}
+
+void UiHandler::LetGo(bool tell_page) {
+  if (!controlling_) {
+    return;
+  }
+  controlling_ = false;
+  // Every live screen of the daemon (a release without a stream): what this
+  // page showed is among them.
+  UiBroker::Get().Request(page_, std::string(kScreenRelease), "{}",
+                          base::DoNothing());
+  if (tell_page && IsJavascriptAllowed()) {
+    FireWebUIListener("pegboard-control", base::Value(false));
   }
 }
 
@@ -229,7 +277,9 @@ void UiHandler::HandleCopy(const base::ListValue &args) {
 }
 
 void UiHandler::OnJavascriptDisallowed() {
-  // The page is going (reload, navigation): what it waits for is dropped.
+  // The page is going (reload, navigation): a live screen's control it held
+  // ends, what it waits for is dropped.
+  LetGo(false);
   weak_factory_.InvalidateWeakPtrs();
   UiBroker::Get().ForgetPage(page_);
 }
@@ -253,6 +303,11 @@ bool UiHandler::ConsumeActivation() {
   return frame && frame->ConsumeTransientUserActivation();
 }
 
+bool UiHandler::HasActivation() {
+  content::RenderFrameHost *frame = web_ui()->GetRenderFrameHost();
+  return frame && frame->HasTransientUserActivation();
+}
+
 void UiHandler::Reject(const base::Value &callback_id, const std::string &code,
                        const std::string &message) {
   base::DictValue error;
@@ -273,6 +328,37 @@ void UiHandler::HandleRequest(const base::ListValue &args) {
     Reject(callback_id, "bad_params", "not a method of the Pegboard page");
     return;
   }
+  const std::string &params = args[2].GetString();
+  auto send = [&] {
+    UiBroker::Get().Request(page_, method, params,
+                            base::BindOnce(&UiHandler::OnAnswer,
+                                           weak_factory_.GetWeakPtr(),
+                                           callback_id.Clone()));
+  };
+  // Letting go of a live remote screen is never refused (not while captured,
+  // not without a click).
+  if (method == kScreenRelease || method == kScreenClose) {
+    controlling_ = false;
+    send();
+    return;
+  }
+  // Live screen input: only while this page holds the grant a person's input
+  // gave (remote.screen.control) and the tab is theirs; a press only with a
+  // person's input to this frame (failure condition 10).
+  if (method == kScreenInput) {
+    Watch();
+    if (!controlling_) {
+      Reject(callback_id, "control_off",
+             "control of the remote screen is not on in this tab");
+      return;
+    }
+    if (HasPress(params) && !HasActivation()) {
+      Reject(callback_id, "needs_click", "a press needs a person's input");
+      return;
+    }
+    send();
+    return;
+  }
   if (m->change) {
     if (std::string refused = TakeClick(); !refused.empty()) {
       Reject(callback_id, refused, "a change needs a click on a settled page");
@@ -283,10 +369,31 @@ void UiHandler::HandleRequest(const base::ListValue &args) {
     Reject(callback_id, "being_captured", "the tab is being captured");
     return;
   }
-  UiBroker::Get().Request(page_, method, args[2].GetString(),
-                          base::BindOnce(&UiHandler::OnAnswer,
-                                         weak_factory_.GetWeakPtr(),
-                                         callback_id.Clone()));
+  if (method == kScreenControl) {
+    if (captured_) {
+      Reject(callback_id, "being_captured", "the tab is being captured");
+      return;
+    }
+    if (!in_front_) {
+      Reject(callback_id, "needs_click", "control needs the tab in front");
+      return;
+    }
+    controlling_ = true;
+    UiBroker::Get().Request(page_, method, params,
+                            base::BindOnce(&UiHandler::OnControl,
+                                           weak_factory_.GetWeakPtr(),
+                                           callback_id.Clone()));
+    return;
+  }
+  send();
+}
+
+void UiHandler::OnControl(base::Value callback_id,
+                          base::expected<base::Value, UiError> answer) {
+  if (!answer.has_value()) {
+    controlling_ = false;
+  }
+  OnAnswer(std::move(callback_id), std::move(answer));
 }
 
 void UiHandler::OnAnswer(base::Value callback_id,

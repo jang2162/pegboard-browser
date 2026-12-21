@@ -19,6 +19,7 @@ pub mod profiles;
 pub mod proxy;
 pub mod recording;
 pub mod runner;
+pub mod screen;
 pub mod service;
 pub mod session;
 pub mod settings;
