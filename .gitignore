@@ -24,6 +24,7 @@ __pycache__/
 /.ruler/base/99-reference.md
 /.ruler/base/orca/05-switch.md
 /.ruler/base/orca/99-reference.md
+/.ruler/base/override.md
 /.ruler/browser/99-reference.md
 /.ruler/container-deploy/99-reference.md
 /.ruler/guideline.md
@@ -33,6 +34,7 @@ __pycache__/
 /.ruler/ruler/99-reference.md
 /.ruler/rust/00-fmt-lint.md
 /.ruler/rust/99-reference.md
+/.ruler/rust/override.md
 /.ruler/skills/guideline-export/SKILL.md
 /.ruler/skills/guideline-sync/SKILL.md
 /.ruler/skills/guideline-sync/todos.md
