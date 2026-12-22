@@ -86,7 +86,7 @@ PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> PEGBOARD_TEST_AP
   cargo test --workspace -- --ignored --test-threads=1 --skip diag_    # 같은 시험을 포크 구성으로 (데몬이 포크를 파이프로 띄운다)
 ```
 
-포크 구성(`PEGBOARD_TEST_BROWSER=fork:<앱>`)에서는 데몬이 포크를 `--remote-debugging-pipe --pegboard-no-daemon --use-mock-keychain`으로 띄우고 브리지는 `Pegboard` 도메인 판을 쓴다. 포크에서만 도는 시험이 있다: `e2e_domain`(도메인, 확인 창의 도메인 검사, 에이전트 창 표시와 숨기기), `e2e_branding`(제품 이름, 로그인·비밀번호 기본값), `e2e_confirm`의 확인 창 시험(순정에서는 API 구독자가 답하는 시험만 돌고, 답할 곳이 없어야 하는 시험은 순정 전용이다), `e2e_bootstrap`(앱이 데몬을 띄우고 다시 띄우고 끈다. `package-dev.sh`로 만든 앱을 `PEGBOARD_TEST_APP`에 준다), `e2e_browser`의 `hosted_start_closes_leftover_agent_tabs`. 순정 구성에서는 건너뛴다. 전체 실행 뒤에는 시험이 남긴 agent-browser 데몬이 남을 수 있다(`pkill -f vendor/agent-browser/agent-browser`).
+포크 구성(`PEGBOARD_TEST_BROWSER=fork:<앱>`)에서는 데몬이 포크를 `--remote-debugging-pipe --pegboard-no-daemon --use-mock-keychain`으로 띄우고 브리지는 `Pegboard` 도메인 판을 쓴다. 포크에서만 도는 시험이 있다: `e2e_domain`(도메인, 확인 창의 도메인 검사, 에이전트 창 표시와 숨기기), `e2e_branding`(제품 이름, 로그인·비밀번호 기본값), `e2e_confirm`의 확인 창 시험(순정에서는 API 구독자가 답하는 시험만 돌고, 답할 곳이 없어야 하는 시험은 순정 전용이다), `e2e_bootstrap`(앱이 데몬을 띄우고 다시 띄우고 끈다. `package-dev.sh`로 만든 앱을 `PEGBOARD_TEST_APP`에 준다), `e2e_browser`의 `hosted_start_closes_leftover_agent_tabs`. 순정 구성에서는 건너뛴다. 전체 실행 뒤에는 시험이 남긴 agent-browser 데몬이 남을 수 있다. `pkill -f` 로 한꺼번에 끄지 않는다(다른 워크트리의 것도 꺼진다). 시험 전에 `pgrep -f "$PWD/vendor/agent-browser/agent-browser"` 의 PID 를 적어 두고, 끝난 뒤 같은 명령에 새로 나온 PID 만 `kill` 한다. `remote-test.sh` 는 스스로 이렇게 정리한다.
 
 클립보드 시험과 MCP 격리 시험 묶음의 `mcp_agent_cannot_write_the_clipboard`는 시스템 클립보드를 저장하고 표식을 넣었다가 되돌린다(비어 있었으면 다시 비운다). 텍스트가 아닌 내용(그림, 서식 있는 글)이 있으면 돌지 않는다. 돌리기 전에 `printf x | pbcopy`처럼 클립보드를 일반 텍스트로 바꿔 둔다.
 
@@ -95,6 +95,8 @@ PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> PEGBOARD_TEST_AP
 격리 시험 묶음의 `agent_actions_do_not_change_the_humans_active_tab`은 시험용 브라우저 창이 완전히 가려지거나, 최소화되거나, 다른 Space에 있거나, 화면이 잠긴 상태면 "cannot determine"으로 실패한다(활성 탭을 `visibilityState`로 판정하기 때문이다). 시험 중에는 그 창을 가리지 않는다. `mcp_agent_cannot_reach_pegboards_own_ports_or_the_private_network`는 기본 경로의 네트워크 인터페이스에 사설(RFC 1918) IPv4 주소가 있어야 돈다.
 
 실제 브라우저를 띄우는 시험은 `#[ignore]`가 붙어 있고, 임시 `PEGBOARD_HOME`에서 돌며 끝나면 브라우저를 정리한다. 격리 시험 묶음 둘은 에이전트가 할 수 있는 일을 시도한다. CLI 묶음(`crates/pegboard-cli/tests/e2e_isolation.rs`)은 세션 핸들 하나로 agent-browser 명령만 쓰는 에이전트가 사람 프로필, 다른 세션, 세션 밖의 브라우저, 토큰에 닿지 못함을 확인한다(CLI 전체를 가진 에이전트는 사람의 권한이라 정책을 넓히는 시도는 다루지 않는다). MCP 묶음(`e2e_mcp_isolation.rs`)은 MCP 도구만으로 같은 것에 더해 더 넓은 정책과 세션 밖에 남는 탭에 닿지 못함을 확인한다. 시험마다 새 브라우저를 띄우며, 이후 모든 단계에서 유지한다.
+
+구성이 맞지 않는 시험은 실패하지 않고 건너뛰며, `test result` 에는 passed 로 세어진다. 통과 수를 보고하기 전에 `--nocapture` 로 돌려 `skipped:` 줄을 센다. `e2e_webui`, `e2e_remote_ui`, `e2e_bookmark_sets`도 포크에서만 돈다. `e2e_updater`와 `e2e_outdated`는 `PEGBOARD_DEV_SPARKLE=1 browser/scripts/package-dev.sh`로 만든 앱을 `PEGBOARD_TEST_APP`에, `e2e_release`는 설치한 배포 앱을 `PEGBOARD_TEST_RELEASE_APP`에 줘야 돈다.
 
 ## 시험용 환경 변수
 
