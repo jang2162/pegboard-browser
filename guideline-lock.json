@@ -1,7 +1,7 @@
 {
   "version": 3,
   "revisions": {
-    "default": 46
+    "default": 47
   },
   "sources": {
     "default:rules/base/00-agent.md": "8ef99e630991f7d6248dc1899c0e78c659be7619afbcdddb51b207b7953ea10c",
@@ -21,7 +21,7 @@
     "default:rules/base/14-comment-cleanup.md": "5462208107ef04e4bf17b81b6196f304f2dbbcacb9add6c6f39ae08d9fa7f842",
     "default:rules/base/15-worker-contract.md": "7604841730df2f8ccefb980cdc54ed1f9930348680af565c814df04db3a37452",
     "default:rules/base/SETUP.md": "f4cbbcb724c49210de5ad11ac714f5a68529d45f448f20fbbf806bee3bd67044",
-    "default:rules/base/orca/05-switch.md": "e1bd9046a7f0745dae951af9195afa8dd0af96ceb517f974f849c95149614738",
+    "default:rules/base/orca/05-switch.md": "ea1996d6b7d837550be32ce03a778b6cbcd0d766252840f8319fecd2b578cfd4",
     "default:rules/base/orca/06-orca-yaml.md": "b7c17a0c7b7d292b955e120ad7fbbeb96df59b742687289292626e8fd5dca744",
     "default:rules/base/orca/SETUP.md": "7829b96517789fc8ebb6f7a48a77f6a7f25455a5bdd1bc62c6f181888f459d4e",
     "default:rules/browser/00-tool-choice.md": "c16c0bf5129e42be08a3fd2dfbd1c81e391029d3d36e9501c0257f22af1476ce",
@@ -42,17 +42,17 @@
     "default:rules/public-docs/05-support.md": "e3d49377aaa7a9c27dead714beb90a96fe56aa7008334087e63b434e16665846",
     "default:rules/public-docs/06-readme-template.md": "4a5b65383ab8b3b32764a9f7e07489516c0d105c128d31bd68c1515e06b4b435",
     "default:rules/public-docs/07-release-check.md": "9bcfdda213473e4fa935669aaec47624549f4f640a99fb86b753b9575511b4d7",
-    "default:rules/ruler/00-sources.md": "4fa2ea86e570c92620aaab9a58001b3b21a6ef2a18ae1eb6361a11a1ca4ba3df",
+    "default:rules/ruler/00-sources.md": "a681df8472fa8f7cb2f1195936e861e87b6c5e9672d5356e587752599b2f3d38",
     "default:rules/ruler/01-nested.md": "ef31c4113a00f5e7229f076eac8eb128508c6a11a7d0acd3c2c5de9da391a897",
     "default:rules/ruler/02-documents.md": "df38fa4f71dc20f6cf921039bb2ccbdf5f0136ace13c9c7d6c3fa1e302778160",
-    "default:rules/ruler/03-install.md": "57b85d9bd658865eba238ebd1ae33a6a46737c7e404732cca7999769a2235703",
+    "default:rules/ruler/03-install.md": "60d1cc5457eb1e74481a7535d354308160e456217c2d95f3057645b09205593a",
     "default:rules/ruler/SETUP.md": "4ec303a0399bc671a5309fdad1852456ca3ee40fd2486a73fad6f2c03a27cb9f",
     "default:rules/rust/00-fmt-lint.md": "b2fc507e90c42fc03b9b9055f2cbdcc4cf77bd5fa252f226848dfe924d3c1559",
     "default:rules/rust/01-toolchain.md": "2d13a448c624eda5bc7ab1dddbfc536707bc9d021b44a1cc982828a0d3681b88",
     "default:rules/web/00-llms-txt.md": "c80b61d7636a5140b0a037a41360ae073d62b85a42ae23f650d1c5ae9ef48ddb",
     "default:skills/guideline-export": "c2f53367c5fa9bcbe3ddb1506d90220b7f28fe9b802a8ca6f7ac65d800c26494",
     "default:skills/guideline-sync": "34eb20af84575bb1d0d75780d04fbd612a9e0e66bea8d19691a03c3da096abc9",
-    "default:skills/orca-worker": "4ec443dd32b7b5cd2ef44ef4356b4feca0a7d752bc1ea518fcbd09985930f1cc"
+    "default:skills/orca-worker": "b53a4c02043feb5b545653980ef54aadf3812e20df72f368baf6fcc937d3d930"
   },
   "outputs": [
     {
@@ -179,7 +179,7 @@
       "items": [
         "default:rules/base/orca/05-switch.md"
       ],
-      "hash": "e1bd9046a7f0745dae951af9195afa8dd0af96ceb517f974f849c95149614738"
+      "hash": "ea1996d6b7d837550be32ce03a778b6cbcd0d766252840f8319fecd2b578cfd4"
     },
     {
       "path": ".guideline/rules/base/orca/06-orca-yaml.md",
@@ -326,7 +326,7 @@
       "items": [
         "default:rules/ruler/00-sources.md"
       ],
-      "hash": "4fa2ea86e570c92620aaab9a58001b3b21a6ef2a18ae1eb6361a11a1ca4ba3df"
+      "hash": "a681df8472fa8f7cb2f1195936e861e87b6c5e9672d5356e587752599b2f3d38"
     },
     {
       "path": ".guideline/rules/ruler/01-nested.md",
@@ -347,7 +347,7 @@
       "items": [
         "default:rules/ruler/03-install.md"
       ],
-      "hash": "57b85d9bd658865eba238ebd1ae33a6a46737c7e404732cca7999769a2235703"
+      "hash": "60d1cc5457eb1e74481a7535d354308160e456217c2d95f3057645b09205593a"
     },
     {
       "path": ".guideline/rules/ruler/SETUP.md",
@@ -403,7 +403,7 @@
       "items": [
         "default:skills/orca-worker"
       ],
-      "hash": "545da98d02707996f8586ff788a21851e45645db5d0f05792f729655b93e821b"
+      "hash": "0f5b33ce30000b45f4ce948308ce6d04fce7fd375e1e1710af6813786d49bfdc"
     },
     {
       "path": ".guideline/skills/orca-worker/cleanup.md",
@@ -438,7 +438,7 @@
       "items": [
         "default:skills/orca-worker"
       ],
-      "hash": "e1686dc5158caf0d39d6409ac01dfe690f0203138d910f4d031444799bad76ae"
+      "hash": "af83b918e0ce1c1f65dd029bebfc62b635ae8381089d64135096274ec74949dc"
     }
   ]
 }
