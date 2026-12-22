@@ -1,27 +1,27 @@
 {
   "version": 3,
   "revisions": {
-    "default": 45
+    "default": 46
   },
   "sources": {
-    "default:rules/base/00-agent.md": "8769ce88bbe59ad56fb00ab23e4b303befafc1d73f764be15033b245ff66bb89",
-    "default:rules/base/01-git.md": "f2268b687e56b5ad8d079a2f7af3111dca92b128050af1bf60f8b5edc065916f",
-    "default:rules/base/02-delegation.md": "642fd8777f70bcdc0439374cd1e044794df4c69214f5822d6fe07cda9f5abbdc",
+    "default:rules/base/00-agent.md": "8ef99e630991f7d6248dc1899c0e78c659be7619afbcdddb51b207b7953ea10c",
+    "default:rules/base/01-git.md": "00ddffedc58d0a44bf7b9c3be8dd18c3f21bb2184e96ae0f680e1a4611d5270d",
+    "default:rules/base/02-delegation.md": "f933f843f963d0f6d1b18707ee64a6f930db98fffc0cdddedfc7cd8df4381d18",
     "default:rules/base/03-comments.md": "39c29d2e2f29467a6416de89d5bc7d1c528373e28ccc2775aaf14c5057905ae9",
     "default:rules/base/04-citation.md": "f55b98fb8fc58cc57a166f1863ee8370468d849fb6edcebff52a68f1356bafb5",
     "default:rules/base/05-verification.md": "dfd52af13c5880d986e9ef7e47df09c24bd5a7ef21a2c4b62a6882a3420f1882",
     "default:rules/base/06-worktree-setup.md": "4fb84f38bbe4bb6b47e6d6a1c57f9df3a358f75d52737c029dac4c4fa653c66b",
     "default:rules/base/07-worktree-cleanup.md": "c7b601a746e0587797653cc3e72b1928053b21d9154d393902560d213742c1a0",
-    "default:rules/base/08-shared-resources.md": "f068594da3a02679b7dceb68e02a8753ee0fe04c31d8103ab740c8c427daf4d3",
-    "default:rules/base/09-worker-brief.md": "6977383f9b5adfd5cc6e114dae7e80e9c01cb84b45fdee0a867372d8c714f4ce",
-    "default:rules/base/10-package-manager.md": "c84880bb7415cedc6197731929dcdb4533849d64ff65ac2c9afbd28b2adc25d9",
+    "default:rules/base/08-shared-resources.md": "32138b57abe1fc55f176e84f0f562534303f484d11db3d563c417815a09e351c",
+    "default:rules/base/09-worker-brief.md": "1d86277cf22802dcdb216ae88f7e11cf4a8bedf6ddbdb86fb584d0060c5c8043",
+    "default:rules/base/10-package-manager.md": "a8fbade2cf59ccb056e70553b74d691bad5ee3bc800afdc964408581e056c8da",
     "default:rules/base/11-docs-layout.md": "46eb4e1c6cdaa99dea6957fc98ddeb37956a1ba9ee66dea9c4de3e2a1b72478e",
     "default:rules/base/12-handoff-docs.md": "af802bc8c52903064076d2973d2da191bfcc8f6c849917ede35394cab9ac48a2",
     "default:rules/base/13-counting.md": "42a41e568115a2222169531e9f7d1a86ae1272f63e40cdf267257a3e8a3b2646",
     "default:rules/base/14-comment-cleanup.md": "5462208107ef04e4bf17b81b6196f304f2dbbcacb9add6c6f39ae08d9fa7f842",
     "default:rules/base/15-worker-contract.md": "7604841730df2f8ccefb980cdc54ed1f9930348680af565c814df04db3a37452",
     "default:rules/base/SETUP.md": "f4cbbcb724c49210de5ad11ac714f5a68529d45f448f20fbbf806bee3bd67044",
-    "default:rules/base/orca/05-switch.md": "0065154e7344616ab4f9e8470e4278254b32addb670fdb74efc2a0da2bfa0dbe",
+    "default:rules/base/orca/05-switch.md": "e1bd9046a7f0745dae951af9195afa8dd0af96ceb517f974f849c95149614738",
     "default:rules/base/orca/06-orca-yaml.md": "b7c17a0c7b7d292b955e120ad7fbbeb96df59b742687289292626e8fd5dca744",
     "default:rules/base/orca/SETUP.md": "7829b96517789fc8ebb6f7a48a77f6a7f25455a5bdd1bc62c6f181888f459d4e",
     "default:rules/browser/00-tool-choice.md": "c16c0bf5129e42be08a3fd2dfbd1c81e391029d3d36e9501c0257f22af1476ce",
@@ -44,7 +44,7 @@
     "default:rules/public-docs/07-release-check.md": "9bcfdda213473e4fa935669aaec47624549f4f640a99fb86b753b9575511b4d7",
     "default:rules/ruler/00-sources.md": "4fa2ea86e570c92620aaab9a58001b3b21a6ef2a18ae1eb6361a11a1ca4ba3df",
     "default:rules/ruler/01-nested.md": "ef31c4113a00f5e7229f076eac8eb128508c6a11a7d0acd3c2c5de9da391a897",
-    "default:rules/ruler/02-documents.md": "a083b733de97c18f575b14c3a77a0784db5d53e1b435303a7abb661c9ffb996b",
+    "default:rules/ruler/02-documents.md": "df38fa4f71dc20f6cf921039bb2ccbdf5f0136ace13c9c7d6c3fa1e302778160",
     "default:rules/ruler/03-install.md": "57b85d9bd658865eba238ebd1ae33a6a46737c7e404732cca7999769a2235703",
     "default:rules/ruler/SETUP.md": "4ec303a0399bc671a5309fdad1852456ca3ee40fd2486a73fad6f2c03a27cb9f",
     "default:rules/rust/00-fmt-lint.md": "b2fc507e90c42fc03b9b9055f2cbdcc4cf77bd5fa252f226848dfe924d3c1559",
@@ -52,7 +52,7 @@
     "default:rules/web/00-llms-txt.md": "c80b61d7636a5140b0a037a41360ae073d62b85a42ae23f650d1c5ae9ef48ddb",
     "default:skills/guideline-export": "c2f53367c5fa9bcbe3ddb1506d90220b7f28fe9b802a8ca6f7ac65d800c26494",
     "default:skills/guideline-sync": "34eb20af84575bb1d0d75780d04fbd612a9e0e66bea8d19691a03c3da096abc9",
-    "default:skills/orca-worker": "8f4f639061d0f65fe41ea3b4d163e07a9813f07b7372d6dfd65736328d7ceb21"
+    "default:skills/orca-worker": "4ec443dd32b7b5cd2ef44ef4356b4feca0a7d752bc1ea518fcbd09985930f1cc"
   },
   "outputs": [
     {
@@ -60,21 +60,21 @@
       "items": [
         "default:rules/base/00-agent.md"
       ],
-      "hash": "8769ce88bbe59ad56fb00ab23e4b303befafc1d73f764be15033b245ff66bb89"
+      "hash": "8ef99e630991f7d6248dc1899c0e78c659be7619afbcdddb51b207b7953ea10c"
     },
     {
       "path": ".guideline/rules/base/01-git.md",
       "items": [
         "default:rules/base/01-git.md"
       ],
-      "hash": "f2268b687e56b5ad8d079a2f7af3111dca92b128050af1bf60f8b5edc065916f"
+      "hash": "00ddffedc58d0a44bf7b9c3be8dd18c3f21bb2184e96ae0f680e1a4611d5270d"
     },
     {
       "path": ".guideline/rules/base/02-delegation.md",
       "items": [
         "default:rules/base/02-delegation.md"
       ],
-      "hash": "642fd8777f70bcdc0439374cd1e044794df4c69214f5822d6fe07cda9f5abbdc"
+      "hash": "f933f843f963d0f6d1b18707ee64a6f930db98fffc0cdddedfc7cd8df4381d18"
     },
     {
       "path": ".guideline/rules/base/03-comments.md",
@@ -116,21 +116,21 @@
       "items": [
         "default:rules/base/08-shared-resources.md"
       ],
-      "hash": "f068594da3a02679b7dceb68e02a8753ee0fe04c31d8103ab740c8c427daf4d3"
+      "hash": "32138b57abe1fc55f176e84f0f562534303f484d11db3d563c417815a09e351c"
     },
     {
       "path": ".guideline/rules/base/09-worker-brief.md",
       "items": [
         "default:rules/base/09-worker-brief.md"
       ],
-      "hash": "6977383f9b5adfd5cc6e114dae7e80e9c01cb84b45fdee0a867372d8c714f4ce"
+      "hash": "1d86277cf22802dcdb216ae88f7e11cf4a8bedf6ddbdb86fb584d0060c5c8043"
     },
     {
       "path": ".guideline/rules/base/10-package-manager.md",
       "items": [
         "default:rules/base/10-package-manager.md"
       ],
-      "hash": "c84880bb7415cedc6197731929dcdb4533849d64ff65ac2c9afbd28b2adc25d9"
+      "hash": "a8fbade2cf59ccb056e70553b74d691bad5ee3bc800afdc964408581e056c8da"
     },
     {
       "path": ".guideline/rules/base/11-docs-layout.md",
@@ -179,7 +179,7 @@
       "items": [
         "default:rules/base/orca/05-switch.md"
       ],
-      "hash": "0065154e7344616ab4f9e8470e4278254b32addb670fdb74efc2a0da2bfa0dbe"
+      "hash": "e1bd9046a7f0745dae951af9195afa8dd0af96ceb517f974f849c95149614738"
     },
     {
       "path": ".guideline/rules/base/orca/06-orca-yaml.md",
@@ -340,7 +340,7 @@
       "items": [
         "default:rules/ruler/02-documents.md"
       ],
-      "hash": "a083b733de97c18f575b14c3a77a0784db5d53e1b435303a7abb661c9ffb996b"
+      "hash": "df38fa4f71dc20f6cf921039bb2ccbdf5f0136ace13c9c7d6c3fa1e302778160"
     },
     {
       "path": ".guideline/rules/ruler/03-install.md",
@@ -403,7 +403,7 @@
       "items": [
         "default:skills/orca-worker"
       ],
-      "hash": "c2537ed78cbbe0717e63c0f995f5bffb63ac21a1bd4d0767113bccbe3366cf6c"
+      "hash": "545da98d02707996f8586ff788a21851e45645db5d0f05792f729655b93e821b"
     },
     {
       "path": ".guideline/skills/orca-worker/cleanup.md",
@@ -431,7 +431,7 @@
       "items": [
         "default:skills/orca-worker"
       ],
-      "hash": "de60e83085e47925273af46bb98a32e275975454d7c23e55ae4dff10cd0a9c8f"
+      "hash": "b76d07fa46272950cb0a6b51da2894d5c85d2088b5300af83a9342fd09377955"
     },
     {
       "path": ".guideline/skills/orca-worker/worktree.md",
