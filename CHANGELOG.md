@@ -5,6 +5,7 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 ## Unreleased
 
 - New Pegboard logo in the app icons and web pages. `chrome://pegboard` takes its colours from the logo.
+- `chrome://pegboard`: a request's buttons, and the other buttons that are locked for a second, take only a press that began after they were unlocked.
 - Self-hosted server: `docker compose up` always builds the image from the current checkout.
 
 ## 156.0.8078.157-pb.5 (canary) - 2026-12-17

@@ -475,10 +475,11 @@ function secondsLeft(expiresAt) {
 // made once per confirmation and kept in place while it waits; new ones go last. Remote
 // confirmations (overview.remotePending) are cards of the same box, under "원격: <relay>".
 const SETTLE_MS = 1000;
-// 'l:' or 'r:' and confirmId -> {card, buttons, left, expiresAt, where, since}
+// 'l:' or 'r:' and confirmId -> {card, buttons, left, expiresAt, where, since, readyAt (when its
+// buttons last came to work; Infinity while they do not)}
 const cards = new Map();
 // Other parts whose change buttons hold still the same way (phase 5a, 3a-10: the devices
-// view's buttons, the settings' saves): card -> {card, buttons, where, since}. Emptied when
+// view's buttons, the settings' saves): card -> {card, buttons, where, since, readyAt}. Emptied when
 // the view changes.
 const steadies = new Map();
 
@@ -487,13 +488,14 @@ const steadies = new Map();
 function steady(card, buttons) {
   let e = steadies.get(card);
   if (!e) {
-    e = {card, buttons: [], where: '', since: 0};
+    e = {card, buttons: [], where: '', since: 0, readyAt: Infinity};
     steadies.set(card, e);
   }
   // New buttons (also in a part that held still: 이름 바꾸기 brings 이름 저장) start their
   // second now, and so do the part's others until the next tick measures them.
   card.dataset.ready = 'false';
   e.where = '';
+  e.readyAt = Infinity;
   for (const b of buttons) {
     b.disabled = card.dataset.ready !== 'true';
     e.buttons.push(b);
@@ -602,7 +604,8 @@ function confirmCard(c) {
     lines.append(el('dt', null, plain(d.label, 40)), el('dd', null, plain(d.value, 1000)));
   }
   card.append(lines);
-  const entry = {card, buttons: [], left, expiresAt: c.expiresAt, where: '', since: 0};
+  const entry = {card, buttons: [], left, expiresAt: c.expiresAt, where: '', since: 0,
+                 readyAt: Infinity};
   const answer = (a) => () => {
     if (card.dataset.ready !== 'true') return;
     request(remote ? 'remote.confirm.respond' : 'confirmations.respond',
@@ -693,6 +696,8 @@ function tickConfirms() {
       e.since = now;
     }
     const ready = where !== '' && now - e.since >= SETTLE_MS;
+    if (!ready) e.readyAt = Infinity;
+    else if (e.readyAt === Infinity) e.readyAt = now;
     e.card.dataset.ready = ready ? 'true' : 'false';
     for (const b of e.buttons) b.disabled = !ready || b.dataset.off === 'true';
     if (!e.left) continue;
@@ -702,6 +707,55 @@ function tickConfirms() {
   }
 }
 setInterval(tickConfirms, 100);
+
+// A press counts only when it began after the buttons came to work, and they have worked since:
+// a click comes with the release, so a mouse button, a finger or a key held down since before
+// would answer what the person has not seen. The same for every button that holds still. A
+// click that no pointer and no key made (a screen reader's) has no such beginning.
+let pointerDownAt = -Infinity;
+// The Enter or Space that is down: when it went down, and whether it has clicked already (a
+// held Enter clicks again and again).
+let keyDown = null;
+
+function pressBegan(event) {
+  if (event.detail > 0) return pointerDownAt;
+  if (!keyDown) return Infinity;
+  return keyDown.used ? -Infinity : keyDown.at;
+}
+
+window.addEventListener('pointerdown', () => {
+  pointerDownAt = performance.now();
+}, true);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  // A repeat whose beginning was not seen here (the key went down in another window) began
+  // before anything this page shows.
+  if (!e.repeat) keyDown = {at: performance.now(), used: false};
+  else if (!keyDown) keyDown = {at: -Infinity, used: true};
+  // With Cmd held macOS does not say when the key goes up: it is forgotten soon after, not
+  // before its own click.
+  const down = keyDown;
+  if (e.metaKey) setTimeout(() => keyDown === down && (keyDown = null), 100);
+}, true);
+window.addEventListener('keyup', (e) => {
+  // The click of a Space comes with its keyup, after this.
+  if (e.key === 'Enter' || e.key === ' ') setTimeout(() => (keyDown = null));
+}, true);
+window.addEventListener('blur', () => {
+  keyDown = null;
+});
+window.addEventListener('click', (event) => {
+  const e = [...cards.values(), ...steadies.values()].find(
+      (x) => x.buttons.some((b) => b.contains(event.target)));
+  if (!e) return;
+  // (Where it is now: it may have moved since the last tick.)
+  if (e.readyAt <= pressBegan(event) && placeOf(e) === e.where) {
+    if (keyDown) keyDown.used = true;
+    return;
+  }
+  event.stopImmediatePropagation();
+  event.preventDefault();
+}, true);
 
 async function loadOverview() {
   const o = await request('overview');

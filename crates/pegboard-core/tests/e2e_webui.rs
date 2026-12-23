@@ -2303,6 +2303,124 @@ async fn a_card_that_comes_under_the_pointer_is_not_answered() {
     );
 }
 
+/// A real pointer or key event of the page's target (`Input.*`), as a person's.
+async fn input(c: &CdpConn, s: &str, method: &str, params: Value) {
+    c.send(&format!("Input.{method}"), params, Some(s))
+        .await
+        .unwrap();
+}
+
+/// The middle of the button named `name` in the card of `confirm`.
+async fn middle_of(c: &CdpConn, s: &str, confirm: &str, name: &str) -> (f64, f64) {
+    let js = format!(
+        "(() => {{ const b = [...document.querySelectorAll('[data-confirm=\"{confirm}\"] button')]\
+           .find(b => b.textContent === '{name}'); const r = b.getBoundingClientRect(); \
+           return [r.left + r.width / 2, r.top + r.height / 2]; }})()"
+    );
+    let v = eval(c, s, &js, false).await;
+    (v[0].as_f64().unwrap(), v[1].as_f64().unwrap())
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_press_that_began_before_the_card_was_ready_answers_nothing() {
+    let pending = Arc::new(Mutex::new(vec![pending_json("c1", "n")]));
+    let Some((_f, c, s, d, owner)) = page_with(daemon_with_pending(pending.clone())).await else {
+        return;
+    };
+    let mouse = |kind: &'static str, pointer: &'static str, (x, y): (f64, f64)| {
+        json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1,
+                "pointerType": pointer })
+    };
+    let key = |kind: &'static str, repeat: bool| {
+        json!({ "type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
+                "text": if kind == "keyDown" { "\r" } else { "" }, "autoRepeat": repeat })
+    };
+    // Down while the card is locked, up once it is ready: for each button, mouse and pen.
+    for (i, (name, pointer)) in [("허용", "mouse"), ("거부", "mouse"), ("허용", "pen")]
+        .into_iter()
+        .enumerate()
+    {
+        let id = format!("press{i}");
+        *pending.lock().unwrap() = vec![pending_json(&id, "n")];
+        notify(&owner, "confirmations").await;
+        wait_for(
+            &c,
+            &s,
+            &format!("[data-confirm=\"{id}\"][data-ready=\"false\"]"),
+        )
+        .await;
+        let at = middle_of(&c, &s, &id, name).await;
+        input(
+            &c,
+            &s,
+            "dispatchMouseEvent",
+            mouse("mousePressed", pointer, at),
+        )
+        .await;
+        wait_for(
+            &c,
+            &s,
+            &format!("[data-confirm=\"{id}\"][data-ready=\"true\"]"),
+        )
+        .await;
+        input(
+            &c,
+            &s,
+            "dispatchMouseEvent",
+            mouse("mouseReleased", pointer, at),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(
+            d.asked("confirmations.respond").is_empty(),
+            "{name} by {pointer}: {:?}",
+            d.asked("confirmations.respond")
+        );
+    }
+    // Enter held since before the button was ready: its repeats answer nothing.
+    *pending.lock().unwrap() = vec![pending_json("held", "n")];
+    notify(&owner, "confirmations").await;
+    wait_for(&c, &s, "[data-confirm=\"held\"][data-ready=\"false\"]").await;
+    input(&c, &s, "dispatchKeyEvent", key("keyDown", false)).await;
+    wait_for(&c, &s, "[data-confirm=\"held\"][data-ready=\"true\"]").await;
+    eval(
+        &c,
+        &s,
+        "document.querySelector('[data-confirm=\"held\"] button').focus(); true",
+        false,
+    )
+    .await;
+    for _ in 0..3 {
+        input(&c, &s, "dispatchKeyEvent", key("keyDown", true)).await;
+    }
+    input(&c, &s, "dispatchKeyEvent", key("keyUp", false)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(d.asked("confirmations.respond").is_empty());
+    // Held since before this page had the keyboard: only repeats come, and answer nothing.
+    for _ in 0..3 {
+        input(&c, &s, "dispatchKeyEvent", key("keyDown", true)).await;
+    }
+    input(&c, &s, "dispatchKeyEvent", key("keyUp", false)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(d.asked("confirmations.respond").is_empty());
+    // A press that begins now answers.
+    let at = middle_of(&c, &s, "held", "거부").await;
+    for kind in ["mousePressed", "mouseReleased"] {
+        input(&c, &s, "dispatchMouseEvent", mouse(kind, "mouse", at)).await;
+    }
+    for _ in 0..50 {
+        if !d.asked("confirmations.respond").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        d.asked("confirmations.respond"),
+        [json!({ "confirmId": "held", "answer": "deny" })]
+    );
+}
+
 /// Frames count against the page that shows them: one page that asks for many does not stop
 /// another page's frames (review, minor).
 #[tokio::test]
