@@ -76,14 +76,15 @@ sock="$HOME/Library/Application Support/Pegboard Agent/pegboardd.sock"   # under
 cargo test --workspace                                               # 브라우저 없이 도는 시험
 cargo test -p pegboard-cli --test e2e_isolation -- --ignored --test-threads=1       # 격리 시험 묶음 (CLI)
 cargo test -p pegboard-cli --test e2e_mcp_isolation -- --ignored --test-threads=1   # 격리 시험 묶음 (MCP)
-cargo test --workspace -- --ignored --test-threads=1                 # 실제 브라우저를 띄우는 전체 시험 (몇 분, 창이 뜬다)
+# 실제 브라우저를 띄우는 순정 구성의 전체 시험 (20분 안팎, 창이 뜬다). compose 시험은 scripts/compose-e2e.sh 가, ssh 시험은 PEGBOARD_TEST_SSH_URL 을 줘서 따로 돌린다
+cargo test --workspace -- --ignored --test-threads=1 --skip diag_ --skip cli_against_a_compose_server --skip ssh_roundtrip_to_the_test_machine
 cargo test -p pegboard-core --test e2e_clipboard -- --ignored --test-threads=1  # 클립보드 시험
 cargo test -p pegboard-cli --test e2e_recording -- --ignored --test-threads=1 --skip diag_   # 녹화 시험
 cargo test -p pegboard-core --test e2e_replay -- --ignored --test-threads=1     # 재생 화면 시험
 PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p pegboard-core --test e2e_webui -- --ignored --test-threads=1   # chrome://pegboard (포크만)
 cargo test -p pegboard-cli --release --test e2e_recording recording_overhead_meets_the_targets -- --ignored --nocapture   # 녹화가 명령에 더하는 시간 (배포용 빌드)
 PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> PEGBOARD_TEST_APP=<Pegboard.app> \
-  cargo test --workspace -- --ignored --test-threads=1 --skip diag_    # 같은 시험을 포크 구성으로 (데몬이 포크를 파이프로 띄운다)
+  cargo test -p pegboard-core -- --ignored --test-threads=1            # pegboard-core 전체를 포크 구성으로 (25분 안팎. 데몬이 포크를 파이프로 띄운다)
 PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p pegboard-cli --test e2e_cli -- --ignored --test-threads=1   # 포크 구성의 CLI. 다른 pegboard-cli 묶음은 순정 구성만 지원한다
 ```
 
