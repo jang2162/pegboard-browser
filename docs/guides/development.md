@@ -84,6 +84,7 @@ PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p pe
 cargo test -p pegboard-cli --release --test e2e_recording recording_overhead_meets_the_targets -- --ignored --nocapture   # 녹화가 명령에 더하는 시간 (배포용 빌드)
 PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> PEGBOARD_TEST_APP=<Pegboard.app> \
   cargo test --workspace -- --ignored --test-threads=1 --skip diag_    # 같은 시험을 포크 구성으로 (데몬이 포크를 파이프로 띄운다)
+PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p pegboard-cli --test e2e_cli -- --ignored --test-threads=1   # 포크 구성의 CLI. 다른 pegboard-cli 묶음은 순정 구성만 지원한다
 ```
 
 포크 구성(`PEGBOARD_TEST_BROWSER=fork:<앱>`)에서는 데몬이 포크를 `--remote-debugging-pipe --pegboard-no-daemon --use-mock-keychain`으로 띄우고 브리지는 `Pegboard` 도메인 판을 쓴다. 포크에서만 도는 시험이 있다: `e2e_domain`(도메인, 확인 창의 도메인 검사, 에이전트 창 표시와 숨기기), `e2e_branding`(제품 이름, 로그인·비밀번호 기본값), `e2e_confirm`의 확인 창 시험(순정에서는 API 구독자가 답하는 시험만 돌고, 답할 곳이 없어야 하는 시험은 순정 전용이다), `e2e_bootstrap`(앱이 데몬을 띄우고 다시 띄우고 끈다. `package-dev.sh`로 만든 앱을 `PEGBOARD_TEST_APP`에 준다), `e2e_browser`의 `hosted_start_closes_leftover_agent_tabs`. 순정 구성에서는 건너뛴다. 전체 실행 뒤에는 시험이 남긴 agent-browser 데몬이 남을 수 있다. `pkill -f` 로 한꺼번에 끄지 않는다(다른 워크트리의 것도 꺼진다). 시험 전에 `pgrep -f "$PWD/vendor/agent-browser/agent-browser"` 의 PID 를 적어 두고, 끝난 뒤 같은 명령에 새로 나온 PID 만 `kill` 한다. `remote-test.sh` 는 스스로 이렇게 정리한다.
