@@ -751,6 +751,12 @@ impl Human {
     /// Call right after `browser start`, before any session exists: the browser's only page
     /// is then the human's.
     pub fn attach(home: &Home) -> Human {
+        Human::attach_beside(home, &[])
+    }
+
+    /// `attach` while sessions exist: `agent_tabs` are their tabs. The profiles those are in
+    /// are the agent's, with every tab there; the one page left is the human's.
+    pub fn attach_beside(home: &Home, agent_tabs: &[String]) -> Human {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let port_file = home.path().join("chrome/DevToolsActivePort");
         let text = std::fs::read_to_string(&port_file).expect("DevToolsActivePort");
@@ -761,9 +767,15 @@ impl Human {
                 "ws://127.0.0.1:{port}{path}"
             )))
             .unwrap();
-        let pages = rt
+        let mut pages = rt
             .block_on(pegboard_core::cdp::page_targets(&conn))
             .unwrap();
+        let agent_contexts: Vec<_> = pages
+            .iter()
+            .filter(|t| agent_tabs.contains(&t.target_id))
+            .map(|t| t.browser_context_id.clone())
+            .collect();
+        pages.retain(|t| !agent_contexts.contains(&t.browser_context_id));
         assert_eq!(
             pages.len(),
             1,

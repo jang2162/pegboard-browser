@@ -1323,7 +1323,7 @@ fn remote_origin_prefixes_the_tab_group_title_and_files_get_needs_the_token() {
 
 /// The title of a tab group as Chrome reports it (through the bridge's worker, test-only).
 fn tab_group_title(home: &Home, targets: &[String], group: i64) -> Option<String> {
-    let human = Human::attach(home);
+    let human = Human::attach_beside(home, targets);
     let ctx = human
         .pages()
         .into_iter()
