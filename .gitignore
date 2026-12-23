@@ -27,6 +27,7 @@ __pycache__/
 /.ruler/base/override.md
 /.ruler/browser/99-reference.md
 /.ruler/container-deploy/99-reference.md
+/.ruler/develma-ui/99-reference.md
 /.ruler/guideline.md
 /.ruler/public-docs/99-reference.md
 /.ruler/ruler.toml
@@ -70,6 +71,11 @@ __pycache__/
 /docs/guideline/container-deploy/01-environment.md
 /docs/guideline/container-deploy/02-override.md
 /docs/guideline/container-deploy/03-komodo.md
+/docs/guideline/develma-ui/00-screens.md
+/docs/guideline/develma-ui/01-setup-upgrade.md
+/docs/guideline/develma-ui/02-missing.md
+/docs/guideline/develma-ui/03-verify.md
+/docs/guideline/develma-ui/SETUP.md
 /docs/guideline/public-docs/00-readme.md
 /docs/guideline/public-docs/01-images.md
 /docs/guideline/public-docs/02-manual.md
