@@ -1,0 +1,7 @@
+# Its own workspace: nothing above this directory is a Node project.
+packages: []
+# No package's install script runs (esbuild's is only a check of its own binary).
+onlyBuiltDependencies: []
+ignoredBuiltDependencies:
+  - esbuild
+saveExact: true

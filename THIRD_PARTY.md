@@ -44,3 +44,18 @@
 | `chacha20poly1305` | 0.11 | Apache-2.0 OR MIT | 동기화 설정 덩어리(XChaCha20-Poly1305, 무작위 24바이트 논스) | RustCrypto. 크레이트 README: NCC Group 감사 한 번, 큰 발견 없음(옛 판) |
 
 계획은 "MIT/Apache-2.0만"이라 했지만 dalek 계열(`curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`)과 `subtle`은 BSD-3-Clause다. `snow`와 `spake2`가 이미 `curve25519-dalek`에 기대므로 피할 길이 없고, BSD-3-Clause는 고지만 남기면 되는 허용형이라 받아들였다.
+
+## `chrome://pegboard` 의 React 화면 (시험판, 기본 꺼짐)
+
+`browser/pegboard/webui/resources/react/` 의 `ui_vendor.js` 와 `pilot.css` 에 아래 패키지의 코드가 묶여 있다. 판은 `browser/webui/pnpm-lock.yaml` 이 고정하고, 라이선스 전문은 같은 폴더의 `NOTICES.txt` 에 있다(빌드가 만든다). GN 인자 `pegboard_react_ui` 를 켜지 않은 앱에는 들어가지 않는다.
+
+| 패키지 | 판 | 라이선스 |
+|---|---|---|
+| `react`, `react-dom`(HTML 문자열을 다루는 코드를 뺐다: `browser/webui/build.mjs`) | 19.3.1 | MIT |
+| `scheduler` | 0.28.0 | MIT |
+| `@develma/ui`(아이콘은 lucide, ISC) | 0.9.0 | MIT |
+| `react-aria`, `react-aria-components`, `react-stately` | 3.54.0, 1.23.0, 3.52.0 | Apache-2.0 |
+| `cva` | 1.0.0-beta.12 | Apache-2.0 |
+| `clsx`, `tailwind-merge` | 2.1.1, 3.7.3 | MIT |
+
+`pilot.css` 는 Tailwind CSS 4.3.5(MIT)가 만든 규칙을 담고 있다. 빌드와 시험에만 쓰는 것은 `esbuild`, `typescript`, `@playwright/test` 다.

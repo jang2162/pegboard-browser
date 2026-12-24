@@ -1,0 +1,45 @@
+/* The page's own rules go under @develma/ui's: an unlayered `button { … }` would win over
+   every part. app.css itself is not changed. */
+@import url("./app.css") layer(legacy);
+@import "@develma/ui/styles.css";
+@import "./brand.css";
+
+/* The shell and the views app.js still draws take the same colours (tokens.css' names). What
+   @develma/ui has no name for (--denied, --human, --screen) stays as tokens.css sets it. */
+:root {
+  --bg: var(--ui-bg);
+  --panel: var(--ui-card);
+  --text: var(--ui-fg);
+  --muted: var(--ui-muted);
+  --line: var(--ui-border);
+  --control-line: var(--ui-control);
+  --accent: var(--ui-accent);
+  --accent-text: var(--ui-accent-text);
+  --failed: var(--ui-danger-text);
+}
+
+/* Places only: sizes, colours and corners are the parts'. */
+@layer components {
+  .pilot-settings { display: flex; flex-direction: column; gap: 32px; max-width: 880px; }
+  .pilot-part { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; border: 0; }
+  .pilot-part p { margin: 0; }
+  .pilot-fields { display: flex; flex-direction: column; gap: 16px; }
+  .pilot-block { padding: 12px var(--ui-px); }
+  .pilot-add { display: flex; gap: 8px; padding: 12px var(--ui-px); }
+  .pilot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pilot-slot { display: inline-flex; }
+
+  .confirm { margin: 8px 0; }
+  /* A request of another machine stands apart. */
+  .confirm[data-remote] { position: relative; overflow: hidden; border-radius: var(--ui-radius-lg); }
+  .confirm[data-remote]::before {
+    content: ""; position: absolute; inset: 0 auto 0 0; z-index: 1; width: 3px; background: var(--ui-accent);
+  }
+  .confirm p { margin: 0; }
+  .confirm .sentence { margin: 8px 0; }
+  .confirm .id, .confirm .relay-id { font-family: var(--ui-font-mono); }
+  .confirm .left { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .confirm .pilot-actions { margin-top: 12px; }
+  .pilot-term { display: block; max-width: 10em; overflow-wrap: anywhere; }
+  .pilot-value { overflow-wrap: anywhere; word-break: normal; }
+}

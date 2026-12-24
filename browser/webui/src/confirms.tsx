@@ -1,0 +1,100 @@
+// The waiting confirmations' cards. Every text of an agent or a remote machine goes through the
+// page's own escaping (kit.plain, kit.nameText) and in as a text node: the bundle has no way to
+// parse HTML (build.mjs takes React's out), and the page's Trusted Types allow none.
+import {Card, CardBody, DescriptionItem, DescriptionList, Heading, Text} from '@develma/ui';
+import {useEffect, useState} from 'react';
+import type {Confirmation, Kit} from './kit.ts';
+import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
+
+function TimeLeft({kit, expiresAt}: {kit: Kit; expiresAt: string}) {
+  const [left, setLeft] = useState(() => kit.secondsLeft(expiresAt));
+  useEffect(() => {
+    const t = setInterval(() => setLeft(kit.secondsLeft(expiresAt)), 100);
+    return () => clearInterval(t);
+  }, [kit, expiresAt]);
+  return (
+    <Text color="muted" className="left">
+      {left === null ? '' : left > 0 ? ` · ${left}초 남음` : ' · 시간 끝'}
+    </Text>
+  );
+}
+
+function ConfirmCard({kit, c}: {kit: Kit; c: Confirmation}) {
+  const {plain, nameText} = kit;
+  const {ref, ready, steady} = useSteady(kit);
+  const remote = c.remote && typeof c.remote === 'object' ? c.remote : null;
+  const answer = (a: string) => () => {
+    kit
+      .request(remote ? 'remote.confirm.respond' : 'confirmations.respond', {
+        confirmId: c.confirmId,
+        answer: a,
+      })
+      .then(() => kit.say('답했습니다'))
+      .catch((e) => kit.say(kit.errorText(e), true));
+  };
+  return (
+    <article
+      ref={ref}
+      className="confirm"
+      data-confirm={String(c.confirmId)}
+      data-remote={remote ? String(remote.relay) : undefined}
+      data-ready={ready ? 'true' : 'false'}
+      aria-label={
+        (remote ? `원격 ${nameText(remote.relayName, 61)} (${plain(remote.relay, 18)})의 ` : '') +
+        `기다리는 확인, 세션 ${plain(c.sessionId, 64)}`
+      }
+    >
+      <Card>
+        <CardBody>
+          {/* A remote one says first which relay asks, by its name and its member ID. */}
+          {remote && (
+            <Text as="p" color="primary" weight="bold" className="remote-head">
+              {`원격: ${nameText(remote.relayName, 61)} `}
+              <span className="relay-id">{`(${plain(remote.relay, 18)})`}</span>
+            </Text>
+          )}
+          {/* What the daemon knows first; the name an agent chose after, on its own line. */}
+          <Heading level={3} size="title" className="card-head">
+            {'세션 '}
+            <span className="id">{plain(c.sessionId, 64)}</span>
+            <span className="meta">{` · 프로필 ${plain(c.profile, 60)}`}</span>
+            <TimeLeft kit={kit} expiresAt={c.expiresAt} />
+          </Heading>
+          <Text as="p" color="muted" className="name">
+            {`에이전트가 붙인 이름: «${plain(c.sessionName)}»`}
+          </Text>
+          <Text as="p" weight="semibold" className="sentence">
+            {kit.confirmSentence(c)}
+          </Text>
+          <DescriptionList>
+            {(c.details || []).map((d, i) => (
+              <DescriptionItem key={i} term={<span className="pilot-term">{plain(d.label, 40)}</span>}>
+                <span className="pilot-value">{kit.detailText(d)}</span>
+              </DescriptionItem>
+            ))}
+          </DescriptionList>
+          {/* The same weight for each answer, 거부 first: it is where Tab comes first. */}
+          <SteadyPart value={steady}>
+            <div className="pilot-actions">
+              <SteadyButton answer="deny" onPress={answer('deny')}>
+                거부
+              </SteadyButton>
+              <SteadyButton answer="approve" onPress={answer('approve')}>
+                허용
+              </SteadyButton>
+              {c.offerAllowForSession && (
+                <SteadyButton answer="allowForSession" onPress={answer('allowForSession')}>
+                  이 세션에서 계속 허용
+                </SteadyButton>
+              )}
+            </div>
+          </SteadyPart>
+        </CardBody>
+      </Card>
+    </article>
+  );
+}
+
+export function Confirms({kit, list}: {kit: Kit; list: [string, Confirmation][]}) {
+  return list.map(([key, c]) => <ConfirmCard key={key} kit={kit} c={c} />);
+}

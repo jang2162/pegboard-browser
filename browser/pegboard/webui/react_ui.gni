@@ -1,0 +1,7 @@
+declare_args() {
+  # Whether chrome://pegboard draws its settings view and its confirmation cards
+  # with React and @develma/ui (the pilot;
+  # docs/plans/2026-12-24-react-ui-design.md). With false the page has none of
+  # it: no React code is in the binary, and resources/app.js draws every view.
+  pegboard_react_ui = false
+}

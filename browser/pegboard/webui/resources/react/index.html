@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko" data-ui-density="regular" data-ui-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta id="react-aria-pressable-style">
+<title>Pegboard</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/pilot.css">
+</head>
+<body class="ui-root">
+<header id="top">
+  <span id="brand">Pegboard</span>
+  <span id="status" aria-live="polite"></span>
+</header>
+<p id="banner" role="alert" hidden></p>
+<p id="captured" role="alert" hidden></p>
+<div id="layout">
+  <nav id="nav" aria-label="Pegboard"></nav>
+  <div id="content">
+    <p id="notice" role="status" hidden></p>
+    <main id="app"></main>
+  </div>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -4,6 +4,8 @@
 # daemon; //pegboard/devtools calls it), and its resources, embedded as a C++
 # header by embed_resources.py (no grit, no pak).
 
+import("//pegboard/webui/react_ui.gni")
+
 action("resources") {
   visibility = [ ":*" ]
   script = "embed_resources.py"
@@ -12,12 +14,28 @@ action("resources") {
     "resources/app.css",
     "resources/app.js",
     "resources/devices.js",
-    "resources/index.html",
     "resources/remote.js",
     "resources/remote_screen.js",
     "resources/replay_view.js",
     "resources/tokens.css",
   ]
+
+  # A resource is served by its base name, so react/ replaces the same name. Its
+  # files are built from browser/webui of the Pegboard repository and committed:
+  # this build runs no Node.
+  if (pegboard_react_ui) {
+    inputs += [
+      "resources/react/index.html",
+      "resources/react/pilot.css",
+      "resources/react/pilot.js",
+      "resources/react/ui_vendor.js",
+    ]
+  } else {
+    inputs += [
+      "resources/index.html",
+      "resources/pilot.js",
+    ]
+  }
   outputs = [ "$target_gen_dir/resources.h" ]
   args = [ rebase_path(outputs[0], root_build_dir) ] +
          rebase_path(inputs, root_build_dir)

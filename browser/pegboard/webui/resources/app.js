@@ -10,6 +10,7 @@
 import {addWebUiListener, sendWithPromise} from 'chrome://resources/js/cr.js';
 import ReplayView from '/replay_view.js';
 import {renderDevices} from '/devices.js';
+import {pilot} from '/pilot.js';
 import {remoteGroups, renderRemoteSession, RELAY_ID, SESSION_ID} from '/remote.js';
 
 // ---- words ----
@@ -230,7 +231,7 @@ function retryLater(e) {
   if (!e || !RETRYABLE.includes(e.code) || retryTimer) return;
   retryTimer = setTimeout(() => {
     retryTimer = null;
-    if (state.connected && !state.captured) render();
+    if (state.connected && !state.captured) render(true);
   }, retryDelay);
   retryDelay = Math.min(retryDelay * 2, RETRY_MOST);
 }
@@ -332,6 +333,7 @@ function route(moveFocus) {
   routeSeq++;
   if (location.pathname !== routedPath) {
     routedPath = location.pathname;
+    if (pilot) pilot.leave();
     $('app').replaceChildren(el('p', 'muted', '읽는 중…'));
   }
   const r = parsePath(location.pathname);
@@ -367,7 +369,8 @@ function route(moveFocus) {
 
 // ---- views ----
 
-function render() {
+// (`unasked`: a notice or a timer has the view read again, not the person.)
+function render(unasked) {
   // Nothing is shown while the daemon is away or the tab is being captured.
   if (!state.connected || state.captured) {
     if (state.live) {
@@ -387,7 +390,7 @@ function render() {
   if (state.view === 'confirmations') return renderConfirmations(main);
   if (state.view === 'devices') return renderDevices(page, main);
   if (state.view === 'remote') return renderRemoteSession(page, main, state.browser, state.sessionId);
-  return renderSettings(main);
+  return renderSettings(main, unasked);
 }
 
 // The account's remote browsers (remote.browsers), read again for each view that shows them.
@@ -537,7 +540,7 @@ function renderUnlessEditing() {
     state.held = true;
     return;
   }
-  render();
+  render(true);
 }
 
 // Marks `part` as changed and not saved when a field in it changes.
@@ -636,6 +639,10 @@ function confirmCard(c) {
 function fillConfirms(pending, remotePending) {
   const all = [...pending, ...(state.remote && state.remote.noAccount ? [] : remotePending || [])];
   const keyOf = (c) => (c.remote ? 'r:' : 'l:') + String(c.confirmId);
+  if (pilot) {
+    pilot.confirms(kit, confirmBox, all.map((c) => [keyOf(c), c]));
+    return all.length;
+  }
   const ids = new Set(all.map(keyOf));
   for (const [id, e] of cards) {
     if (!ids.has(id)) {
@@ -698,7 +705,7 @@ function tickConfirms() {
   const now = performance.now();
   if (state.held && !holdsEdits()) {
     state.held = false;
-    if (state.connected && !state.captured) render();
+    if (state.connected && !state.captured) render(true);
   }
   // A part read again replaced its old one: the old one's entry goes.
   for (const [card, e] of steadies) {
@@ -1380,7 +1387,18 @@ async function syncSection(remote) {
   return tracksEdits(box);
 }
 
-async function renderSettings(main) {
+// The synced settings for the pilot's settings view: {got}, or {error} when they could not
+// be read (as syncSection).
+async function readSync() {
+  try {
+    return {got: await request('settings.sync.get')};
+  } catch (e) {
+    if (e && e.code === 'being_captured') throw e;
+    return {error: e};
+  }
+}
+
+async function renderSettings(main, unasked) {
   const seq = routeSeq;
   try {
     const [s, o, lp, remote] = await Promise.all([
@@ -1392,6 +1410,17 @@ async function renderSettings(main) {
       loadRemote(),
     ]);
     if (state.view !== 'settings') return;
+    if (pilot) {
+      const sync = remote.noAccount ? null : await readSync();
+      if (state.view !== 'settings') return;
+      // An edit that began while this was read is not wiped either.
+      if (unasked && holdsEdits()) {
+        state.held = true;
+        return;
+      }
+      pilot.settings(kit, main, {s, o, lp, remote, sync});
+      return;
+    }
     const rec = s.recording || {};
     // "이 기기": this machine's config.toml (3-3 recording settings and [policy]).
     const form = tracksEdits(el('section', 'settings'));
@@ -1532,6 +1561,14 @@ const page = {
     if (state.refresh) clearInterval(state.refresh);
     state.refresh = setInterval(fn, ms);
   },
+};
+
+// What the React pilot (/pilot.js; null unless the build turns it on, react_ui.gni) uses of
+// this page: the words, the escaping and the requests stay here, one copy for both.
+const kit = {
+  plain, nameText, clock, bytes, word, classWord, request, say, errorText, errorWithMessage,
+  saveError, secondsLeft, confirmSentence, detailText, takesPress, render, RELAY_ID, CLASS_WORD, VERDICT_WORD,
+  ALL_CLASSES, CONFIRM_CLASSES, EXTRAS, EXTRA_WORD, POLICY_FLAGS,
 };
 
 build();
