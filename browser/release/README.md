@@ -54,12 +54,13 @@
 
 ## 릴리스 내기
 
-명령과 단계, 다시 하기는 [../README.md](../README.md) "릴리스 (`release.sh`)". 순서: 아래 「내기 전에 볼 것」 → `preflight`를 터미널에서 → `release.sh canary <N>`(떼어 돌림) → 실제 기기에서 업데이트 확인 → `release.sh stable <N>`. 낸 릴리스는 공개 저장소에 영구히 남는다.
+명령과 단계, 다시 하기는 [../README.md](../README.md) "릴리스 (`release.sh`)". 순서: **시험 기기에서 볼 것 끝내기**(아래 목록의 첫 항목. Chromium 빌드가 들어 몇 시간 걸린다) → 아래 「내기 전에 볼 것」의 나머지 → `preflight`를 터미널에서 → `release.sh canary <N>`(떼어 돌림) → 실제 기기에서 업데이트 확인 → `release.sh stable <N>`. 낸 릴리스는 공개 저장소에 영구히 남는다.
 
 ### 내기 전에 볼 것
 
 확인하지 못한 항목은 체크하지 않고 남은 일로 보고한다.
 
+- [ ] [웹 화면 설계](../../docs/plans/2026-12-24-react-ui-design.md)의 「다음 릴리스 전에 시험 기기에서 볼 것」 표(「고친 시험」 절 안)를 모두 끝냈다. 돌릴 명령은 바로 위의 「시험 기기에서 한 번에 돌릴 것」에 있다. **C++ 확인 창의 틈은 아직 고치지 않았으므로 먼저 고친다.** 끝나지 않았으면 릴리스하지 않는다
 - [ ] `CHANGELOG.md`에 이번 버전이 있다
 - [ ] `README.md`의 한 줄 설명이 저장소 About과 같다
 - [ ] `README.md`와 `docs/manual/en/`의 변경이 `README.ko.md`와 `docs/manual/ko/`에도 있다
