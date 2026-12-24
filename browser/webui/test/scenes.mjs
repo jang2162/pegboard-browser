@@ -147,7 +147,7 @@ async function visit(browser, port, s) {
   page.on('console', (m) => m.type() === 'error' && !/^Unrecognized/.test(m.text()) && errors.push(m.text()));
   await page.clock.setFixedTime(new Date('2026-12-22T02:00:00Z'));
   await page.addInitScript(`window.__setup = (w, fx) => { ${s.setup || ''} }`);
-  await page.goto(`http://127.0.0.1:${port}${s.path}`);
+  await page.goto(`http://127.0.0.1:${port}${s.path}`, {waitUntil: 'domcontentloaded'});
   await page.waitForTimeout(s.wait ?? settled);
   if (s.act) await s.act(page);
   await page.waitForTimeout(s.act ? settled : 0);
