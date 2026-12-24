@@ -51,7 +51,8 @@ mod react {
     pub const HTML: &str =
         include_str!("../../../../../browser/pegboard/webui/resources/react/replay.html");
     /// The page's own scripts and styles, by name.
-    pub const ASSETS: [(&str, &str); 3] = [
+    // (A static: a const would be in the binary once for each use.)
+    pub static ASSETS: [(&str, &str); 3] = [
         (
             "replay.js",
             include_str!("../../../../../browser/pegboard/webui/resources/react/replay.js"),
@@ -69,9 +70,9 @@ mod react {
 
 /// The page a link opens, and what it asks for beside the files of `route`.
 #[cfg(feature = "react-replay")]
-const PAGE: (&str, &[(&str, &str)]) = (react::HTML, &react::ASSETS);
+static PAGE: (&str, &[(&str, &str)]) = (react::HTML, &react::ASSETS);
 #[cfg(not(feature = "react-replay"))]
-const PAGE: (&str, &[(&str, &str)]) = (INDEX_HTML, &[]);
+static PAGE: (&str, &[(&str, &str)]) = (INDEX_HTML, &[]);
 
 /// Sent with every answer.
 /// Trusted types with no policy: no string ever becomes HTML or script (3-3 review).
