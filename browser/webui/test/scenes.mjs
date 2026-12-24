@@ -17,6 +17,15 @@ const press = (sel) => async (p) => {
   await p.waitForTimeout(300);
 };
 const settled = 1400;
+const OFFICE = 'r_' + 'c'.repeat(16);
+const DETAIL = '/recordings/r_aaaaaaaa';
+const detail = (change) => ({path: DETAIL, setup: `const m = fx.fixtures()['recordings.get'](); ${change} w.answers['recordings.get'] = () => m;`});
+// (The live screen counts its images: `moving`.)
+const remote = (setup) => ({path: `/remote/${OFFICE}/s_rmt2abcd`, moving: true, setup});
+const levels = `const r = fx.fixtures()['remote.browsers'], b = r.browsers; w.answers['remote.browsers'] = r;`;
+const FULL = `${levels} b[0].levels.push('screen.input'); const t = fx.fixtures()['remote.sessions'];
+  t.sessions[0].targets = ['A'.repeat(32), 'B'.repeat(32)]; w.answers['remote.sessions'] = t;`;
+const control = (p) => p.getByRole('button', {name: '조작', exact: true}).click();
 
 const SCENES = {
   now: {path: '/', dark: true, mobile: true},
@@ -58,21 +67,67 @@ const SCENES = {
   'notice-error': {path: '/', setup: `${none} w.answers['sessions.close'] = ${err('timeout')};`, act: (p) => p.getByRole('button', {name: '세션 닫기'}).first().click()},
   'banner-disconnected': {path: '/', setup: 'w.connected = false;'},
   'banner-captured': {path: '/', setup: 'w.captured = true;'},
-  recordings: {path: '/recordings'},
-  'remote-session': {path: '/remote/r_cccccccccccccccc/s_rmt2abcd', dark: true, mobile: true, moving: true, setup: `
-    const o = fx.fixtures(); o['remote.browsers'].browsers[0].levels.push('screen.input');
-    w.answers['remote.browsers'] = o['remote.browsers'];
-    o['remote.sessions'].sessions[0].targets = ['A'.repeat(32), 'B'.repeat(32)];
-    w.answers['remote.sessions'] = o['remote.sessions'];`},
-  'remote-session-gone': {path: '/remote/r_cccccccccccccccc/s_gone2345'},
-  'remote-session-error': {path: '/remote/r_cccccccccccccccc/s_rmt2abcd', setup: `w.answers['remote.sessions'] = ${err('offline')};`},
-  recording: {path: '/recordings/r_aaaaaaaa', dark: true, mobile: true},
-  'recording-remote': {path: '/recordings/r_cccccccccccccccc/r_aaaaaaaa'},
-  'recording-error': {path: '/recordings/r_aaaaaaaa', setup: `w.answers['recordings.get'] = ${err('not_found')};`},
-  'recording-delete-armed': {path: '/recordings/r_aaaaaaaa', act: (p) => p.locator('#delete').click()},
-  replay: {path: '/replay/ok/', dark: true, mobile: true},
-  'replay-ended': {path: '/replay/gone/'},
+  recordings: {path: '/recordings', dark: true, mobile: true},
+  'recordings-empty': {path: '/recordings', setup: `w.answers['recordings.list'] = {recordings: [], totalBytes: 0, keptBytes: 0};`},
+  'recordings-error': {path: '/recordings', setup: `w.answers['recordings.list'] = ${err('timeout')};`},
+  'recordings-loading': {path: '/recordings', setup: `w.hold.add('recordings.list');`},
+  'recordings-filtered': {path: '/recordings', act: (p) => p.getByText('실패만', {exact: true}).click()},
+  'recordings-kept': {path: '/recordings', act: (p) => p.getByText('keep만', {exact: true}).click()},
+  'recordings-remote': {path: '/recordings', act: async (p) => {
+    const b = p.locator(`button[data-browser="${OFFICE}"]`);
+    if (await b.count()) await b.click();
+    else await p.getByLabel('브라우저', {exact: true}).selectOption(OFFICE);
+  }},
+  'recordings-search-empty': {path: '/recordings', act: (p) => p.getByRole('searchbox').fill('없는 이름')},
+  'remote-session': {...remote(FULL), dark: true, mobile: true},
+  'remote-session-control': {...remote(FULL), act: control},
+  'remote-session-control-error': {...remote(`${FULL} w.answers['remote.screen.control'] = ${err('timeout')};`), act: control},
+  'remote-session-ended': {...remote(FULL), act: async (p) => {
+    await control(p);
+    await p.evaluate(() => window.__world.fire('pegboard-control'));
+  }},
+  'remote-session-opening': remote(`${FULL} w.hold.add('remote.screen.open');`),
+  'remote-session-screen-error': remote(`${FULL} w.answers['remote.screen.open'] = ${err('busy')};`),
+  'remote-session-view-only': remote(),
+  'remote-session-no-screen': remote(`${levels} b[0].levels = ['use', 'recording.read'];`),
+  'remote-session-loading': remote(`w.hold.add('remote.sessions');`),
+  'remote-session-no-relay': {path: `/remote/r_${'z'.repeat(16)}/s_rmt2abcd`},
+  'remote-session-gone': {path: `/remote/${OFFICE}/s_gone2345`},
+  'remote-session-error': remote(`w.answers['remote.sessions'] = ${err('offline')};`),
+  'recording-detail': {path: DETAIL, dark: true, mobile: true},
+  'recording-detail-after': {path: DETAIL, act: (p) => p.getByRole('button', {name: '직후 ▶'}).click()},
+  'recording-detail-capped': detail(`m.manifest.screen = 'capped';`),
+  'recording-detail-empty': detail(`m.actions = []; m.views = []; m.incidents = []; m.visits = [];`),
+  'recording-detail-error': {path: DETAIL, setup: `w.answers['recordings.get'] = ${err('not_found')};`},
+  'recording-detail-kept': detail(`m.manifest.keep = true;`),
+  'recording-detail-loading': {path: DETAIL, setup: `w.hold.add('recordings.get');`},
+  'recording-detail-no-frame': detail(`m.views[1].tabs['1'.repeat(32)].before = {kind: 'missing'};`),
+  'recording-detail-pruned': detail(`m.manifest.screen = 'pruned'; for (const v of m.views) v.tabs['1'.repeat(32)].before = {kind: 'pruned'};`),
+  'recording-detail-remote': {path: `/recordings/${OFFICE}/r_aaaaaaaa`},
+  'recording-detail-running': detail(`m.manifest.endedAt = null;`),
+  'recording-detail-screen-off': {path: DETAIL, act: (p) => p.locator('[aria-label="동작 목록"] [data-seq="11"]').click()},
+  'recording-detail-visits': {path: DETAIL, act: at('.visits')},
+  'recording-extras': {path: DETAIL, act: (p) => p.getByText('네트워크 · 콘솔 (이 동작 전후)').click()},
+  'recording-mark-list': {path: DETAIL, act: (p) => p.locator('#timeline .mark.more').click()},
+  'recording-delete-armed': {path: DETAIL, act: (p) => p.locator('#delete').click()},
+  'replay-page': {path: '/replay/ok/', dark: true, mobile: true},
+  'replay-page-loading': {path: '/replay/slow/'},
+  'replay-page-expired': {path: '/replay/gone/'},
   devices: {path: '/devices', setup: none, dark: true, mobile: true},
+  'devices-bottom': {path: '/devices', act: (p) => p.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))},
+  'devices-loading': {path: '/devices', setup: `w.hold.add('account.members');`},
+  'devices-error': {path: '/devices', setup: `w.answers['account.members'] = ${err('timeout')};`},
+  'devices-no-account': {path: '/devices', setup: `w.answers['account.members'] = ${err('no_account')};`},
+  'devices-read-only': {path: '/devices', setup: `const a = fx.fixtures()['account.members']; a.manages = []; w.answers['account.members'] = a;`},
+  'devices-audit': {path: '/devices', setup: `w.answers['account.audit'] = {events: [
+    {ts: '2026-12-22T01:00:00Z', event: 'session.open', via: 'relay', deviceName: 'laptop', method: 'open', outcome: 'ok', sessionId: 's_rmt2abcd'},
+    {ts: '2026-12-22T01:05:00Z', event: 'confirm', deviceName: 'laptop', outcome: 'approved', confirmId: 'c3'}]};`, act: press('button[data-audit]')},
+  'devices-audit-empty': {path: '/devices', setup: `w.answers['account.audit'] = {events: []};`, act: press('button[data-audit]')},
+  'devices-grant-danger': {path: '/devices', act: (p) => p.locator('[data-device] select').last().selectOption('credential.provide')},
+  'devices-remove-armed': {path: '/devices', act: press('button[data-change="remove"]')},
+  'devices-rename': {path: '/devices', act: press('button[data-change="rename-open"]')},
+  'devices-waiting': {path: '/devices', setup: `w.hold.add('account.ungrant');`, act: press('button[data-change="ungrant"]')},
+  'devices-denied': {path: '/devices', setup: `w.answers['account.ungrant'] = ${err('denied')};`, act: press('button[data-change="ungrant"]')},
 };
 
 const variants = () =>

@@ -705,7 +705,7 @@ function Devices({ kit, account, nth }) {
 }
 
 // src/recording.tsx
-import { Badge as Badge3, Button as Button4, Card as Card4, Heading as Heading5, List as List4, ListItem as ListItem4, Text as Text5 } from "./ui_vendor.js";
+import { Badge as Badge3, Button as Button4, Card as Card4, EmptyState as EmptyState3, Heading as Heading5, List as List4, ListItem as ListItem4, Text as Text5 } from "./ui_vendor.js";
 import { useEffect as useEffect4, useRef as useRef6, useState as useState7 } from "./ui_vendor.js";
 
 // src/replay.tsx
@@ -1085,7 +1085,7 @@ function Visits({ kit, model, near }) {
   const label = new Map((model.tabInfo || []).map((t) => [t.targetId, t.label]));
   return /* @__PURE__ */ jsxs6("section", { className: "visits pilot-stack", children: [
     /* @__PURE__ */ jsx7(Heading5, { level: 2, size: "title", children: "방문한 페이지" }),
-    /* @__PURE__ */ jsx7(Card4, { children: /* @__PURE__ */ jsx7(List4, { divider: true, wrap: true, emptyState: "없음", children: model.visits?.length ? model.visits.map((v, i) => {
+    /* @__PURE__ */ jsx7(Card4, { children: /* @__PURE__ */ jsx7(List4, { divider: true, wrap: true, emptyState: /* @__PURE__ */ jsx7(EmptyState3, { size: "sm", title: "방문한 페이지가 없습니다" }), children: model.visits?.length ? model.visits.map((v, i) => {
       const shown = kit.plain(v.url, 2e3);
       const same = shown === String(v.url);
       return /* @__PURE__ */ jsx7(
@@ -1188,9 +1188,10 @@ function Recording({ kit, id, browser }) {
     /* @__PURE__ */ jsxs6("div", { className: "pilot-actions detail-head", children: [
       /* @__PURE__ */ jsx7(Button4, { color: "neutral", onClick: () => kit.go("recordings"), children: "← 기록" }),
       local ? /* @__PURE__ */ jsx7(Changes, { kit, id, model }) : /* @__PURE__ */ jsx7(Text5, { color: "muted", className: "pilot-beside", children: `원격 녹화 (${kit.plain(browser, 18)}) · 원격에 남고 이 기기에 저장하지 않습니다` }),
-      running && /* @__PURE__ */ jsx7(Badge3, { color: "info", children: "진행 중" })
+      running && /* @__PURE__ */ jsx7(Badge3, { color: "info", className: "pilot-beside", children: "진행 중" })
     ] }),
     /* @__PURE__ */ jsx7(ReplayHead, { model }),
+    !model && !error && /* @__PURE__ */ jsx7(Loading, {}),
     !!error && /* @__PURE__ */ jsx7(Failed, { text: `녹화를 열 수 없습니다: ${kit.errorText(error)}`, again: () => void kit.again() }),
     /* @__PURE__ */ jsx7("div", { className: "replay-root", ref: setRoot, "data-running": model ? String(running) : void 0, children: model && root && /* @__PURE__ */ jsx7(
       ReplayView,

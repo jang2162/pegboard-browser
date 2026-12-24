@@ -4,6 +4,7 @@
 import {Alert} from '@develma/ui';
 import {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {Loading} from './lists.tsx';
 import {type Model, ReplayHead, ReplayView} from './replay.tsx';
 
 const ask = (method: string) => fetch('data', {method, cache: 'no-store', credentials: 'omit'});
@@ -33,6 +34,7 @@ function Page() {
         </Alert>
       )}
       <ReplayHead model={model} />
+      {!model && !failed && <Loading />}
       {model && !failed && (
         <ReplayView
           model={model}

@@ -1,9 +1,9 @@
 // One recording of the built-in page: its replay (replay.tsx), keep and delete, and the pages
 // visited. A remote browser's is read only: it stays there.
-import {Badge, Button, Card, Heading, List, ListItem, Text} from '@develma/ui';
+import {Badge, Button, Card, EmptyState, Heading, List, ListItem, Text} from '@develma/ui';
 import {useEffect, useRef, useState} from 'react';
 import type {Kit} from './kit.ts';
-import {Failed} from './lists.tsx';
+import {Failed, Loading} from './lists.tsx';
 import {type Model, type ReplayHandle, ReplayHead, ReplayView} from './replay.tsx';
 
 const BY: Record<string, string> = {command: '명령', human: '사람 개입', other: '그 밖'};
@@ -17,7 +17,7 @@ function Visits({kit, model, near}: {kit: Kit; model: Model; near: (ts: string) 
         방문한 페이지
       </Heading>
       <Card>
-        <List divider wrap emptyState="없음">
+        <List divider wrap emptyState={<EmptyState size="sm" title="방문한 페이지가 없습니다" />}>
           {model.visits?.length
             ? model.visits.map((v, i) => {
                 // Only what is shown is copied: an address with hidden characters (or cut) is not.
@@ -157,9 +157,14 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
             {`원격 녹화 (${kit.plain(browser, 18)}) · 원격에 남고 이 기기에 저장하지 않습니다`}
           </Text>
         )}
-        {running && <Badge color="info">진행 중</Badge>}
+        {running && (
+          <Badge color="info" className="pilot-beside">
+            진행 중
+          </Badge>
+        )}
       </div>
       <ReplayHead model={model} />
+      {!model && !error && <Loading />}
       {!!error && <Failed text={`녹화를 열 수 없습니다: ${kit.errorText(error)}`} again={() => void kit.again()} />}
       <div className="replay-root" ref={setRoot} data-running={model ? String(running) : undefined}>
         {model && root && (

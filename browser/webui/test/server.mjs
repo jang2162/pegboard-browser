@@ -79,11 +79,13 @@ export function serve(mode, port, root) {
     if (name === 'cr.js') body = readFileSync(join(HERE, 'daemon.js'));
     else if (name === 'fixtures.js' || name === 'model.js') body = readFileSync(join(HERE, name));
     else if (name.startsWith('replay/')) {
-      // /replay/<what the link opens>/: `gone` is a link that ended.
+      // /replay/<what the link opens>/: `gone` is a link that ended, `slow` one whose
+      // data does not come.
       const [, what, ...rest] = name.split('/');
       const asked = rest.join('/');
       policy = page.csp;
       type = asked.split('.').pop() || 'html';
+      if (asked === 'data' && what === 'slow') return;
       if (asked === 'data' && what !== 'gone') {
         body = JSON.stringify(what === 'evil' ? evilModel() : model());
         type = 'json';
