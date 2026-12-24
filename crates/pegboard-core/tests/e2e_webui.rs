@@ -2806,7 +2806,8 @@ async fn an_empty_history_says_so() {
         "(() => { const h = document.querySelector('.history'); \
            if (!h || !h.textContent.includes('아직 지난 결정이 없습니다')) return null; \
            const row = h.querySelector('tr.empty td'); \
-           return { span: row ? row.colSpan : 6, \
+           const table = h.querySelector('table') || h.closest('table'); \
+           return { span: table ? (row ? row.colSpan : null) : 6, \
                     wide: h.getBoundingClientRect().width >= h.parentElement.clientWidth - 1 }; })()",
     )
     .await;

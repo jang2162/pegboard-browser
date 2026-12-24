@@ -638,7 +638,12 @@ async fn remote_recordings_play_in_the_page() {
     // home-mac has no recording.read: not offered.
     assert!(!offers(&c, &s, HOME).await);
     pick_browser(&c, &s, OFFICE).await;
-    wait_for(&c, &s, "[data-browser]").await;
+    wait_for(
+        &c,
+        &s,
+        &format!("[data-recording][data-browser=\"{OFFICE}\"]"),
+    )
+    .await;
     assert_eq!(
         d.wait_asked("remote.recordings.list").await[0]["browser"],
         OFFICE
