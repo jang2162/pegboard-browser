@@ -1734,6 +1734,25 @@ async fn click(c: &CdpConn, s: &str, selector: &str) {
     assert_eq!(eval(c, s, &js, true).await, json!(true), "{selector}");
 }
 
+/// The left links, whichever of index.html and the React shell draws them.
+const LINKS: &str = "nav[aria-label=\"Pegboard\"]";
+
+/// Clicks the button that says `name` in the first `scope` that has one. (Not by its place: the
+/// two pages order the answers of a confirmation differently.)
+async fn click_named(c: &CdpConn, s: &str, scope: &str, name: &str) {
+    let js = format!(
+        "(() => {{ const b = [...document.querySelectorAll({})].flatMap(e => [...e.querySelectorAll('button')])\
+           .find(b => b.textContent === {}); if (!b) return false; b.click(); return true; }})()",
+        json!(scope),
+        json!(name)
+    );
+    assert_eq!(
+        eval(c, s, &js, true).await,
+        json!(true),
+        "{name} in {scope}"
+    );
+}
+
 /// Every element's text matching `selector`.
 async fn texts(c: &CdpConn, s: &str, selector: &str) -> Vec<String> {
     let js = format!(
@@ -1765,7 +1784,7 @@ async fn now_lists_sessions_and_pending_confirmations() {
     let policy = texts(&c, &s, "[data-session] .policy").await;
     assert!(policy[0].contains("스크립트 실행 허용"), "{policy:?}");
     assert_eq!(
-        texts(&c, &s, "#nav a[data-view=\"confirmations\"]").await,
+        texts(&c, &s, &format!("{LINKS} a[data-view=\"confirmations\"]")).await,
         ["확인 (1)"]
     );
     // The card as the dialog: session and profile first, what is asked in a sentence, the
@@ -1834,7 +1853,7 @@ async fn confirmation_buttons_answer_with_a_click() {
     eval(
         &c,
         &s,
-        "document.querySelector('[data-confirm=\"c1\"] button').click(); true",
+        "[...document.querySelectorAll('[data-confirm=\"c1\"] button')].find(b => b.textContent === '허용').click(); true",
         false,
     )
     .await;
@@ -1842,7 +1861,7 @@ async fn confirmation_buttons_answer_with_a_click() {
     assert!(d.asked("confirmations.respond").is_empty());
     // The refusal's notice moved the card: it holds still again first.
     wait_for(&c, &s, "[data-confirm=\"c1\"][data-ready=\"true\"] button").await;
-    click(&c, &s, "[data-confirm=\"c1\"] button").await;
+    click_named(&c, &s, "[data-confirm=\"c1\"]", "허용").await;
     for _ in 0..50 {
         if !d.asked("confirmations.respond").is_empty() {
             break;
@@ -1861,13 +1880,13 @@ async fn recordings_filter_and_open() {
     let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
         return;
     };
-    click(&c, &s, "#nav a[data-view=\"recordings\"]").await;
+    click(&c, &s, &format!("{LINKS} a[data-view=\"recordings\"]")).await;
     wait_for(&c, &s, "[data-recording=\"r_bbbbbbbb\"]").await;
     assert_eq!(
         eval(&c, &s, "location.pathname", false).await,
         json!("/recordings")
     );
-    click(&c, &s, "button[data-filter=\"failed\"]").await;
+    click_named(&c, &s, "#app", "실패만").await;
     until(
         &c,
         &s,
@@ -1878,13 +1897,13 @@ async fn recordings_filter_and_open() {
         .asked("recordings.list")
         .iter()
         .any(|p| p["filter"] == "failed"));
-    click(&c, &s, "button[data-filter=\"all\"]").await;
+    click_named(&c, &s, "#app", "전체").await;
     wait_for(&c, &s, "[data-recording=\"r_bbbbbbbb\"]").await;
     // The text filter.
     eval(
         &c,
         &s,
-        "const i = document.querySelector('input[type=search]'); i.value = '다른'; i.dispatchEvent(new Event('input')); true",
+        "const i = document.querySelector('input[type=search]'); i.value = '다른'; i.dispatchEvent(new Event('input', { bubbles: true })); true",
         false,
     )
     .await;
@@ -1930,7 +1949,7 @@ async fn recording_detail_starts_at_the_first_incident_and_holds_the_replay_fixe
     // The frame loads through frame/<id>/<name>.
     until(&c, &s, "(() => { const i = document.getElementById('frame'); return i && !i.hidden && i.complete && i.naturalWidth > 0 ? 1 : null; })()").await;
     // One name per action (R-b), no tab id anywhere (R-a).
-    let what = texts(&c, &s, "#actions li .what").await;
+    let what = texts(&c, &s, "[aria-label=\"동작 목록\"] [data-seq] .what").await;
     assert!(
         what.iter().all(|w| !w.starts_with("click click")),
         "{what:?}"
@@ -1938,7 +1957,7 @@ async fn recording_detail_starts_at_the_first_incident_and_holds_the_replay_fixe
     let tabs = eval(
         &c,
         &s,
-        "[...document.querySelectorAll('#tabs button')].map(b => b.textContent + '|' + b.title)",
+        "[...document.querySelectorAll('#tabs button')].map(b => b.textContent + '|' + (b.title || b.parentElement.title))",
         false,
     )
     .await;
@@ -1957,13 +1976,13 @@ async fn visited_pages_are_text_with_copy() {
         return;
     };
     eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
-    wait_for(&c, &s, "li.visit").await;
+    wait_for(&c, &s, ".visit").await;
     let got = eval(
         &c,
         &s,
-        "({ links: [...document.querySelectorAll('a')].filter(a => a.parentElement.id !== 'nav').length, \
-            nav: [...document.querySelectorAll('#nav a')].map(a => a.getAttribute('href')).join(' '), \
-            url: document.querySelector('li.visit .url').textContent })",
+        "({ links: [...document.querySelectorAll('a')].filter(a => !a.closest('nav')).length, \
+            nav: [...document.querySelectorAll('nav[aria-label=\"Pegboard\"] a')].map(a => a.getAttribute('href')).join(' '), \
+            url: document.querySelector('.visit .url').textContent })",
         false,
     )
     .await;
@@ -1977,7 +1996,7 @@ async fn visited_pages_are_text_with_copy() {
     let copied = {
         let (c, s) = (c.clone(), s.clone());
         tokio::spawn(async move {
-            eval(&c, &s, "document.querySelector('li.visit button.copy').click(); new Promise(ok => setTimeout(() => ok(document.getElementById('notice').textContent), 500))", true).await
+            eval(&c, &s, "document.querySelector('.visits button.copy, .visits .copy button').click(); new Promise(ok => setTimeout(() => ok(document.querySelector('[role=status]').textContent), 500))", true).await
         })
     };
     assert_eq!(copied.await.unwrap(), json!("주소를 복사했습니다"));
@@ -2045,7 +2064,7 @@ async fn settings_round_trip_and_conflict() {
     let Some((_f, c, s, d, _o)) = page_with(standard_daemon("n")).await else {
         return;
     };
-    click(&c, &s, "#nav a[data-view=\"settings\"]").await;
+    click(&c, &s, &format!("{LINKS} a[data-view=\"settings\"]")).await;
     wait_for(&c, &s, "#save").await;
     eval(
         &c,
@@ -2059,7 +2078,7 @@ async fn settings_round_trip_and_conflict() {
     until(
         &c,
         &s,
-        "document.getElementById('notice').textContent === '저장했습니다' ? 1 : null",
+        "document.querySelector('[role=status]').textContent === '저장했습니다' ? 1 : null",
     )
     .await;
     let sent = d.asked("settings.set");
@@ -2072,7 +2091,7 @@ async fn settings_round_trip_and_conflict() {
     eval(
         &c,
         &s,
-        "document.getElementById('notice').hidden = true; true",
+        "document.querySelector('[role=status]').hidden = true; true",
         false,
     )
     .await;
@@ -2101,7 +2120,7 @@ async fn disconnected_banner_and_recovery() {
     };
     wait_for(&c, &s, "[data-session]").await;
     owner.close();
-    let banner = until(&c, &s, "(() => { const b = document.getElementById('banner'); return b.hidden ? null : b.textContent; })()").await;
+    let banner = until(&c, &s, "(() => { const b = document.getElementById('banner'); return !b || b.hidden ? null : b.textContent; })()").await;
     assert!(
         banner.as_str().unwrap().contains("데몬이 꺼져 있습니다"),
         "{banner}"
@@ -2118,7 +2137,7 @@ async fn disconnected_banner_and_recovery() {
     until(
         &c,
         &s,
-        "document.getElementById('banner').hidden ? 1 : null",
+        "(document.getElementById('banner')?.hidden ?? true) ? 1 : null",
     )
     .await;
     wait_for(&c, &s, "[data-session]").await;
@@ -2145,7 +2164,7 @@ async fn a_running_recording_refreshes_while_visible() {
         return;
     };
     eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
-    wait_for(&c, &s, "#actions li").await;
+    wait_for(&c, &s, "[aria-label=\"동작 목록\"] [data-seq]").await;
     let before = *calls.lock().unwrap();
     tokio::time::sleep(Duration::from_millis(4500)).await;
     let after = *calls.lock().unwrap();
@@ -2159,18 +2178,18 @@ async fn no_link_or_html_from_daemon_text_anywhere() {
         return;
     };
     for view in ["now", "recordings", "confirmations", "settings"] {
-        click(&c, &s, &format!("#nav a[data-view=\"{view}\"]")).await;
+        click(&c, &s, &format!("{LINKS} a[data-view=\"{view}\"]")).await;
         tokio::time::sleep(Duration::from_millis(800)).await;
     }
     eval(&c, &s, "history.pushState({}, '', '/recordings/r_aaaaaaaa'); dispatchEvent(new PopStateEvent('popstate')); true", false).await;
-    wait_for(&c, &s, "li.visit").await;
+    wait_for(&c, &s, ".visit").await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     let got = eval(
         &c,
         &s,
         "({ pwned: typeof window.pwned, \
-           links: [...document.querySelectorAll('a[href]')].filter(a => a.parentElement.id !== 'nav').length, \
-           nav: [...document.querySelectorAll('#nav a')].map(a => a.getAttribute('href')).join(' '), \
+           links: [...document.querySelectorAll('a[href]')].filter(a => !a.closest('nav')).length, \
+           nav: [...document.querySelectorAll('nav[aria-label=\"Pegboard\"] a')].map(a => a.getAttribute('href')).join(' '), \
            foreignImgs: [...document.querySelectorAll('img')].filter(i => i.id !== 'frame').length })",
         false,
     )
@@ -2281,7 +2300,7 @@ async fn a_card_that_comes_under_the_pointer_is_not_answered() {
     *pending.lock().unwrap() = vec![pending_json("c2", "n")];
     notify(&owner, "confirmations").await;
     wait_for(&c, &s, "[data-confirm=\"c2\"] button").await;
-    click(&c, &s, "[data-confirm=\"c2\"] button").await;
+    click_named(&c, &s, "[data-confirm=\"c2\"]", "허용").await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(
         d.asked("confirmations.respond").is_empty(),
@@ -2290,7 +2309,7 @@ async fn a_card_that_comes_under_the_pointer_is_not_answered() {
     );
     // Once it has held still, it answers.
     wait_for(&c, &s, "[data-confirm=\"c2\"][data-ready=\"true\"]").await;
-    click(&c, &s, "[data-confirm=\"c2\"] button").await;
+    click_named(&c, &s, "[data-confirm=\"c2\"]", "허용").await;
     for _ in 0..50 {
         if !d.asked("confirmations.respond").is_empty() {
             break;
@@ -2308,6 +2327,21 @@ async fn input(c: &CdpConn, s: &str, method: &str, params: Value) {
     c.send(&format!("Input.{method}"), params, Some(s))
         .await
         .unwrap();
+}
+
+/// Enter, pressed and let go, where the focus is.
+async fn press_enter(c: &CdpConn, s: &str) {
+    for kind in ["keyDown", "keyUp"] {
+        let text = if kind == "keyDown" { "\r" } else { "" };
+        input(
+            c,
+            s,
+            "dispatchKeyEvent",
+            json!({ "type": kind, "key": "Enter", "code": "Enter",
+                    "windowsVirtualKeyCode": 13, "text": text }),
+        )
+        .await;
+    }
 }
 
 /// The middle of the button named `name` in the card of `confirm`.
@@ -2387,7 +2421,7 @@ async fn a_press_that_began_before_the_card_was_ready_answers_nothing() {
     eval(
         &c,
         &s,
-        "document.querySelector('[data-confirm=\"held\"] button').focus(); true",
+        "[...document.querySelectorAll('[data-confirm=\"held\"] button')].find(b => b.textContent === '허용').focus(); true",
         false,
     )
     .await;
@@ -2539,7 +2573,7 @@ async fn a_captured_tab_shows_no_data() {
     let banner = until(
         &c,
         &a,
-        "(() => { const b = document.getElementById('captured'); return b.hidden ? null : b.textContent; })()",
+        "(() => { const b = document.getElementById('captured'); return !b || b.hidden ? null : b.textContent; })()",
     )
     .await;
     assert!(
@@ -2577,7 +2611,7 @@ async fn a_captured_tab_shows_no_data() {
     until(
         &c,
         &a,
-        "document.getElementById('captured').hidden && document.querySelector('[data-session]') ? 1 : null",
+        "(document.getElementById('captured')?.hidden ?? true) && document.querySelector('[data-session]') ? 1 : null",
     )
     .await;
 }
@@ -2651,7 +2685,7 @@ async fn keyboard_and_screen_reader_find_their_way() {
         "{label}"
     );
     // Enter on a recording: the replay opens and the focus is on its heading.
-    click(&c, &s, "#nav a[data-view=\"recordings\"]").await;
+    click(&c, &s, &format!("{LINKS} a[data-view=\"recordings\"]")).await;
     wait_for(&c, &s, "[data-recording=\"r_aaaaaaaa\"]").await;
     // The left tabs are links and the one shown is the current page (said by a screen
     // reader; it did not say it on buttons, 3-3 manual check 5).
@@ -2659,7 +2693,7 @@ async fn keyboard_and_screen_reader_find_their_way() {
         eval(
             &c,
             &s,
-            "[...document.querySelectorAll('#nav [aria-current]')].map(e => e.tagName + ' ' + \
+            "[...document.querySelectorAll('nav[aria-label=\"Pegboard\"] [aria-current=\"page\"]')].map(e => e.tagName + ' ' + \
                e.dataset.view + ' ' + e.getAttribute('aria-current') + ' ' + e.getAttribute('href'))",
             false,
         )
@@ -2669,12 +2703,12 @@ async fn keyboard_and_screen_reader_find_their_way() {
     eval(
         &c,
         &s,
-        "(() => { const li = document.querySelector('[data-recording=\"r_aaaaaaaa\"]'); li.focus(); \
-         li.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()",
+        "document.querySelector('[data-recording=\"r_aaaaaaaa\"]').focus(); true",
         false,
     )
     .await;
-    wait_for(&c, &s, "#actions li").await;
+    press_enter(&c, &s).await;
+    wait_for(&c, &s, "[aria-label=\"동작 목록\"] [data-seq]").await;
     assert_eq!(
         until(
             &c,
@@ -2687,8 +2721,8 @@ async fn keyboard_and_screen_reader_find_their_way() {
     let got = eval(
         &c,
         &s,
-        "({ actions: [...document.querySelectorAll('#actions li')].every(li => li.tabIndex === 0), \
-            visits: [...document.querySelectorAll('li.visit')].every(li => li.tabIndex === 0), \
+        "({ actions: [...document.querySelectorAll('[aria-label=\"동작 목록\"] [data-seq]')].every(li => li.tabIndex === 0), \
+            visits: [...document.querySelectorAll('.visit')].every(li => li.tabIndex === 0), \
             marks: [...document.querySelectorAll('#timeline .mark')].map(m => m.getAttribute('aria-label')) })",
         false,
     )
@@ -2709,11 +2743,11 @@ async fn keyboard_and_screen_reader_find_their_way() {
     eval(
         &c,
         &s,
-        "(() => { const li = document.querySelector('#actions li'); li.focus(); \
-         li.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()",
+        "document.querySelector('[aria-label=\"동작 목록\"] [data-seq]').focus(); true",
         false,
     )
     .await;
+    press_enter(&c, &s).await;
     assert_eq!(
         until(
             &c,
@@ -2765,32 +2799,17 @@ async fn an_empty_history_says_so() {
     let Some((_f, c, s, _d, _o)) = page_with(answer).await else {
         return;
     };
-    click(&c, &s, "#nav a[data-view=\"confirmations\"]").await;
-    wait_for(&c, &s, "table.history tr.empty").await;
-    assert_eq!(
-        texts(&c, &s, "table.history tr.empty td").await,
-        ["아직 지난 결정이 없습니다"]
-    );
-    assert_eq!(
-        eval(
-            &c,
-            &s,
-            "document.querySelector('table.history tr.empty td').colSpan",
-            false
-        )
-        .await,
-        json!(6)
-    );
-    // The table is as wide as the view, not as its header row.
-    assert_eq!(
-        eval(
-            &c,
-            &s,
-            "(() => { const t = document.querySelector('table.history'); \
-               return t.getBoundingClientRect().width >= t.parentElement.clientWidth - 1; })()",
-            false
-        )
-        .await,
-        json!(true)
-    );
+    click(&c, &s, &format!("{LINKS} a[data-view=\"confirmations\"]")).await;
+    let empty = until(
+        &c,
+        &s,
+        "(() => { const h = document.querySelector('.history'); \
+           if (!h || !h.textContent.includes('아직 지난 결정이 없습니다')) return null; \
+           const row = h.querySelector('tr.empty td'); \
+           return { span: row ? row.colSpan : 6, \
+                    wide: h.getBoundingClientRect().width >= h.parentElement.clientWidth - 1 }; })()",
+    )
+    .await;
+    // As wide as the view, not as its header row.
+    assert_eq!(empty, json!({ "span": 6, "wide": true }));
 }

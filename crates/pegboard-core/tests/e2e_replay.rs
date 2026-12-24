@@ -312,7 +312,7 @@ fn replay_page_starts_at_the_first_incident() {
         let current = conn
             .evaluate(
                 &session,
-                "[...document.querySelectorAll('[aria-current=\"true\"]')].map(e => e.dataset.seq)",
+                "[...document.querySelectorAll('[aria-current]:not([aria-current=\"false\"])')].map(e => e.dataset.seq)",
             )
             .await
             .unwrap();
@@ -350,7 +350,12 @@ fn replay_page_starts_at_the_first_incident() {
         // The recording is deleted while the page is open: the next frame it asks for is
         // refused, and the page says the link no longer works (not "화면 없음").
         std::fs::remove_dir_all(sh.env.paths.recordings.join(&id)).unwrap();
-        click(conn, &session, "#actions li[data-seq=\"1\"]").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"1\"]",
+        )
+        .await;
         let error = until(
             conn,
             &session,
@@ -414,7 +419,12 @@ fn replay_page_shows_page_text_as_text() {
         let names = names.as_str().unwrap();
         assert_eq!(names.matches("사람 개입").count(), 1, "{names}");
         // The human entry too (its tab label holds the navigated URL).
-        click(conn, &session, "#actions li[data-seq=\"2\"]").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"2\"]",
+        )
+        .await;
         tokio::time::sleep(Duration::from_millis(1000)).await;
         let checks = conn
             .evaluate(
@@ -485,22 +495,42 @@ fn replay_page_marks_screen_off_missing_and_pruned() {
             until(conn, &session, NO_FRAME).await,
             json!(["off", "화면 기록 꺼짐"])
         );
-        click(conn, &session, "#actions li[data-seq=\"2\"]").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"2\"]",
+        )
+        .await;
         assert_eq!(
             until(conn, &session, NO_FRAME).await,
             json!(["missing", "화면 없음"])
         );
-        click(conn, &session, "#actions li[data-seq=\"5\"]").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"5\"]",
+        )
+        .await;
         assert_eq!(
             until(conn, &session, LOADED_FRAME).await,
             json!(format!("{T1}/000002.jpg"))
         );
-        click(conn, &session, "#actions li[data-seq=\"3\"]").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"3\"]",
+        )
+        .await;
         assert_eq!(
             until(conn, &session, NO_FRAME).await,
             json!(["missing", "화면 없음"])
         );
-        click(conn, &session, "#actions li[data-seq=\"4\"]").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"4\"]",
+        )
+        .await;
         assert_eq!(
             until(conn, &session, NO_FRAME).await,
             json!(["capped", "화면 기록 멈춤(녹화 하나 1GB)"])
@@ -683,7 +713,7 @@ fn replay_page_follows_tabs_keys_extras_and_same_time_rules() {
         click(
             conn,
             &session,
-            &format!("#tabs button[data-target=\"{T1}\"]"),
+            &format!("button[data-target=\"{T1}\"], [data-target=\"{T1}\"] button"),
         )
         .await;
         shows(conn, &session, &t1(1)).await;
@@ -693,7 +723,7 @@ fn replay_page_follows_tabs_keys_extras_and_same_time_rules() {
         let line = conn
             .evaluate(
                 &session,
-                "document.querySelector('#actions li[data-seq=\"1\"] .what').textContent",
+                "document.querySelector('[aria-label=\"동작 목록\"] [data-seq=\"1\"] .what').textContent",
             )
             .await
             .unwrap();
@@ -714,18 +744,18 @@ fn replay_page_follows_tabs_keys_extras_and_same_time_rules() {
             "console",
             "late warning",
         );
-        click(conn, &session, "#after").await;
+        click(conn, &session, "button#after, #after button").await;
         shows(conn, &session, &t1(3)).await;
         // T2 at :04, then at :03, where a frame and a navigation have the same time: the
         // frame shows the new page.
         click(
             conn,
             &session,
-            &format!("#tabs button[data-target=\"{T2}\"]"),
+            &format!("button[data-target=\"{T2}\"], [data-target=\"{T2}\"] button"),
         )
         .await;
         shows(conn, &session, &t2(2)).await;
-        click(conn, &session, "#before").await;
+        click(conn, &session, "button#before, #before button").await;
         shows(conn, &session, &t2(2)).await;
         // The tab buttons are named by each tab's address at that moment.
         let labels = conn
@@ -841,7 +871,7 @@ fn action_names_are_not_doubled() {
         let lines = conn
             .evaluate(
                 &session,
-                "[...document.querySelectorAll('#actions li .what')].map(e => e.textContent)",
+                "[...document.querySelectorAll('[aria-label=\"동작 목록\"] [data-seq] .what')].map(e => e.textContent)",
             )
             .await
             .unwrap();
@@ -989,7 +1019,12 @@ fn tab_buttons_never_show_an_id() {
                 || s.contains(&T2.to_ascii_lowercase()[..8])
         };
         for seq in ["1", "2"] {
-            click(conn, &session, &format!("#actions li[data-seq=\"{seq}\"]")).await;
+            click(
+                conn,
+                &session,
+                &format!("[aria-label=\"동작 목록\"] [data-seq=\"{seq}\"]"),
+            )
+            .await;
             let tabs = boxes(conn, &session, "#tabs button").await;
             assert_eq!(tabs.len(), 2, "{tabs:?}");
             for t in &tabs {
@@ -1046,8 +1081,13 @@ fn human_click_before_is_a_frame() {
         click(conn, &session, "#timeline .mark[data-seq=\"2\"]").await;
         shows(conn, &session, &format!("{T1}/000002.jpg")).await;
         // The command before it: after it, the page before the click.
-        click(conn, &session, "#actions li[data-seq=\"1\"]").await;
-        click(conn, &session, "#after").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"1\"]",
+        )
+        .await;
+        click(conn, &session, "button#after, #after button").await;
         shows(conn, &session, &format!("{T1}/000001.jpg")).await;
         conn.navigate(&session, "about:blank").await.unwrap();
         scope.finish(conn).await;
@@ -1098,22 +1138,32 @@ fn leaving_an_off_page_shows_a_late_after() {
         );
         open_page(conn, &session, &id).await;
         // On the off page: both sides say so, and the list marks it (not as a failure).
-        click(conn, &session, "#actions li[data-seq=\"2\"]").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"2\"]",
+        )
+        .await;
         shows(conn, &session, "off").await;
-        click(conn, &session, "#after").await;
+        click(conn, &session, "button#after, #after button").await;
         shows(conn, &session, "off").await;
         let marked = conn
             .evaluate(
                 &session,
-                "[...document.querySelectorAll('#actions li[data-screen=\"off\"]')].map(l => l.dataset.seq)",
+                "[...document.querySelectorAll('[aria-label=\"동작 목록\"] [data-seq][data-screen=\"off\"]')].map(l => l.dataset.seq)",
             )
             .await
             .unwrap();
         assert_eq!(marked, json!(["2"]));
         // Leaving it: before off, after the first frame once the new page painted.
-        click(conn, &session, "#actions li[data-seq=\"3\"]").await;
+        click(
+            conn,
+            &session,
+            "[aria-label=\"동작 목록\"] [data-seq=\"3\"]",
+        )
+        .await;
         shows(conn, &session, "off").await;
-        click(conn, &session, "#after").await;
+        click(conn, &session, "button#after, #after button").await;
         shows(conn, &session, &format!("{T1}/000002.jpg")).await;
         let info = conn
             .evaluate(
@@ -1163,9 +1213,17 @@ fn replay_view_is_one_module() {
             )
             .await
             .unwrap();
-        assert_eq!(got["scripts"], json!([["module", "app.js"]]), "{got}");
+        // (The React page has its own script and the packages', and none of the other's.)
+        let react = cfg!(feature = "react-replay");
+        let (script, module) = if react {
+            ("replay.js", "ui_vendor.js")
+        } else {
+            ("app.js", "replay_view.js")
+        };
+        assert_eq!(got["scripts"], json!([["module", script]]), "{got}");
         let loaded = got["loaded"].as_array().unwrap();
-        assert!(loaded.contains(&json!("replay_view.js")), "{got}");
+        assert!(loaded.contains(&json!(module)), "{got}");
+        assert_eq!(loaded.contains(&json!("replay_view.js")), !react, "{got}");
         assert_eq!(got["view"], true, "{got}");
         conn.navigate(&session, "about:blank").await.unwrap();
         scope.finish(conn).await;

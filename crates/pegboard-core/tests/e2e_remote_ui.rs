@@ -304,6 +304,49 @@ async fn click(c: &CdpConn, s: &str, selector: &str) {
     assert_eq!(eval(c, s, &js, true).await, json!(true), "{selector}");
 }
 
+/// The left links, whichever of index.html and the React shell draws them.
+const LINKS: &str = "nav[aria-label=\"Pegboard\"]";
+
+/// Clicks the button that says `name` in the first `scope` that has one. (Not by its place: the
+/// two pages order the answers of a confirmation differently.)
+async fn click_named(c: &CdpConn, s: &str, scope: &str, name: &str) {
+    let js = format!(
+        "(() => {{ const b = [...document.querySelectorAll({})].flatMap(e => [...e.querySelectorAll('button')])\
+           .find(b => b.textContent === {}); if (!b) return false; b.click(); return true; }})()",
+        json!(scope),
+        json!(name)
+    );
+    assert_eq!(
+        eval(c, s, &js, true).await,
+        json!(true),
+        "{name} in {scope}"
+    );
+}
+
+/// Whether the recordings view offers the browser `id` (a button, or an option of a field).
+async fn offers(c: &CdpConn, s: &str, id: &str) -> bool {
+    let of = format!("button[data-browser=\"{id}\"], #app option[value=\"{id}\"]");
+    !texts(c, s, &of).await.is_empty()
+}
+
+/// Waits until the recordings view offers the browser `id`.
+async fn wait_offered(c: &CdpConn, s: &str, id: &str) {
+    let of = format!("button[data-browser=\"{id}\"], #app option[value=\"{id}\"]");
+    wait_for(c, s, &of).await;
+}
+
+/// Picks the browser `id` in the recordings view.
+async fn pick_browser(c: &CdpConn, s: &str, id: &str) {
+    let js = format!(
+        "(() => {{ const b = document.querySelector('button[data-browser=\"{id}\"]'); \
+           if (b) {{ b.click(); return true; }} \
+           const o = document.querySelector('#app option[value=\"{id}\"]'); if (!o) return false; \
+           const f = o.closest('select'); f.value = '{id}'; \
+           f.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
+    );
+    assert_eq!(eval(c, s, &js, true).await, json!(true), "{id}");
+}
+
 async fn texts(c: &CdpConn, s: &str, selector: &str) -> Vec<String> {
     let js = format!(
         "[...document.querySelectorAll({})].map(e => e.textContent)",
@@ -577,7 +620,7 @@ async fn page_at(
 }
 
 const NAV: &str =
-    "[...document.querySelectorAll('#nav a')].map(a => a.getAttribute('href')).join(' ')";
+    "[...document.querySelectorAll('nav[aria-label=\"Pegboard\"] a')].map(a => a.getAttribute('href')).join(' ')";
 
 // ---- the tests ----
 
@@ -591,19 +634,17 @@ async fn remote_recordings_play_in_the_page() {
     else {
         return;
     };
-    wait_for(&c, &s, &format!("button[data-browser=\"{OFFICE}\"]")).await;
+    wait_offered(&c, &s, OFFICE).await;
     // home-mac has no recording.read: not offered.
-    assert!(texts(&c, &s, &format!("button[data-browser=\"{HOME}\"]"))
-        .await
-        .is_empty());
-    click(&c, &s, &format!("button[data-browser=\"{OFFICE}\"]")).await;
-    wait_for(&c, &s, "li.recording[data-browser]").await;
+    assert!(!offers(&c, &s, HOME).await);
+    pick_browser(&c, &s, OFFICE).await;
+    wait_for(&c, &s, "[data-browser]").await;
     assert_eq!(
         d.wait_asked("remote.recordings.list").await[0]["browser"],
         OFFICE
     );
     // The malformed id is listed as text but does not open.
-    let bad = "li.recording[data-recording=\"../x\"]";
+    let bad = "[data-recording=\"../x\"]";
     wait_for(&c, &s, bad).await;
     click(&c, &s, bad).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -611,8 +652,8 @@ async fn remote_recordings_play_in_the_page() {
         eval(&c, &s, "location.pathname", false).await,
         json!("/recordings")
     );
-    click(&c, &s, "li.recording[data-recording=\"r_aaaaaaaa\"]").await;
-    wait_for(&c, &s, "#actions li").await;
+    click(&c, &s, "[data-recording=\"r_aaaaaaaa\"]").await;
+    wait_for(&c, &s, "[aria-label=\"동작 목록\"] [data-seq]").await;
     assert_eq!(
         eval(&c, &s, "location.pathname", false).await,
         json!(format!("/recordings/{OFFICE}/r_aaaaaaaa"))
@@ -657,10 +698,8 @@ async fn manage_without_recording_read_offers_no_recordings() {
     let buttons = texts(&c, &s, &format!("{card} button")).await;
     assert!(!buttons.iter().any(|b| b == "녹화 보기"), "{buttons:?}");
     visit(&c, &s, "/recordings").await;
-    wait_for(&c, &s, &format!("button[data-browser=\"{HOME}\"]")).await;
-    assert!(texts(&c, &s, &format!("button[data-browser=\"{OFFICE}\"]"))
-        .await
-        .is_empty());
+    wait_offered(&c, &s, HOME).await;
+    assert!(!offers(&c, &s, OFFICE).await);
 }
 
 /// The view shown is the address's (5a manual check 8, 13): going to a view whose reads are
@@ -717,7 +756,7 @@ async fn the_view_shown_is_the_addresses() {
     let got = eval(
         &c,
         &s,
-        &format!("({{ heads: {heads}, errors: [...document.querySelectorAll('#app p.error')].map(p => p.textContent) }})"),
+        &format!("({{ heads: {heads}, errors: [...document.querySelectorAll('#app .error')].map(p => p.textContent) }})"),
         false,
     )
     .await;
@@ -816,11 +855,10 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
         "{head:?}"
     );
     // No allowForSession button when not offered.
-    assert_eq!(
-        texts(&c, &s, &format!("{card} button")).await,
-        ["허용", "거부"]
-    );
-    click(&c, &s, &format!("{card} button")).await;
+    let mut offered = texts(&c, &s, &format!("{card} button")).await;
+    offered.sort();
+    assert_eq!(offered, ["거부", "허용"]);
+    click_named(&c, &s, &card, "허용").await;
     assert_eq!(
         d.wait_asked("remote.confirm.respond").await,
         [json!({ "confirmId": "4a".repeat(16), "answer": "approve" })]
@@ -1136,7 +1174,7 @@ async fn remote_text_is_text_in_every_new_view() {
         &s,
         &format!(
             "({{ pwned: typeof window.pwned, \
-               links: [...document.querySelectorAll('a[href]')].filter(a => a.parentElement.id !== 'nav').length, \
+               links: [...document.querySelectorAll('a[href]')].filter(a => !a.closest('nav')).length, \
                nav: {NAV}, \
                foreignImgs: [...document.querySelectorAll('img')].filter(i => i.id !== 'frame').length, \
                title: document.title }})"
@@ -1181,8 +1219,8 @@ async fn devices_view_shows_the_verified_log_not_presence_names() {
     else {
         return;
     };
-    wait_for(&c, &s, "table.members tr[data-member]").await;
-    let names = texts(&c, &s, "table.members td.name").await;
+    wait_for(&c, &s, "[data-member]").await;
+    let names = texts(&c, &s, "[data-member] .name").await;
     assert_eq!(
         names,
         ["this-mac (이 기기)", "laptop n", "office n", "home-mac"]
@@ -1192,25 +1230,24 @@ async fn devices_view_shows_the_verified_log_not_presence_names() {
     assert!(presence[0].contains("서버가 본 것"), "{presence:?}");
     assert!(presence[0].contains("server-said"), "{presence:?}");
     // Grant buttons on office (manage) only.
-    let grants = texts(&c, &s, "td.levels button[data-change=\"grant\"]").await;
+    let grants = texts(&c, &s, "button[data-change=\"grant\"]").await;
     assert_eq!(grants.len(), 2, "{grants:?}");
     assert!(texts(
         &c,
         &s,
-        &format!("td.levels[data-relay=\"{HOME}\"] button[data-change=\"grant\"]")
+        &format!("[data-relay=\"{HOME}\"] button[data-change=\"grant\"]")
     )
     .await
     .is_empty());
     // On home (no manage) only this machine's own levels can be given up.
-    let own = format!(
-        "td.levels[data-relay=\"{HOME}\"][data-device=\"{ME}\"] button[data-change=\"ungrant\"]"
-    );
+    let own =
+        format!("[data-relay=\"{HOME}\"][data-device=\"{ME}\"] button[data-change=\"ungrant\"]");
     assert_eq!(texts(&c, &s, &own).await.len(), 2);
     // This machine cannot remove itself here.
     assert!(texts(
         &c,
         &s,
-        &format!("tr[data-member=\"{ME}\"] button[data-change=\"remove\"]")
+        &format!("[data-member=\"{ME}\"] button[data-change=\"remove\"]")
     )
     .await
     .is_empty());
@@ -1303,7 +1340,7 @@ async fn settings_scopes_this_device_and_all_devices() {
     let said = until(
         &c,
         &s,
-        "(() => { const n = document.getElementById('notice'); \
+        "(() => { const n = document.querySelector('[role=status]'); \
            return n && n.textContent.includes('나눠') ? n.textContent : null; })()",
     )
     .await;
@@ -1433,7 +1470,7 @@ async fn left_links_are_five_with_devices_and_remote_view_marks_now() {
         json!("/ /recordings /confirmations /settings /devices")
     );
     assert_eq!(
-        texts(&c, &s, "#nav a[data-view=\"devices\"]").await,
+        texts(&c, &s, &format!("{LINKS} a[data-view=\"devices\"]")).await,
         ["기기"]
     );
     wait_for(
@@ -1449,7 +1486,7 @@ async fn left_links_are_five_with_devices_and_remote_view_marks_now() {
         &format!("[data-remote=\"{OFFICE}\"] [data-session] button:last-child"),
     )
     .await;
-    wait_for(&c, &s, "#app .card.remote").await;
+    wait_for(&c, &s, "#app .session[data-remote]").await;
     assert_eq!(
         eval(&c, &s, "location.pathname", false).await,
         json!(format!("/remote/{OFFICE}/s_abcdefgh"))
@@ -1458,18 +1495,18 @@ async fn left_links_are_five_with_devices_and_remote_view_marks_now() {
         eval(
             &c,
             &s,
-            "[...document.querySelectorAll('#nav [aria-current]')].map(e => e.dataset.view)",
+            "[...document.querySelectorAll('nav[aria-label=\"Pegboard\"] [aria-current=\"page\"]')].map(e => e.dataset.view)",
             false
         )
         .await,
         json!(["now"])
     );
-    click(&c, &s, "#nav a[data-view=\"devices\"]").await;
+    click(&c, &s, &format!("{LINKS} a[data-view=\"devices\"]")).await;
     assert_eq!(
         eval(
             &c,
             &s,
-            "[...document.querySelectorAll('#nav [aria-current]')].map(e => e.dataset.view)",
+            "[...document.querySelectorAll('nav[aria-label=\"Pegboard\"] [aria-current=\"page\"]')].map(e => e.dataset.view)",
             false
         )
         .await,
@@ -1507,15 +1544,17 @@ async fn remote_cards_and_device_buttons_are_dim_for_a_second() {
         .unwrap();
     let card = format!("[data-confirm=\"{}\"]", "6a".repeat(16));
     wait_for(&c, &s, &format!("{card} button")).await;
-    click(&c, &s, &format!("{card} button")).await;
+    click_named(&c, &s, &card, "허용").await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(d.asked("remote.confirm.respond").is_empty());
     wait_for(&c, &s, &format!("{card}[data-ready=\"true\"]")).await;
-    click(&c, &s, &format!("{card} button")).await;
+    click_named(&c, &s, &card, "허용").await;
     d.wait_asked("remote.confirm.respond").await;
     // The devices view's buttons.
-    click(&c, &s, "#nav a[data-view=\"devices\"]").await;
-    let give = format!("td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"] button[data-change=\"grant\"]");
+    click(&c, &s, &format!("{LINKS} a[data-view=\"devices\"]")).await;
+    let give = format!(
+        "[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"] button[data-change=\"grant\"]"
+    );
     wait_for(&c, &s, &give).await;
     click(&c, &s, &give).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -1523,9 +1562,7 @@ async fn remote_cards_and_device_buttons_are_dim_for_a_second() {
     wait_for(
         &c,
         &s,
-        &format!(
-            "td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"][data-ready=\"true\"]"
-        ),
+        &format!("[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"][data-ready=\"true\"]"),
     )
     .await;
     click(&c, &s, &give).await;
@@ -1619,7 +1656,7 @@ async fn remote_views_hide_while_the_tab_is_captured() {
     let fx = common::fixture().await;
     let c = f.session().await;
     let (a_target, a) = open_page(&c, &ctx, "devices").await;
-    wait_for(&c, &a, "table.members").await;
+    wait_for(&c, &a, "[data-member]").await;
     c.navigate(&a, &format!("{}/", fx.origin)).await.unwrap();
     until(&c, &a, "document.readyState === 'complete' ? 1 : null").await;
     eval(&c, &a, "document.title = 'pb-captured'; true", false).await;
@@ -1662,7 +1699,7 @@ async fn remote_views_hide_while_the_tab_is_captured() {
     until(
         &c,
         &a,
-        "document.getElementById('captured').hidden ? null : 1",
+        "(document.getElementById('captured')?.hidden ?? true) ? null : 1",
     )
     .await;
     assert_eq!(
@@ -1697,7 +1734,7 @@ async fn remote_views_hide_while_the_tab_is_captured() {
     until(
         &c,
         &a,
-        "document.getElementById('captured').hidden && document.querySelector('table.members') ? 1 : null",
+        "(document.getElementById('captured')?.hidden ?? true) && document.querySelector('[data-member]') ? 1 : null",
     )
     .await;
 }
@@ -1811,7 +1848,7 @@ async fn local_cards_come_first_and_remote_reads_take_turns() {
         eval(
             &c,
             &s,
-            "document.querySelector('#app > p.error') ? document.querySelector('#app > p.error').textContent : null",
+            "document.querySelector('#app > .error, #app > .pilot-view > .error') ? document.querySelector('#app > .error, #app > .pilot-view > .error').textContent : null",
             false
         )
         .await,
@@ -1819,7 +1856,7 @@ async fn local_cards_come_first_and_remote_reads_take_turns() {
     );
     assert!(d.asked("remote.sessions").len() <= 6);
     wait_for(&c, &s, &format!("{card}[data-ready=\"true\"]")).await;
-    click(&c, &s, &format!("{card} button")).await;
+    click_named(&c, &s, &card, "허용").await;
     assert_eq!(
         d.wait_asked("confirmations.respond").await,
         [json!({ "confirmId": local, "answer": "approve" })]
@@ -1945,12 +1982,12 @@ async fn every_change_button_is_dim_after_a_render() {
     else {
         return;
     };
-    let laptop = format!("tr[data-member=\"{LAPTOP}\"]");
+    let laptop = format!("[data-member=\"{LAPTOP}\"]");
     wait_for(&c, &s, &format!("{laptop}[data-ready=\"true\"]")).await;
 
     // 빼기 (ungrant).
     let take = format!(
-        "td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"] button[data-change=\"ungrant\"]"
+        "[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"] button[data-change=\"ungrant\"]"
     );
     rendered_again(&c, &s, &owner, "devices", &take).await;
     click(&c, &s, &take).await;
@@ -1959,9 +1996,7 @@ async fn every_change_button_is_dim_after_a_render() {
     wait_for(
         &c,
         &s,
-        &format!(
-            "td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"][data-ready=\"true\"]"
-        ),
+        &format!("[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"][data-ready=\"true\"]"),
     )
     .await;
     click(&c, &s, &take).await;
@@ -2087,7 +2122,7 @@ async fn every_change_button_is_dim_after_a_render() {
         [json!({ "member": LAPTOP, "name": "laptop-3" })]
     );
     // A name the daemon did not escape starts in the field as it is.
-    let home = format!("tr[data-member=\"{HOME}\"]");
+    let home = format!("[data-member=\"{HOME}\"]");
     wait_for(
         &c,
         &s,
@@ -2155,7 +2190,7 @@ async fn dangerous_levels_say_what_they_give() {
     else {
         return;
     };
-    let cell = format!("td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"]");
+    let cell = format!("[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"]");
     wait_for(&c, &s, &format!("{cell} select")).await;
     let words = texts(&c, &s, &format!("{cell} option")).await;
     assert!(words.contains(&"원격 화면 조작".to_string()), "{words:?}");
@@ -2166,10 +2201,10 @@ async fn dangerous_levels_say_what_they_give() {
     let pick = |level: &str| {
         format!(
             "(() => {{ const p = document.querySelector('{cell} select'); p.value = {}; \
-               p.dispatchEvent(new Event('change')); \
+               p.dispatchEvent(new Event('change', {{ bubbles: true }})); \
                const g = document.querySelector('{cell} button[data-change=\"grant\"]'); \
                const w = document.querySelector('{cell} p.warn'); \
-               return {{ danger: g.classList.contains('danger'), warn: w.hidden ? null : w.textContent }}; }})()",
+               return {{ danger: g.dataset.danger === 'true', warn: w.hidden ? null : w.textContent }}; }})()",
             json!(level)
         )
     };
@@ -2254,7 +2289,7 @@ async fn a_button_that_moves_in_a_still_part_waits_again() {
     else {
         return;
     };
-    let cell = format!("td.levels[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"]");
+    let cell = format!("[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"]");
     let give = format!("{cell} button[data-change=\"grant\"]");
     wait_for(&c, &s, &give).await;
     // The cell keeps its size whatever comes into it.
@@ -3022,7 +3057,7 @@ async fn a_lost_screen_view_redraws_the_session_card() {
     let Some((_f, c, s, _d, _o, _t, _ctx)) = live_page(k.daemon()).await else {
         return;
     };
-    let card = ".card.session.remote .actions button";
+    let card = ".session[data-remote] button";
     assert!(texts(&c, &s, card).await.contains(&"화면 보기".to_string()));
     *k.levels.lock().unwrap() = vec!["use", "recording.read"];
     k.refuse_open
