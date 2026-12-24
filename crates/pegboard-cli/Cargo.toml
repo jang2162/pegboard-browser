@@ -8,6 +8,9 @@ license.workspace = true
 name = "pegboard"
 path = "src/main.rs"
 
+[features]
+react-replay = ["pegboard-core/react-replay"]
+
 [dependencies]
 pegboard-core = { path = "../pegboard-core" }
 pegboard-protocol = { path = "../pegboard-protocol" }

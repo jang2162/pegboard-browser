@@ -102,16 +102,24 @@ class WebuiReactTest(unittest.TestCase):
                  re.findall(r'"((?:[^"\\]|\\.)+)"', test[:test.index("] {")])]
         self.assertIn("innerHTML", words)
         self.assertGreaterEqual(len(words), 14)
-        for name in ("pilot.js", "ui_vendor.js"):
+        for name in ("pilot.js", "replay.js", "ui_vendor.js", "index.html", "replay.html"):
             code = read(REACT, name)
             for word in words:
                 self.assertNotIn(word, code, name)
+        # The page judges nothing itself (model.rs does): no copy of the rules, as that test says.
+        rules = re.findall(r'"([^"]+)"', test[test.index("for rule in ["):test.index("APP_JS.contains(rule)")])
+        self.assertIn("frame_at", rules)
+        for rule in rules:
+            self.assertNotIn(rule, read(REACT, "replay.js"))
 
     def test_no_view_names_an_html_prop(self):
         # React's own names of them, which differ in case from the words above.
         code = read(REACT, "pilot.js").lower()
+        replay = read(REACT, "replay.js").lower()
         for word in ("dangerouslysetinnerhtml", "srcdoc", '"iframe"', '"script"', '"embed"'):
             self.assertNotIn(word, code)
+            self.assertNotIn(word, replay)
+        self.assertNotIn("href:", replay)
         # The only links are the shell's, to the page's own views: no address of a recording or a
         # remote machine is ever one.
         shell = code[code.index("// src/shell.tsx"):]
@@ -120,7 +128,8 @@ class WebuiReactTest(unittest.TestCase):
         self.assertNotIn("href:", code.replace(shell, ""))
 
     def test_nothing_outside_is_reached(self):
-        self.assertNotRegex(read(REACT, "pilot.js"), r"https?://")
+        for name in ("pilot.js", "replay.js", "replay.html"):
+            self.assertNotRegex(read(REACT, name), r"https?://", name)
         # The names of the SVG, MathML and XML vocabularies: compared, never fetched.
         self.assertEqual(set(re.findall(r"https?://[^\"'`\s]*", read(REACT, "ui_vendor.js"))),
                          {"http://www.w3.org/2000/svg", "http://www.w3.org/1998/Math/MathML",
@@ -128,9 +137,10 @@ class WebuiReactTest(unittest.TestCase):
         css = read(REACT, "pilot.css")
         self.assertEqual(re.findall(r'@import\s*[^;]*;|url\([^)]*\)|@font-face', css),
                          ['@import"./app.css"layer(legacy);'])
-        self.assertEqual(set(re.findall(r'(?m)^import .* from "([^"]+)";$', read(REACT, "pilot.js"))),
-                         {"./ui_vendor.js"})
-        for name in ("pilot.js", "ui_vendor.js"):
+        for name in ("pilot.js", "replay.js"):
+            self.assertEqual(set(re.findall(r'(?m)^import .* from "([^"]+)";$', read(REACT, name))),
+                             {"./ui_vendor.js"}, name)
+        for name in ("pilot.js", "replay.js", "ui_vendor.js"):
             self.assertNotRegex(read(REACT, name), r"\bimport\s*\(", name)
         self.assertNotRegex(read(REACT, "ui_vendor.js"), r"\bimport\s*[{*\"']")
 

@@ -1,0 +1,49 @@
+// The loopback replay page of one recording (plain-Chrome mode; the daemon serves it,
+// crates/pegboard-core/src/recording/replay): the view of replay.tsx with this server's data
+// and frames.
+import {Alert} from '@develma/ui';
+import {useEffect, useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {type Model, ReplayHead, ReplayView} from './replay.tsx';
+
+const ask = (method: string) => fetch('data', {method, cache: 'no-store', credentials: 'omit'});
+
+function Page() {
+  const [model, setModel] = useState<Model | null>(null);
+  const [failed, setFailed] = useState(false);
+  const fail = () => {
+    document.body.dataset.ready = 'error';
+    setFailed(true);
+  };
+  useEffect(() => {
+    ask('GET')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((m: Model) => {
+        document.title = `pegboard 재생 · ${m.manifest?.sessionName || m.manifest?.recordingId || ''}`;
+        setModel(m);
+      })
+      .catch(fail);
+  }, []);
+  return (
+    <div className="pilot-content pilot-view">
+      {failed && (
+        <Alert id="error" color="danger" live="assertive">
+          녹화를 열 수 없습니다. 링크가 끝났거나(30분) 녹화가 지워졌을 수 있습니다. pegboard recording open으로 다시
+          여세요.
+        </Alert>
+      )}
+      <ReplayHead model={model} />
+      {model && !failed && (
+        <ReplayView
+          model={model}
+          root={document.body}
+          frameUrl={(name) => `frames/${name}`}
+          checkAlive={() => ask('HEAD').then((r) => r.ok)}
+          onGone={fail}
+        />
+      )}
+    </div>
+  );
+}
+
+createRoot(document.getElementById('replay')!).render(<Page />);

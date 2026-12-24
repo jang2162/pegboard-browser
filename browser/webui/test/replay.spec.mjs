@@ -1,0 +1,245 @@
+// A recording's replay, in the built-in page and in the loopback page the daemon serves, each as
+// it is today and as React draws it.
+import {asked, expect, open, test} from './page.mjs';
+import {T1, T2} from './model.js';
+
+const goTo = (page, what = 'ok') => page.goto(`/replay/${what}/`);
+const hosts = {
+  'the built-in page': {
+    show: (page) => open(page, '/recordings/r_aaaaaaaa'),
+    root: (page) => page.locator('.replay-root'),
+  },
+  'the loopback page': {show: (page) => goTo(page), root: (page) => page.locator('body')},
+};
+const list = (page) => page.getByRole('complementary', {name: '동작 목록'});
+const step = (page, seq) => list(page).locator(`[data-seq="${seq}"]`);
+const mark = (page, seq) => page.locator(`#timeline .mark[data-seq="${seq}"]`);
+const side = (page, name) => page.getByRole('button', {name});
+const frameNow = (page) => page.locator('#frame').getAttribute('data-name');
+const F = (tab, n) => `${tab}/${String(n).padStart(6, '0')}.jpg`;
+
+for (const [where, {show, root}] of Object.entries(hosts)) {
+  test.describe(where, () => {
+    test.beforeEach(async ({page}) => {
+      await show(page);
+      await expect(root(page)).toHaveAttribute('data-ready', 'true');
+    });
+    const at = async (page, seq, s, tab = T1) => {
+      await expect(root(page)).toHaveAttribute('data-seq', String(seq));
+      await expect(root(page)).toHaveAttribute('data-side', s);
+      await expect(root(page)).toHaveAttribute('data-tab', tab);
+    };
+
+    test('it starts at the first incident and says what the recording holds', async ({page}) => {
+      await at(page, 2, 'before');
+      await expect(page.getByRole('heading', {level: 1})).toHaveText('세션 "가격 조사"');
+      await expect(page.locator('#summary')).toHaveText(
+        /^10:12:00–10:13:00 · 명령 10 · 실패 6 · 거부 1 · 사람 개입 1 · r_aaaaaaaa$/,
+      );
+      expect(await frameNow(page)).toBe(F(T1, 2));
+      await expect(step(page, 3)).toContainText('fill #pw [redacted] 🔒');
+      await expect(step(page, 4)).toContainText('사람 개입: click (가능성)');
+      await expect(list(page).locator('[data-seq]')).toHaveCount(11);
+      await expect(list(page).locator('[data-screen="off"]')).toHaveCount(1);
+    });
+
+    test('the sides, the tabs and what was beside the action', async ({page}) => {
+      await side(page, '직후 ▶').click();
+      await at(page, 2, 'after');
+      expect(await frameNow(page)).toBe(F(T1, 20));
+      await expect(page.locator('#frame-info')).toContainText('직후 · click #buy');
+      const tabs = page.locator('#tabs button');
+      // The tab's page after the action is another one.
+      await expect(tabs).toHaveText(['1: pay.example', '2: bank.example']);
+      await tabs.nth(1).click();
+      await at(page, 2, 'after', T2);
+      await expect(tabs.nth(1)).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#no-frame')).toHaveText('화면 없음');
+      await tabs.nth(0).click();
+      await at(page, 2, 'after');
+      await page.getByText('네트워크 · 콘솔 (이 동작 전후)').click();
+      await expect(page.locator('#extra-lines li')).toHaveText([
+        '10:12:10 GET https://shop.example/api 200',
+        '10:12:11 POST https://shop.example/buy net::ERR_FAILED',
+        '10:12:11 console.error: boom',
+      ]);
+    });
+
+    test('the screens that are not there say why, and a late one says so', async ({page}) => {
+      await step(page, 3).click();
+      await at(page, 3, 'before', T2);
+      await expect(page.locator('#no-frame')).toHaveText('화면 지워짐');
+      await step(page, 11).click();
+      await expect(page.locator('#no-frame')).toHaveText('화면 기록 꺼짐');
+      await step(page, 5).click();
+      await side(page, '직후 ▶').click();
+      await expect(page.locator('#frame-info')).toContainText('직후 캡처 없음 · 10:12:45의 화면');
+      await expect(page.locator('#frame-info')).toHaveAttribute('data-late', 'true');
+    });
+
+    test('the arrows step through the actions, also after a button was pressed', async ({page}) => {
+      await side(page, '직후 ▶').click();
+      await page.keyboard.press('ArrowRight');
+      await at(page, 3, 'before', T2);
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+      await at(page, 1, 'before');
+      await page.keyboard.press('Control+ArrowRight');
+      await at(page, 1, 'before');
+      await step(page, 4).focus();
+      await page.keyboard.press('Enter');
+      await at(page, 4, 'before');
+      await expect(page.locator('#replay-live')).toContainText('사람 개입');
+    });
+
+    test('a mark shows the screen before, then the one after', async ({page}) => {
+      await mark(page, 5).click();
+      await at(page, 5, 'before');
+      await expect(mark(page, 5)).toHaveAttribute('aria-current', 'true');
+      await mark(page, 5).click();
+      await at(page, 5, 'after');
+      await mark(page, 5).click();
+      await at(page, 5, 'before');
+    });
+
+    test('marks with no room are one, which lists them', async ({page}) => {
+      const more = page.locator('#timeline .mark.more');
+      await expect(more).toHaveText('+2');
+      await expect(page.locator('#mark-list')).toBeHidden();
+      await more.click();
+      const items = page.locator('#mark-list button');
+      await expect(items).toHaveText([/실패: click #b9$/, /실패: click #b10$/]);
+      await items.last().click();
+      await at(page, 10, 'before');
+      await expect(page.locator('#mark-list')).toBeHidden();
+      await expect(more).toHaveAttribute('aria-current', 'true');
+    });
+
+    test('the marks find their rows again when the page changes its width', async ({page, mode}) => {
+      const tops = () => page.locator('#timeline .mark').evaluateAll((m) => m.map((e) => e.style.top));
+      const before = await tops();
+      await page.setViewportSize({width: 390, height: 800});
+      await expect.poll(tops).not.toEqual(before);
+      // (Without React the built-in page's list of visited pages is wider than this.)
+      const past = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (mode === 'on') await expect.poll(past).toBeLessThanOrEqual(0);
+      await page.setViewportSize({width: 1280, height: 720});
+      await expect.poll(tops).toEqual(before);
+    });
+  });
+}
+
+test('the loopback page: a frame that is gone, and a link that ended', async ({page, problems}) => {
+  await goTo(page);
+  await step(page, 9).click();
+  // Frame 9 answers 404, and the link still works.
+  await expect(page.locator('#no-frame')).toHaveText('화면 없음');
+  await expect(page.locator('#error')).toBeHidden();
+  await page.route('**/data', (r) => r.fulfill({status: 404}));
+  await step(page, 1).click();
+  await step(page, 9).click();
+  await expect(page.locator('#error')).toContainText('pegboard recording open');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'error');
+  await expect(page.locator('#screen')).toBeHidden();
+  problems.splice(0, problems.length, ...problems.filter((p) => !/404/.test(p)));
+});
+
+test('the loopback page of a link that ended says so', async ({page, problems}) => {
+  await goTo(page, 'gone');
+  await expect(page.locator('#error')).toContainText('녹화를 열 수 없습니다');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'error');
+  problems.splice(0, problems.length, ...problems.filter((p) => !/404/.test(p)));
+});
+
+test('what a page chose stays text', async ({page}) => {
+  await goTo(page, 'evil');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
+  await expect(page.getByRole('heading', {level: 1})).toContainText('<img src=x');
+  await expect(page.locator('#pwn, img[src="x"]')).toHaveCount(0);
+  await expect(page.locator('a[href]')).toHaveCount(0);
+  await open(page, '/recordings/r_aaaaaaaa', `async (w) => {
+    const m = (await import('/model.js')).evilModel();
+    w.answers['recordings.get'] = () => m;
+  }`);
+  await expect(page.locator('.visit')).toHaveCount(2);
+  await expect(page.locator('#pwn, img[src="x"]')).toHaveCount(0);
+  await expect(page.locator('.visits')).not.toContainText('\u202e');
+  // Its address is not all shown: it is not copied.
+  await expect(page.locator('.visits').getByRole('button', {name: '복사'}).first()).toBeDisabled();
+});
+
+test('a step does not scroll the page away from the picture', async ({page, mode}) => {
+  test.skip(mode === 'off', 'without React it does');
+  await page.setViewportSize({width: 390, height: 600});
+  await open(page, '/recordings/r_aaaaaaaa');
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-ready', 'true');
+  for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-seq', '11');
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('a visited page goes to its moment, and copies its address as text', async ({page}) => {
+  await open(page, '/recordings/r_aaaaaaaa');
+  const root = page.locator('.replay-root');
+  await expect(root).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('#app a[href]')).toHaveCount(0);
+  await page.locator('.visits').getByRole('button', {name: '복사'}).last().click();
+  expect(await asked(page, 'copy')).toEqual([['https://pay.example/']]);
+  await expect(root).toHaveAttribute('data-seq', '2');
+  await page.locator('.visit').last().click();
+  await expect(root).toHaveAttribute('data-seq', '4');
+});
+
+test('keep, and delete in two presses', async ({page}) => {
+  await open(page, '/recordings/r_aaaaaaaa');
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-ready', 'true');
+  await page.locator('#keep').click();
+  await expect(page.locator('#keep')).toHaveText('★ keep 풀기');
+  await page.locator('#keep').click();
+  await expect(page.locator('#keep')).toHaveText('☆ keep');
+  expect(await asked(page, 'recordings.keep')).toEqual([true, false].map((keep) => ({recordingId: 'r_aaaaaaaa', keep})));
+  await page.locator('#delete').dblclick();
+  await expect(page.locator('#delete')).toHaveAttribute('data-armed', 'true');
+  expect(await asked(page, 'recordings.delete')).toEqual([]);
+  await page.waitForTimeout(650);
+  await page.locator('#delete').click();
+  expect(await asked(page, 'recordings.delete')).toEqual([{recordingId: 'r_aaaaaaaa'}]);
+  await expect(page).toHaveURL(/\/recordings$/);
+});
+
+test('a remote recording is read only', async ({page}) => {
+  const relay = 'r_' + 'c'.repeat(16);
+  await open(page, `/recordings/${relay}/r_aaaaaaaa`);
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('#keep, #delete')).toHaveCount(0);
+  await expect(page.locator('#frame')).toHaveAttribute('src', new RegExp(`^/frame/${relay}/r_aaaaaaaa/`));
+  expect(await asked(page, 'remote.recordings.get')).toEqual([{browser: relay, recordingId: 'r_aaaaaaaa'}]);
+});
+
+test('a running recording is read again and shows what came', async ({page}) => {
+  await open(page, '/recordings/r_aaaaaaaa', `async (w) => {
+    const {model} = await import('/model.js');
+    w.answers['recordings.get'] = () => {
+      const m = model();
+      m.manifest.endedAt = null;
+      if (!w.more) m.actions.pop();
+      return m;
+    };
+  }`);
+  const steps = list(page).locator('[data-seq]');
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-running', 'true');
+  await expect(steps).toHaveCount(10);
+  await page.evaluate(() => (window.__world.more = true));
+  await expect(steps).toHaveCount(11);
+  // Nothing is asked once the view is left.
+  await page.getByRole('link', {name: '설정'}).click();
+  const n = (await asked(page, 'recordings.get')).length;
+  await page.waitForTimeout(2300);
+  expect(await asked(page, 'recordings.get')).toHaveLength(n);
+});
+
+test('a recording that cannot be read says why', async ({page}) => {
+  await open(page, '/recordings/r_aaaaaaaa', `(w) => { w.answers['recordings.get'] = {__error: {code: 'not_found'}} }`);
+  await expect(page.locator('body')).toContainText('녹화를 열 수 없습니다: 찾을 수 없습니다');
+});

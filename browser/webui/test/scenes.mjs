@@ -66,6 +66,12 @@ const SCENES = {
     w.answers['remote.sessions'] = o['remote.sessions'];`},
   'remote-session-gone': {path: '/remote/r_cccccccccccccccc/s_gone2345'},
   'remote-session-error': {path: '/remote/r_cccccccccccccccc/s_rmt2abcd', setup: `w.answers['remote.sessions'] = ${err('offline')};`},
+  recording: {path: '/recordings/r_aaaaaaaa', dark: true, mobile: true},
+  'recording-remote': {path: '/recordings/r_cccccccccccccccc/r_aaaaaaaa'},
+  'recording-error': {path: '/recordings/r_aaaaaaaa', setup: `w.answers['recordings.get'] = ${err('not_found')};`},
+  'recording-delete-armed': {path: '/recordings/r_aaaaaaaa', act: (p) => p.locator('#delete').click()},
+  replay: {path: '/replay/ok/', dark: true, mobile: true},
+  'replay-ended': {path: '/replay/gone/'},
   devices: {path: '/devices', setup: none, dark: true, mobile: true},
 };
 
@@ -93,7 +99,7 @@ async function visit(browser, port, s) {
   const image = await page.screenshot({animations: 'disabled', caret: 'hide'});
   const seen = await page.evaluate(() => ({
     dom: document.documentElement.outerHTML,
-    asked: JSON.stringify(window.__world.asked),
+    asked: JSON.stringify(window.__world?.asked),
     past: document.documentElement.scrollWidth - innerWidth,
   }));
   await context.close();

@@ -28,7 +28,7 @@ const {CHANGES} = fx;
 const base = fx.fixtures();
 world.fx = fx;
 // What the test wants different from the start (open() in page.mjs).
-window.__setup?.(world, fx);
+await window.__setup?.(world, fx);
 
 export async function sendWithPromise(message, ...args) {
   if (message === 'ready') return {connected: world.connected, captured: world.captured};

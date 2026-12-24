@@ -7,6 +7,8 @@
 //
 //   ui_vendor.js   React and the parts of @develma/ui that are used (src/vendor.ts), minified
 //   pilot.js       this repository's own code, not minified
+//   replay.js      the loopback replay page's (crates/pegboard-core, the feature react-replay)
+//   replay.html    its page, from the one it has now
 //   pilot.css      @develma/ui's styles, brand.css and the places in src/pilot.css
 //   index.html     ../index.html with those styles, @develma/ui's attributes and src/shell.tsx's places
 //   NOTICES.txt    the licenses of what ui_vendor.js and pilot.css carry (not a resource)
@@ -21,6 +23,7 @@ import * as esbuild from 'esbuild';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESOURCES = join(HERE, '../pegboard/webui/resources');
 const OUT = join(RESOURCES, 'react');
+const REPLAY = join(HERE, '../../crates/pegboard-core/src/recording/replay/assets/index.html');
 const VENDORED = /^(react|react-dom|react-dom\/client|react\/jsx-runtime|@develma\/ui)$/;
 
 // React's ways to turn a string into HTML, taken out: this page never uses them, and a view
@@ -148,9 +151,17 @@ function notices(dirs) {
   );
 }
 
+function changed(html, pieces) {
+  for (const [from, to] of pieces) {
+    if (html.split(from).length !== 2) throw new Error(`the page has no single ${from}`);
+    html = html.replace(from, () => to);
+  }
+  return html;
+}
+
 function page() {
-  let html = readFileSync(join(RESOURCES, 'index.html'), 'utf8');
-  for (const [from, to] of [
+  const html = readFileSync(join(RESOURCES, 'index.html'), 'utf8');
+  return changed(html, [
     ['<html lang="ko">', '<html lang="ko" data-ui-density="regular" data-ui-theme="system">'],
     // Its <style> would be refused by the CSP; the same rule is in the styles (its README).
     ['<title>', '<meta id="react-aria-pressable-style">\n<title>'],
@@ -162,12 +173,17 @@ function page() {
       '<div id="shell"></div>\n<div class="pilot-layout">\n  <div id="side"></div>\n  <div class="pilot-content">\n' +
         '    <div id="said"></div>\n    <main id="app"></main>\n  </div>\n</div>\n',
     ],
-  ]) {
-    if (html.split(from).length !== 2) throw new Error(`index.html has no single ${from}`);
-    html = html.replace(from, to);
-  }
-  return html;
+  ]);
 }
+
+const replayPage = () =>
+  changed(readFileSync(REPLAY, 'utf8'), [
+    ['<html lang="ko">', '<html lang="ko" data-ui-density="regular" data-ui-theme="system">'],
+    ['<title>', '<meta id="react-aria-pressable-style">\n<title>'],
+    ['<link rel="stylesheet" href="app.css">', '<link rel="stylesheet" href="pilot.css">'],
+    ['<body>\n<p id="error" hidden></p>', '<body class="ui-root">\n<div id="replay"></div>'],
+    ['src="app.js"', 'src="replay.js"'],
+  ]);
 
 const HEAD = '// Built by browser/webui/build.mjs from browser/webui/src. Do not edit.\n';
 
@@ -183,6 +199,11 @@ async function build() {
     entryPoints: {pilot: 'src/pilot.tsx'},
     plugins: [fromVendor],
   });
+  const replay = await esbuild.build({
+    ...shared,
+    entryPoints: {replay: 'src/replay_page.tsx'},
+    plugins: [fromVendor],
+  });
   const css = await esbuild.build({
     ...shared,
     entryPoints: {pilot: 'src/pilot.css'},
@@ -191,7 +212,7 @@ async function build() {
   });
   // Every name the page's code takes from ui_vendor.js is there.
   const has = new Set(Object.values(vendor.metafile.outputs)[0].exports);
-  for (const [, names] of text(pilot).matchAll(/import \{([^}]*)\} from "\.\/ui_vendor\.js"/g)) {
+  for (const [, names] of (text(pilot) + text(replay)).matchAll(/import \{([^}]*)\} from "\.\/ui_vendor\.js"/g)) {
     for (const n of names.split(',').map((x) => x.trim().split(' as ')[0]).filter(Boolean)) {
       if (!has.has(n)) throw new Error(`src/vendor.ts does not export ${n}`);
     }
@@ -201,6 +222,8 @@ async function build() {
     'index.html': page(),
     'pilot.css': text(css),
     'pilot.js': HEAD + text(pilot),
+    'replay.html': replayPage(),
+    'replay.js': HEAD + text(replay),
     'ui_vendor.js': HEAD + text(vendor),
   };
 }
@@ -209,7 +232,7 @@ const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function sources(out) {
   const src = readdirSync(join(HERE, 'src')).sort().map((f) => join('src', f));
-  const files = ['build.mjs', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', ...src, '../pegboard/webui/resources/index.html'];
+  const files = ['build.mjs', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', ...src, '../pegboard/webui/resources/index.html', relative(HERE, REPLAY)];
   return [
     ...files.map((f) => `${sha(readFileSync(join(HERE, f)))}  ${relative(join(HERE, '..'), join(HERE, f))}`),
     ...Object.entries(out).map(([f, t]) => `${sha(t)}  ${relative(join(HERE, '..'), join(OUT, f))}`),

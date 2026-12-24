@@ -3,9 +3,13 @@
 // view starts to use is added here (build.mjs fails on a name that is missing).
 export {
   createContext,
+  memo,
+  useCallback,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -14,6 +18,8 @@ export {jsx, jsxs, Fragment} from 'react/jsx-runtime';
 export {createPortal, flushSync} from 'react-dom';
 export {createRoot} from 'react-dom/client';
 export {
+  Accordion,
+  AccordionItem,
   Alert,
   AppHeader,
   Badge,
@@ -50,5 +56,6 @@ export {
   TableHeader,
   Text,
   TextInput,
+  ToggleButton,
   UIProvider,
 } from '@develma/ui';

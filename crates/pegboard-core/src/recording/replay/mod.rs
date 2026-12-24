@@ -31,6 +31,7 @@ use model::{is_real_dir, open_regular, real_recording_dir};
 pub const TOKEN_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// The page, built into the binary.
+#[cfg(any(test, not(feature = "react-replay")))]
 const INDEX_HTML: &str = include_str!("assets/index.html");
 const APP_JS: &str = include_str!("assets/app.js");
 const APP_CSS: &str = include_str!("assets/app.css");
@@ -42,6 +43,35 @@ const REPLAY_VIEW_JS: &str =
 
 /// The tab's icon: the logo's small drawing.
 const FAVICON_SVG: &str = include_str!("../../../../../browser/branding/source/favicon.svg");
+
+/// The React page (`browser/webui`, the feature `react-replay`): built files, committed. The files
+/// above are still served beside them.
+#[cfg(any(test, feature = "react-replay"))]
+mod react {
+    pub const HTML: &str =
+        include_str!("../../../../../browser/pegboard/webui/resources/react/replay.html");
+    /// The page's own scripts and styles, by name.
+    pub const ASSETS: [(&str, &str); 3] = [
+        (
+            "replay.js",
+            include_str!("../../../../../browser/pegboard/webui/resources/react/replay.js"),
+        ),
+        (
+            "ui_vendor.js",
+            include_str!("../../../../../browser/pegboard/webui/resources/react/ui_vendor.js"),
+        ),
+        (
+            "pilot.css",
+            include_str!("../../../../../browser/pegboard/webui/resources/react/pilot.css"),
+        ),
+    ];
+}
+
+/// The page a link opens, and what it asks for beside the files of `route`.
+#[cfg(feature = "react-replay")]
+const PAGE: (&str, &[(&str, &str)]) = (react::HTML, &react::ASSETS);
+#[cfg(not(feature = "react-replay"))]
+const PAGE: (&str, &[(&str, &str)]) = (INDEX_HTML, &[]);
 
 /// Sent with every answer.
 /// Trusted types with no policy: no string ever becomes HTML or script (3-3 review).
@@ -230,6 +260,9 @@ pub fn route(rest: &str) -> Route {
         "data" => return Route::Data,
         _ => {}
     }
+    if let Some((name, _)) = PAGE.1.iter().find(|(name, _)| *name == rest) {
+        return Route::Asset(name);
+    }
     match rest.strip_prefix("frames/") {
         Some(name) if valid_frame_name(name) => {
             let (target, file) = name.split_once('/').unwrap_or_default();
@@ -366,7 +399,7 @@ async fn answer(inner: &Inner, method: &str, path: &str, hosts: &[String]) -> An
         return Answer::not_found();
     }
     match route(rest) {
-        Route::Page => Answer::ok("text/html; charset=utf-8", INDEX_HTML.into()),
+        Route::Page => Answer::ok("text/html; charset=utf-8", PAGE.0.into()),
         Route::Asset("app.js") => Answer::ok("text/javascript; charset=utf-8", APP_JS.into()),
         Route::Asset("app.css") => Answer::ok("text/css; charset=utf-8", APP_CSS.into()),
         Route::Asset("tokens.css") => Answer::ok("text/css; charset=utf-8", TOKENS_CSS.into()),
@@ -374,7 +407,14 @@ async fn answer(inner: &Inner, method: &str, path: &str, hosts: &[String]) -> An
             Answer::ok("text/javascript; charset=utf-8", REPLAY_VIEW_JS.into())
         }
         Route::Asset("favicon.svg") => Answer::ok("image/svg+xml", FAVICON_SVG.into()),
-        Route::Asset(_) | Route::NotFound => Answer::not_found(),
+        Route::Asset(name) => match PAGE.1.iter().find(|(n, _)| *n == name) {
+            Some((_, text)) if name.ends_with(".css") => {
+                Answer::ok("text/css; charset=utf-8", (*text).into())
+            }
+            Some((_, text)) => Answer::ok("text/javascript; charset=utf-8", (*text).into()),
+            None => Answer::not_found(),
+        },
+        Route::NotFound => Answer::not_found(),
         // The page asks with HEAD whether its link still works: the checks above answer it.
         Route::Data if method == "HEAD" => Answer::ok("application/json", Vec::new()),
         Route::Data => {
@@ -593,6 +633,8 @@ mod tests {
         let base = path_of(&url);
         let (code, _, page) = get(port, &base);
         assert_eq!(code, 200);
+        assert_eq!(page, PAGE.0.as_bytes());
+        #[cfg(not(feature = "react-replay"))]
         assert!(String::from_utf8_lossy(&page).contains("app.js"));
         assert_eq!(get(port, &format!("{base}app.js")).0, 200);
         assert_eq!(get(port, &format!("{base}app.css")).0, 200);
@@ -951,6 +993,53 @@ mod tests {
         ] {
             assert!(!text.contains("http://") && !text.contains("https://"));
             assert!(!text.contains("//cdn") && !text.contains("@import"));
+        }
+    }
+
+    /// The React page: only its own scripts, no HTML strings and no copy of the model's rules (the
+    /// words of `assets_never_parse_html` are tried on it by `test_webui_react.py`).
+    #[test]
+    fn the_react_page_asks_only_for_files_that_are_served() {
+        let html = react::HTML;
+        assert_eq!(html.matches("<script").count(), 1);
+        assert!(html.contains("<script type=\"module\" src=\"replay.js\"></script>"));
+        assert!(!html.contains("<style") && !html.contains(" style=") && !html.contains(" on"));
+        assert!(!html.contains("//"), "an outside address");
+        let names = react::ASSETS.map(|(name, _)| name);
+        for asked in ["pilot.css", "replay.js"] {
+            assert!(html.contains(asked) && names.contains(&asked), "{asked}");
+        }
+        let script = react::ASSETS[0].1;
+        assert!(script.contains("from \"./ui_vendor.js\"") && names.contains(&"ui_vendor.js"));
+        assert!(react::ASSETS[2].1.contains("./app.css"));
+        for (name, text) in react::ASSETS {
+            for forbidden in ["innerHTML", "eval(", "new Function", "DOMParser", "srcdoc"] {
+                assert!(!text.contains(forbidden), "{name} uses {forbidden}");
+            }
+        }
+    }
+
+    /// Off (the default) nothing of the React page is served; on, all of it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_react_page_is_served_only_with_its_feature() {
+        let on = cfg!(feature = "react-replay");
+        assert_eq!(PAGE.0 == react::HTML, on);
+        assert_eq!(PAGE.0 == INDEX_HTML, !on);
+        let s = setup(TOKEN_TTL).await;
+        let base = path_of(&s.server.grant(RA).0);
+        for (name, text) in react::ASSETS {
+            let (code, head, body) = get(s.server.port(), &format!("{base}{name}"));
+            assert_eq!(code, if on { 200 } else { 404 }, "{name}");
+            assert!(head.contains(&format!("Content-Security-Policy: {CSP}")));
+            if on {
+                assert_eq!(body, text.as_bytes(), "{name}");
+                let kind = if name.ends_with(".css") {
+                    "text/css"
+                } else {
+                    "text/javascript"
+                };
+                assert!(head.contains(&format!("Content-Type: {kind}; charset=utf-8")));
+            }
         }
     }
 

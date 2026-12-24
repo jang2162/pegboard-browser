@@ -409,6 +409,7 @@ function render(unasked) {
     }
     clearInterval(state.refresh);
     state.refresh = null;
+    if (pilot) pilot.leave();
     $('app').replaceChildren();
     return Promise.resolve();
   }
@@ -416,6 +417,10 @@ function render(unasked) {
   main.dataset.view = state.view;
   if (state.view === 'now') return renderNow(main);
   if (state.view === 'recordings') {
+    if (pilot && state.recordingId) {
+      pilot.recording(kit, main, state.recordingId, state.browser);
+      return Promise.resolve();
+    }
     return state.recordingId ? renderRecording(main, state.recordingId, state.browser) :
                                renderRecordings(main);
   }
@@ -1890,7 +1895,7 @@ const page = {
 // this page: the words, the escaping and the requests stay here, one copy for both.
 const kit = {
   plain, nameText, clock, bytes, word, classWord, request, say, errorText, errorWithMessage,
-  saveError, secondsLeft, confirmSentence, detailText, takesPress, render, go, policyLine,
+  saveError, secondsLeft, confirmSentence, detailText, takesPress, render, retryLater, go, policyLine,
   presenceLine: (b) => presenceLine(page, b),
   change: (method, params, done) => change(page, method, params, done),
   auditLine: (event) => auditLine(page, event),

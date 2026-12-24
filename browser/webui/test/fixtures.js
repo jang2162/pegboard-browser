@@ -1,4 +1,6 @@
 // Made-up answers of the daemon, by method.
+import {model} from './model.js';
+
 export const OFFICE = 'r_' + 'c'.repeat(16);
 export const HOME = 'r_' + 'd'.repeat(16);
 export const ME = 'd_' + 'a'.repeat(16);
@@ -118,6 +120,7 @@ export const fixtures = () => ({
     {recordingId: 'r_aaaaaaaa', sessionId: 's_8fk2abcd', sessionName: '가격 조사', startedAt: '2026-12-22T01:12:00Z',
      commands: 42, failed: 1, denied: 0, human: 1, screen: 'recorded', totalBytes: 84e6, keep: true},
   ], totalBytes: 2.84e9, keptBytes: 410e6},
+  'recordings.get': () => model(), 'remote.recordings.get': () => model(), 'recordings.keep': {}, 'recordings.delete': {},
   'remote.recordings.list': {recordings: []},
   'account.members': {
     me: ME, manages: [OFFICE],

@@ -58,6 +58,28 @@
     border: 1px solid var(--ui-control); background: var(--ui-card); color: var(--ui-fg); font: inherit;
   }
 
+  /* A recording. The screen and the timeline are the app's own (app.css); the rest is placed. */
+  .replay-view #main { padding: 0; }
+  #stage > #frame-info { margin: 8px 0; }
+  #stage > #timeline { margin-top: 20px; }
+  #tabs, #sides { gap: 4px; }
+  .pilot-tab { display: block; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #mark-list { padding: 0; }
+  #list-pane { display: flex; flex-direction: column; gap: 8px; border-radius: var(--ui-radius-lg); }
+  .actions-list .time { color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+  .actions-list .detail { display: block; }
+  .sign { width: 1.2em; text-align: center; }
+  .sign[data-kind="failed"] { color: var(--failed); }
+  .sign[data-kind="denied"] { color: var(--denied); }
+  .sign[data-kind="human"] { color: var(--human); }
+  .off-sign {
+    display: inline-block;
+    background: linear-gradient(to top right, transparent 44%, var(--ui-muted) 44%, var(--ui-muted) 56%, transparent 56%);
+  }
+  .visits .url { font-family: var(--ui-font-mono); }
+  .pilot-beside { align-self: center; }
+  .pilot-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
   .confirm { margin: 12px 0; }
   .session .pilot-actions { margin-top: 12px; }
   .id { font-family: var(--ui-font-mono); }
