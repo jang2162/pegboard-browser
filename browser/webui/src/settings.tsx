@@ -11,7 +11,6 @@ import {
   DescriptionItem,
   DescriptionList,
   Field,
-  Heading,
   List,
   ListItem,
   SettingsGroup,
@@ -19,8 +18,9 @@ import {
   Text,
   TextInput,
 } from '@develma/ui';
-import {type ReactNode, type Ref, type RefObject, createContext, useContext, useRef, useState} from 'react';
+import {type ReactNode, type Ref, useContext, useRef, useState} from 'react';
 import type {Kit, Policy, SettingsData, SyncSettings} from './kit.ts';
+import {EditedContext, Part, Title} from './part.tsx';
 import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
 
 // An edit not saved yet: app.js does not read the view again over a part with data-dirty. The
@@ -41,43 +41,6 @@ function useDirty() {
     },
     marks: {'data-dirty': dirty ? 'true' : undefined, onInput: touch, onChange: touch},
   };
-}
-
-const EditedContext = createContext<RefObject<boolean>>({current: false});
-
-// A part of the view. The view was read again: the part starts anew from what was read, unless
-// it is being edited and the read brought it nothing new (another part was saved). `read` is what
-// it shows, without the version, which its save then takes from the last read.
-function Part({read, nth, children}: {read: unknown; nth: number; children: ReactNode}) {
-  const edited = useRef(false);
-  const text = JSON.stringify(read);
-  const [shown, setShown] = useState({nth, text, key: 0, lost: false});
-  if (shown.nth !== nth) {
-    const stays = edited.current && shown.text === text;
-    const lost = edited.current && !stays;
-    if (!stays) edited.current = false;
-    setShown({nth, text, key: stays ? shown.key : shown.key + 1, lost});
-  }
-  return (
-    <>
-      {shown.lost && (
-        <Alert color="warn" live="polite">
-          이 부분은 다른 곳에서 바뀌어 새 값으로 다시 보입니다. 고치던 것은 저장되지 않았습니다.
-        </Alert>
-      )}
-      <EditedContext key={shown.key} value={edited}>
-        {children}
-      </EditedContext>
-    </>
-  );
-}
-
-function Title({level, children}: {level: 2 | 3; children: ReactNode}) {
-  return (
-    <Heading level={level} size={level === 2 ? 'sm' : 'title'}>
-      {children}
-    </Heading>
-  );
 }
 
 // A native number field: what is typed is what is sent (@develma/ui's NumberInput rounds to

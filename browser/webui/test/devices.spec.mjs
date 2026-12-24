@@ -1,0 +1,172 @@
+// The devices view: the same rules whichever of devices.js and the pilot draws it.
+import {asked, clickNow, expect, open, ready, test} from './page.mjs';
+
+const ME = 'd_' + 'a'.repeat(16);
+const LAPTOP = 'd_' + 'b'.repeat(16);
+const OFFICE = 'r_' + 'c'.repeat(16);
+
+const member = (page, id) => page.locator(`[data-member="${id}"]`);
+const grant = (page, device) => page.locator(`[data-relay="${OFFICE}"][data-device="${device}"]`);
+const change = (row, what) => row.locator(`button[data-change="${what}"]`);
+const again = (page) => page.evaluate(() => window.__world.fire('pegboard-changed', ['devices']));
+const reads = async (page) => (await asked(page, 'account.members')).length;
+
+test('the members and their levels, and buttons only where this machine may ask', async ({page}) => {
+  await open(page, '/devices');
+  await expect(member(page, ME).locator('.name')).toHaveText('this-mac (이 기기)');
+  await expect(page.locator('[data-member] .name')).toHaveCount(3);
+  await expect(change(member(page, ME), 'remove')).toHaveCount(0);
+  await expect(change(member(page, LAPTOP), 'remove')).toHaveCount(1);
+  await expect(change(grant(page, ME), 'ungrant')).toHaveCount(2);
+  await expect(page.locator('section.presence')).toContainText('서버가 본 것');
+  await expect(page.locator('#app')).toContainText('pegboard approve <코드>');
+});
+
+test('without manage nothing but its own levels can be given up', async ({page}) => {
+  await open(page, '/devices', `(w, fx) => { const a = fx.fixtures()['account.members']; a.manages = []; w.answers['account.members'] = a }`);
+  await expect(page.getByText('관리(manage) 권한이 있어야 합니다')).toBeVisible();
+  for (const what of ['rename-open', 'remove', 'grant']) await expect(change(page, what)).toHaveCount(0);
+  await expect(change(page, 'ungrant')).toHaveCount(2);
+  await expect(page.locator('button[data-audit]')).toHaveCount(0);
+});
+
+test('without an account it says how to come in', async ({page}) => {
+  await open(page, '/devices', `(w) => { w.answers['account.members'] = {__error: {code: 'no_account'}} }`);
+  await expect(page.locator('#app')).toContainText('이 기기는 Pegboard 계정에 없습니다');
+  await expect(page.locator('#app')).toContainText('pegboard login');
+});
+
+for (const [what, row, method, params] of [
+  ['ungrant', (p) => grant(p, ME), 'account.ungrant', {relay: OFFICE, device: ME, levels: ['use']}],
+  ['grant', (p) => grant(p, LAPTOP), 'account.grant', {relay: OFFICE, device: LAPTOP, levels: ['use']}],
+]) {
+  test(`${what}: dim for a second after each read, then one press asks once`, async ({page}) => {
+    await open(page, '/devices');
+    const b = change(row(page), what).first();
+    await clickNow(page, b);
+    await ready(row(page));
+    // Read again: the second starts anew.
+    await again(page);
+    await expect(row(page)).toHaveAttribute('data-ready', 'false');
+    await clickNow(page, b);
+    expect(await asked(page, method)).toEqual([]);
+    await ready(row(page));
+    await b.click();
+    expect(await asked(page, method)).toEqual([params]);
+    await expect(page.getByRole('status')).toHaveText('바꿨습니다');
+  });
+}
+
+test('a level that acts as a person says so, and is what is given', async ({page}) => {
+  await open(page, '/devices');
+  const row = grant(page, LAPTOP);
+  const give = change(row, 'grant');
+  await expect(row.locator('p.warn')).toBeHidden();
+  await row.locator('select').selectOption('credential.provide');
+  await expect(row.locator('p.warn')).toContainText('릴레이 머신');
+  await expect(give).toHaveAttribute('data-danger', 'true');
+  // The view is not read again over the level that was picked.
+  const before = await reads(page);
+  await again(page);
+  await page.waitForTimeout(400);
+  expect(await reads(page)).toBe(before);
+  await expect(row.locator('select')).toHaveValue('credential.provide');
+  await ready(row);
+  await give.click();
+  expect(await asked(page, 'account.grant')).toEqual([{relay: OFFICE, device: LAPTOP, levels: ['credential.provide']}]);
+});
+
+test('removing takes two presses, and the row holds still between them', async ({page}) => {
+  await open(page, '/devices');
+  const row = member(page, LAPTOP);
+  const remove = change(row, 'remove');
+  await ready(row);
+  await remove.click();
+  await expect(remove).toHaveAttribute('data-armed', 'true');
+  await expect(row).toContainText('되돌릴 수 없습니다');
+  await clickNow(page, remove);
+  await clickNow(page, remove);
+  expect(await asked(page, 'account.remove')).toEqual([]);
+  await expect(row).toHaveAttribute('data-ready', 'false');
+  await ready(row);
+  await remove.click();
+  expect(await asked(page, 'account.remove')).toEqual([{member: LAPTOP}]);
+});
+
+test('an armed removal goes back after 5 s', async ({page}) => {
+  await open(page, '/devices');
+  const remove = change(member(page, LAPTOP), 'remove');
+  await ready(member(page, LAPTOP));
+  await remove.click();
+  await expect(remove).toHaveAttribute('data-armed', 'true');
+  await expect(remove).toHaveAttribute('data-armed', 'false', {timeout: 7000});
+  await expect(remove).toHaveText('폐기');
+  expect(await asked(page, 'account.remove')).toEqual([]);
+});
+
+test('a name is changed, and what is typed is not read over', async ({page}) => {
+  await open(page, '/devices');
+  const row = member(page, LAPTOP);
+  await ready(row);
+  await change(row, 'rename-open').click();
+  const field = row.getByRole('textbox', {name: 'laptop의 새 이름'});
+  await expect(field).toHaveValue('laptop');
+  await field.fill('  ');
+  const before = await reads(page);
+  await again(page);
+  await page.waitForTimeout(400);
+  expect(await reads(page)).toBe(before);
+  await ready(row);
+  await change(row, 'rename').click();
+  await expect(page.getByRole('status')).toHaveText('이름은 1~64자입니다');
+  await field.fill('laptop-2');
+  await ready(row);
+  await change(row, 'rename').click();
+  expect(await asked(page, 'account.rename')).toEqual([{member: LAPTOP, name: 'laptop-2'}]);
+  await expect(field).toHaveCount(0);
+});
+
+test('a save that takes the place of the button that opened it is not pressed with it', async ({page}) => {
+  await open(page, '/devices');
+  const row = member(page, LAPTOP);
+  await ready(row);
+  await change(row, 'rename-open').click();
+  await row.locator('input').fill('other');
+  await clickNow(page, change(row, 'rename'));
+  await page.waitForTimeout(200);
+  expect(await asked(page, 'account.rename')).toEqual([]);
+});
+
+test('a name the daemon escaped does not start in the field', async ({page}) => {
+  await open(page, '/devices', `(w, fx) => { const a = fx.fixtures()['account.members']; a.members[1].name = 'n\\\\u{202e}'; w.answers['account.members'] = a }`);
+  const row = member(page, LAPTOP);
+  await ready(row);
+  await change(row, 'rename-open').click();
+  await expect(row.locator('input')).toHaveValue('');
+  await expect(row.locator('input')).toHaveAttribute('placeholder', /n\\u\{202e\}/);
+});
+
+test('the dialog’s no is said as no', async ({page}) => {
+  await open(page, '/devices', `(w) => { w.answers['account.ungrant'] = {__error: {code: 'denied'}} }`);
+  await ready(grant(page, ME));
+  await change(grant(page, ME), 'ungrant').first().click();
+  await expect(page.getByRole('status')).toHaveText('바꾸지 않았습니다(확인 창에서 취소)');
+});
+
+test('names, the server’s words and the audit stay text', async ({page}) => {
+  await open(page, '/devices', `(w, fx) => {
+    const evil = '<img src=x onerror=alert(1)><b id=pwn>\\u202e';
+    const a = fx.fixtures()['account.members'];
+    for (const m of a.members) { m.name = evil; m.os = evil; }
+    a.members[1].kind = evil;
+    a.grants[0].levels.push(evil);
+    a.presence[0].version = evil;
+    w.answers['account.members'] = a;
+    w.answers['account.audit'] = {events: [{event: evil, deviceName: evil}, evil]};
+  }`);
+  await page.locator('button[data-audit]').click();
+  await expect(page.locator('.audit li')).toHaveCount(2);
+  await expect(page.locator('.audit li').first()).toContainText('<img src=x');
+  await expect(page.locator('#app img, #pwn')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('\u202e');
+});

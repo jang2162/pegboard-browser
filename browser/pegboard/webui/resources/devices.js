@@ -12,14 +12,14 @@
 // Every name comes from the log or the server, escaped by the daemon, and goes in with
 // textContent only.
 
-const LEVELS = ['use', 'manage', 'recording.read', 'screen.view', 'screen.input', 'confirm',
+export const LEVELS = ['use', 'manage', 'recording.read', 'screen.view', 'screen.input', 'confirm',
                 'credential.provide'];
-const MEMBER_ID = /^[dr]_[a-z2-7]{16}$/;
+export const MEMBER_ID = /^[dr]_[a-z2-7]{16}$/;
 // How often the view reads the log again while it is shown (another device's change is not
 // told to this page).
 const REFRESH_MS = 30000;
 // How long the first click on 폐기 keeps the button armed (as deleting a recording).
-const ARMED_MS = 5000;
+export const ARMED_MS = 5000;
 
 function nameOf(page, members, id) {
   const m = members.find((x) => x.id === id);
@@ -35,7 +35,7 @@ function changeError(page, e) {
   page.say('바꾸지 못했습니다: ' + page.errorWithMessage(e), true);
 }
 
-function change(page, method, params, done) {
+export function change(page, method, params, done) {
   page.say('Pegboard 확인 창에서 승인하세요');
   page.request(method, params)
       .then(() => {
@@ -244,7 +244,7 @@ const AUDIT_FIRST = ['event', 'via', 'deviceName', 'device', 'channel', 'method'
 const AUDIT_REST = ['sessionId', 'recordingId', 'confirmId', 'argv0', 'profile', 'why', 'reason',
                     'error', 'seq', 'theirs', 'count', 'since'];
 
-function auditLine(page, ev) {
+export function auditLine(page, ev) {
   const {plain, clock} = page;
   if (!ev || typeof ev !== 'object') return plain(ev, 300);
   const parts = [ev.ts == null ? '-' : clock(ev.ts)];
@@ -288,6 +288,10 @@ export async function renderDevices(page, main) {
     } catch (e) {
       if (e && e.code === 'no_account') {
         if (page.routeSeq !== seq) return;
+        if (page.showDevices) {
+          page.showDevices(main, null);
+          return;
+        }
         main.replaceChildren(el('h2', null, '기기'),
                              el('p', 'muted', '이 기기는 Pegboard 계정에 없습니다. 터미널에서 pegboard login 뒤 ' +
                                                   'Pegboard를 다시 띄우면 보입니다.'));
@@ -307,6 +311,19 @@ export async function renderDevices(page, main) {
     const alive = members.filter((m) => m.alive);
     const relays = alive.filter((m) => m.kind === 'relay');
     const devices = alive.filter((m) => m.kind === 'device');
+    // Another device's change is not told: read again while shown, not over an edit in
+    // progress (a new name being typed, a level picked).
+    const again = () => page.every(REFRESH_MS, () => {
+      if (document.visibilityState === 'visible' && page.state.view === 'devices' &&
+          !page.state.captured && page.state.connected) {
+        page.renderUnlessEditing();
+      }
+    });
+    if (page.showDevices) {
+      page.showDevices(main, {...v, relays, devices});
+      again();
+      return;
+    }
     const table = el('table', 'members');
     const head = el('tr');
     for (const t of ['이름', '종류', 'ID', 'OS', '더한 기기', '', '']) head.append(el('th', null, t));
@@ -331,14 +348,7 @@ export async function renderDevices(page, main) {
                el('p', null, '새 기기에서 pegboard login 을 하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 ' +
                                  'pegboard approve <코드> 로 승인하세요. 이 화면에서는 승인하지 않습니다.'));
     main.replaceChildren(...parts);
-    // Another device's change is not told: read again while shown, not over an edit in
-    // progress (a new name being typed, a level picked).
-    page.every(REFRESH_MS, () => {
-      if (document.visibilityState === 'visible' && page.state.view === 'devices' &&
-          !page.state.captured && page.state.connected) {
-        page.renderUnlessEditing();
-      }
-    });
+    again();
   } catch (e) {
     page.failed(main, e, seq);
   }

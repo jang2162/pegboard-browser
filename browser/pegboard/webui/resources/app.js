@@ -9,7 +9,7 @@
 // click only; the browser checks that a person's input came with it.
 import {addWebUiListener, sendWithPromise} from 'chrome://resources/js/cr.js';
 import ReplayView from '/replay_view.js';
-import {renderDevices} from '/devices.js';
+import {ARMED_MS, LEVELS, MEMBER_ID, auditLine, change, renderDevices} from '/devices.js';
 import {pilot} from '/pilot.js';
 import {presenceLine, readRemoteGroups, remoteGroups, renderRemoteSession, RELAY_ID, SESSION_ID} from '/remote.js';
 
@@ -1872,6 +1872,8 @@ const page = {
   el, button, plain, nameText, clock, bytes, request, say, errorText, errorWithMessage, failed,
   go, render, steady, isSteady, loadRemote, sessionPolicyLine: policyLine, word, renderUnlessEditing,
   CLASS_WORD, LEVEL_WORD, LEVEL_DANGER, state,
+  // The pilot's devices view, when the build has it.
+  showDevices: pilot && ((main, account) => pilot.devices(kit, main, account)),
   // A view's own timer (devices: read again every 30 s while shown); stopped on leaving.
   // The current route's number (failed takes the one a render started under).
   get routeSeq() {
@@ -1889,6 +1891,9 @@ const kit = {
   plain, nameText, clock, bytes, word, classWord, request, say, errorText, errorWithMessage,
   saveError, secondsLeft, confirmSentence, detailText, takesPress, render, go, policyLine,
   presenceLine: (b) => presenceLine(page, b),
+  change: (method, params, done) => change(page, method, params, done),
+  auditLine: (event) => auditLine(page, event),
+  ARMED_MS, LEVELS, MEMBER_ID, LEVEL_WORD, LEVEL_DANGER,
   send: sendWithPromise, RELAY_ID, SESSION_ID, RECORDING_ID, CLASS_WORD, VERDICT_WORD, OUTCOME_WORD, BY_WORD,
   SCREEN_WORD, ALL_CLASSES, CONFIRM_CLASSES, EXTRAS, EXTRA_WORD, POLICY_FLAGS,
 };

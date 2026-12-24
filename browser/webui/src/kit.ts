@@ -102,6 +102,27 @@ export type RecordingLine = {
   running?: boolean;
 };
 
+/** A member of the account's log (`account.members`). */
+export type Member = {
+  id: string;
+  name: string;
+  kind: string;
+  os?: string;
+  alive: boolean;
+  addedBy?: string;
+  addedSeq?: number;
+};
+/** The devices view as devices.js read it. */
+export type Account = {
+  me: string;
+  members: Member[];
+  grants: {relay: string; device: string; levels?: string[]}[];
+  presence?: {relay: string; online?: boolean; lastSeen?: string; version?: string}[] | null;
+  manages: string[];
+  relays: Member[];
+  devices: Member[];
+};
+
 export type Kit = {
   plain(text: unknown, max?: number): string;
   nameText(text: unknown, max?: number): string;
@@ -133,6 +154,14 @@ export type Kit = {
   VERDICT_WORD: Record<string, string>;
   ALL_CLASSES: string[];
   CONFIRM_CLASSES: string[];
+  /** Asks for a change of the account, which the browser's own dialog confirms. */
+  change(method: string, params: unknown, done: () => void): void;
+  auditLine(event: unknown): string;
+  ARMED_MS: number;
+  MEMBER_ID: RegExp;
+  LEVELS: string[];
+  LEVEL_WORD: Record<string, string>;
+  LEVEL_DANGER: Record<string, string>;
   EXTRAS: string[];
   EXTRA_WORD: Record<string, string>;
   POLICY_FLAGS: [string, string][];

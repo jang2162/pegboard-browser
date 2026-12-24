@@ -4,7 +4,8 @@ import type {ReactNode} from 'react';
 import {flushSync} from 'react-dom';
 import {type Root, createRoot} from 'react-dom/client';
 import {Confirms} from './confirms.tsx';
-import type {Confirmation, History as HistoryData, Kit, RemoteGroup, Session, SettingsData} from './kit.ts';
+import {Devices} from './devices.tsx';
+import type {Account, Confirmation, History as HistoryData, Kit, RemoteGroup, Session, SettingsData} from './kit.ts';
 import {Failed, History, Loading, Recordings, type RecordingsData, RemoteGroups, Sessions, ViewTitle} from './lists.tsx';
 import {Settings} from './settings.tsx';
 import {Shell, type ShellState} from './shell.tsx';
@@ -82,7 +83,9 @@ function leave() {
 // card shows what it came with (the same ID with other words does not change it under a click).
 const waiting = new Map<string, Confirmation>();
 
+// How often each view was drawn (part.tsx).
 let settingsShown = 0;
+let devicesShown = 0;
 // The history last read, shown while it is read again.
 let history: HistoryData = {};
 
@@ -143,6 +146,11 @@ export const pilot = {
 
   recordings(kit: Kit, main: HTMLElement, data: RecordingsData, pick: Parameters<typeof Recordings>[0]['pick']) {
     place(main, part(main, 'recordings', <Recordings kit={kit} data={data} pick={pick} />));
+  },
+
+  /** "기기"; `account` is null when this machine is in none. */
+  devices(kit: Kit, main: HTMLElement, account: Account | null) {
+    place(main, part(main, 'devices', <Devices kit={kit} account={account} nth={++devicesShown} />));
   },
 
   /** Draws the settings view in `main` from what was just read: every field starts from it. */

@@ -40,6 +40,10 @@
   .pilot-loading { display: flex; align-items: center; gap: 8px; }
   .pilot-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
   .pilot-search { flex: 1 1 14rem; max-width: 24rem; }
+  .pilot-row-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+  .pilot-stack { display: flex; flex-direction: column; gap: 8px; }
+  .pilot-held { display: inline-flex; align-items: center; gap: 6px; }
+  .pilot-mono { margin: 0; padding-inline-start: 2em; font-family: var(--ui-font-mono); overflow-wrap: anywhere; }
   .pilot-badges { display: flex; gap: 6px; }
   .remote-groups, .remote-group { display: flex; flex-direction: column; gap: 12px; }
   .remote-groups:empty { display: none; }

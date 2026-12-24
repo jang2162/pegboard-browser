@@ -104,13 +104,26 @@ const PRESS = ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup', 'cl
 export function SteadyButton({
   id,
   primary,
+  danger,
   answer,
+  change,
+  armed,
+  label,
+  size,
   onPress,
   children,
 }: {
   id?: string;
   primary?: boolean;
+  danger?: boolean;
   answer?: string;
+  /** What it changes, of the account (`data-change`). */
+  change?: string;
+  /** Whether its first press was taken, for one that takes two (`data-armed`). */
+  armed?: boolean;
+  /** Its name for a screen reader, when its words need the row around them. */
+  label?: string;
+  size?: 'sm';
   onPress: () => void;
   children: ReactNode;
 }) {
@@ -135,8 +148,13 @@ export function SteadyButton({
     <span data-steady-slot="" className="pilot-slot" ref={slot}>
       <Button
         id={id}
-        color={primary ? 'primary' : 'neutral'}
+        color={primary ? 'primary' : danger ? 'danger' : 'neutral'}
+        size={size}
         data-answer={answer}
+        data-change={change}
+        data-armed={armed === undefined ? undefined : String(armed)}
+        data-danger={danger === undefined ? undefined : String(danger)}
+        aria-label={label}
         disabled={!ready}
       >
         {children}

@@ -1,0 +1,53 @@
+// A part of a view that keeps an edit in it when the view is read again.
+import {Alert, Heading} from '@develma/ui';
+import {type ReactNode, type RefObject, createContext, useRef, useState} from 'react';
+
+/** Whether what is in a `Part` was changed and not saved yet. */
+export const EditedContext = createContext<RefObject<boolean>>({current: false});
+
+// A part of the view. The view was read again: the part starts anew from what was read, unless
+// it is being edited and the read brought it nothing new (another part was saved). `read` is what
+// it shows, without the version, which its save then takes from the last read.
+export function Part({
+  read,
+  nth,
+  children,
+  wrap = (x) => x,
+}: {
+  read: unknown;
+  nth: number;
+  children: ReactNode;
+  /** Puts the line about a lost edit where the part's place needs it (an item of a list). */
+  wrap?: (line: ReactNode) => ReactNode;
+}) {
+  const edited = useRef(false);
+  const text = JSON.stringify(read);
+  const [shown, setShown] = useState({nth, text, key: 0, lost: false});
+  if (shown.nth !== nth) {
+    const stays = edited.current && shown.text === text;
+    const lost = edited.current && !stays;
+    if (!stays) edited.current = false;
+    setShown({nth, text, key: stays ? shown.key : shown.key + 1, lost});
+  }
+  return (
+    <>
+      {shown.lost &&
+        wrap(
+        <Alert color="warn" live="polite">
+          이 부분은 다른 곳에서 바뀌어 새 값으로 다시 보입니다. 고치던 것은 저장되지 않았습니다.
+        </Alert>,
+        )}
+      <EditedContext key={shown.key} value={edited}>
+        {children}
+      </EditedContext>
+    </>
+  );
+}
+
+export function Title({level, children}: {level: 2 | 3; children: ReactNode}) {
+  return (
+    <Heading level={level} size={level === 2 ? 'sm' : 'title'}>
+      {children}
+    </Heading>
+  );
+}
