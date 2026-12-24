@@ -572,6 +572,13 @@ function confirmSentence(c) {
   return '쿠키나 저장소를 바꾸려 합니다';
 }
 
+// A detail's value as shown. A mark after each '/' of a path keeps its directories in order
+// also when some are in a right-to-left script (as the dialog: confirm_dialog.cc PathText).
+function detailText(d) {
+  const text = plain(d.value, 1000);
+  return d.label === '파일' || d.label === '경로' ? text.replaceAll('/', '/\u200e') : text;
+}
+
 function confirmCard(c) {
   const remote = c.remote && typeof c.remote === 'object' ? c.remote : null;
   const card = el('article', 'card confirm');
@@ -601,7 +608,7 @@ function confirmCard(c) {
   card.append(el('p', 'sentence', confirmSentence(c)));
   const lines = el('dl', 'details');
   for (const d of c.details || []) {
-    lines.append(el('dt', null, plain(d.label, 40)), el('dd', null, plain(d.value, 1000)));
+    lines.append(el('dt', null, plain(d.label, 40)), el('dd', null, detailText(d)));
   }
   card.append(lines);
   const entry = {card, buttons: [], left, expiresAt: c.expiresAt, where: '', since: 0,
