@@ -166,7 +166,7 @@ export type Kit = {
   /** The version a part's save names: the last read's, or the last save's. */
   settingsVersion(part: 'device' | 'local' | 'all'): string | number | null;
   /** What a save of config.toml (`sent`: the version it named) or of the synced settings answered. */
-  savedFile(sent: string | number | null, result: unknown): void;
+  savedFile(part: 'device' | 'local', sent: string | number | null, result: unknown): void;
   savedAll(result: unknown): void;
   settingsPart(part: 'local' | 'all', value: unknown): void;
   /** Draws the settings again after a save, unless the person went to another view. */

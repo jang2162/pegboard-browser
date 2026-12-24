@@ -1777,7 +1777,7 @@ async function renderSettings(main, unasked) {
     }
     if (pilot) {
       // (As partOf: a part whose save is on its way stays on what it was made of.)
-      for (const e of main.querySelectorAll('[data-part][inert]')) {
+      for (const e of main.querySelectorAll('[data-part][data-saving]')) {
         const part = e.dataset.part;
         if (settingsRead && read[part].token !== settingsRead[part].token) read[part] = settingsRead[part];
       }
@@ -1931,10 +1931,7 @@ const kit = {
   saveError, secondsLeft, confirmSentence, detailText, takesPress, render, again, retryLater, go, policyLine,
   presenceLine: (b) => presenceLine(page, b),
   settingsVersion: (part) => settingsRead[part].version,
-  settingsAgain, savedFile,
-  savedAll: (r) => {
-    if (r && r.version != null) settingsRead.all.version = r.version;
-  },
+  settingsAgain, savedFile, savedAll,
   // A part that could not be read has read itself: its save names the version of that.
   settingsPart: (part, value) => {
     const got = part === 'local' ? value : value.got;

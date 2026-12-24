@@ -37,7 +37,9 @@ function useDirty(part: 'device' | 'local' | 'all') {
     };
   }, []);
   const [dirty, setDirty] = useState(false);
+  // Shut from its save until it is drawn again; the save itself is on its way until it is answered.
   const [saving, setSaving] = useState(false);
+  const [sent, setSent] = useState(false);
   const touch = () => {
     setDirty(true);
     edited.current = true;
@@ -54,14 +56,16 @@ function useDirty(part: 'device' | 'local' | 'all') {
     setSaving: (on: boolean) => {
       waits.current = on;
       setSaving(on);
+      setSent(on);
     },
     // The save was answered. Whether this is still the part shown: one drawn since (the person left
     // and came back) was read without this save, and must not get its version.
     answered: () => {
       waits.current = false;
+      setSent(false);
       return mounted.current;
     },
-    marks: {'data-part': part, 'data-dirty': dirty ? 'true' : undefined, inert: saving, onInput: touch, onChange: touch},
+    marks: {'data-part': part, 'data-saving': sent ? 'true' : undefined, 'data-dirty': dirty ? 'true' : undefined, inert: saving, onInput: touch, onChange: touch},
   };
 }
 
@@ -243,7 +247,7 @@ function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
         expectedVersion: sent,
       })
       .then((r) => {
-        if (answered()) kit.savedFile(sent, r);
+        if (answered()) kit.savedFile('device', sent, r);
         settle();
         kit.say('저장했습니다');
         void kit.settingsAgain().then(() => setSaving(false));
@@ -309,7 +313,7 @@ function LocalPolicy({kit, lp}: {kit: Kit; lp: NonNullable<SettingsData['lp']>})
         expectedVersion: sent,
       })
       .then((r) => {
-        if (answered()) kit.savedFile(sent, r);
+        if (answered()) kit.savedFile('local', sent, r);
         settle();
         kit.say('저장했습니다');
         void kit.settingsAgain().then(() => setSaving(false));
@@ -559,16 +563,23 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
 }
 
 // A part that could not be read, and reads itself again alone: the other parts keep their edits.
-function Unread({kit, children, again}: {kit: Kit; children: ReactNode; again: () => Promise<void>}) {
+// `again` is given whether the part is still unread: the view may have been read again meanwhile.
+function Unread({kit, children, again}: {
+  kit: Kit;
+  children: ReactNode;
+  again: (still: () => boolean) => Promise<void>;
+}) {
+  const place = useRef<HTMLDivElement>(null);
   const [reading, setReading] = useState(false);
   const read = () => {
     setReading(true);
-    again()
+    again(() => !!place.current)
       .catch((e) => kit.say(kit.errorWithMessage(e), true))
       .finally(() => setReading(false));
   };
   return (
     <Alert
+      ref={place}
       color="danger"
       action={
         <Button size="sm" color="neutral" loading={reading} onClick={read}>
@@ -599,8 +610,9 @@ function SyncSection({kit, remote, sync}: {kit: Kit; remote: SettingsData['remot
       </Text>
       <Unread
         kit={kit}
-        again={async () => {
+        again={async (still) => {
           const read = {got: (await kit.request('settings.sync.get')) as SyncSettings};
+          if (!still()) return;
           kit.settingsPart('all', read);
           setNow(read);
         }}
@@ -619,8 +631,9 @@ function LocalPolicySection({kit, lp}: {kit: Kit; lp: SettingsData['lp']}) {
       <Title level={3}>이 기기의 정책</Title>
       <Unread
         kit={kit}
-        again={async () => {
+        again={async (still) => {
           const read = (await kit.request('policy.local.get')) as SettingsData['lp'];
+          if (!still()) return;
           kit.settingsPart('local', read);
           setNow(read);
         }}

@@ -1280,6 +1280,7 @@ function useDirty(part2) {
   }, []);
   const [dirty, setDirty] = useState8(false);
   const [saving, setSaving] = useState8(false);
+  const [sent, setSent] = useState8(false);
   const touch = () => {
     setDirty(true);
     edited.current = true;
@@ -1296,14 +1297,16 @@ function useDirty(part2) {
     setSaving: (on) => {
       waits.current = on;
       setSaving(on);
+      setSent(on);
     },
     // The save was answered. Whether this is still the part shown: one drawn since (the person left
     // and came back) was read without this save, and must not get its version.
     answered: () => {
       waits.current = false;
+      setSent(false);
       return mounted.current;
     },
-    marks: { "data-part": part2, "data-dirty": dirty ? "true" : void 0, inert: saving, onInput: touch, onChange: touch }
+    marks: { "data-part": part2, "data-saving": sent ? "true" : void 0, "data-dirty": dirty ? "true" : void 0, inert: saving, onInput: touch, onChange: touch }
   };
 }
 function NumberRow({
@@ -1440,7 +1443,7 @@ function DeviceRecording({ kit, s }) {
       },
       expectedVersion: sent
     }).then((r) => {
-      if (answered()) kit.savedFile(sent, r);
+      if (answered()) kit.savedFile("device", sent, r);
       settle();
       kit.say("저장했습니다");
       void kit.settingsAgain().then(() => setSaving(false));
@@ -1492,7 +1495,7 @@ function LocalPolicy({ kit, lp }) {
       policy: { ...policy.value(), forbidRecordExtras: extras },
       expectedVersion: sent
     }).then((r) => {
-      if (answered()) kit.savedFile(sent, r);
+      if (answered()) kit.savedFile("local", sent, r);
       settle();
       kit.say("저장했습니다");
       void kit.settingsAgain().then(() => setSaving(false));
@@ -1691,14 +1694,16 @@ function SyncForm({ kit, remote, got }) {
   );
 }
 function Unread({ kit, children, again }) {
+  const place2 = useRef7(null);
   const [reading, setReading] = useState8(false);
   const read = () => {
     setReading(true);
-    again().catch((e) => kit.say(kit.errorWithMessage(e), true)).finally(() => setReading(false));
+    again(() => !!place2.current).catch((e) => kit.say(kit.errorWithMessage(e), true)).finally(() => setReading(false));
   };
   return /* @__PURE__ */ jsx9(
     Alert5,
     {
+      ref: place2,
       color: "danger",
       action: /* @__PURE__ */ jsx9(Button6, { size: "sm", color: "neutral", loading: reading, onClick: read, children: "다시 시도" }),
       children
@@ -1720,8 +1725,9 @@ function SyncSection({ kit, remote, sync }) {
       Unread,
       {
         kit,
-        again: async () => {
+        again: async (still) => {
           const read = { got: await kit.request("settings.sync.get") };
+          if (!still()) return;
           kit.settingsPart("all", read);
           setNow(read);
         },
@@ -1739,8 +1745,9 @@ function LocalPolicySection({ kit, lp }) {
       Unread,
       {
         kit,
-        again: async () => {
+        again: async (still) => {
           const read = await kit.request("policy.local.get");
+          if (!still()) return;
           kit.settingsPart("local", read);
           setNow(read);
         },

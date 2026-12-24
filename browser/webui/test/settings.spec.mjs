@@ -597,7 +597,6 @@ test('an edit made on top of one’s own save is not said to be changed elsewher
 });
 
 test('what another place put back to how it was before one’s own save is a change too', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', `(w, fx) => {
     const b = fx.fixtures();
     let deny = ['clipboard'], n = 1;
@@ -838,4 +837,29 @@ test('a relay that joins while the synced settings are edited', async ({page}) =
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
   await page.waitForTimeout(300);
   await expect(box(sync(page), '모든 기기: 언제나 거부할 명령', '이동')).toBeChecked();
+});
+
+test('다시 시도 answered after the view was read again changes nothing', async ({page, mode}) => {
+  test.skip(mode === 'off', 'only the React page has the button');
+  await open(page, '/settings', refuse('policy.local.get', {code: 'internal', message: ''}));
+  await page.evaluate(() => {
+    const w = window.__world;
+    w.policy = w.fx.fixtures()['policy.local.get'];
+    w.answers['policy.local.get'] = () => new Promise((ok) => (w.late = () => ok({version: 'later', policy: {...w.policy.policy, deny: ['eval']}})));
+  });
+  await local(page).getByRole('button', {name: '다시 시도'}).click();
+  await expect.poll(() => page.evaluate(() => typeof window.__world.late)).toBe('function');
+  await page.evaluate(() => {
+    const w = window.__world;
+    w.answers['policy.local.get'] = w.policy;
+    w.fire('pegboard-changed', ['settings']);
+  });
+  await expect(page.locator('#save-local-policy')).toBeVisible();
+  await page.evaluate(() => window.__world.late());
+  await tick(local(page), DENY, '이동');
+  await page.waitForTimeout(250);
+  await ready(local(page));
+  await page.locator('#save-local-policy').click();
+  await sent(page, 'policy.local.set');
+  expect((await asked(page, 'policy.local.set'))[0].expectedVersion).toBe('142-0123456789abcdef');
 });
