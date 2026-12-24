@@ -1,38 +1,40 @@
 # 웹 화면을 React 와 `@develma/ui` 로 옮기는 설계
 
 - 작성일: 2026-12-24
-- 상태: **주인 승인(2026-12-24, 「추천대로 옮기기」).** 10절의 다섯 질문은 모두 추천한 답으로 확정이다. npm 코드가 신뢰 화면에 들어오는 위험(9절)도 알고 승인했다. 켜기(2단계), C++ 창, 옛 코드 지우기(7단계)는 따로 정한다. 주인이 이 앱도 React 로 옮기기로 정했다(2026-12-23). 아래에서 "제안"은 작성자가 정한 것이고 주인이 고칠 수 있다.
+- 상태: **주인 승인(2026-12-24, 「추천대로 옮기기」).** 10절의 다섯 질문은 모두 추천한 답으로 확정이다. npm 코드가 신뢰 화면에 들어오는 위험(9절)도 알고 승인했다. 켜기(2단계), C++ 창, 옛 코드 지우기(7단계)는 따로 정한다. **0단계는 병합했다(`5dafd29`). 1단계의 e2e 고침과 3~6단계의 화면은 꺼 둔 채 만들었고, 시험 기기에서는 아직 돌리지 않았다(6절).** 주인이 이 앱도 React 로 옮기기로 정했다(2026-12-23). 아래에서 "제안"은 작성자가 정한 것이고 주인이 고칠 수 있다.
 - 기반: [3-3 설계](./2026-12-04-phase3-3-builtin-ui-design.md)(U6, U8, U13, U17), [5단계 설계](./2026-12-04-phase5-sync-design.md)(원격 화면), `.ruler/60-ui.md`, `develma-ui` 스택
 - 옮길 것: `chrome://pegboard` 의 화면 일곱과 루프백 재생 화면. 옮기지 않는 것: C++ 창(8절), macOS 메뉴, Sparkle 창, Chromium 의 설정 화면.
 
 ## 1. 요약
 
-**옮길 수 있고, CSP 와 지금 시험을 하나도 풀지 않는다.** 시험판이 보인 것:
+**옮길 수 있고, CSP 와 지금 시험을 하나도 풀지 않는다.** 만들어 보인 것:
 
 | 걱정 | 답 | 근거 |
 | --- | --- | --- |
-| 1초 잠금과 위치 계산 | 지킨다. 누르기 시작한 때까지 본다 | 같은 시험을 지금 화면과 시험판에 돌린다(`browser/webui/test`) |
+| 1초 잠금과 위치 계산 | 지킨다. 누르기 시작한 때까지 본다 | 같은 시험을 지금 화면과 React 화면에 돌린다(`browser/webui/test`) |
 | 신뢰 타입과 엄격한 CSP | 한 글자도 바꾸지 않는다. 위반 0건 | 시험마다 위반과 콘솔 오류를 모아 0인지 본다 |
 | `innerHTML` 금지 시험 | 시험은 그대로다. React 에서 그 코드를 빼고 묶는다 | `test_webui_react.py` 가 재생 화면 시험의 낱말 목록을 읽어 번들에 건다 |
-| 원격 화면의 초점과 `isTrusted` | 입력을 다루는 부분은 지금 모듈을 그대로 쓰고 React 는 자리만 준다 | 설계만 했다(3.4) |
+| 원격 화면의 초점과 `isTrusted` | 입력을 다루는 모듈은 한 줄도 바꾸지 않고, 그 요소를 옮기지도 다시 만들지도 않는다 | 같은 시험을 두 화면에 돌린다(`remote.spec.mjs`) |
 | 빌드 단계와 `include_str!` | 묶은 파일을 커밋한다. `cargo` 와 GN 은 Node 를 쓰지 않는다 | `embed_resources.py` 로 두 구성을 만들어 본다 |
 | Chromium 패치 0줄 | 0줄 | 바뀐 것은 `//pegboard/webui` 뿐이다 |
 
-시험판은 GN 인자 `pegboard_react_ui` 로 켠다. **기본은 꺼짐이고, 꺼진 빌드에는 React 코드가 들어가지 않는다.**
+켜는 자리는 둘이다: 내장 화면은 GN 인자 `pegboard_react_ui`, 루프백 재생 화면은 cargo feature `react-replay`(`cargo build -p pegboard-cli --features react-replay`). **둘 다 기본은 꺼짐이고, 꺼진 빌드에는 React 코드가 들어가지 않는다.**
 
-## 2. 시험판의 짜임새
+## 2. 짜임새
 
 | 자리 | 내용 |
 | --- | --- |
 | `browser/webui/` | 소스, 잠금 파일, 빌드(`build.mjs`), 시험. `browser/pegboard/` 밖에 둔다: `export.sh` 가 그 안을 Chromium 트리의 것으로 덮는다 |
-| `browser/pegboard/webui/resources/react/` | 빌드 결과(커밋). `pilot.js`, `ui_vendor.js`, `pilot.css`, `index.html`, `NOTICES.txt`, `SOURCES` |
+| `browser/pegboard/webui/resources/react/` | 빌드 결과(커밋). 내장 화면의 `pilot.js`, `index.html`, 루프백 재생의 `replay.js`, `replay.html`, 둘이 함께 쓰는 `ui_vendor.js`, `pilot.css`. 그리고 `NOTICES.txt`, `SOURCES` |
 | `browser/pegboard/webui/react_ui.gni` | `pegboard_react_ui = false` |
 | `browser/pegboard/webui/resources/pilot.js` | 꺼졌을 때 들어가는 한 줄: `export const pilot = null;` |
-| `resources/app.js` | 이음매 넷: 확인 카드, 설정, 화면을 떠날 때, 넘겨줄 도구 묶음 `kit` |
+| `resources/app.js`, `devices.js`, `remote.js` | 읽기와 요청, 그리고 화면마다 하나씩의 이음매. 넘겨줄 도구 묶음은 `kit` |
+| `crates/pegboard-core/.../replay/mod.rs` | feature 가 켜지면 React 페이지를 내준다. 옛 파일은 그대로 둔다 |
 
 - 자원은 파일 이름으로 나가므로 같은 이름의 파일을 바꿔 끼운다. C++ 은 고치지 않는다.
 - **문구, 글 거르기(`plain`, `nameText`), 요청은 `app.js` 의 것 하나를 두 쪽이 쓴다.**
-- 옮긴 화면: 설정 전체, 확인 카드(「지금」과 「확인」). 껍데기와 나머지 화면은 `app.js` 가 그리고 색만 따라간다.
+- 화면마다 React 뿌리가 하나씩이고, 화면을 떠나면 지운다. 확인 카드, 원격 세션 묶음, 껍데기는 페이지가 사는 동안 남는다.
+- 데몬이 끊기거나 탭이 캡처되면 화면의 뿌리를 지운다. 가리기만 하지 않는다.
 - 실행 중에 켜는 스위치는 두지 않는다(제안). 에이전트나 페이지가 건드릴 수 있는 자리를 만들지 않으려는 것이다.
 
 ## 3. 조사 보고서가 React 를 추천하지 않은 까닭과 답
@@ -71,16 +73,16 @@
 
 ### 3.4 원격 화면의 초점과 `isTrusted`
 
-- `remote_screen.js` 의 입력 부분은 옮기지 않고, React 부품이 빈 자리를 주고 `useLayoutEffect` 에서 붙인다(제안).
+- `remote_screen.js` 는 옮기지 않는다. 위의 제목과 아래의 카드만 React 가 그리고, 원격 화면의 요소는 확인 카드처럼 `#app` 바로 아래에 `app.js` 쪽이 놓는다. React 안에 두지 않으므로 다시 그려도 초점과 조작을 잃지 않는다.
   - React 의 `wheel` 은 수동(passive)이라 스크롤을 막지 못한다. React 의 `onBlur` 는 자식의 초점까지 받는다. 둘 다 조작이 꺼지는 규칙을 바꾼다.
   - 사건을 직접 받으므로 `event.isTrusted` 검사도 그대로다.
-- 부품을 다시 만들면 초점과 조작을 잃는다. 세션이 같으면 `key` 를 바꾸지 않는다. 지금 `place()` 가 지키는 것과 같다.
+- 그 안의 「조작」 단추와 탭 고르기는 옛 요소에 크기와 색만 맞췄다.
 - 옮긴 단추는 `isTrusted` 를 보지 않는다. 지금도 그렇다. 사람의 입력이었는지는 C++ 의 사용자 활성화 검사가 본다.
 
 ### 3.5 빌드 단계와 `include_str!`
 
 - `cargo build` 와 GN 은 커밋된 파일을 넣기만 한다. Node 는 화면을 고치는 사람만 쓴다.
-- 재생 화면(Rust)은 같은 `ui_vendor.js` 를 `include_str!` 로 넣는다. `mod.rs` 의 `route` 와 자산 목록에 줄이 는다. `browser/` 의 파일을 넣는 것은 지금도 하는 일이다.
+- 재생 화면(Rust)은 같은 `ui_vendor.js` 를 `include_str!` 로 넣는다. `browser/` 의 파일을 넣는 것은 지금도 하는 일이다. GN 인자가 `cargo` 에는 없어서 cargo feature 로 가른다.
 - 상대 경로(`./ui_vendor.js`)로 부르므로 `chrome://pegboard/` 와 `/r/<토큰>/` 양쪽에서 된다.
 
 ### 3.6 Chromium 패치 0줄
@@ -91,7 +93,7 @@
 
 - **esbuild 하나로 묶는다.** 개발 서버와 플러그인이 필요 없고, 빌드 전체를 `build.mjs` 한 파일에서 읽을 수 있다.
 - 판은 모두 정확히 적는다(`^` 없음). `pnpm-lock.yaml` 이 해시를 고정하고, 패키지의 설치 스크립트는 돌리지 않는다.
-- 페이지에 실리는 것은 패키지 10개와 Tailwind 가 만든 CSS 다(`NOTICES.txt`). 그중 직접 고른 것은 `react`, `react-dom`, `react-aria`, `react-aria-components`, `@develma/ui` 다섯이다.
+- 페이지에 실리는 것은 패키지 13개와 Tailwind 가 만든 CSS 다(`NOTICES.txt`). 처음의 10개에서 는 셋(`@internationalized/number`, `@internationalized/string`, `use-sync-external-store`)은 `react-aria-components` 와 `react-aria` 가 표와 목록에 쓰는 것이다. 새로 설치한 것은 없다. 그중 직접 고른 것은 `react`, `react-dom`, `react-aria`, `react-aria-components`, `@develma/ui` 다섯이다.
 - **판을 올릴 때:** `develma-ui upgrade` → `pnpm build` → 시험 → `NOTICES.txt` 와 `THIRD_PARTY.md` 의 차이를 본다. 한 커밋으로 한다.
 
 **빌드 결과는 저장소에 둔다(제안, Q2).** 낡은 결과를 막는 것은 둘이다.
@@ -105,13 +107,14 @@
 
 `embed_resources.py` 에 들어가는 파일로 쟀다(2026-12-24).
 
-| | 꺼짐(지금) | 켬(시험판) |
+| | 꺼짐(지금) | 켬(3~6단계까지) |
 | --- | --- | --- |
-| JS | 129KB (gzip 40KB) | 528KB (gzip 163KB) |
-| CSS | 13KB (gzip 4KB) | 99KB (gzip 18KB) |
+| JS | 131KB (gzip 43KB) | 822KB (gzip 249KB) |
+| CSS | 12KB (gzip 3KB) | 98KB (gzip 18KB) |
 
-- JS 가운데 371KB 가 `ui_vendor.js` 다. **`Table` 하나를 더 쓰면 538KB 가 된다**(재 봤다). 표가 있는 화면(기기, 이력)을 옮기면 그만큼 는다고 보면 된다.
-- 자원은 압축하지 않고 실린다. 앱이 약 0.5MB(표까지 쓰면 0.65MB) 커진다. 재생 화면까지 옮기면 `pegboard` 실행 파일도 비슷하게 커진다.
+- 켠 JS 의 609KB 가 `ui_vendor.js` 다. 시험판만 있을 때는 371KB 였다. 는 것의 대부분은 표(`Table`)와 메뉴의 링크다.
+- 옛 화면의 파일(131KB)이 아직 함께 실린다. 7단계에서 빠진다.
+- 자원은 압축하지 않고 실린다. 앱이 약 0.8MB 커진다. `react-replay` 를 켠 `pegboard` 실행 파일은 0.73MB 커진다(22.1MB → 22.8MB). **처음 적은 어림(0.5~0.65MB)보다 크다.**
 - 화면은 디스크가 아니라 메모리에서 나가므로 받는 시간은 없다. 처음 읽고 실행하는 시간은 실제 앱에서 재지 못했다.
 
 ## 5. 옮기는 순서와 되돌리는 방법
@@ -124,31 +127,52 @@
 | 3 | 껍데기(메뉴, 배너, 알림 줄), 「지금」의 세션 카드, 「확인」의 이력, 기록 목록 | 같음 |
 | 4 | 기기 | 같음. 이음매가 화면마다 따로라 한 화면만 `app.js` 로 되돌릴 수도 있다 |
 | 5 | 원격 화면(3.4) | 같음 |
-| 6 | 녹화 상세와 루프백 재생. 시간축은 앱에 두고 색만 `--ui-*` 로 쓴다 | GN 인자가 `cargo` 에는 없다. 옛 파일을 한 릴리스 동안 두고 그 커밋만 되돌린다 |
+| 6 | 녹화 상세와 루프백 재생. 시간축은 앱에 두고 색만 `--ui-*` 로 쓴다 | 녹화 상세는 같음. 루프백은 `react-replay` 를 끄고 다시 빌드한다. 옛 파일은 한 릴리스 동안 둔다 |
 | 7 | 안정판이 한 번 나간 뒤 `app.js` 의 옛 화면, `app.css`, GN 인자를 지운다 | git 으로만 |
 
-- **한 단계는 한 canary 다.** 앞 단계를 사람이 써 본 뒤 다음으로 간다.
+- **켜는 것은 한 단계가 한 canary 다.** 앞 단계를 사람이 써 본 뒤 다음으로 간다.
 - 2단계의 인자는 `args.gn` 과 `args.release.gn` 에 함께 적는다. 둘의 차이는 한 줄뿐이어야 한다는 시험(`test_release_args.sh`)이 있다.
 - 2단계 전에 `notices.sh` 가 `react/NOTICES.txt` 를 앱에 싣게 하고, 릴리스 스크립트가 `pnpm install --frozen-lockfile` 과 `pnpm check` 를 돌리게 한다. `SOURCES` 는 결과와 함께 커밋되므로 낡은 것만 잡고, 결과와 해시를 함께 바꾼 것은 `pnpm check` 만 잡는다.
 
-## 6. 고칠 시험
+## 6. 고친 시험
 
 **지금 시험 가운데 지우거나 약하게 할 것은 없다.**
 
-| 시험 | 고칠 것 | 단계 |
+e2e 는 코드를 고치고 컴파일과 린트까지만 했다. 두 화면(켬과 끔)에서 같은 것을 찾는지는 가짜 데이터로 띄운 화면에 찾는 말을 하나씩 대어 봤다.
+
+| 시험 | 고친 것 | 단계 |
 | --- | --- | --- |
-| `e2e_webui`, `e2e_remote_ui` 의 확인 카드 | 카드의 첫 `button` 이 「허용」이라고 보는 곳과 `["허용", "거부"]` 순서. 이름으로 찾는다. `a_press_that_began_before_the_card_was_ready_answers_nothing` 은 이미 이름으로 찾는다 | 1 |
+| `e2e_webui`, `e2e_remote_ui` 의 확인 카드 | 카드의 첫 `button` 이 「허용」이라고 보던 곳과 `["허용", "거부"]` 순서. 이름으로 찾는다. `a_press_that_began_before_the_card_was_ready_answers_nothing` 은 이미 이름으로 찾는다 | 1 |
 | 같은 파일의 설정 | 없다. 시험이 찾는 id, `data-scope`, `aria-label` 을 지켰다 | – |
-| `e2e_remote_ui` 의 기기 | `td.levels`, `button.danger`, `p.warn`, `select` 를 역할과 이름으로 | 1, 4 |
-| `e2e_replay`, `mod.rs` 의 자산 시험 | 새 파일을 목록에 더한다. 금지한 낱말은 그대로 | 6 |
+| 같은 파일의 메뉴, 배너, 알림, 기록 목록, 이력 | 태그와 자리 대신 이름, 역할, `data-*` 로 찾는다. 합성 이벤트이던 Enter 는 실제 키로 누른다 | 1, 3 |
+| `e2e_remote_ui` 의 기기 | `td.levels`, `tr`, `button.danger` 대신 `data-relay`, `data-member`, `data-danger` | 1, 4 |
+| `e2e_replay` | 동작 목록과 단추를 이름과 `data-*` 로. feature 를 켜면 `replay.js` 가 실렸는지 본다 | 1, 6 |
+| `mod.rs` 의 자산 시험 | 옛 파일의 시험은 그대로다. 켬과 끔에서 무엇을 내주는지 보는 시험 둘을 더했다. 금지한 낱말은 `test_webui_react.py` 가 같은 목록으로 본다 | 6 |
 | `test_webui_colors.py` | 옛 화면이 있는 동안 그대로. 새 색은 `test_webui_react.py` 가 본다 | 7 |
 
 - 화면을 보는 e2e 는 87개 중 약 62개다(조사 보고서). 옮긴 화면의 것은 켠 앱으로 모두 다시 돌린다.
 - `browser/webui/test` 는 새로 생긴 빠른 시험이다. 제품과 같은 CSP 와 가짜 데이터로 세 엔진에서 돈다. **C++ 의 검사(활성화, 탭이 앞으로 온 뒤 1초, 캡처)는 흉내이거나 없으므로 e2e 를 대신하지 않는다.**
 
+### 시험 기기에서 한 번에 돌릴 것
+
+Chromium 을 빌드하고 시험 기기를 쓰는 일이라 주인이 때를 정한다. **시간은 어림이다.** 앞서 잰 기록(`browser/README.md`, `docs/guides/development.md`)에서 옮겼다.
+
+| 순서 | 할 일 | 시간 |
+| --- | --- | --- |
+| 1 | 이 브랜치를 Chromium 트리에 넣고 끈 앱을 빌드한다. `apply.sh <src>` → `build.sh <src>` → `package-dev.sh <src> target/ui-off/Pegboard.app` | 트리가 그대로면 `//pegboard` 만 다시 빌드한다. 재 본 적은 없다. 빈 상태면 2시간 반~3시간 |
+| 2 | 끈 앱: `remote-test.sh target/ui-off/Pegboard.app webui remote-ui` | 10분 안팎(처음에는 시험 기기에서 컴파일이 더 걸린다) |
+| 3 | 저장소의 `browser/args.gn` 에 `pegboard_react_ui = true` 를 잠시 더해 다시 빌드하고 `target/ui-on/Pegboard.app` 으로 묶는다 | 자원 헤더와 그것을 쓰는 몇 파일, 링크. 수 분~수십 분 |
+| 4 | 켠 앱: `remote-test.sh target/ui-on/Pegboard.app webui remote-ui` | 10분 안팎 |
+| 5 | 루프백 재생, 시험 기기의 GUI 세션 터미널에서 두 번: `cargo test -p pegboard-core --test e2e_replay -- --ignored --test-threads=1`, 그리고 `--features react-replay` 를 더해 한 번 | 한 번에 몇 분. 두 번째는 다시 컴파일한다 |
+| 6 | 켠 앱을 손으로: 아래 표의 다섯, VoiceOver 로 확인 카드와 메뉴, 원격 화면 조작, 한글 조합 중 이름 바꾸기, 터치나 펜이 있으면 그것도 | 30분 안팎 |
+
+- 3의 한 줄은 커밋하지 않고 빌드 뒤에 되돌린다. `build.sh` 가 이 파일을 산출 폴더로 복사하므로 산출 폴더의 것만 고치면 지워진다.
+- C++ 확인 창의 고침(8절)을 같은 빌드에 넣으면 빌드를 한 번 아낀다. 그때는 `e2e_confirm` 도 돌린다.
+- 2와 4가 다 통과해야 2단계(켜기)로 간다. 5는 6단계를 켤 때 필요하다.
+
 ### 다음 릴리스 전에 시험 기기에서 볼 것
 
-React 를 켜는 것과 상관없다. 지금 화면(`app.js`)에 이미 들어간 고침이고, 가짜 데이터로 띄운 브라우저에서만 확인했다.
+React 를 켜는 것과 상관없다. 지금 화면(`app.js`)에 이미 들어간 고침이고(위의 2가 이것을 돌린다), 가짜 데이터로 띄운 브라우저에서만 확인했다.
 
 | 커밋 | 볼 것 | 방법 |
 | --- | --- | --- |
@@ -163,7 +187,8 @@ React 를 켜는 것과 상관없다. 지금 화면(`app.js`)에 이미 들어�
 
 - 크기 `regular`, 강조색 `#3e63dd`(다크 `#6b8bff`), 다크는 OS 를 따른다. 색 파일은 `browser/webui/src/brand.css` 다.
 - **허용과 거부는 같은 모양이고 거부가 앞이다.** 초점을 카드로 옮기지는 않는다. 사람이 다른 일을 하는 중에 카드가 오기 때문이다. Tab 으로 카드에 들어가면 거부가 먼저다.
-- 저장 단추는 묶음마다 하나씩 채운 강조색이다. 설정의 한 부분을 읽지 못하면 상자와 「다시 시도」가 나오고 그 부분만 다시 읽는다. 화면 전체를 못 읽었을 때의 글은 아직 `app.js` 의 것이다(3단계).
+- 저장 단추는 묶음마다 하나씩 채운 강조색이다. 설정의 한 부분을 읽지 못하면 상자와 「다시 시도」가 나오고 그 부분만 다시 읽는다. 화면 전체를 못 읽으면 까닭과 「다시 시도」가 나온다.
+- 메뉴는 폭 800px 까지 위의 한 줄, 그보다 넓으면 왼쪽 막대다. 이력 표는 좁으면 줄마다 접힌다. 기기의 권한은 표(릴레이 × 기기) 대신 릴레이마다 기기 목록이다. 390px 에서 옆으로 넘치지 않는다.
 - 숫자 칸은 `NumberInput` 이 아니라 숫자용 `TextInput` 이다. `NumberInput` 은 칸을 떠날 때 값을 단위에 맞춰 바꾼다. 정책 값은 친 그대로 보내야 한다.
 
 ## 8. C++ 창
@@ -191,9 +216,9 @@ React 를 켜는 것과 상관없다. 지금 화면(`app.js`)에 이미 들어�
 
 ## 9. 남는 위험
 
-- **신뢰 화면에 npm 코드 371KB(표까지 쓰면 538KB)가 들어온다.** 줄이는 것: 정확한 판과 해시, 설치 스크립트 끔, HTML 을 만드는 길 제거, `connect-src 'none'`. 남는 것: 그 코드가 단추를 스스로 누르는 것은 CSP 가 막지 못한다. 사람의 입력 하나를 소비해야 하는 C++ 검사와 데몬의 판정이 마지막 선이다.
+- **신뢰 화면에 npm 코드 609KB 가 들어온다**(시험판만 있을 때 371KB). 주인은 위험을 알고 승인했는데, 그때 적은 크기는 538KB 까지였다. 줄이는 것: 정확한 판과 해시, 설치 스크립트 끔, HTML 을 만드는 길 제거, `connect-src 'none'`. 남는 것: 그 코드가 단추를 스스로 누르는 것은 CSP 가 막지 못한다. 사람의 입력 하나를 소비해야 하는 C++ 검사와 데몬의 판정이 마지막 선이다.
 - 새 판의 `react-dom` 에서 3.3의 자리를 다시 찾아야 한다. 보안 수정이 급할 때 이 일이 늦출 수 있다.
-- 설정을 저장하면 화면을 다시 그려 초점이 사라진다. 지금도 같다. 3단계에서 알림 줄과 함께 고친다.
+- 설정과 기기의 묶음은 다시 읽을 때마다 새로 만들어져 그 안의 초점이 사라진다. 지금도 같다. 1초 잠금을 다시 시작하려고 그렇게 둔다.
 - 카드가 다시 잠기면 그 카드의 단추에 있던 초점을 잃는다. 지금도 같다.
 
 ## 10. 주인이 정한 것 (2026-12-24)

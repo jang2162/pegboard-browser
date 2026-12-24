@@ -153,7 +153,7 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 | `pegboard/webui/ui_broker` | 요청 번호, 크기(64 KiB / 32 MiB / 프레임 8 MiB)·개수(페이지 16, 전체 64)·시간(15초, `recordings.get` 30초) 한도, 주인이 떠나면 기다리던 요청 실패와 페이지의 연결 표시 |
 | `pegboard/webui/open_ui`, `menu_mac.mm` | `openUi`와 앱 메뉴 "Pegboard 열기": 사람 창(없으면 새로)에 열고 같은 경로의 탭을 다시 쓴다. 경로는 ``, `recordings`, `recordings/r_…`, `confirmations`, `settings`만 |
 | `pegboard/webui/resources/` | `index.html`, `app.js`, `app.css`, `replay_view.js`(재생 보기 ES 모듈)와 `tokens.css`(색). 순정 모드의 루프백 재생 페이지도 뒤의 두 파일을 그대로 쓴다 |
-| `pegboard/webui/react_ui.gni`, `resources/react/` | React 시험판(기본 꺼짐). `pegboard_react_ui = true` 면 설정과 확인 카드를 `resources/react/` 의 파일이 그린다. 그 파일은 `browser/webui/` 에서 묶은 것이라 직접 고치지 않는다(`browser/webui/README.md`). 시험: `python3 browser/scripts/test_webui_react.py` |
+| `pegboard/webui/react_ui.gni`, `resources/react/` | React 화면(기본 꺼짐). `pegboard_react_ui = true` 면 화면을 `resources/react/` 의 파일이 그린다. 순정 모드의 루프백 재생 화면은 cargo feature `react-replay` 가 켠다. 그 파일은 `browser/webui/` 에서 묶은 것이라 직접 고치지 않는다(`browser/webui/README.md`). 시험: `python3 browser/scripts/test_webui_react.py` |
 | `pegboard/webui/test_commands` | 시험 훅(시험 훅 빌드에만): `PEGBOARD_TEST_UI_COMMANDS=<파일>`의 명령(`open`, `eval`, `tabs`, `state`, `menu`)을 실행하고 `PEGBOARD_TEST_UI_LOG`에 쓴다 |
 | `patches/pegboard-ui.patch` | 확장 프로그램이 이 페이지를 열지(`ExtensionTabUtil::PrepareURLForNavigation`) 찍지(`ChromeExtensionsClient::IsCapturableURL`) 못하게, `chrome://feedback`과 같은 자리에 한 줄씩. 업스트림 2파일 6줄 |
 

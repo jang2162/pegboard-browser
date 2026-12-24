@@ -45,9 +45,9 @@
 
 계획은 "MIT/Apache-2.0만"이라 했지만 dalek 계열(`curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`)과 `subtle`은 BSD-3-Clause다. `snow`와 `spake2`가 이미 `curve25519-dalek`에 기대므로 피할 길이 없고, BSD-3-Clause는 고지만 남기면 되는 허용형이라 받아들였다.
 
-## `chrome://pegboard` 의 React 화면 (시험판, 기본 꺼짐)
+## `chrome://pegboard` 와 재생 화면의 React (기본 꺼짐)
 
-`browser/pegboard/webui/resources/react/` 의 `ui_vendor.js` 와 `pilot.css` 에 아래 패키지의 코드가 묶여 있다. 판은 `browser/webui/pnpm-lock.yaml` 이 고정하고, 라이선스 전문은 같은 폴더의 `NOTICES.txt` 에 있다(빌드가 만든다). GN 인자 `pegboard_react_ui` 를 켜지 않은 앱에는 들어가지 않는다.
+`browser/pegboard/webui/resources/react/` 의 `ui_vendor.js` 와 `pilot.css` 에 아래 패키지의 코드가 묶여 있다. 판은 `browser/webui/pnpm-lock.yaml` 이 고정하고, 라이선스 전문은 같은 폴더의 `NOTICES.txt` 에 있다(빌드가 만든다). GN 인자 `pegboard_react_ui` 와 cargo feature `react-replay` 를 켜지 않은 앱과 실행 파일에는 들어가지 않는다.
 
 | 패키지 | 판 | 라이선스 |
 |---|---|---|
@@ -55,6 +55,8 @@
 | `scheduler` | 0.28.0 | MIT |
 | `@develma/ui`(아이콘은 lucide, ISC) | 0.9.0 | MIT |
 | `react-aria`, `react-aria-components`, `react-stately` | 3.54.0, 1.23.0, 3.52.0 | Apache-2.0 |
+| `@internationalized/number`, `@internationalized/string` | 3.6.10, 3.2.10 | Apache-2.0 |
+| `use-sync-external-store` | 1.7.0 | MIT |
 | `cva` | 1.0.0-beta.12 | Apache-2.0 |
 | `clsx`, `tailwind-merge` | 2.1.1, 3.7.3 | MIT |
 
