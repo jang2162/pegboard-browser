@@ -338,6 +338,8 @@ function route(moveFocus) {
     routedPath = location.pathname;
     if (pilot) pilot.leave();
     $('app').replaceChildren(el('p', 'muted', '읽는 중…'));
+    steadies.clear();
+    settingsAsked = false;
   }
   const r = parsePath(location.pathname);
   state.view = r.view;
@@ -358,7 +360,6 @@ function route(moveFocus) {
     state.refresh = null;
   }
   state.held = false;
-  steadies.clear();
   // A remote session's view belongs to "now".
   const current = state.view === 'remote' ? 'now' : state.view;
   for (const b of document.querySelectorAll('#nav a')) {
@@ -546,10 +547,16 @@ function renderUnlessEditing() {
   render(true);
 }
 
-// Marks `part` as changed and not saved when a field in it changes.
+// Marks `part` as changed and not saved when a field in it changes (not one of a part in it that
+// is tracked itself).
+const tracked = new WeakSet();
+
 function tracksEdits(part) {
-  const dirty = () => {
-    part.dataset.dirty = 'true';
+  tracked.add(part);
+  const dirty = (e) => {
+    let of = e.target;
+    while (!tracked.has(of)) of = of.parentNode;
+    if (of === part) part.dataset.dirty = 'true';
   };
   part.addEventListener('input', dirty);
   part.addEventListener('change', dirty);
@@ -1253,7 +1260,7 @@ function policyFields(p, prefix) {
 function saveError(e, what, splits) {
   if (e && e.code === 'conflict') {
     say('다른 곳에서 ' + what + '이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
-    render();
+    settingsAgain();
   } else if (e && e.code === 'denied') {
     say('바꾸지 않았습니다(확인 창에서 취소)');
   } else if (splits && e && e.code === 'bad_params') {
@@ -1264,6 +1271,150 @@ function saveError(e, what, splits) {
   } else {
     say('저장하지 못했습니다: ' + errorWithMessage(e), true);
   }
+}
+
+// ---- the settings view keeps what is being edited ----
+//
+// What each part shows, as it was read last, and the version its save names: {device, local,
+// all} -> {text, version}. A part that is being edited stays when another one is saved (its
+// save would send the old values otherwise, with nothing said), unless what it shows changed
+// elsewhere: then it is drawn anew and says so.
+let settingsRead = null;
+// The same parts' elements, without the pilot.
+let settingsParts = {};
+// Counts the reads of the view: only the last one draws. Whether the person asked for one that
+// was not drawn yet (a link, a save): the one that overtook it draws in its place.
+let settingsReads = 0;
+let settingsAsked = false;
+// Names what a part shows: the same while nothing of it changed elsewhere.
+let settingsTokens = 0;
+// The parts whose save is on its way.
+const saving = new Set();
+
+function readOfSettings(s, lp, remote, sync) {
+  const got = (sync && sync.got) || {};
+  const read = {
+    device: {text: JSON.stringify([s.recording, s.fileMatches]), version: s.version},
+    local: {text: JSON.stringify(lp && lp.policy), version: lp && lp.version, lp, unread: !lp},
+    all: {
+      unread: !!((sync && sync.error) || (!remote.noAccount && remote.error)),
+      remote,
+      sync,
+      text: JSON.stringify([got.settings, sync && sync.error && sync.error.code,
+                            (remote.browsers || []).map((b) => [b.browser, b.name])]),
+      version: got.version == null ? null : got.version,
+    },
+  };
+  for (const [part, now] of Object.entries(read)) {
+    const old = settingsRead && settingsRead[part];
+    now.token = old && sameRead(old, now) ? old.token : ++settingsTokens;
+  }
+  return read;
+}
+
+// Whether nothing of a part changed elsewhere between two reads of it: its values are the same,
+// or its version is (the last save's own, whose values were not read yet).
+function sameRead(old, now) {
+  return now.text === old.text || (now.version != null && now.version === old.version);
+}
+
+// The view was read again over an edit: what is shown stays. A part whose values are still the
+// same takes the version that was read; one whose values are not keeps its old version, so that
+// its save is a conflict, and the person is told now.
+function keepEdits(read) {
+  state.held = true;
+  let changed = false;
+  for (const [part, now] of Object.entries(read)) {
+    if (now.unread) continue;
+    if (now.token === settingsRead[part].token) settingsRead[part].version = now.version;
+    else changed = true;
+  }
+  if (changed) {
+    say('다른 곳에서 설정이 바뀌었습니다. 고치던 것은 그대로 두었습니다. 저장하면 바뀐 값을 다시 읽어 보여 줍니다.', true);
+  }
+}
+
+// Whether `part` holds an edit of its own.
+function edited(part) {
+  if (!part || !part.isConnected) return false;
+  const own = (e) => {
+    while (!tracked.has(e)) e = e.parentNode;
+    return e === part;
+  };
+  return part.dataset.dirty === 'true' || [...part.querySelectorAll('[data-dirty="true"]')].some(own);
+}
+
+// Whether the page has an edit of its own in the part `selector` (without the pilot or with it).
+function editedIn(selector) {
+  return !!$('app').querySelector(`${selector}[data-dirty="true"], ${selector} [data-dirty="true"]`);
+}
+
+// `part` cannot be changed from its save until it is drawn again, or the save failed (the synced
+// settings' waits for the dialog): what was typed meanwhile would be neither sent nor shown. Not
+// the parts in it.
+function hold(part, on) {
+  for (const e of part.children) if (!tracked.has(e)) e.inert = on;
+}
+
+// `part` is sent to be saved: it holds until `answered`.
+function sending(part) {
+  saving.add(part);
+  hold(part, true);
+}
+
+// The save of `part` was answered. Whether it is still the one shown: a part drawn since (the
+// person left and came back) was read without this save, and must not get its version.
+function answered(part) {
+  saving.delete(part);
+  return part.isConnected;
+}
+
+// Draws the settings again after a save, unless the person went to another view.
+function settingsAgain() {
+  return state.view === 'settings' ? render() : Promise.resolve();
+}
+
+// A save of this machine's config.toml, which `sent` was the version of, gave it the version of
+// `result`: every part that was read from the same file is at that version now. What `name`, the
+// part that was saved, showed before is no value to compare with any more: another place may have
+// put just that back.
+function savedFile(name, sent, result) {
+  settingsRead[name].text = null;
+  if (!result || !result.version) return;
+  for (const part of [settingsRead.device, settingsRead.local]) {
+    if (part.version === sent) part.version = result.version;
+  }
+}
+
+// The same for the synced settings.
+function savedAll(result) {
+  settingsRead.all.text = null;
+  if (result && result.version != null) settingsRead.all.version = result.version;
+}
+
+// What was edited in `part` is saved, or is no longer what the daemon has.
+function settle(part) {
+  delete part.dataset.dirty;
+  for (const e of part.querySelectorAll('ul.domains')) delete e.dataset.dirty;
+}
+
+// The part to show for `name`: the one there while its edit still stands on what was read.
+function partOf(name, read, make) {
+  const old = settingsParts[name];
+  const same = !!settingsRead && settingsRead[name].token === read[name].token;
+  // Its save is on its way: it stays as it was sent, on what it was made of.
+  if (old && old.isConnected && saving.has(old)) {
+    if (!same) read[name] = settingsRead[name];
+    return old;
+  }
+  const holds = edited(old);
+  if (holds && same) return old;
+  const part = make();
+  if (holds) {
+    part.firstChild.after(el('p', 'error',
+        '이 부분은 다른 곳에서 바뀌어 새 값으로 다시 보입니다. 고치던 것은 저장되지 않았습니다.'));
+  }
+  return part;
 }
 
 // "이 기기": config.toml's [policy] (policy.local.*, S17). Saved at once, no dialog.
@@ -1279,13 +1430,22 @@ function localPolicySection(lp) {
   const extras = checks('녹화에 남기지 않을 것', EXTRAS, EXTRA_WORD, p.forbidRecordExtras);
   const save = button('이 기기 정책 저장', () => {
     if (!isSteady(box)) return;
+    const sent = settingsRead.local.version;
+    sending(box);
     request('policy.local.set', {
       policy: {...fields.value(), forbidRecordExtras: extras.value()},
-      expectedVersion: lp.version,
-    }).then(() => {
+      expectedVersion: sent,
+    }).then((r) => {
+      if (answered(box)) savedFile('local', sent, r);
+      settle(box);
       say('저장했습니다');
-      render();
-    }).catch((e) => saveError(e, '정책'));
+      settingsAgain();
+    }).catch((e) => {
+      answered(box);
+      hold(box, false);
+      if (e && e.code === 'conflict') settle(box);
+      saveError(e, '정책');
+    });
   });
   save.id = 'save-local-policy';
   box.append(...fields.nodes, extras.node, save,
@@ -1296,20 +1456,17 @@ function localPolicySection(lp) {
 
 // "모든 기기": the account's synced settings (settings.sync.*), signed after the native
 // dialog; hidden without an account.
-async function syncSection(remote) {
+function syncSection(remote, sync) {
   const box = el('section', 'sync');
   box.dataset.scope = 'all';
   box.append(el('h2', null, '모든 기기'),
              el('p', 'muted', '계정의 모든 기기와 릴레이에 적용됩니다. 각 머신의 로컬 설정보다 넓어지지 않습니다. ' +
                                    '저장하면 Pegboard 확인 창이 뜹니다.'));
-  let got;
-  try {
-    got = await request('settings.sync.get');
-  } catch (e) {
-    if (e && e.code === 'being_captured') throw e;
-    box.append(el('p', 'error', '모든 기기 설정을 읽지 못했습니다: ' + errorWithMessage(e)));
-    return box;
+  if (sync.error) {
+    box.append(el('p', 'error', '모든 기기 설정을 읽지 못했습니다: ' + errorWithMessage(sync.error)));
+    return tracksEdits(box);
   }
+  const got = sync.got;
   const current = got.settings || {};
   const version = got.version == null ? null : got.version;
   box.append(el('p', 'muted', version == null ? '아직 동기화 설정이 없습니다' : '지금 ' + version + '판'));
@@ -1364,6 +1521,7 @@ async function syncSection(remote) {
     const out = {};
     for (const r of relayFields) out[r.id] = r.value();
     say('Pegboard 확인 창에서 승인하세요');
+    sending(box);
     request('settings.sync.set', {
       settings: {
         policy: fields.value(),
@@ -1374,11 +1532,18 @@ async function syncSection(remote) {
         },
         relays: out,
       },
-      basedOn: version,
+      basedOn: settingsRead.all.version,
     }).then((r) => {
+      if (answered(box)) savedAll(r);
+      settle(box);
       say('저장했습니다' + (r && r.version != null ? ' (' + r.version + '판)' : ''));
-      render();
-    }).catch((e) => saveError(e, '모든 기기 설정', true));
+      settingsAgain();
+    }).catch((e) => {
+      answered(box);
+      hold(box, false);
+      if (e && e.code === 'conflict') settle(box);
+      saveError(e, '모든 기기 설정', true);
+    });
   });
   save.id = 'save-sync';
   box.append(el('h3', null, '정책'), ...fields.nodes, el('h3', null, '녹화'), daysField,
@@ -1390,8 +1555,7 @@ async function syncSection(remote) {
   return tracksEdits(box);
 }
 
-// The synced settings for the pilot's settings view: {got}, or {error} when they could not
-// be read (as syncSection).
+// The synced settings: {got}, or {error} when they could not be read.
 async function readSync() {
   try {
     return {got: await request('settings.sync.get')};
@@ -1401,10 +1565,64 @@ async function readSync() {
   }
 }
 
+// "이 기기": this machine's config.toml (3-3 recording settings; its [policy] is a part of its own
+// in it).
+function recordingSection(s) {
+  const rec = s.recording || {};
+  const form = tracksEdits(el('section', 'settings'));
+  form.dataset.scope = 'device';
+  form.append(el('h2', null, '이 기기'), el('h3', null, '녹화'));
+  const [daysField, days] = numberField('보존 일수', rec.maxAgeDays, '1');
+  const [totalField, total] = numberField('전체 GB', rec.maxTotalGb, '0.1');
+  const [eachField, each] = numberField('녹화 하나 GB', rec.maxPerRecordingGb, '0.1');
+  form.append(daysField, totalField, eachField);
+  form.append(el('h3', null, '화면을 기록하지 않는 도메인'));
+  const domains = domainList(rec.screenOffDomains, '더할 도메인', '더하기');
+  form.append(...domains.nodes);
+  form.append(el('p', 'muted', '도메인을 더하거나 보존 일수·용량을 줄이면 바로 적용됩니다. ' +
+                                 '도메인을 빼면 그 탭이 다음 페이지로 갈 때부터, 녹화 하나 GB는 다음 녹화부터 적용됩니다.'));
+  if (s.fileMatches === false) {
+    form.append(el('p', 'muted', 'config.toml이 손으로 고쳐져 지금 적용된 값과 다릅니다. 저장하면 이 값이 적용됩니다.'));
+  }
+  const save = button('저장', () => {
+    const sent = settingsRead.device.version;
+    sending(form);
+    request('settings.set', {
+      recording: {
+        maxAgeDays: Number(days.value),
+        maxTotalGb: Number(total.value),
+        maxPerRecordingGb: Number(each.value),
+        screenOffDomains: domains.value(),
+      },
+      expectedVersion: sent,
+    }).then((r) => {
+      if (answered(form)) savedFile('device', sent, r);
+      settle(form);
+      say('저장했습니다');
+      settingsAgain();
+    }).catch((e) => {
+      answered(form);
+      hold(form, false);
+      if (e && e.code === 'conflict') {
+        settle(form);
+        say('다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
+        settingsAgain();
+      } else {
+        say('저장하지 못했습니다: ' + errorText(e) + (e && e.message ? ' — ' + plain(e.message, 200) : ''), true);
+      }
+    });
+  });
+  save.id = 'save';
+  form.append(save);
+  return form;
+}
+
 async function renderSettings(main, unasked) {
   const seq = routeSeq;
+  const nth = ++settingsReads;
+  settingsAsked ||= !unasked;
   try {
-    const [s, o, lp, remote] = await Promise.all([
+    let [s, o, lp, remote] = await Promise.all([
       request('settings.get'), loadOverview(),
       request('policy.local.get').catch((e) => {
         if (e && e.code === 'being_captured') throw e;
@@ -1412,59 +1630,43 @@ async function renderSettings(main, unasked) {
       }),
       loadRemote(),
     ]);
-    if (state.view !== 'settings') return;
+    if (state.view !== 'settings' || nth !== settingsReads) return;
+    let sync = remote.noAccount ? null : await readSync();
+    if (state.view !== 'settings' || nth !== settingsReads) return;
+    // A part that is being edited and could not be read this time stays as it was read before,
+    // and is read again.
+    const unread = (sync && sync.error) || (remote.noAccount ? null : remote.error);
+    if (unread && settingsRead && settingsRead.all.sync && editedIn('section.sync')) {
+      ({remote, sync} = settingsRead.all);
+      retryLater(unread);
+    }
+    if (!lp && settingsRead && settingsRead.local.lp && editedIn('section.local-policy')) {
+      lp = {...settingsRead.local.lp, version: settingsRead.local.version};
+      retryLater({code: 'timeout'});
+    }
+    const read = readOfSettings(s, lp, remote, sync);
+    if (settingsRead && sync === settingsRead.all.sync) read.all.version = settingsRead.all.version;
+    // An edit that began while this was read is not wiped either.
+    if (!settingsAsked && settingsRead && holdsEdits()) {
+      keepEdits(read);
+      return;
+    }
+    settingsAsked = false;
+    if (remote.noAccount && editedIn('section.sync')) {
+      say('이 기기가 계정에서 빠졌습니다. 「모든 기기」 에서 고치던 것은 저장되지 않았습니다.', true);
+    }
     if (pilot) {
-      const sync = remote.noAccount ? null : await readSync();
-      if (state.view !== 'settings') return;
-      // An edit that began while this was read is not wiped either.
-      if (unasked && holdsEdits()) {
-        state.held = true;
-        return;
-      }
+      settingsRead = read;
       pilot.settings(kit, main, {s, o, lp, remote, sync});
       return;
     }
-    const rec = s.recording || {};
-    // "이 기기": this machine's config.toml (3-3 recording settings and [policy]).
-    const form = tracksEdits(el('section', 'settings'));
-    form.dataset.scope = 'device';
-    form.append(el('h2', null, '이 기기'), el('h3', null, '녹화'));
-    const [daysField, days] = numberField('보존 일수', rec.maxAgeDays, '1');
-    const [totalField, total] = numberField('전체 GB', rec.maxTotalGb, '0.1');
-    const [eachField, each] = numberField('녹화 하나 GB', rec.maxPerRecordingGb, '0.1');
-    form.append(daysField, totalField, eachField);
-    form.append(el('h3', null, '화면을 기록하지 않는 도메인'));
-    const domains = domainList(rec.screenOffDomains, '더할 도메인', '더하기');
-    form.append(...domains.nodes);
-    form.append(el('p', 'muted', '도메인을 더하거나 보존 일수·용량을 줄이면 바로 적용됩니다. ' +
-                                   '도메인을 빼면 그 탭이 다음 페이지로 갈 때부터, 녹화 하나 GB는 다음 녹화부터 적용됩니다.'));
-    if (s.fileMatches === false) {
-      form.append(el('p', 'muted', 'config.toml이 손으로 고쳐져 지금 적용된 값과 다릅니다. 저장하면 이 값이 적용됩니다.'));
+    const form = partOf('device', read, () => recordingSection(s));
+    const local = partOf('local', read, () => localPolicySection(lp));
+    if (local.parentNode !== form) {
+      const old = form.querySelector('section.local-policy');
+      if (old) old.replaceWith(local);
+      else form.append(local);
     }
-    const save = button('저장', () => {
-      request('settings.set', {
-        recording: {
-          maxAgeDays: Number(days.value),
-          maxTotalGb: Number(total.value),
-          maxPerRecordingGb: Number(each.value),
-          screenOffDomains: domains.value(),
-        },
-        expectedVersion: s.version,
-      }).then(() => {
-        say('저장했습니다');
-        render();
-      }).catch((e) => {
-        if (e && e.code === 'conflict') {
-          say('다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
-          render();
-        } else {
-          say('저장하지 못했습니다: ' + errorText(e) + (e && e.message ? ' — ' + plain(e.message, 200) : ''), true);
-        }
-      });
-    });
-    save.id = 'save';
-    form.append(save);
-    form.append(localPolicySection(lp));
 
     const storage = el('section', 'storage');
     const st = o.storage || {};
@@ -1489,10 +1691,25 @@ async function renderSettings(main, unasked) {
                                     plain(status.chromeVersion || '-', 60) + ' · 세션 ' + (status.sessions || 0)));
     const parts = [form, storage, policy, daemon];
     // "모든 기기" only with an account (ui-protocol-5a.md section 2).
-    if (!remote.noAccount) parts.push(await syncSection(remote));
-    if (state.view !== 'settings') return;
-    main.replaceChildren(...parts);
+    const all = remote.noAccount ? null : partOf('all', read, () => syncSection(remote, sync));
+    if (all) parts.push(all);
+    settingsRead = read;
+    settingsParts = {device: form, local, all};
+    // (A part that stays is not moved: the person may be typing in it.)
+    for (const c of [...main.childNodes]) if (!parts.includes(c)) c.remove();
+    parts.forEach((part, i) => {
+      if (main.childNodes[i] !== part) main.insertBefore(part, main.childNodes[i] || null);
+    });
   } catch (e) {
+    if (nth !== settingsReads) return;
+    if (state.view === 'settings' && settingsRead && holdsEdits()) {
+      // The edits stay up, with the versions they were made on; read again later.
+      state.held = true;
+      for (const part of Object.values(settingsParts)) if (part && !saving.has(part)) hold(part, false);
+      say('설정을 다시 읽지 못했습니다: ' + errorText(e) + '. 고치던 것은 그대로 두었습니다.', true);
+      retryLater(e);
+      return;
+    }
     failed(main, e, seq);
   }
 }
