@@ -30,7 +30,8 @@ export {expect};
 /** `setup(world, fx)` runs in the page before its first request (daemon.js). */
 export async function open(page, path, setup) {
   if (setup) await page.addInitScript(`window.__setup = ${setup}`);
-  await page.goto(path);
+  // (Not "load": the live screen's next image is always on its way.)
+  await page.goto(path, {waitUntil: 'commit'});
   await page.waitForFunction(() => document.body.dataset.ready === 'true');
 }
 

@@ -31,19 +31,26 @@ const inList = (line: ReactNode) => <ListItem title={line} />;
 function useRow(kit: Kit, data: Record<string, string>, editing: boolean) {
   const {ref, ready, steady} = useSteady(kit);
   const edited = useContext(EditedContext);
+  // The change was made: what is read next replaces the row, whatever is drawn before.
+  const made = useRef(false);
   useLayoutEffect(() => {
-    edited.current = editing;
+    const holds = editing && !made.current;
+    edited.current = holds;
     const set = ref.current!.dataset;
     Object.assign(set, data, {ready: String(ready)});
-    if (editing) set.dirty = 'true';
+    if (holds) set.dirty = 'true';
     else delete set.dirty;
   });
   return {
     steady,
     rootRef: ref as React.RefObject<HTMLLIElement | null>,
-    // The change was made: what is read next replaces the row.
+    touch: () => {
+      made.current = false;
+    },
     done: () => {
+      made.current = true;
       edited.current = false;
+      delete ref.current?.dataset.dirty;
       void kit.render();
     },
   };
@@ -55,7 +62,7 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
   const [armed, setArmed] = useState(false);
   const armedAt = useRef(0);
   const field = useRef<HTMLInputElement>(null);
-  const {steady, rootRef, done} = useRow(kit, {member: plain(m.id, 18)}, naming);
+  const {steady, rootRef, done, touch} = useRow(kit, {member: plain(m.id, 18)}, naming);
 
   // Unanswered, 폐기 goes back.
   useEffect(() => {
@@ -140,6 +147,7 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
               <Field label={`${plain(m.name, 64)}의 새 이름`}>
                 <TextInput
                   ref={field}
+                  onChange={touch}
                   maxLength={64}
                   defaultValue={asLogged ? shown : ''}
                   placeholder={asLogged ? undefined : `새 이름 (지금: ${plain(shown, 64)})`}
@@ -182,7 +190,7 @@ function GrantRow({kit, relay, device, held, account}: {
   const missing = manages ? kit.LEVELS.filter((l) => !held.includes(l)) : [];
   const [picked, setPicked] = useState<string | null>(null);
   const select = useRef<HTMLSelectElement>(null);
-  const {steady, rootRef, done} = useRow(kit, {relay: relay.id, device: device.id}, picked !== null);
+  const {steady, rootRef, done, touch} = useRow(kit, {relay: relay.id, device: device.id}, picked !== null);
   const danger = kit.LEVEL_DANGER[picked ?? missing[0] ?? ''];
   const params = (level: string) => ({relay: relay.id, device: device.id, levels: [level]});
   const wordOf = (l: string) => kit.word(LEVEL_WORD, l, 30);
@@ -218,7 +226,10 @@ function GrantRow({kit, relay, device, held, account}: {
                   <NativeSelect
                     ref={select}
                     aria-label={`${plain(device.name, 64)}에게 줄 ${plain(relay.name, 64)} 권한`}
-                    onChange={(e) => setPicked(e.target.value)}
+                    onChange={(e) => {
+                      touch();
+                      setPicked(e.target.value);
+                    }}
                   >
                     {missing.map((l) => (
                       <option key={l} value={l}>

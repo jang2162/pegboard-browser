@@ -158,8 +158,8 @@ test('what a page chose stays text', async ({page}) => {
   await expect(page.getByRole('heading', {level: 1})).toContainText('<img src=x');
   await expect(page.locator('#pwn, img[src="x"]')).toHaveCount(0);
   await expect(page.locator('a[href]')).toHaveCount(0);
-  await open(page, '/recordings/r_aaaaaaaa', `async (w) => {
-    const m = (await import('/model.js')).evilModel();
+  await open(page, '/recordings/r_aaaaaaaa', `(w, fx) => {
+    const m = fx.evilModel();
     w.answers['recordings.get'] = () => m;
   }`);
   await expect(page.locator('.visit')).toHaveCount(2);
@@ -218,10 +218,9 @@ test('a remote recording is read only', async ({page}) => {
 });
 
 test('a running recording is read again and shows what came', async ({page}) => {
-  await open(page, '/recordings/r_aaaaaaaa', `async (w) => {
-    const {model} = await import('/model.js');
+  await open(page, '/recordings/r_aaaaaaaa', `(w, fx) => {
     w.answers['recordings.get'] = () => {
-      const m = model();
+      const m = fx.model();
       m.manifest.endedAt = null;
       if (!w.more) m.actions.pop();
       return m;
@@ -246,8 +245,8 @@ test('a recording that cannot be read says why', async ({page}) => {
 
 test('a recording that cannot be drawn says so', async ({page, mode, problems}) => {
   test.skip(mode === 'off', 'a guard of the React page');
-  await open(page, '/recordings/r_aaaaaaaa', `async (w) => {
-    const m = (await import('/model.js')).model();
+  await open(page, '/recordings/r_aaaaaaaa', `(w, fx) => {
+    const m = fx.model();
     m.actions[0].error = {not: 'a text'};
     w.answers['recordings.get'] = () => m;
   }`);

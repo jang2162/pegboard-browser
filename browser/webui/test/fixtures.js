@@ -1,5 +1,6 @@
 // Made-up answers of the daemon, by method.
-import {model} from './model.js';
+import {evilModel, model} from './model.js';
+export {evilModel, model};
 
 export const OFFICE = 'r_' + 'c'.repeat(16);
 export const HOME = 'r_' + 'd'.repeat(16);

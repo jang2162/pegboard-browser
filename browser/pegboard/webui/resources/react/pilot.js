@@ -478,19 +478,25 @@ var inList = (line) => /* @__PURE__ */ jsx5(ListItem2, { title: line });
 function useRow(kit, data, editing) {
   const { ref, ready, steady } = useSteady(kit);
   const edited = useContext2(EditedContext);
+  const made = useRef4(false);
   useLayoutEffect2(() => {
-    edited.current = editing;
+    const holds = editing && !made.current;
+    edited.current = holds;
     const set = ref.current.dataset;
     Object.assign(set, data, { ready: String(ready) });
-    if (editing) set.dirty = "true";
+    if (holds) set.dirty = "true";
     else delete set.dirty;
   });
   return {
     steady,
     rootRef: ref,
-    // The change was made: what is read next replaces the row.
+    touch: () => {
+      made.current = false;
+    },
     done: () => {
+      made.current = true;
       edited.current = false;
+      delete ref.current?.dataset.dirty;
       void kit.render();
     }
   };
@@ -501,7 +507,7 @@ function MemberRow({ kit, m, account }) {
   const [armed, setArmed] = useState5(false);
   const armedAt = useRef4(0);
   const field = useRef4(null);
-  const { steady, rootRef, done } = useRow(kit, { member: plain(m.id, 18) }, naming);
+  const { steady, rootRef, done, touch } = useRow(kit, { member: plain(m.id, 18) }, naming);
   useEffect2(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), kit.ARMED_MS);
@@ -559,6 +565,7 @@ function MemberRow({ kit, m, account }) {
           TextInput,
           {
             ref: field,
+            onChange: touch,
             maxLength: 64,
             defaultValue: asLogged ? shown : "",
             placeholder: asLogged ? void 0 : `새 이름 (지금: ${plain(shown, 64)})`
@@ -581,7 +588,7 @@ function GrantRow({ kit, relay, device, held, account }) {
   const missing = manages ? kit.LEVELS.filter((l) => !held.includes(l)) : [];
   const [picked, setPicked] = useState5(null);
   const select = useRef4(null);
-  const { steady, rootRef, done } = useRow(kit, { relay: relay.id, device: device.id }, picked !== null);
+  const { steady, rootRef, done, touch } = useRow(kit, { relay: relay.id, device: device.id }, picked !== null);
   const danger = kit.LEVEL_DANGER[picked ?? missing[0] ?? ""];
   const params = (level) => ({ relay: relay.id, device: device.id, levels: [level] });
   const wordOf = (l) => kit.word(LEVEL_WORD, l, 30);
@@ -615,7 +622,10 @@ function GrantRow({ kit, relay, device, held, account }) {
               {
                 ref: select,
                 "aria-label": `${plain(device.name, 64)}에게 줄 ${plain(relay.name, 64)} 권한`,
-                onChange: (e) => setPicked(e.target.value),
+                onChange: (e) => {
+                  touch();
+                  setPicked(e.target.value);
+                },
                 children: missing.map((l) => /* @__PURE__ */ jsx5("option", { value: l, children: wordOf(l) }, l))
               }
             ),
@@ -1259,6 +1269,7 @@ import { Fragment as Fragment7, jsx as jsx9, jsxs as jsxs8 } from "./ui_vendor.j
 function useDirty() {
   const edited = useContext3(EditedContext);
   const [dirty, setDirty] = useState8(false);
+  const [saving, setSaving] = useState8(false);
   const touch = () => {
     setDirty(true);
     edited.current = true;
@@ -1268,8 +1279,12 @@ function useDirty() {
     // What was here is saved, or no longer what the daemon has: the next read replaces it.
     settle: () => {
       edited.current = false;
+      setDirty(false);
     },
-    marks: { "data-dirty": dirty ? "true" : void 0, onInput: touch, onChange: touch }
+    // While its save is on its way and until it is drawn again, the part cannot be changed: what
+    // was typed meanwhile would be neither sent nor shown.
+    setSaving,
+    marks: { "data-dirty": dirty ? "true" : void 0, inert: saving, onInput: touch, onChange: touch }
   };
 }
 function NumberRow({
@@ -1389,12 +1404,14 @@ function usePolicy(kit, p, prefix, touch) {
 }
 function DeviceRecording({ kit, s }) {
   const rec = s.recording || {};
-  const { marks, touch, settle } = useDirty();
+  const { marks, touch, settle, setSaving } = useDirty();
   const [domains, setDomains] = useState8(() => [...rec.screenOffDomains || []]);
   const days = useRef7(null);
   const total = useRef7(null);
   const each = useRef7(null);
   const save = () => {
+    const sent = kit.settingsVersion("device");
+    setSaving(true);
     kit.request("settings.set", {
       recording: {
         maxAgeDays: Number(days.current.value),
@@ -1402,12 +1419,14 @@ function DeviceRecording({ kit, s }) {
         maxPerRecordingGb: Number(each.current.value),
         screenOffDomains: domains
       },
-      expectedVersion: s.version
-    }).then(() => {
+      expectedVersion: sent
+    }).then((r) => {
+      kit.savedFile(sent, r);
       settle();
       kit.say("저장했습니다");
-      kit.render();
+      void kit.render().then(() => setSaving(false));
     }).catch((e) => {
+      setSaving(false);
       if (e && e.code === "conflict") {
         settle();
         kit.say("다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.", true);
@@ -1444,18 +1463,22 @@ function DeviceRecording({ kit, s }) {
 function LocalPolicy({ kit, lp }) {
   const p = lp.policy;
   const { ref, ready, steady } = useSteady(kit);
-  const { marks, touch, settle } = useDirty();
+  const { marks, touch, settle, setSaving } = useDirty();
   const policy = usePolicy(kit, p, "", touch);
   const [extras, setExtras] = useState8(() => own(p.forbidRecordExtras, kit.EXTRAS));
   const save = () => {
+    const sent = kit.settingsVersion("local");
+    setSaving(true);
     kit.request("policy.local.set", {
       policy: { ...policy.value(), forbidRecordExtras: extras },
-      expectedVersion: lp.version
-    }).then(() => {
+      expectedVersion: sent
+    }).then((r) => {
+      kit.savedFile(sent, r);
       settle();
       kit.say("저장했습니다");
-      kit.render();
+      void kit.render().then(() => setSaving(false));
     }).catch((e) => {
+      setSaving(false);
       if (e && e.code === "conflict") settle();
       kit.saveError(e, "정책");
     });
@@ -1520,7 +1543,7 @@ function SyncForm({ kit, remote, got }) {
     return b ? kit.plain(b.name, 61) : id;
   };
   const { ref, ready, steady } = useSteady(kit);
-  const { marks, touch, settle } = useDirty();
+  const { marks, touch, settle, setSaving } = useDirty();
   const policy = usePolicy(kit, current.policy || {}, "모든 기기: ", touch);
   const days = useRef7(null);
   const [domains, setDomains] = useState8(() => [...rec.screenOffDomains || []]);
@@ -1543,6 +1566,7 @@ function SyncForm({ kit, remote, got }) {
   const put = (id, change) => setRelays((all) => ({ ...all, [id]: { ...all[id], ...change } }));
   const save = () => {
     kit.say("Pegboard 확인 창에서 승인하세요");
+    setSaving(true);
     const list = (text) => text.split(",").map((x) => x.trim()).filter(Boolean);
     kit.request("settings.sync.set", {
       settings: {
@@ -1567,13 +1591,15 @@ function SyncForm({ kit, remote, got }) {
           })
         )
       },
-      basedOn: version
+      basedOn: kit.settingsVersion("all")
     }).then((r) => {
       const v = r?.version;
+      kit.savedAll(r);
       settle();
       kit.say(`저장했습니다${v != null ? ` (${v}판)` : ""}`);
-      kit.render();
+      void kit.render().then(() => setSaving(false));
     }).catch((e) => {
+      setSaving(false);
       if (e && e.code === "conflict") settle();
       kit.saveError(e, "모든 기기 설정", true);
     });
@@ -1695,15 +1721,15 @@ function LocalPolicySection({ kit, lp }) {
   ] });
 }
 function Settings({ kit, data, nth }) {
-  const { s, lp, sync, remote } = data;
+  const { s, lp, sync, remote, shown } = data;
   return /* @__PURE__ */ jsxs8("div", { className: "pilot-settings", children: [
     /* @__PURE__ */ jsxs8("section", { className: "settings pilot-part", "data-scope": "device", children: [
       /* @__PURE__ */ jsx9(Title, { level: 2, children: "이 기기" }),
-      /* @__PURE__ */ jsx9(Part, { read: [s.recording, s.fileMatches], nth, children: /* @__PURE__ */ jsx9(DeviceRecording, { kit, s }) }),
-      /* @__PURE__ */ jsx9(Part, { read: lp && lp.policy, nth, children: /* @__PURE__ */ jsx9(LocalPolicySection, { kit, lp }) })
+      /* @__PURE__ */ jsx9(Part, { read: shown.device, nth, children: /* @__PURE__ */ jsx9(DeviceRecording, { kit, s }) }),
+      /* @__PURE__ */ jsx9(Part, { read: shown.local, nth, children: /* @__PURE__ */ jsx9(LocalPolicySection, { kit, lp }) })
     ] }),
     /* @__PURE__ */ jsx9(DeviceInfo, { kit, data }),
-    /* @__PURE__ */ jsx9(Part, { read: [remote, sync && "got" in sync ? { ...sync.got, version: null } : sync], nth, children: /* @__PURE__ */ jsx9(SyncSection, { kit, remote, sync }) })
+    /* @__PURE__ */ jsx9(Part, { read: shown.all, nth, children: /* @__PURE__ */ jsx9(SyncSection, { kit, remote, sync }) })
   ] });
 }
 
@@ -1788,7 +1814,10 @@ var Mount = class {
 var kept = /* @__PURE__ */ new WeakMap();
 function inside(node) {
   let m = kept.get(node);
-  if (!m) kept.set(node, m = new Mount(node));
+  if (!m) {
+    const made = new Mount(node, () => made.show(/* @__PURE__ */ jsx11(Failed, { text: "이 부분을 그리지 못했습니다" })));
+    kept.set(node, m = made);
+  }
   return m;
 }
 var parts = /* @__PURE__ */ new Map();

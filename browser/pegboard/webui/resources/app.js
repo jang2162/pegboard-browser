@@ -1777,7 +1777,8 @@ async function renderSettings(main, unasked) {
     }
     if (pilot) {
       settingsRead = read;
-      pilot.settings(kit, main, {s, o, lp, remote, sync});
+      const shown = Object.fromEntries(Object.entries(read).map(([part, {text}]) => [part, text]));
+      pilot.settings(kit, main, {s, o, lp, remote, sync, shown});
       return;
     }
     const form = partOf('device', read, () => recordingSection(s));
@@ -1924,6 +1925,11 @@ const kit = {
   plain, nameText, clock, bytes, word, classWord, request, say, errorText, errorWithMessage,
   saveError, secondsLeft, confirmSentence, detailText, takesPress, render, again, retryLater, go, policyLine,
   presenceLine: (b) => presenceLine(page, b),
+  settingsVersion: (part) => settingsRead[part].version,
+  savedFile,
+  savedAll: (r) => {
+    if (r && r.version != null) settingsRead.all.version = r.version;
+  },
   change: (method, params, done) => change(page, method, params, () => state.view === 'devices' && done()),
   auditLine: (event) => auditLine(page, event),
   ARMED_MS, LEVELS, MEMBER_ID, LEVEL_WORD, LEVEL_DANGER,

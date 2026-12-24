@@ -201,3 +201,21 @@ test('a name that is not changed after all: the focus stays at the row', async (
   await page.keyboard.press('Tab');
   await expect(change(row, 'rename-open')).toBeFocused();
 });
+
+test('a name that was changed slowly is not said to be lost', async ({page}) => {
+  await open(page, '/devices', `(w, fx) => {
+    const a = fx.fixtures()['account.members'];
+    w.answers['account.members'] = () => a;
+    w.answers['account.rename'] = ({name}) => new Promise((ok) => setTimeout(() => { a.members[1].name = name; ok({}); }, 1300));
+  }`);
+  const row = member(page, LAPTOP);
+  await ready(row);
+  await change(row, 'rename-open').click();
+  await row.locator('input').fill('slow');
+  await page.waitForTimeout(250);
+  await ready(row);
+  await change(row, 'rename').click();
+  await expect(row.locator('.name')).toHaveText('slow');
+  await expect(row.locator('input')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('저장되지 않았습니다');
+});

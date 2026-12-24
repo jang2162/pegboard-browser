@@ -54,7 +54,10 @@ const kept = new WeakMap<HTMLElement, Mount>();
 
 function inside(node: HTMLElement): Mount {
   let m = kept.get(node);
-  if (!m) kept.set(node, (m = new Mount(node)));
+  if (!m) {
+    const made = new Mount(node, () => made.show(<Failed text="이 부분을 그리지 못했습니다" />));
+    kept.set(node, (m = made));
+  }
   return m;
 }
 

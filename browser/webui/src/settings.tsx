@@ -29,6 +29,7 @@ import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
 function useDirty() {
   const edited = useContext(EditedContext);
   const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
   const touch = () => {
     setDirty(true);
     edited.current = true;
@@ -38,8 +39,12 @@ function useDirty() {
     // What was here is saved, or no longer what the daemon has: the next read replaces it.
     settle: () => {
       edited.current = false;
+      setDirty(false);
     },
-    marks: {'data-dirty': dirty ? 'true' : undefined, onInput: touch, onChange: touch},
+    // While its save is on its way and until it is drawn again, the part cannot be changed: what
+    // was typed meanwhile would be neither sent nor shown.
+    setSaving,
+    marks: {'data-dirty': dirty ? 'true' : undefined, inert: saving, onInput: touch, onChange: touch},
   };
 }
 
@@ -202,12 +207,14 @@ function usePolicy(kit: Kit, p: Policy, prefix: string, touch: () => void) {
 
 function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
   const rec = s.recording || {};
-  const {marks, touch, settle} = useDirty();
+  const {marks, touch, settle, setSaving} = useDirty();
   const [domains, setDomains] = useState(() => [...(rec.screenOffDomains || [])]);
   const days = useRef<HTMLInputElement>(null);
   const total = useRef<HTMLInputElement>(null);
   const each = useRef<HTMLInputElement>(null);
   const save = () => {
+    const sent = kit.settingsVersion('device');
+    setSaving(true);
     kit
       .request('settings.set', {
         recording: {
@@ -216,14 +223,16 @@ function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
           maxPerRecordingGb: Number(each.current!.value),
           screenOffDomains: domains,
         },
-        expectedVersion: s.version,
+        expectedVersion: sent,
       })
-      .then(() => {
+      .then((r) => {
+        kit.savedFile(sent, r);
         settle();
         kit.say('저장했습니다');
-        kit.render();
+        void kit.render().then(() => setSaving(false));
       })
       .catch((e) => {
+        setSaving(false);
         if (e && e.code === 'conflict') {
           settle();
           kit.say('다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
@@ -271,21 +280,25 @@ function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
 function LocalPolicy({kit, lp}: {kit: Kit; lp: NonNullable<SettingsData['lp']>}) {
   const p = lp.policy!;
   const {ref, ready, steady} = useSteady(kit);
-  const {marks, touch, settle} = useDirty();
+  const {marks, touch, settle, setSaving} = useDirty();
   const policy = usePolicy(kit, p, '', touch);
   const [extras, setExtras] = useState(() => own(p.forbidRecordExtras, kit.EXTRAS));
   const save = () => {
+    const sent = kit.settingsVersion('local');
+    setSaving(true);
     kit
       .request('policy.local.set', {
         policy: {...policy.value(), forbidRecordExtras: extras},
-        expectedVersion: lp.version,
+        expectedVersion: sent,
       })
-      .then(() => {
+      .then((r) => {
+        kit.savedFile(sent, r);
         settle();
         kit.say('저장했습니다');
-        kit.render();
+        void kit.render().then(() => setSaving(false));
       })
       .catch((e) => {
+        setSaving(false);
         if (e && e.code === 'conflict') settle();
         kit.saveError(e, '정책');
       });
@@ -380,7 +393,7 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
   };
 
   const {ref, ready, steady} = useSteady(kit);
-  const {marks, touch, settle} = useDirty();
+  const {marks, touch, settle, setSaving} = useDirty();
   const policy = usePolicy(kit, current.policy || {}, '모든 기기: ', touch);
   const days = useRef<HTMLInputElement>(null);
   const [domains, setDomains] = useState(() => [...(rec.screenOffDomains || [])]);
@@ -405,6 +418,7 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
 
   const save = () => {
     kit.say('Pegboard 확인 창에서 승인하세요');
+    setSaving(true);
     const list = (text: string) => text.split(',').map((x) => x.trim()).filter(Boolean);
     kit
       .request('settings.sync.set', {
@@ -430,15 +444,17 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
             }),
           ),
         },
-        basedOn: version,
+        basedOn: kit.settingsVersion('all'),
       })
       .then((r) => {
         const v = (r as {version?: number} | null)?.version;
+        kit.savedAll(r);
         settle();
         kit.say(`저장했습니다${v != null ? ` (${v}판)` : ''}`);
-        kit.render();
+        void kit.render().then(() => setSaving(false));
       })
       .catch((e) => {
+        setSaving(false);
         if (e && e.code === 'conflict') settle();
         kit.saveError(e, '모든 기기 설정', true);
       });
@@ -589,20 +605,20 @@ function LocalPolicySection({kit, lp}: {kit: Kit; lp: SettingsData['lp']}) {
 }
 
 export function Settings({kit, data, nth}: {kit: Kit; data: SettingsData; nth: number}) {
-  const {s, lp, sync, remote} = data;
+  const {s, lp, sync, remote, shown} = data;
   return (
     <div className="pilot-settings">
       <section className="settings pilot-part" data-scope="device">
         <Title level={2}>이 기기</Title>
-        <Part read={[s.recording, s.fileMatches]} nth={nth}>
+        <Part read={shown.device} nth={nth}>
           <DeviceRecording kit={kit} s={s} />
         </Part>
-        <Part read={lp && lp.policy} nth={nth}>
+        <Part read={shown.local} nth={nth}>
           <LocalPolicySection kit={kit} lp={lp} />
         </Part>
       </section>
       <DeviceInfo kit={kit} data={data} />
-      <Part read={[remote, sync && 'got' in sync ? {...sync.got, version: null} : sync]} nth={nth}>
+      <Part read={shown.all} nth={nth}>
         <SyncSection kit={kit} remote={remote} sync={sync} />
       </Part>
     </div>

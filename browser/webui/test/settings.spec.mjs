@@ -276,7 +276,6 @@ test('saving a part keeps an edited domain and number of another', async ({page}
   });
 });
 
-const NEXT = 'the React page follows with its own change';
 const daysOf = (page) => page.locator('[data-scope="device"] input[type="number"]').first();
 const box = (scope, name, what) => group(scope, name).getByRole('checkbox', {name: what, exact: true});
 const tick = (scope, name, what) => group(scope, name).getByText(what, {exact: true}).click();
@@ -308,7 +307,6 @@ test('an edited part that stays holds still as before: moved, it takes no press'
 });
 
 test('a read that fails after a save, or under an edit, does not take the edit away', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings');
   await daysOf(page).fill('9');
   await ready(local(page));
@@ -335,8 +333,7 @@ for (const [name, method, change] of [
   ['the policy', 'policy.local.get', async (page) => tick(local(page), DENY, '이동')],
 ]) {
   test(`${name} that cannot be read after another save: the edit there stays`, async ({page, mode}) => {
-    test.skip(mode === 'on', NEXT);
-    await open(page, '/settings');
+      await open(page, '/settings');
     await change(page);
     await page.evaluate((m) => {
       window.__world.answers[m] = {__error: {code: 'timeout', message: ''}};
@@ -351,7 +348,6 @@ for (const [name, method, change] of [
 }
 
 test('a part being saved cannot be changed until it is answered; the others can', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', `(w) => { w.answers['settings.set'] = () => new Promise((ok) => (w.saved = () => ok({version: 'v2'}))) }`);
   await daysOf(page).fill('9');
   await page.locator('#save').click();
@@ -370,7 +366,6 @@ test('a part being saved cannot be changed until it is answered; the others can'
 });
 
 test('a part that was saved is not changed before it is read again', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings');
   await tick(local(page), DENY, '이동');
   await daysOf(page).fill('9');
@@ -429,7 +424,6 @@ const FILE = `(w, fx) => {
 }`;
 
 test('two parts saved one after the other, before the view is read again', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', FILE);
   await daysOf(page).fill('9');
   await tick(local(page), DENY, '이동');
@@ -458,7 +452,6 @@ test('another place wrote the file between the two: the second save is a conflic
 });
 
 test('an old read that comes late does not show what was before the save', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', `(w, fx) => {
     const b = fx.fixtures();
     let deny = ['clipboard'];
@@ -481,7 +474,7 @@ test('an old read that comes late does not show what was before the save', async
   await expect(box(local(page), DENY, '이동')).toBeChecked();
 });
 
-test('typing goes on while another part is read again', async ({page, mode}) => {
+test('typing goes on while another part is read again', async ({page}) => {
   await open(page, '/settings', `(w) => { w.answers['policy.local.set'] = () => new Promise((ok) => (w.saved = () => ok({version: 'p2'}))) }`);
   await ready(local(page));
   await page.locator('#save-local-policy').click();
@@ -796,4 +789,19 @@ test('by keyboard alone: a number, a box, a domain and the saves', async ({page,
   await tabTo(page.locator('#save-sync'));
   await page.keyboard.press('Enter');
   await sent(page, 'settings.sync.set');
+});
+
+test('a relay that comes or goes does not take an edit of the synced settings', async ({page}) => {
+  await open(page, '/settings');
+  await tick(sync(page), '모든 기기: 언제나 거부할 명령', '이동');
+  await page.evaluate(() => {
+    const b = window.__world.fx.fixtures()['remote.browsers'];
+    b.browsers[0].online = false;
+    b.browsers[0].version = '0.9.9';
+    window.__world.answers['remote.browsers'] = b;
+  });
+  await page.locator('#save').click();
+  await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
+  await page.waitForTimeout(300);
+  await expect(box(sync(page), '모든 기기: 언제나 거부할 명령', '이동')).toBeChecked();
 });
