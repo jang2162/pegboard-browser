@@ -1466,6 +1466,8 @@ function setCaptured(captured) {
   b.textContent = captured ?
       '화면 공유 중: 이 탭이 캡처되거나 공유되는 동안 Pegboard 화면은 내용을 보이지 않습니다.' : '';
   b.hidden = !captured;
+  // An answer that was on its way draws its view when it comes: not where a capture sees it.
+  $('app').hidden = captured;
 }
 
 function build() {
