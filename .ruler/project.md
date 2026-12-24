@@ -11,6 +11,7 @@ AI 에이전트가 사람의 브라우저 데이터와 섞이지 않는 세션 �
 | `crates/pegboard-server`, `server/`, `compose.yaml` | 자체 호스팅 서버와 그 이미지·Caddy·compose |
 | `crates/pegboard-testkit` | 원격 제어 크레이트의 시험 도구 |
 | `browser/` | Chromium 포크: 판 고정, 패치, 새 소스(`pegboard/`), 빌드·릴리스 스크립트. Chromium 소스는 넣지 않는다 |
+| `browser/webui/` | `chrome://pegboard` 의 React 화면 소스(시험판). 묶은 결과는 `browser/pegboard/webui/resources/react/` 에 커밋한다 |
 | `extension/bridge` | 순정 Chrome 구성에서 쓰는 브리지 확장 |
 | `spikes/` | 검증 실험. 제품 코드가 아니다 |
 
@@ -27,6 +28,7 @@ bash browser/scripts/test_release.sh                    # 고친 스크립트의
 ## 지킬 것
 
 - **개발 기기에서 브라우저를 켜지 않는다.** `#[ignore]` 시험은 실제 브라우저를 띄운다. 시험 기기의 GUI 세션에서 `browser/scripts/remote-test.sh` 로 돌리고, SSH 로 직접 띄우지 않는다. `remote-test.sh` 는 포크 묶음(`browser/rebase/suites`)만 돌린다. 격리 시험 묶음을 비롯한 순정 구성 시험은 시험 기기의 GUI 세션 터미널에서 `docs/guides/development.md` 「시험」 의 명령으로 돌리고, 돌리지 못했으면 그렇다고 보고한다. `browser` 스택의 「로그인된 브라우저에 붙는다」 는 Pegboard 시험에 쓰지 않는다: 시험은 임시 `PEGBOARD_HOME` 과 `--use-mock-keychain` 으로 돈다.
+- `browser/webui` 의 시험은 예외다. 가짜 데이터로 화면 없는 Playwright 브라우저만 띄우므로 개발 기기에서 돌린다.
 - **사람의 승인을 대신하지 않는다.** 키체인 창, 공증 프로필과 업데이트 키, 실제 기기의 `pegboard approve`, 릴리스 게시는 사람이 하거나 사람이 허락한 뒤에만 한다. 낸 릴리스는 되돌릴 수 없다.
 - **격리를 약하게 만들지 않는다.** 에이전트가 사람 프로필이나 다른 세션에 닿는 것, 녹화에 비밀번호가 평문으로 남는 것은 실패다(`docs/architecture.md` 「실패로 간주할 것」 절). 격리 시험 묶음(`e2e_isolation`, `e2e_mcp_isolation`)은 모든 단계에서 유지한다.
 - **비밀 값은 로그·감사·오류·녹화에 남기지 않는다.** 암호는 크레이트를 조립만 하고 AEAD·논스·키 유도를 직접 짜지 않는다.
