@@ -59,6 +59,13 @@ const SCENES = {
   'banner-disconnected': {path: '/', setup: 'w.connected = false;'},
   'banner-captured': {path: '/', setup: 'w.captured = true;'},
   recordings: {path: '/recordings'},
+  'remote-session': {path: '/remote/r_cccccccccccccccc/s_rmt2abcd', dark: true, mobile: true, moving: true, setup: `
+    const o = fx.fixtures(); o['remote.browsers'].browsers[0].levels.push('screen.input');
+    w.answers['remote.browsers'] = o['remote.browsers'];
+    o['remote.sessions'].sessions[0].targets = ['A'.repeat(32), 'B'.repeat(32)];
+    w.answers['remote.sessions'] = o['remote.sessions'];`},
+  'remote-session-gone': {path: '/remote/r_cccccccccccccccc/s_gone2345'},
+  'remote-session-error': {path: '/remote/r_cccccccccccccccc/s_rmt2abcd', setup: `w.answers['remote.sessions'] = ${err('offline')};`},
   devices: {path: '/devices', setup: none, dark: true, mobile: true},
 };
 
@@ -122,6 +129,7 @@ if (what === 'shoot') {
   let differ = 0;
   await each(variants(), 4, async (s) => {
     const [x, y] = await Promise.all([a, b].map((v) => visit(browser, v.address().port, s)));
+    if (s.moving) for (const v of [x, y]) v.dom = v.dom.replace(/data-frames="\d+"|\/live\/\w+\/\d+/g, '');
     const bad = ['dom', 'asked'].filter((k) => x[k] !== y[k]);
     if (!x.image.equals(y.image)) bad.push('pixels');
     if (bad.length) {

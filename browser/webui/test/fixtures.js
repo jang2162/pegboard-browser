@@ -111,6 +111,9 @@ export const fixtures = () => ({
     relays: {[OFFICE]: {profiles: ['default', 'work'], maxSessions: 2, deny: ['download']}},
   }},
   'settings.sync.set': {version: 4},
+  'remote.screen.open': {stream: 'v_0123456789abcdef'}, 'remote.screen.close': {},
+  'remote.screen.control': {}, 'remote.screen.release': {}, 'remote.screen.input': {},
+  'remote.screen.state': {control: true, mayInput: true},
   'recordings.list': {recordings: [
     {recordingId: 'r_aaaaaaaa', sessionId: 's_8fk2abcd', sessionName: '가격 조사', startedAt: '2026-12-22T01:12:00Z',
      commands: 42, failed: 1, denied: 0, human: 1, screen: 'recorded', totalBytes: 84e6, keep: true},

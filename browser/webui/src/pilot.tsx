@@ -5,8 +5,9 @@ import {flushSync} from 'react-dom';
 import {type Root, createRoot} from 'react-dom/client';
 import {Confirms} from './confirms.tsx';
 import {Devices} from './devices.tsx';
-import type {Account, Confirmation, History as HistoryData, Kit, RemoteGroup, Session, SettingsData} from './kit.ts';
+import type {Account, Confirmation, History as HistoryData, Kit, RemoteGroup, RemoteShown, Session, SettingsData} from './kit.ts';
 import {Failed, History, Loading, Recordings, type RecordingsData, RemoteGroups, Sessions, ViewTitle} from './lists.tsx';
+import {RemoteHead, RemoteRest} from './remote.tsx';
 import {Settings} from './settings.tsx';
 import {Shell, type ShellState} from './shell.tsx';
 
@@ -146,6 +147,17 @@ export const pilot = {
 
   recordings(kit: Kit, main: HTMLElement, data: RecordingsData, pick: Parameters<typeof Recordings>[0]['pick']) {
     place(main, part(main, 'recordings', <Recordings kit={kit} data={data} pick={pick} />));
+  },
+
+  /** One remote session. `live` is the screen of remote_screen.js: its elements, its input and
+   * its focus are its own, and it is never moved while it is the same session's. */
+  remote(kit: Kit, main: HTMLElement, live: HTMLElement | null, shown: RemoteShown) {
+    place(
+      main,
+      part(main, 'head', <RemoteHead kit={kit} shown={shown} />),
+      ...(live ? [live] : []),
+      part(main, 'rest', <RemoteRest kit={kit} shown={shown} />),
+    );
   },
 
   /** "기기"; `account` is null when this machine is in none. */

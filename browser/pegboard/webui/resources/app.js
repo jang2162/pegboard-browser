@@ -1872,8 +1872,9 @@ const page = {
   el, button, plain, nameText, clock, bytes, request, say, errorText, errorWithMessage, failed,
   go, render, steady, isSteady, loadRemote, sessionPolicyLine: policyLine, word, renderUnlessEditing,
   CLASS_WORD, LEVEL_WORD, LEVEL_DANGER, state,
-  // The pilot's devices view, when the build has it.
+  // The pilot's views, when the build has it.
   showDevices: pilot && ((main, account) => pilot.devices(kit, main, account)),
+  showRemote: pilot && ((main, live, shown) => pilot.remote(kit, main, live, shown)),
   // A view's own timer (devices: read again every 30 s while shown); stopped on leaving.
   // The current route's number (failed takes the one a render started under).
   get routeSeq() {

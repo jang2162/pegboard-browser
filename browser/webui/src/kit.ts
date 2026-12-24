@@ -74,6 +74,9 @@ export type Relay = {
 };
 export type RemoteGroup = {b: Relay; got: {sessions?: Session[]; error?: unknown}};
 
+/** One remote session's view: no `b` when the relay is not in the account. */
+export type RemoteShown = {b?: Relay; sessionId: string; session?: Session; error?: unknown};
+
 /** An entry of `confirmations.history`. */
 export type Decision = {
   ts: string;

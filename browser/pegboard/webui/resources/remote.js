@@ -146,6 +146,10 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
     const b = (remote.browsers || []).find((x) => String(x.browser) === relay);
     if (remote.noAccount || !b) {
       dropLive(page);
+      if (page.showRemote) {
+        page.showRemote(main, null, {sessionId});
+        return;
+      }
       main.replaceChildren(back, el('p', 'muted', '이 릴레이는 계정에 없습니다'));
       return;
     }
@@ -154,12 +158,20 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
     const head = el('h2', null, '원격 · ' + plain(b.name, 61) + ' · ' + sessionId);
     if (got.error) {
       dropLive(page);
+      if (page.showRemote) {
+        page.showRemote(main, null, {b, sessionId, error: got.error});
+        return;
+      }
       main.replaceChildren(back, head, el('p', 'error', '읽지 못했습니다: ' + page.errorWithMessage(got.error)));
       return;
     }
     const s = got.sessions.find((x) => String(x.id) === sessionId);
     if (!s) dropLive(page);
     const live = s ? liveOf(page, b, s) : null;
+    if (page.showRemote) {
+      page.showRemote(main, live, {b, sessionId, session: s});
+      return;
+    }
     place(main, [back, head, el('p', 'muted', presenceLine(page, b))], live,
           [s ? remoteSessionCard(page, b, s) : el('p', 'muted', '이 세션은 끝났거나 없습니다')]);
   } catch (e) {

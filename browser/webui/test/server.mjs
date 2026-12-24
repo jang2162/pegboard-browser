@@ -50,7 +50,11 @@ export function serve(mode, port, root) {
     let type = name.split('.').pop();
     if (name === 'cr.js') body = readFileSync(join(HERE, 'daemon.js'));
     else if (name === 'fixtures.js') body = readFileSync(join(HERE, 'fixtures.js'));
-    else if (files.has(name)) body = readFileSync(files.get(name));
+    // An image of the live screen or of a recording (chrome://pegboard/live/…, /frame/…).
+    else if (/^(live|frame)\//.test(name)) {
+      body = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500"><rect width="800" height="500" fill="#ddd"/><text x="40" y="80" font-size="32">${name.split('/')[0]}</text></svg>`;
+      type = 'svg';
+    } else if (files.has(name)) body = readFileSync(files.get(name));
     else {
       body = readFileSync(files.get('index.html'));
       type = 'html';
@@ -61,7 +65,9 @@ export function serve(mode, port, root) {
       'Content-Security-Policy': policy,
       'Cache-Control': 'no-store',
     });
-    res.end(body);
+    // The page asks for the live screen's next image at once: it stands still after three.
+    const n = name.startsWith('live/') ? Number(name.split('/')[2]) : 0;
+    setTimeout(() => res.end(body), n > 3 ? 20000 : n ? 60 : 0);
   });
   return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok(server)));
 }

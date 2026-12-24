@@ -48,6 +48,16 @@
   .remote-groups, .remote-group { display: flex; flex-direction: column; gap: 12px; }
   .remote-groups:empty { display: none; }
 
+  /* The live screen draws its own parts (remote_screen.js); its button and field take the size
+     of the ones around it. */
+  section.live { margin: 16px 0; }
+  img.live { margin: 0; }
+  .live-strip { border-radius: var(--ui-radius-sm); }
+  .live-bar button, .live-bar select {
+    min-height: var(--ui-h); padding: 0 var(--ui-px); border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--ui-control); background: var(--ui-card); color: var(--ui-fg); font: inherit;
+  }
+
   .confirm { margin: 12px 0; }
   .session .pilot-actions { margin-top: 12px; }
   .id { font-family: var(--ui-font-mono); }
