@@ -272,6 +272,9 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 function say(text, isError) {
+  // The line is outside of #app, and a late error's text may be a remote machine's: nothing of it
+  // is shown where a capture sees it.
+  if (state.captured) text = '';
   const p = $('notice');
   p.textContent = text || '';
   p.dataset.error = isError ? 'true' : 'false';
