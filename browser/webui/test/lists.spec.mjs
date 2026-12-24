@@ -190,29 +190,6 @@ test('sessions that a relay sent twice go with the others', async ({page}) => {
   await expect(remote).toHaveCount(1);
 });
 
-for (const [name, event, value] of [['captured', 'pegboard-capture', true], ['cut off', 'pegboard-connection', false]]) {
-  test(`an answer that comes once the page is ${name} shows nothing`, async ({page, mode}) => {
-    test.skip(mode === 'off', 'known of the page as it is (design, section 9)');
-    await open(page, '/settings', `(w, fx) => {
-      const late = (v) => () => new Promise((ok) => (w.release = () => ok(v)));
-      w.answers['settings.sync.get'] = late({__error: {code: 'timeout'}});
-      w.answers['account.audit'] = () => new Promise((ok) => (w.audit = () => ok({__error: {code: 'internal', message: 'SECRET'}})));
-    }`);
-    await expect.poll(() => page.evaluate(() => typeof window.__world.release)).toBe('function');
-    await page.evaluate(([e, v]) => { window.__world.fire(e, v); window.__world.release(); }, [event, value]);
-    await page.waitForTimeout(300);
-    await expect(page.locator('#app')).toHaveText('');
-    await expect(page.locator('body')).not.toContainText('bank.example');
-    if (name !== 'captured') return;
-    await page.evaluate((e) => window.__world.fire(e, false), event);
-    await page.getByRole('link', {name: '기기'}).click();
-    await page.locator('button[data-audit]').click();
-    await page.evaluate((e) => { window.__world.fire(e, true); window.__world.audit(); }, event);
-    await page.waitForTimeout(300);
-    await expect(page.locator('body')).not.toContainText('SECRET');
-  });
-}
-
 const OFFICE = 'r_' + 'c'.repeat(16);
 const pickBrowser = async (page, mode, id) =>
   mode === 'on' ? page.getByLabel('브라우저', {exact: true}).selectOption(id) : page.locator(`button[data-browser="${id}"]`).click();

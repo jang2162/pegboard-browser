@@ -1205,7 +1205,7 @@ async function showConfirmations(main) {
   let waiting;
   try {
     const o = await loadOverview();
-    if (state.view !== 'confirmations' || read !== confirmationsRead) return;
+    if (!stillShown(seq) || read !== confirmationsRead) return;
     waiting = fillConfirms(o.pending || [], o.remotePending || []);
     pilot.confirmations(kit, main, confirmBox, {waiting});
   } catch (e) {
@@ -1220,7 +1220,7 @@ async function showConfirmations(main) {
     history.error = '지난 결정을 읽지 못했습니다: ' + errorText(e);
     retryLater(e);
   }
-  if (seq === routeSeq && read === confirmationsRead && state.connected && !state.captured) {
+  if (stillShown(seq) && read === confirmationsRead) {
     pilot.confirmations(kit, main, confirmBox, {waiting, history});
   }
 }
