@@ -16,7 +16,8 @@ const press = (sel) => async (p) => {
   await p.locator(sel).first().click();
   await p.waitForTimeout(300);
 };
-const settled = 1400;
+// (The cards are unlocked about 1.3 s after the page opens.)
+const settled = 2500;
 const OFFICE = 'r_' + 'c'.repeat(16);
 const DETAIL = '/recordings/r_aaaaaaaa';
 const detail = (change) => ({path: DETAIL, setup: `const m = fx.fixtures()['recordings.get'](); ${change} w.answers['recordings.get'] = () => m;`});
