@@ -1,11 +1,13 @@
 // The pilot's entry: what app.js calls when the build has pegboard_react_ui (react_ui.gni).
-// app.js keeps the shell, the routes, the requests and the other views.
+// app.js keeps the routes, the requests and the views that did not move yet.
 import type {ReactNode} from 'react';
 import {flushSync} from 'react-dom';
 import {type Root, createRoot} from 'react-dom/client';
 import {Confirms} from './confirms.tsx';
-import type {Confirmation, Kit, SettingsData} from './kit.ts';
+import type {Confirmation, History as HistoryData, Kit, RemoteGroup, Session, SettingsData} from './kit.ts';
+import {Failed, History, Loading, Recordings, type RecordingsData, RemoteGroups, Sessions, ViewTitle} from './lists.tsx';
 import {Settings} from './settings.tsx';
+import {Shell, type ShellState} from './shell.tsx';
 
 // A React root whose content is on the page when `show` returns, as the views app.js draws. A
 // render that fails throws to app.js, which says so (failed), and the next one starts anew.
@@ -36,37 +38,115 @@ class Mount {
   }
 }
 
-let confirms: Mount | null = null;
+// Nodes app.js keeps and places itself: one root each, for as long as the page lives.
+const kept = new WeakMap<HTMLElement, Mount>();
+
+function inside(node: HTMLElement): Mount {
+  let m = kept.get(node);
+  if (!m) kept.set(node, (m = new Mount(node)));
+  return m;
+}
+
+// The parts of the view shown now, by name. A part whose node was taken out of the page (app.js
+// empties the view while the daemon is away or the tab is captured) starts anew.
+const parts = new Map<string, Mount>();
+
+function part(main: HTMLElement, name: string, content: ReactNode): HTMLElement {
+  let m = parts.get(name);
+  if (!m || m.node.parentNode !== main) {
+    m?.close();
+    m = new Mount(document.createElement('div'));
+    m.node.className = 'pilot-view';
+    parts.set(name, m);
+  }
+  m.show(content);
+  return m.node;
+}
+
+// `nodes`, in this order, are all of `main`. One already there is not moved: it would lose the
+// focus in it.
+function place(main: HTMLElement, ...nodes: HTMLElement[]) {
+  for (const c of [...main.childNodes]) if (!nodes.includes(c as HTMLElement)) c.remove();
+  nodes.forEach((n, i) => {
+    if (main.childNodes[i] !== n) main.insertBefore(n, main.childNodes[i] ?? null);
+  });
+}
+
+function leave() {
+  for (const m of parts.values()) m.close();
+  parts.clear();
+  history = {};
+}
+
 // The confirmations that wait, in the order they came: the first that came stays first, and a
 // card shows what it came with (the same ID with other words does not change it under a click).
 const waiting = new Map<string, Confirmation>();
 
-let settings: Mount | null = null;
 let settingsShown = 0;
+// The history last read, shown while it is read again.
+let history: HistoryData = {};
+
+const Waiting = ({n}: {n: number}) => <ViewTitle>{`기다리는 확인 ${n}`}</ViewTitle>;
 
 export const pilot = {
-  /** Draws the waiting confirmations in `box`, which app.js places and keeps. */
+  /** Draws what is around the views, in #shell and the places of index.html. */
+  shell(s: ShellState, go: (view: string) => void) {
+    inside(document.getElementById('shell')!).show(<Shell s={s} go={go} />);
+  },
+
+  /** Another view is being read. */
+  loading(main: HTMLElement) {
+    leave();
+    place(main, part(main, 'loading', <Loading />));
+  },
+
+  /** The view could not be read. */
+  failed(kit: Kit, main: HTMLElement, text: string) {
+    leave();
+    place(main, part(main, 'failed', <Failed text={text} again={() => void kit.render()} />));
+  },
+
+  /** Draws the waiting confirmations in `box`, which app.js keeps. */
   confirms(kit: Kit, box: HTMLElement, all: [string, Confirmation][]) {
     const now = new Set(all.map(([key]) => key));
     for (const key of waiting.keys()) if (!now.has(key)) waiting.delete(key);
     for (const [key, c] of all) if (!waiting.has(key)) waiting.set(key, c);
-    confirms ??= new Mount(box);
-    confirms.show(<Confirms kit={kit} list={[...waiting]} />);
+    inside(box).show(<Confirms kit={kit} list={[...waiting]} />);
+  },
+
+  /** "지금": the cards of `box` first, so that a session that comes or goes does not move them. */
+  now(kit: Kit, main: HTMLElement, box: HTMLElement, remote: HTMLElement, d: {waiting: number; sessions: Session[]}) {
+    place(
+      main,
+      part(main, 'waiting', <Waiting n={d.waiting} />),
+      box,
+      part(main, 'sessions', <Sessions kit={kit} sessions={d.sessions} />),
+      remote,
+    );
+  },
+
+  /** Fills `slot`, the remote part of "지금", which app.js keeps. */
+  remoteGroups(kit: Kit, slot: HTMLElement, groups: RemoteGroup[], error: string) {
+    inside(slot).show(<RemoteGroups kit={kit} groups={groups} error={error} />);
+  },
+
+  /** "확인": the cards, then what was decided (being read when there is no `history`). */
+  confirmations(kit: Kit, main: HTMLElement, box: HTMLElement, d: {waiting: number; history?: HistoryData}) {
+    history = d.history || history;
+    place(
+      main,
+      part(main, 'waiting', <Waiting n={d.waiting} />),
+      box,
+      part(main, 'history', <History kit={kit} {...history} />),
+    );
+  },
+
+  recordings(kit: Kit, main: HTMLElement, data: RecordingsData, pick: Parameters<typeof Recordings>[0]['pick']) {
+    place(main, part(main, 'recordings', <Recordings kit={kit} data={data} pick={pick} />));
   },
 
   /** Draws the settings view in `main` from what was just read: every field starts from it. */
   settings(kit: Kit, main: HTMLElement, data: SettingsData) {
-    if (settings?.node.parentNode !== main) {
-      pilot.leave();
-      settings = new Mount(document.createElement('div'));
-    }
-    settings!.show(<Settings kit={kit} data={data} nth={++settingsShown} />);
-    if (settings!.node.parentNode !== main) main.replaceChildren(settings!.node);
-  },
-
-  /** The view changes. */
-  leave() {
-    settings?.close();
-    settings = null;
+    place(main, part(main, 'settings', <Settings kit={kit} data={data} nth={++settingsShown} />));
   },
 };

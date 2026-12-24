@@ -4,7 +4,7 @@
 @import "@develma/ui/styles.css";
 @import "./brand.css";
 
-/* The shell and the views app.js still draws take the same colours (tokens.css' names). What
+/* The views app.js still draws take the same colours (tokens.css' names). What
    @develma/ui has no name for (--denied, --human, --screen) stays as tokens.css sets it. */
 :root {
   --bg: var(--ui-bg);
@@ -29,15 +29,32 @@
   .pilot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .pilot-slot { display: inline-flex; }
 
-  .confirm { margin: 8px 0; }
-  /* A request of another machine stands apart. */
-  .confirm[data-remote] { position: relative; overflow: hidden; border-radius: var(--ui-radius-lg); }
-  .confirm[data-remote]::before {
+  .ui-root { display: flex; flex-direction: column; min-height: 100vh; }
+  .pilot-layout { display: flex; flex: 1; }
+  .pilot-content { flex: 1; min-width: 0; padding: 16px; }
+  #app { max-width: 1200px; }
+  .pilot-view { display: flex; flex-direction: column; gap: 12px; }
+  .pilot-view + .pilot-view, .confirms + .pilot-view, .remote-groups { margin-top: 24px; }
+  .pilot-view p, .remote-group p { margin: 0; }
+  .pilot-notice:not(:empty) { margin-bottom: 16px; }
+  .pilot-loading { display: flex; align-items: center; gap: 8px; }
+  .pilot-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+  .pilot-search { flex: 1 1 14rem; max-width: 24rem; }
+  .pilot-badges { display: flex; gap: 6px; }
+  .remote-groups, .remote-group { display: flex; flex-direction: column; gap: 12px; }
+  .remote-groups:empty { display: none; }
+
+  .confirm { margin: 12px 0; }
+  .session .pilot-actions { margin-top: 12px; }
+  .id { font-family: var(--ui-font-mono); }
+  /* What another machine asks or has open stands apart. */
+  .confirm[data-remote], .session[data-remote] { position: relative; overflow: hidden; border-radius: var(--ui-radius-lg); }
+  .confirm[data-remote]::before, .session[data-remote]::before {
     content: ""; position: absolute; inset: 0 auto 0 0; z-index: 1; width: 3px; background: var(--ui-accent);
   }
   .confirm p { margin: 0; }
   .confirm .sentence { margin: 8px 0; }
-  .confirm .id, .confirm .relay-id { font-family: var(--ui-font-mono); }
+  .confirm .relay-id { font-family: var(--ui-font-mono); }
   .confirm .left { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .confirm .pilot-actions { margin-top: 12px; }
   .pilot-term { display: block; max-width: 10em; overflow-wrap: anywhere; }

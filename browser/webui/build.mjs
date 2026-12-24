@@ -8,7 +8,7 @@
 //   ui_vendor.js   React and the parts of @develma/ui that are used (src/vendor.ts), minified
 //   pilot.js       this repository's own code, not minified
 //   pilot.css      @develma/ui's styles, brand.css and the places in src/pilot.css
-//   index.html     ../index.html with those styles and @develma/ui's attributes
+//   index.html     ../index.html with those styles, @develma/ui's attributes and src/shell.tsx's places
 //   NOTICES.txt    the licenses of what ui_vendor.js and pilot.css carry (not a resource)
 //   SOURCES        sha256 of the sources and of the files above (browser/scripts/test_webui_react.py
 //                  compares them without Node)
@@ -156,6 +156,12 @@ function page() {
     ['<title>', '<meta id="react-aria-pressable-style">\n<title>'],
     ['<link rel="stylesheet" href="/app.css">', '<link rel="stylesheet" href="/pilot.css">'],
     ['<body>', '<body class="ui-root">'],
+    // The shell is src/shell.tsx's: these are its places.
+    [
+      html.slice(html.indexOf('<header id="top">'), html.indexOf('<script type="module"')),
+      '<div id="shell"></div>\n<div class="pilot-layout">\n  <div id="side"></div>\n  <div class="pilot-content">\n' +
+        '    <div id="said"></div>\n    <main id="app"></main>\n  </div>\n</div>\n',
+    ],
   ]) {
     if (html.split(from).length !== 2) throw new Error(`index.html has no single ${from}`);
     html = html.replace(from, to);

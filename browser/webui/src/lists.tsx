@@ -1,0 +1,379 @@
+// The views that show lists: the open sessions of "지금", what was decided before, and the
+// recordings. Each text of an agent or a remote machine goes through the page's own escaping.
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  Cell,
+  Column,
+  EmptyState,
+  Field,
+  Heading,
+  List,
+  ListItem,
+  NativeSelect,
+  Row,
+  SearchInput,
+  Segment,
+  SegmentedControl,
+  Spinner,
+  Table,
+  TableBody,
+  TableHeader,
+  Text,
+} from '@develma/ui';
+import {type ReactNode, useRef, useState} from 'react';
+import type {Decision, Kit, RecordingLine, RemoteGroup, Session} from './kit.ts';
+
+/** A view's title. The focus goes to the first one after a link (app.js focusView). */
+export function ViewTitle({children}: {children: ReactNode}) {
+  return (
+    <Heading level={2} size="sm" className="pilot-title">
+      {children}
+    </Heading>
+  );
+}
+
+export function Loading() {
+  return (
+    <div className="pilot-loading">
+      <Spinner size="sm" />
+      <Text color="muted">읽는 중…</Text>
+    </div>
+  );
+}
+
+/** A view that could not be read. */
+export function Failed({text, again}: {text: string; again: () => void}) {
+  return (
+    <Alert
+      color="danger"
+      className="error"
+      action={
+        <Button size="sm" color="neutral" onClick={again}>
+          다시 시도
+        </Button>
+      }
+    >
+      {text}
+    </Alert>
+  );
+}
+
+// A session: the daemon's ID first, the name an agent gave on a dim line of its own (it may pose
+// as a header otherwise).
+function SessionCard({
+  kit,
+  s,
+  where,
+  label,
+  relay,
+  children,
+}: {
+  kit: Kit;
+  s: Session;
+  where: string;
+  label: string;
+  relay?: string;
+  children: ReactNode;
+}) {
+  return (
+    <article className="session" data-session={kit.plain(s.id, 64)} data-remote={relay} aria-label={label}>
+      <Card>
+        <CardBody>
+          <Heading level={3} size="title" className="card-head">
+            <span className="id">{kit.plain(s.id, 64)}</span>
+            <span className="meta">
+              {` · ${where} · 탭 ${Array.isArray(s.targets) ? s.targets.length : 0} · 마지막 명령 ${kit.clock(s.lastActivityAt)}`}
+            </span>
+          </Heading>
+          <Text as="p" color="muted" className="name">
+            {`에이전트가 붙인 이름: «${kit.plain(s.name)}»`}
+          </Text>
+          <Text as="p" className="policy">
+            {kit.policyLine(s)}
+          </Text>
+          <div className="pilot-actions">{children}</div>
+        </CardBody>
+      </Card>
+    </article>
+  );
+}
+
+export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
+  return (
+    <>
+      <ViewTitle>{`열린 세션 ${sessions.length}`}</ViewTitle>
+      {!sessions.length && (
+        <Card>
+          <EmptyState size="sm" title="열린 세션이 없습니다">
+            에이전트가 세션을 만들면 여기에 보입니다.
+          </EmptyState>
+        </Card>
+      )}
+      {sessions.map((s) => (
+        <SessionCard
+          key={s.id}
+          kit={kit}
+          s={s}
+          where={kit.plain(s.profile, 40)}
+          label={`세션 ${s.id}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`}
+        >
+          <Button
+            color="neutral"
+            onClick={() =>
+              kit
+                .send('showSession', String(s.id))
+                .then((r) => kit.say((r as {shown?: boolean} | null)?.shown ? '' : '에이전트 창을 찾지 못했습니다'))
+                .catch((e) => kit.say(kit.errorText(e), true))
+            }
+          >
+            에이전트 창 보기
+          </Button>
+          <Button color="neutral" onClick={() => kit.go('recordings', s.recordingId)}>
+            녹화 보기
+          </Button>
+          <Button
+            color="danger"
+            onClick={() =>
+              kit
+                .request('sessions.close', {sessionId: s.id})
+                .then(() => kit.say('세션을 닫았습니다'))
+                .catch((e) => kit.say(kit.errorText(e), true))
+            }
+          >
+            세션 닫기
+          </Button>
+        </SessionCard>
+      ))}
+    </>
+  );
+}
+
+/** One remote session's card (also in its own view). */
+export function RemoteSession({kit, b, s}: {kit: Kit; b: RemoteGroup['b']; s: Session}) {
+  const relay = String(b.browser);
+  const levels = b.levels || [];
+  const recording = String(s.recordingId || '');
+  return (
+    <SessionCard
+      kit={kit}
+      s={s}
+      relay={relay}
+      where={`원격 ${kit.plain(b.name, 61)} · 프로필 ${kit.plain(s.profile, 60)}`}
+      label={`원격 ${kit.plain(b.name, 61)}의 세션 ${kit.plain(s.id, 64)}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`}
+    >
+      {kit.RECORDING_ID.test(recording) && levels.includes('recording.read') && (
+        <Button color="neutral" onClick={() => kit.go('recordings', recording, relay)}>
+          녹화 보기
+        </Button>
+      )}
+      {kit.SESSION_ID.test(String(s.id)) && (
+        <Button color="neutral" onClick={() => kit.go('remote', null, relay, String(s.id))}>
+          {levels.includes('screen.view') ? '화면 보기' : '자세히'}
+        </Button>
+      )}
+    </SessionCard>
+  );
+}
+
+/** "원격": one group for each relay whose sessions this machine may see. */
+export function RemoteGroups({kit, groups, error}: {kit: Kit; groups: RemoteGroup[]; error?: string}) {
+  if (error) {
+    return (
+      <Alert color="danger" className="error">
+        {error}
+      </Alert>
+    );
+  }
+  return groups.map(({b, got}) => (
+    <section key={String(b.browser)} className="remote-group" data-remote={String(b.browser)}>
+      <ViewTitle>{`원격 · ${kit.plain(b.name, 61)}${got.sessions ? ` ${got.sessions.length}` : ''}`}</ViewTitle>
+      <Text as="p" color="muted">
+        {kit.presenceLine(b)}
+      </Text>
+      {got.error ? (
+        <Alert color="danger" className="error">
+          {`읽지 못했습니다: ${kit.errorWithMessage(got.error)}`}
+        </Alert>
+      ) : (
+        got.sessions!.map((s) => <RemoteSession key={s.id} kit={kit} b={b} s={s} />)
+      )}
+      {got.sessions && !got.sessions.length && (
+        <Text as="p" color="muted">
+          이 기기가 연 원격 세션이 없습니다
+        </Text>
+      )}
+    </section>
+  ));
+}
+
+/** What was decided before: `error` when it could not be read; neither while it is read. */
+export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision[]; error?: string}) {
+  return (
+    <>
+      <ViewTitle>지난 결정</ViewTitle>
+      {error ? (
+        <Failed text={error} again={() => kit.render()} />
+      ) : !decisions ? (
+        <Loading />
+      ) : !decisions.length ? (
+        <Card>
+          <EmptyState size="sm" title="아직 지난 결정이 없습니다" />
+        </Card>
+      ) : (
+        <Table aria-label="지난 결정" narrow="stack" className="history">
+          <TableHeader>
+            <Column isRowHeader>시각</Column>
+            <Column>세션</Column>
+            <Column>명령</Column>
+            <Column>결과</Column>
+            <Column>누가</Column>
+            <Column>녹화</Column>
+          </TableHeader>
+          <TableBody>
+            {decisions.map((d, i) => (
+              <Row key={i} id={i}>
+                <Cell nowrap>{kit.clock(d.ts)}</Cell>
+                <Cell>{`${kit.plain(d.sessionId, 64)} «${kit.plain(d.sessionName, 30)}»`}</Cell>
+                <Cell>{kit.plain(d.command, 30)}</Cell>
+                <Cell>{kit.word(kit.OUTCOME_WORD, d.outcome, 30)}</Cell>
+                <Cell>{d.by ? kit.word(kit.BY_WORD, d.by, 20) : '-'}</Cell>
+                <Cell label="">
+                  <Button size="sm" color="neutral" onClick={() => kit.go('recordings', d.recordingId)}>
+                    녹화로
+                  </Button>
+                </Cell>
+              </Row>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </>
+  );
+}
+
+const FILTERS = [
+  ['all', '전체'],
+  ['failed', '실패만'],
+  ['kept', 'keep만'],
+];
+
+export type RecordingsData = {
+  browsers: [id: string, name: string][];
+  browser: string;
+  filter: string;
+  text: string;
+  recordings: RecordingLine[];
+  totalBytes: number;
+  keptBytes: number;
+};
+
+export function Recordings({
+  kit,
+  data,
+  pick,
+}: {
+  kit: Kit;
+  data: RecordingsData;
+  pick: (change: {browser?: string; filter?: string; text?: string}) => void;
+}) {
+  const {browsers, browser, recordings} = data;
+  const [text, setText] = useState(data.text);
+  const field = useRef<HTMLInputElement>(null);
+  const search = (t: string) => {
+    setText(t);
+    pick({text: t});
+  };
+  const q = text.trim().toLowerCase();
+  const shown = recordings.filter(
+    (r) => !q || `${r.sessionName} ${r.sessionId} ${r.recordingId}`.toLowerCase().includes(q),
+  );
+  const where = browser === 'local' ? '' : ` (원격 ${browsers.find(([b]) => b === browser)?.[1]}, 원격에 남음)`;
+  return (
+    <>
+      <ViewTitle>기록</ViewTitle>
+      <div className="pilot-tools">
+        {browsers.length > 1 && (
+          <Field label="브라우저">
+            <NativeSelect value={browser} onChange={(e) => pick({browser: e.target.value})}>
+              {browsers.map(([b, name]) => (
+                <option key={b} value={b}>
+                  {name}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+        )}
+        <SegmentedControl aria-label="거르기" value={data.filter} onChange={(f) => pick({filter: String(f)})}>
+          {FILTERS.map(([f, w]) => (
+            <Segment key={f} value={f!}>
+              {w}
+            </Segment>
+          ))}
+        </SegmentedControl>
+        <SearchInput
+          ref={field}
+          className="pilot-search"
+          aria-label="세션 이름·ID로 거르기"
+          placeholder="세션 이름·ID로 거르기"
+          defaultValue={data.text}
+          onInput={(e) => search(e.currentTarget.value)}
+          onClear={() => {
+            field.current!.value = '';
+            search('');
+          }}
+        />
+      </div>
+      <Card>
+        <List
+          divider
+          wrap
+          className="recordings"
+          emptyState={
+            <EmptyState size="sm" title="녹화 없음">
+              {q || data.filter !== 'all' ? '거르기를 바꾸면 더 보일 수 있습니다.' : undefined}
+            </EmptyState>
+          }
+        >
+          {shown.length
+            ? shown.map((r) => {
+                const id = String(r.recordingId);
+                return (
+                  <ListItem
+                    key={id}
+                    data-recording={id}
+                    data-browser={browser}
+                    title={
+                      <>
+                        <span className="id">{kit.plain(r.sessionId, 64)}</span>
+                        {` · ${kit.clock(r.startedAt)}`}
+                      </>
+                    }
+                    onClick={() => {
+                      if (kit.RECORDING_ID.test(id)) kit.go('recordings', id, browser);
+                    }}
+                    action={
+                      <span className="pilot-badges">
+                        {r.running && <Badge color="info">진행 중</Badge>}
+                        {r.keep && <Badge color="primary">keep</Badge>}
+                      </span>
+                    }
+                  >
+                    {`«${kit.plain(r.sessionName, 40)}» · 명령 ${kit.plain(r.commands, 12)} · 실패 ${kit.plain(r.failed, 12)}` +
+                      ` · 거부 ${kit.plain(r.denied, 12)} · 사람 개입 ${kit.plain(r.human, 12)}` +
+                      ` · ${kit.word(kit.SCREEN_WORD, r.screen, 20)} · ${kit.bytes(r.totalBytes)}`}
+                  </ListItem>
+                );
+              })
+            : null}
+        </List>
+      </Card>
+      <Text as="p" color="muted">
+        {`저장 공간 ${kit.bytes(data.totalBytes)} (keep ${kit.bytes(data.keptBytes)})${where}`}
+      </Text>
+    </>
+  );
+}

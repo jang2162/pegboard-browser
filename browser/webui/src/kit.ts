@@ -52,6 +52,56 @@ export type SettingsData = {
   sync: {got: SyncSettings} | {error: unknown} | null;
 };
 
+/** An open session: `overview`'s, or a remote machine's (every text of that one is its word). */
+export type Session = {
+  id: string;
+  name: string;
+  profile: string;
+  targets?: unknown;
+  lastActivityAt: string;
+  recordingId?: string;
+  policy?: unknown;
+  allowedForSession?: string[];
+};
+
+/** A relay as `remote.browsers` says it. */
+export type Relay = {
+  browser: string;
+  name: string;
+  online?: boolean;
+  version?: string;
+  levels?: string[];
+};
+export type RemoteGroup = {b: Relay; got: {sessions?: Session[]; error?: unknown}};
+
+/** An entry of `confirmations.history`. */
+export type Decision = {
+  ts: string;
+  recordingId: string;
+  sessionId: string;
+  sessionName: string;
+  command: string;
+  outcome: string;
+  by?: string | null;
+};
+export type History = {decisions?: Decision[]; error?: string};
+
+/** An entry of `recordings.list`. */
+export type RecordingLine = {
+  recordingId: string;
+  sessionId: string;
+  sessionName: string;
+  startedAt: string;
+  commands: number;
+  failed: number;
+  denied: number;
+  human: number;
+  screen: string;
+  totalBytes: number;
+  keep?: boolean;
+  running?: boolean;
+};
+
 export type Kit = {
   plain(text: unknown, max?: number): string;
   nameText(text: unknown, max?: number): string;
@@ -69,7 +119,16 @@ export type Kit = {
   confirmSentence(c: Confirmation): string;
   takesPress(click: MouseEvent, readyAt: number): boolean;
   render(): Promise<void>;
+  go(view: string, recordingId?: string | null, browser?: string, sessionId?: string): void;
+  policyLine(s: Session): string;
+  presenceLine(b: Relay): string;
+  send(message: string, ...args: unknown[]): Promise<unknown>;
   RELAY_ID: RegExp;
+  SESSION_ID: RegExp;
+  RECORDING_ID: RegExp;
+  OUTCOME_WORD: Record<string, string>;
+  BY_WORD: Record<string, string>;
+  SCREEN_WORD: Record<string, string>;
   CLASS_WORD: Record<string, string>;
   VERDICT_WORD: Record<string, string>;
   ALL_CLASSES: string[];

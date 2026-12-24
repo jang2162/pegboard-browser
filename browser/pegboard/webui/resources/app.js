@@ -11,7 +11,7 @@ import {addWebUiListener, sendWithPromise} from 'chrome://resources/js/cr.js';
 import ReplayView from '/replay_view.js';
 import {renderDevices} from '/devices.js';
 import {pilot} from '/pilot.js';
-import {remoteGroups, renderRemoteSession, RELAY_ID, SESSION_ID} from '/remote.js';
+import {presenceLine, readRemoteGroups, remoteGroups, renderRemoteSession, RELAY_ID, SESSION_ID} from '/remote.js';
 
 // ---- words ----
 
@@ -241,7 +241,9 @@ function retryLater(e) {
 // elsewhere) does not write its error over the one shown now (5a manual check 13).
 function failed(main, e, seq) {
   if (seq !== routeSeq) return;
-  main.replaceChildren(el('p', 'error', '읽지 못했습니다: ' + errorText(e)));
+  const text = '읽지 못했습니다: ' + errorText(e);
+  if (pilot) pilot.failed(kit, main, text);
+  else main.replaceChildren(el('p', 'error', text));
   retryLater(e);
 }
 
@@ -277,10 +279,23 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+// What the pilot's shell shows around the views; index.html has the shell itself without it.
+const shell = {views: VIEWS, view: 'now', connected: null, captured: false, version: '', waiting: 0,
+               notice: null};
+
+function drawShell(change) {
+  Object.assign(shell, change);
+  pilot.shell({...shell}, go);
+}
+
 function say(text, isError) {
   // The line is outside of #app, and a late error's text may be a remote machine's: nothing of it
   // is shown where a capture sees it.
   if (state.captured) text = '';
+  if (pilot) {
+    drawShell({notice: text ? {text: String(text), isError: !!isError} : null});
+    return;
+  }
   const p = $('notice');
   p.textContent = text || '';
   p.dataset.error = isError ? 'true' : 'false';
@@ -342,8 +357,8 @@ function route(moveFocus) {
   routeSeq++;
   if (location.pathname !== routedPath) {
     routedPath = location.pathname;
-    if (pilot) pilot.leave();
-    $('app').replaceChildren(el('p', 'muted', '읽는 중…'));
+    if (pilot) pilot.loading($('app'));
+    else $('app').replaceChildren(el('p', 'muted', '읽는 중…'));
     steadies.clear();
     settingsAsked = false;
   }
@@ -368,6 +383,7 @@ function route(moveFocus) {
   state.held = false;
   // A remote session's view belongs to "now".
   const current = state.view === 'remote' ? 'now' : state.view;
+  if (pilot) drawShell({view: current});
   for (const b of document.querySelectorAll('#nav a')) {
     if (b.dataset.view === current) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
@@ -403,7 +419,7 @@ function render(unasked) {
     return state.recordingId ? renderRecording(main, state.recordingId, state.browser) :
                                renderRecordings(main);
   }
-  if (state.view === 'confirmations') return renderConfirmations(main);
+  if (state.view === 'confirmations') return pilot ? showConfirmations(main) : renderConfirmations(main);
   if (state.view === 'devices') return renderDevices(page, main);
   if (state.view === 'remote') return renderRemoteSession(page, main, state.browser, state.sessionId);
   return renderSettings(main, unasked);
@@ -825,8 +841,12 @@ async function loadOverview() {
   state.classDefaults = o.classDefaults || {};
   const status = o.status || {};
   if (!state.connected) return o;
-  $('status').textContent = '데몬 연결됨' + (status.version ? ' · ' + plain(status.version, 40) : '');
   const pending = (o.pending || []).length + (o.remotePending || []).length;
+  if (pilot) {
+    drawShell({version: status.version ? plain(status.version, 40) : '', waiting: pending});
+    return o;
+  }
+  $('status').textContent = '데몬 연결됨' + (status.version ? ' · ' + plain(status.version, 40) : '');
   const tab = document.querySelector('#nav a[data-view="confirmations"]');
   if (tab) tab.textContent = '확인' + (pending ? ' (' + pending + ')' : '');
   return o;
@@ -848,17 +868,20 @@ function fillRemoteSlot() {
   remoteReading = true;
   remoteAgain = false;
   (async () => {
-    let parts = null;
+    let groups = null;
+    let error = '';
     try {
-      parts = await remoteGroups(page, await loadRemote());
+      groups = await readRemoteGroups(page, await loadRemote());
     } catch (e) {
       // (While captured the view shows nothing; it reads again afterwards.)
       if (!(e && e.code === 'being_captured')) {
-        parts = [el('p', 'error', '원격 브라우저를 읽지 못했습니다: ' + errorText(e))];
+        error = '원격 브라우저를 읽지 못했습니다: ' + errorText(e);
         retryLater(e);
       }
     }
-    if (parts && state.view === 'now') remoteSlot.replaceChildren(...parts);
+    if ((!groups && !error) || state.view !== 'now') return;
+    if (pilot) pilot.remoteGroups(kit, remoteSlot, groups || [], error);
+    else remoteSlot.replaceChildren(...(error ? [el('p', 'error', error)] : remoteGroups(page, groups)));
   })().finally(() => {
     remoteReading = false;
     if (remoteAgain && state.view === 'now' && state.connected && !state.captured) fillRemoteSlot();
@@ -874,10 +897,14 @@ async function renderNow(main) {
     // Confirmations first: a session that comes or goes does not move them. The remote cards
     // come with the overview (the daemon keeps them), so they are here at once as well.
     const waiting = fillConfirms(o.pending || [], o.remotePending || []);
-    const after = [el('h2', null, '열린 세션 ' + sessions.length)];
-    for (const s of sessions) after.push(sessionCard(s));
-    after.push(remoteSlot);
-    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + waiting)], after);
+    if (pilot) {
+      pilot.now(kit, main, confirmBox, remoteSlot, {waiting, sessions});
+    } else {
+      const after = [el('h2', null, '열린 세션 ' + sessions.length)];
+      for (const s of sessions) after.push(sessionCard(s));
+      after.push(remoteSlot);
+      placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + waiting)], after);
+    }
   } catch (e) {
     failed(main, e, seq);
     return;
@@ -914,6 +941,21 @@ async function renderRecordings(main) {
     const r = local ? await request('recordings.list', {filter: recordingFilter, limit: 100}) :
                       await request('remote.recordings.list', {browser, filter: recordingFilter, limit: 100});
     if (!stillShown(seq) || state.browser !== browser) return;
+    if (pilot) {
+      pilot.recordings(kit, main, {
+        browsers, browser, filter: recordingFilter, text: recordingText,
+        recordings: r.recordings || [], totalBytes: r.totalBytes, keptBytes: r.keptBytes,
+      }, (change) => {
+        if ('text' in change) {
+          recordingText = change.text;
+          return;
+        }
+        if ('browser' in change) state.browser = change.browser;
+        if ('filter' in change) recordingFilter = change.filter;
+        render();
+      });
+      return;
+    }
     // "브라우저": this machine or a remote one (hidden without an account).
     const pick = el('div', 'filters browsers');
     pick.setAttribute('role', 'group');
@@ -1123,6 +1165,32 @@ async function renderRecording(main, id, browser) {
       state.replay = start();
     }).catch(() => {});
   }, 2000);
+}
+
+// The confirmations view with the pilot: the waiting cards first, then the history.
+async function showConfirmations(main) {
+  const seq = routeSeq;
+  let waiting;
+  try {
+    const o = await loadOverview();
+    if (state.view !== 'confirmations') return;
+    waiting = fillConfirms(o.pending || [], o.remotePending || []);
+    pilot.confirmations(kit, main, confirmBox, {waiting});
+  } catch (e) {
+    failed(main, e, seq);
+    return;
+  }
+  const history = {};
+  try {
+    history.decisions = (await request('confirmations.history')).decisions || [];
+  } catch (e) {
+    if (e && e.code === 'being_captured') return;
+    history.error = '지난 결정을 읽지 못했습니다: ' + errorText(e);
+    retryLater(e);
+  }
+  if (seq === routeSeq && state.connected && !state.captured) {
+    pilot.confirmations(kit, main, confirmBox, {waiting, history});
+  }
 }
 
 async function renderConfirmations(main) {
@@ -1738,12 +1806,16 @@ async function renderSettings(main, unasked) {
 function setConnected(connected) {
   state.connected = connected;
   document.body.dataset.connected = connected ? 'true' : 'false';
+  if (connected) retryDelay = RETRY_FIRST;
+  if (pilot) {
+    drawShell({connected, version: ''});
+    return;
+  }
   const banner = $('banner');
   banner.textContent = connected ? '' :
       '데몬이 꺼져 있습니다. 브라우저가 다시 띄우는 중이거나 멈췄습니다.';
   banner.hidden = connected;
   $('status').textContent = connected ? '데몬 연결됨' : '데몬 연결 없음';
-  if (connected) retryDelay = RETRY_FIRST;
 }
 
 // While the tab is being captured (tab capture, sharing this tab) the page shows nothing
@@ -1751,18 +1823,26 @@ function setConnected(connected) {
 function setCaptured(captured) {
   state.captured = captured;
   document.body.dataset.captured = captured ? 'true' : 'false';
+  // An answer that was on its way draws its view when it comes: not where a capture sees it.
+  $('app').hidden = captured;
+  if (pilot) {
+    drawShell({captured});
+    return;
+  }
   const b = $('captured');
   b.textContent = captured ?
       '화면 공유 중: 이 탭이 캡처되거나 공유되는 동안 Pegboard 화면은 내용을 보이지 않습니다.' : '';
   b.hidden = !captured;
-  // An answer that was on its way draws its view when it comes: not where a capture sees it.
-  $('app').hidden = captured;
 }
 
 function build() {
   // Links, not buttons: aria-current="page" is said on a link (VoiceOver did not say it on
   // the buttons, 3-3 manual check 5). A plain click stays in this page; a click with a
   // modifier or the middle button opens the view in a new tab as a link does.
+  if (pilot) {
+    drawShell({});
+    return;
+  }
   const nav = $('nav');
   for (const [view, word] of VIEWS) {
     const a = el('a', null, word);
@@ -1807,8 +1887,10 @@ const page = {
 // this page: the words, the escaping and the requests stay here, one copy for both.
 const kit = {
   plain, nameText, clock, bytes, word, classWord, request, say, errorText, errorWithMessage,
-  saveError, secondsLeft, confirmSentence, detailText, takesPress, render, RELAY_ID, CLASS_WORD, VERDICT_WORD,
-  ALL_CLASSES, CONFIRM_CLASSES, EXTRAS, EXTRA_WORD, POLICY_FLAGS,
+  saveError, secondsLeft, confirmSentence, detailText, takesPress, render, go, policyLine,
+  presenceLine: (b) => presenceLine(page, b),
+  send: sendWithPromise, RELAY_ID, SESSION_ID, RECORDING_ID, CLASS_WORD, VERDICT_WORD, OUTCOME_WORD, BY_WORD,
+  SCREEN_WORD, ALL_CLASSES, CONFIRM_CLASSES, EXTRAS, EXTRA_WORD, POLICY_FLAGS,
 };
 
 build();

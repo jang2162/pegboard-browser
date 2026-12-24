@@ -73,7 +73,12 @@ class WebuiReactTest(unittest.TestCase):
                          ("/pilot.css", "/app.css")):
             self.assertEqual(page.count(new), 1, new)
             page = page.replace(new, old)
-        self.assertEqual(page, off["index.html"].decode())
+        # The shell is drawn in its places; the rest of the page is the same.
+        before = off["index.html"].decode()
+        shell = before[before.index('<header id="top">'):before.index("<script")]
+        places = page[page.index('<div id="shell">'):page.index("<script")]
+        self.assertEqual(re.findall(r'id="(\w+)"', places), ["shell", "side", "said", "app"])
+        self.assertEqual(page.replace(places, shell), before)
 
     def test_the_files_are_what_the_sources_build(self):
         # The hashes build.mjs wrote (its --check builds them again, with Node).
@@ -105,8 +110,14 @@ class WebuiReactTest(unittest.TestCase):
     def test_no_view_names_an_html_prop(self):
         # React's own names of them, which differ in case from the words above.
         code = read(REACT, "pilot.js").lower()
-        for word in ("dangerouslysetinnerhtml", "srcdoc", '"iframe"', '"script"', '"embed"', "href:"):
+        for word in ("dangerouslysetinnerhtml", "srcdoc", '"iframe"', '"script"', '"embed"'):
             self.assertNotIn(word, code)
+        # The only links are the shell's, to the page's own views: no address of a recording or a
+        # remote machine is ever one.
+        shell = code[code.index("// src/shell.tsx"):]
+        shell = shell[:shell.index("\n// src/", 1)]
+        self.assertEqual(set(re.findall(r"href: [^,]*", shell)), {"href: href(view)"})
+        self.assertNotIn("href:", code.replace(shell, ""))
 
     def test_nothing_outside_is_reached(self):
         self.assertNotRegex(read(REACT, "pilot.js"), r"https?://")

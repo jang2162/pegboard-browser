@@ -14,7 +14,7 @@ export const RELAY_ID = /^r_[a-z2-7]{16}$/;
 export const SESSION_ID = /^s_[a-z2-7]{8}$/;
 
 // What the server said of a relay, said as its word (S18: "서버가 본 상태").
-function presenceLine(page, b) {
+export function presenceLine(page, b) {
   const online = b.online === true ? '접속' : b.online === false ? '끊김' : '알 수 없음';
   const version = b.version == null ? '' : ' · 판 ' + page.plain(b.version, 40);
   return '서버가 본 상태: ' + online + version;
@@ -66,20 +66,24 @@ async function sessionsOf(page, b) {
 }
 
 /**
- * The now view's "원격" groups: one per relay where this machine holds `use`, each with the
- * sessions this machine made there. None without an account.
+ * What the now view's "원격" groups show: one per relay where this machine holds `use`, each
+ * with the sessions this machine made there (or the error). None without an account.
  */
-export async function remoteGroups(page, remote) {
-  const {el, plain} = page;
+export async function readRemoteGroups(page, remote) {
   if (!remote || remote.noAccount) return [];
   const usable = (remote.browsers || []).filter(
       (b) => RELAY_ID.test(String(b.browser)) && (b.levels || []).includes('use'));
   const read = await Promise.all(usable.map((b) => sessionsOf(page, b)));
+  return usable.map((b, i) => ({b, got: read[i]}));
+}
+
+/** The groups of readRemoteGroups as elements. */
+export function remoteGroups(page, groups) {
+  const {el, plain} = page;
   const out = [];
-  usable.forEach((b, i) => {
+  groups.forEach(({b, got}) => {
     const group = el('section', 'remote-group');
     group.dataset.remote = String(b.browser);
-    const got = read[i];
     const count = got.sessions ? ' ' + got.sessions.length : '';
     group.append(el('h2', null, '원격 · ' + plain(b.name, 61) + count),
                  el('p', 'muted', presenceLine(page, b)));

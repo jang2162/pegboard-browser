@@ -11,16 +11,11 @@
 <link rel="stylesheet" href="/pilot.css">
 </head>
 <body class="ui-root">
-<header id="top">
-  <span id="brand">Pegboard</span>
-  <span id="status" aria-live="polite"></span>
-</header>
-<p id="banner" role="alert" hidden></p>
-<p id="captured" role="alert" hidden></p>
-<div id="layout">
-  <nav id="nav" aria-label="Pegboard"></nav>
-  <div id="content">
-    <p id="notice" role="status" hidden></p>
+<div id="shell"></div>
+<div class="pilot-layout">
+  <div id="side"></div>
+  <div class="pilot-content">
+    <div id="said"></div>
     <main id="app"></main>
   </div>
 </div>
