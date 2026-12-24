@@ -18,16 +18,24 @@ import {
   Text,
   TextInput,
 } from '@develma/ui';
-import {type ReactNode, type Ref, useContext, useRef, useState} from 'react';
+import {type ReactNode, type Ref, useContext, useEffect, useRef, useState} from 'react';
 import type {Kit, Policy, SettingsData, SyncSettings} from './kit.ts';
-import {EditedContext, Part, Title} from './part.tsx';
+import {EditedContext, Part, SavingContext, Title} from './part.tsx';
 import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
 
 // An edit not saved yet: app.js does not read the view again over a part with data-dirty. The
 // fields say so themselves; a checkbox pressed with the mouse sends no event of its own up here,
 // so what holds its value calls `touch`.
-function useDirty() {
+function useDirty(part: 'device' | 'local' | 'all') {
   const edited = useContext(EditedContext);
+  const waits = useContext(SavingContext);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const touch = () => {
@@ -43,8 +51,17 @@ function useDirty() {
     },
     // While its save is on its way and until it is drawn again, the part cannot be changed: what
     // was typed meanwhile would be neither sent nor shown.
-    setSaving,
-    marks: {'data-dirty': dirty ? 'true' : undefined, inert: saving, onInput: touch, onChange: touch},
+    setSaving: (on: boolean) => {
+      waits.current = on;
+      setSaving(on);
+    },
+    // The save was answered. Whether this is still the part shown: one drawn since (the person left
+    // and came back) was read without this save, and must not get its version.
+    answered: () => {
+      waits.current = false;
+      return mounted.current;
+    },
+    marks: {'data-part': part, 'data-dirty': dirty ? 'true' : undefined, inert: saving, onInput: touch, onChange: touch},
   };
 }
 
@@ -207,7 +224,7 @@ function usePolicy(kit: Kit, p: Policy, prefix: string, touch: () => void) {
 
 function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
   const rec = s.recording || {};
-  const {marks, touch, settle, setSaving} = useDirty();
+  const {marks, touch, settle, setSaving, answered} = useDirty('device');
   const [domains, setDomains] = useState(() => [...(rec.screenOffDomains || [])]);
   const days = useRef<HTMLInputElement>(null);
   const total = useRef<HTMLInputElement>(null);
@@ -226,17 +243,17 @@ function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
         expectedVersion: sent,
       })
       .then((r) => {
-        kit.savedFile(sent, r);
+        if (answered()) kit.savedFile(sent, r);
         settle();
         kit.say('저장했습니다');
-        void kit.render().then(() => setSaving(false));
+        void kit.settingsAgain().then(() => setSaving(false));
       })
       .catch((e) => {
         setSaving(false);
         if (e && e.code === 'conflict') {
           settle();
           kit.say('다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
-          kit.render();
+          void kit.settingsAgain();
         } else {
           kit.say(
             `저장하지 못했습니다: ${kit.errorText(e)}${e && e.message ? ` — ${kit.plain(e.message, 200)}` : ''}`,
@@ -280,7 +297,7 @@ function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
 function LocalPolicy({kit, lp}: {kit: Kit; lp: NonNullable<SettingsData['lp']>}) {
   const p = lp.policy!;
   const {ref, ready, steady} = useSteady(kit);
-  const {marks, touch, settle, setSaving} = useDirty();
+  const {marks, touch, settle, setSaving, answered} = useDirty('local');
   const policy = usePolicy(kit, p, '', touch);
   const [extras, setExtras] = useState(() => own(p.forbidRecordExtras, kit.EXTRAS));
   const save = () => {
@@ -292,10 +309,10 @@ function LocalPolicy({kit, lp}: {kit: Kit; lp: NonNullable<SettingsData['lp']>})
         expectedVersion: sent,
       })
       .then((r) => {
-        kit.savedFile(sent, r);
+        if (answered()) kit.savedFile(sent, r);
         settle();
         kit.say('저장했습니다');
-        void kit.render().then(() => setSaving(false));
+        void kit.settingsAgain().then(() => setSaving(false));
       })
       .catch((e) => {
         setSaving(false);
@@ -383,17 +400,19 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
   const version = got.version ?? null;
   const rec = current.recording || {};
   const browsers = remote.browsers || [];
-  // The relays of the account and any the settings name.
-  const ids = [
-    ...new Set([...browsers.map((b) => String(b.browser)), ...Object.keys(current.relays || {})]),
-  ].filter((id) => kit.RELAY_ID.test(id));
+  // The relays of the account and any the settings name, as they were when the part was drawn.
+  const [ids] = useState(() =>
+    [...new Set([...browsers.map((b) => String(b.browser)), ...Object.keys(current.relays || {})])].filter((id) =>
+      kit.RELAY_ID.test(id),
+    ),
+  );
   const nameOf = (id: string) => {
     const b = browsers.find((x) => String(x.browser) === id);
     return b ? kit.plain(b.name, 61) : id;
   };
 
   const {ref, ready, steady} = useSteady(kit);
-  const {marks, touch, settle, setSaving} = useDirty();
+  const {marks, touch, settle, setSaving, answered} = useDirty('all');
   const policy = usePolicy(kit, current.policy || {}, '모든 기기: ', touch);
   const days = useRef<HTMLInputElement>(null);
   const [domains, setDomains] = useState(() => [...(rec.screenOffDomains || [])]);
@@ -448,10 +467,10 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
       })
       .then((r) => {
         const v = (r as {version?: number} | null)?.version;
-        kit.savedAll(r);
+        if (answered()) kit.savedAll(r);
         settle();
         kit.say(`저장했습니다${v != null ? ` (${v}판)` : ''}`);
-        void kit.render().then(() => setSaving(false));
+        void kit.settingsAgain().then(() => setSaving(false));
       })
       .catch((e) => {
         setSaving(false);
@@ -580,7 +599,11 @@ function SyncSection({kit, remote, sync}: {kit: Kit; remote: SettingsData['remot
       </Text>
       <Unread
         kit={kit}
-        again={async () => setNow({got: (await kit.request('settings.sync.get')) as SyncSettings})}
+        again={async () => {
+          const read = {got: (await kit.request('settings.sync.get')) as SyncSettings};
+          kit.settingsPart('all', read);
+          setNow(read);
+        }}
       >
         {`모든 기기 설정을 읽지 못했습니다: ${kit.errorWithMessage(now.error)}`}
       </Unread>
@@ -596,7 +619,11 @@ function LocalPolicySection({kit, lp}: {kit: Kit; lp: SettingsData['lp']}) {
       <Title level={3}>이 기기의 정책</Title>
       <Unread
         kit={kit}
-        again={async () => setNow((await kit.request('policy.local.get')) as SettingsData['lp'])}
+        again={async () => {
+          const read = (await kit.request('policy.local.get')) as SettingsData['lp'];
+          kit.settingsPart('local', read);
+          setNow(read);
+        }}
       >
         이 기기의 정책을 읽지 못했습니다
       </Unread>

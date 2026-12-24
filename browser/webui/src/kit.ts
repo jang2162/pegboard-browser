@@ -50,8 +50,8 @@ export type SettingsData = {
   lp: {policy?: Policy; version: string} | null;
   remote: {noAccount: boolean; browsers?: {browser: string; name: string}[]};
   sync: {got: SyncSettings} | {error: unknown} | null;
-  /** What each part shows, as text: a part whose text is the same as before may keep an edit. */
-  shown: Record<'device' | 'local' | 'all', string>;
+  /** Names what each part shows: a part whose name is the same as before may keep an edit. */
+  shown: Record<'device' | 'local' | 'all', number>;
 };
 
 /** An open session: `overview`'s, or a remote machine's (every text of that one is its word). */
@@ -168,6 +168,9 @@ export type Kit = {
   /** What a save of config.toml (`sent`: the version it named) or of the synced settings answered. */
   savedFile(sent: string | number | null, result: unknown): void;
   savedAll(result: unknown): void;
+  settingsPart(part: 'local' | 'all', value: unknown): void;
+  /** Draws the settings again after a save, unless the person went to another view. */
+  settingsAgain(): Promise<void>;
   /** Asks for a change of the account, which the browser's own dialog confirms. */
   change(method: string, params: unknown, done: () => void): void;
   auditLine(event: unknown): string;

@@ -2,6 +2,9 @@
 import {Alert, Heading} from '@develma/ui';
 import {type ReactNode, type RefObject, createContext, useRef, useState} from 'react';
 
+/** Whether the save of a `Part` is on its way: it stays then. */
+export const SavingContext = createContext<RefObject<boolean>>({current: false});
+
 /** Whether what is in a `Part` was changed and not saved yet. */
 export const EditedContext = createContext<RefObject<boolean>>({current: false});
 
@@ -21,12 +24,13 @@ export function Part({
   wrap?: (line: ReactNode) => ReactNode;
 }) {
   const edited = useRef(false);
+  const saving = useRef(false);
   const text = JSON.stringify(read);
   const [shown, setShown] = useState({nth, text, key: 0, lost: false});
   if (shown.nth !== nth) {
-    const stays = edited.current && shown.text === text;
+    const stays = (edited.current || saving.current) && shown.text === text;
     const lost = edited.current && !stays;
-    if (!stays) edited.current = false;
+    if (!stays) edited.current = saving.current = false;
     setShown({nth, text, key: stays ? shown.key : shown.key + 1, lost});
   }
   return (
@@ -38,7 +42,7 @@ export function Part({
         </Alert>,
         )}
       <EditedContext key={shown.key} value={edited}>
-        {children}
+        <SavingContext value={saving}>{children}</SavingContext>
       </EditedContext>
     </>
   );

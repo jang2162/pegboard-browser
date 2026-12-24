@@ -1776,8 +1776,13 @@ async function renderSettings(main, unasked) {
       say('이 기기가 계정에서 빠졌습니다. 「모든 기기」 에서 고치던 것은 저장되지 않았습니다.', true);
     }
     if (pilot) {
+      // (As partOf: a part whose save is on its way stays on what it was made of.)
+      for (const e of main.querySelectorAll('[data-part][inert]')) {
+        const part = e.dataset.part;
+        if (settingsRead && read[part].token !== settingsRead[part].token) read[part] = settingsRead[part];
+      }
       settingsRead = read;
-      const shown = Object.fromEntries(Object.entries(read).map(([part, {text}]) => [part, text]));
+      const shown = Object.fromEntries(Object.entries(read).map(([part, {token}]) => [part, token]));
       pilot.settings(kit, main, {s, o, lp, remote, sync, shown});
       return;
     }
@@ -1926,9 +1931,16 @@ const kit = {
   saveError, secondsLeft, confirmSentence, detailText, takesPress, render, again, retryLater, go, policyLine,
   presenceLine: (b) => presenceLine(page, b),
   settingsVersion: (part) => settingsRead[part].version,
-  savedFile,
+  settingsAgain, savedFile,
   savedAll: (r) => {
     if (r && r.version != null) settingsRead.all.version = r.version;
+  },
+  // A part that could not be read has read itself: its save names the version of that.
+  settingsPart: (part, value) => {
+    const got = part === 'local' ? value : value.got;
+    const {remote} = settingsRead.all;
+    Object.assign(settingsRead[part], readOfSettings({}, value, remote, value)[part],
+                  {token: settingsRead[part].token, version: got.version == null ? null : got.version});
   },
   change: (method, params, done) => change(page, method, params, () => state.view === 'devices' && done()),
   auditLine: (event) => auditLine(page, event),

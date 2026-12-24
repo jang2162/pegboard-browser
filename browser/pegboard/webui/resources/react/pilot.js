@@ -445,6 +445,7 @@ function Recordings({
 import { Alert as Alert2, Heading as Heading3 } from "./ui_vendor.js";
 import { createContext as createContext2, useRef as useRef3, useState as useState4 } from "./ui_vendor.js";
 import { Fragment as Fragment2, jsx as jsx4, jsxs as jsxs3 } from "./ui_vendor.js";
+var SavingContext = createContext2({ current: false });
 var EditedContext = createContext2({ current: false });
 function Part({
   read,
@@ -453,19 +454,20 @@ function Part({
   wrap = (x) => x
 }) {
   const edited = useRef3(false);
+  const saving = useRef3(false);
   const text = JSON.stringify(read);
   const [shown, setShown] = useState4({ nth, text, key: 0, lost: false });
   if (shown.nth !== nth) {
-    const stays = edited.current && shown.text === text;
+    const stays = (edited.current || saving.current) && shown.text === text;
     const lost = edited.current && !stays;
-    if (!stays) edited.current = false;
+    if (!stays) edited.current = saving.current = false;
     setShown({ nth, text, key: stays ? shown.key : shown.key + 1, lost });
   }
   return /* @__PURE__ */ jsxs3(Fragment2, { children: [
     shown.lost && wrap(
       /* @__PURE__ */ jsx4(Alert2, { color: "warn", live: "polite", children: "이 부분은 다른 곳에서 바뀌어 새 값으로 다시 보입니다. 고치던 것은 저장되지 않았습니다." })
     ),
-    /* @__PURE__ */ jsx4(EditedContext, { value: edited, children }, shown.key)
+    /* @__PURE__ */ jsx4(EditedContext, { value: edited, children: /* @__PURE__ */ jsx4(SavingContext, { value: saving, children }) }, shown.key)
   ] });
 }
 function Title({ level, children }) {
@@ -1264,10 +1266,18 @@ import {
   Text as Text7,
   TextInput as TextInput2
 } from "./ui_vendor.js";
-import { useContext as useContext3, useRef as useRef7, useState as useState8 } from "./ui_vendor.js";
+import { useContext as useContext3, useEffect as useEffect5, useRef as useRef7, useState as useState8 } from "./ui_vendor.js";
 import { Fragment as Fragment7, jsx as jsx9, jsxs as jsxs8 } from "./ui_vendor.js";
-function useDirty() {
+function useDirty(part2) {
   const edited = useContext3(EditedContext);
+  const waits = useContext3(SavingContext);
+  const mounted = useRef7(true);
+  useEffect5(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [dirty, setDirty] = useState8(false);
   const [saving, setSaving] = useState8(false);
   const touch = () => {
@@ -1283,8 +1293,17 @@ function useDirty() {
     },
     // While its save is on its way and until it is drawn again, the part cannot be changed: what
     // was typed meanwhile would be neither sent nor shown.
-    setSaving,
-    marks: { "data-dirty": dirty ? "true" : void 0, inert: saving, onInput: touch, onChange: touch }
+    setSaving: (on) => {
+      waits.current = on;
+      setSaving(on);
+    },
+    // The save was answered. Whether this is still the part shown: one drawn since (the person left
+    // and came back) was read without this save, and must not get its version.
+    answered: () => {
+      waits.current = false;
+      return mounted.current;
+    },
+    marks: { "data-part": part2, "data-dirty": dirty ? "true" : void 0, inert: saving, onInput: touch, onChange: touch }
   };
 }
 function NumberRow({
@@ -1404,7 +1423,7 @@ function usePolicy(kit, p, prefix, touch) {
 }
 function DeviceRecording({ kit, s }) {
   const rec = s.recording || {};
-  const { marks, touch, settle, setSaving } = useDirty();
+  const { marks, touch, settle, setSaving, answered } = useDirty("device");
   const [domains, setDomains] = useState8(() => [...rec.screenOffDomains || []]);
   const days = useRef7(null);
   const total = useRef7(null);
@@ -1421,16 +1440,16 @@ function DeviceRecording({ kit, s }) {
       },
       expectedVersion: sent
     }).then((r) => {
-      kit.savedFile(sent, r);
+      if (answered()) kit.savedFile(sent, r);
       settle();
       kit.say("저장했습니다");
-      void kit.render().then(() => setSaving(false));
+      void kit.settingsAgain().then(() => setSaving(false));
     }).catch((e) => {
       setSaving(false);
       if (e && e.code === "conflict") {
         settle();
         kit.say("다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.", true);
-        kit.render();
+        void kit.settingsAgain();
       } else {
         kit.say(
           `저장하지 못했습니다: ${kit.errorText(e)}${e && e.message ? ` — ${kit.plain(e.message, 200)}` : ""}`,
@@ -1463,7 +1482,7 @@ function DeviceRecording({ kit, s }) {
 function LocalPolicy({ kit, lp }) {
   const p = lp.policy;
   const { ref, ready, steady } = useSteady(kit);
-  const { marks, touch, settle, setSaving } = useDirty();
+  const { marks, touch, settle, setSaving, answered } = useDirty("local");
   const policy = usePolicy(kit, p, "", touch);
   const [extras, setExtras] = useState8(() => own(p.forbidRecordExtras, kit.EXTRAS));
   const save = () => {
@@ -1473,10 +1492,10 @@ function LocalPolicy({ kit, lp }) {
       policy: { ...policy.value(), forbidRecordExtras: extras },
       expectedVersion: sent
     }).then((r) => {
-      kit.savedFile(sent, r);
+      if (answered()) kit.savedFile(sent, r);
       settle();
       kit.say("저장했습니다");
-      void kit.render().then(() => setSaving(false));
+      void kit.settingsAgain().then(() => setSaving(false));
     }).catch((e) => {
       setSaving(false);
       if (e && e.code === "conflict") settle();
@@ -1535,15 +1554,17 @@ function SyncForm({ kit, remote, got }) {
   const version = got.version ?? null;
   const rec = current.recording || {};
   const browsers = remote.browsers || [];
-  const ids = [
-    .../* @__PURE__ */ new Set([...browsers.map((b) => String(b.browser)), ...Object.keys(current.relays || {})])
-  ].filter((id) => kit.RELAY_ID.test(id));
+  const [ids] = useState8(
+    () => [.../* @__PURE__ */ new Set([...browsers.map((b) => String(b.browser)), ...Object.keys(current.relays || {})])].filter(
+      (id) => kit.RELAY_ID.test(id)
+    )
+  );
   const nameOf = (id) => {
     const b = browsers.find((x) => String(x.browser) === id);
     return b ? kit.plain(b.name, 61) : id;
   };
   const { ref, ready, steady } = useSteady(kit);
-  const { marks, touch, settle, setSaving } = useDirty();
+  const { marks, touch, settle, setSaving, answered } = useDirty("all");
   const policy = usePolicy(kit, current.policy || {}, "모든 기기: ", touch);
   const days = useRef7(null);
   const [domains, setDomains] = useState8(() => [...rec.screenOffDomains || []]);
@@ -1594,10 +1615,10 @@ function SyncForm({ kit, remote, got }) {
       basedOn: kit.settingsVersion("all")
     }).then((r) => {
       const v = r?.version;
-      kit.savedAll(r);
+      if (answered()) kit.savedAll(r);
       settle();
       kit.say(`저장했습니다${v != null ? ` (${v}판)` : ""}`);
-      void kit.render().then(() => setSaving(false));
+      void kit.settingsAgain().then(() => setSaving(false));
     }).catch((e) => {
       setSaving(false);
       if (e && e.code === "conflict") settle();
@@ -1699,7 +1720,11 @@ function SyncSection({ kit, remote, sync }) {
       Unread,
       {
         kit,
-        again: async () => setNow({ got: await kit.request("settings.sync.get") }),
+        again: async () => {
+          const read = { got: await kit.request("settings.sync.get") };
+          kit.settingsPart("all", read);
+          setNow(read);
+        },
         children: `모든 기기 설정을 읽지 못했습니다: ${kit.errorWithMessage(now.error)}`
       }
     )
@@ -1714,7 +1739,11 @@ function LocalPolicySection({ kit, lp }) {
       Unread,
       {
         kit,
-        again: async () => setNow(await kit.request("policy.local.get")),
+        again: async () => {
+          const read = await kit.request("policy.local.get");
+          kit.settingsPart("local", read);
+          setNow(read);
+        },
         children: "이 기기의 정책을 읽지 못했습니다"
       }
     )

@@ -515,7 +515,6 @@ const failing = (page) => page.evaluate(() => {
 });
 
 test('a view opened while a save waits does not undo it once it is approved', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', DIALOG);
   await syncDays(page).fill('55');
   await ready(sync(page));
@@ -537,7 +536,6 @@ test('a view opened while a save waits does not undo it once it is approved', as
 });
 
 test('a part that waits for the dialog stays shut when another part cannot be read', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', DIALOG);
   await syncDays(page).fill('55');
   await ready(sync(page));
@@ -553,7 +551,6 @@ test('a part that waits for the dialog stays shut when another part cannot be re
 });
 
 test('a part that waits stays when the others are drawn again, and is given back on a no', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', `(w) => { w.answers['settings.sync.set'] = () => new Promise((ok) => (w.no = () => ok({__error: {code: 'denied', message: ''}}))) }`);
   await ready(sync(page));
   await page.locator('#save-sync').click();
@@ -577,7 +574,6 @@ test('a part that waits stays when the others are drawn again, and is given back
 });
 
 test('an edit made on top of one’s own save is not said to be changed elsewhere', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', FILE.replace('const save =', "let days = 14; w.days = () => days; const save =")
     .replace("({...b['settings.get'], version: v()})", "({...b['settings.get'], recording: {...b['settings.get'].recording, maxAgeDays: days}, version: v()})")
     .replace("w.answers['settings.set'] = save;", "w.answers['settings.set'] = (p) => ((days = p.recording.maxAgeDays), save(p));"));
@@ -633,7 +629,6 @@ test('what another place put back to how it was before one’s own save is a cha
 });
 
 test('a save approved after the person left does not draw the view they are in', async ({page, mode}) => {
-  test.skip(mode === 'on', NEXT);
   await open(page, '/settings', DIALOG);
   await ready(sync(page));
   await page.locator('#save-sync').click();
@@ -798,6 +793,45 @@ test('a relay that comes or goes does not take an edit of the synced settings', 
     const b = window.__world.fx.fixtures()['remote.browsers'];
     b.browsers[0].online = false;
     b.browsers[0].version = '0.9.9';
+    window.__world.answers['remote.browsers'] = b;
+  });
+  await page.locator('#save').click();
+  await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
+  await page.waitForTimeout(300);
+  await expect(box(sync(page), '모든 기기: 언제나 거부할 명령', '이동')).toBeChecked();
+});
+
+for (const [name, method, part, save] of [
+  ['policy', 'policy.local.get', local, '#save-local-policy'],
+  ['synced settings', 'settings.sync.get', sync, '#save-sync'],
+]) {
+  test(`the ${name} read by 다시 시도 is saved with the version of that read`, async ({page, mode}) => {
+    test.skip(mode === 'off', 'only the React page has the button');
+    await open(page, '/settings', refuse(method, {code: 'internal', message: ''}));
+    await page.evaluate((m) => delete window.__world.answers[m], method);
+    await part(page).getByRole('button', {name: '다시 시도'}).click();
+    const words = method === 'policy.local.get' ? DENY : '모든 기기: 언제나 거부할 명령';
+    await tick(part(page), words, '이동');
+    // Another part is saved between: the edit stays.
+    await page.locator('#save').click();
+    await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
+    await page.waitForTimeout(300);
+    await expect(box(part(page), words, '이동')).toBeChecked();
+    await ready(part(page));
+    await page.locator(save).click();
+    const set = method.replace(/get$/, 'set');
+    await sent(page, set);
+    const [params] = await asked(page, set);
+    expect(params.expectedVersion ?? params.basedOn).toBe(method === 'policy.local.get' ? '142-0123456789abcdef' : 3);
+  });
+}
+
+test('a relay that joins while the synced settings are edited', async ({page}) => {
+  await open(page, '/settings');
+  await tick(sync(page), '모든 기기: 언제나 거부할 명령', '이동');
+  await page.evaluate(() => {
+    const b = window.__world.fx.fixtures()['remote.browsers'];
+    b.browsers.push({browser: 'r_' + 'e'.repeat(16), name: 'new-mac', online: true, version: '1', levels: []});
     window.__world.answers['remote.browsers'] = b;
   });
   await page.locator('#save').click();
