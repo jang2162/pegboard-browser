@@ -675,6 +675,15 @@ function placeOf(e) {
   return where;
 }
 
+// Whether `e`, now at `where`, moved since it was measured last. A page that got shorter scrolls
+// what it shows, and may bring a card under a pointer that stands still: that is a move too,
+// though not on the page; so is a window that changed its size (a bar that came or went above
+// the page). (A scroll of the person's own is none: Tab scrolls to a button.)
+function moved(e, where) {
+  return where !== e.where || innerWidth !== e.wide || innerHeight !== e.high ||
+      (scrollY !== e.scrolled && document.documentElement.scrollHeight !== e.tall);
+}
+
 // Every 100 ms: a card's buttons work once it and they have been shown at the same place for
 // SETTLE_MS; the time left counts down. A view held back for an edit is read once the edit
 // is over.
@@ -691,10 +700,14 @@ function tickConfirms() {
   }
   for (const e of [...cards.values(), ...steadies.values()]) {
     const where = placeOf(e);
-    if (where !== e.where) {
+    if (moved(e, where)) {
       e.where = where;
       e.since = now;
     }
+    e.scrolled = scrollY;
+    e.tall = document.documentElement.scrollHeight;
+    e.wide = innerWidth;
+    e.high = innerHeight;
     const ready = where !== '' && now - e.since >= SETTLE_MS;
     if (!ready) e.readyAt = Infinity;
     else if (e.readyAt === Infinity) e.readyAt = now;
@@ -749,7 +762,7 @@ window.addEventListener('click', (event) => {
       (x) => x.buttons.some((b) => b.contains(event.target)));
   if (!e) return;
   // (Where it is now: it may have moved since the last tick.)
-  if (e.readyAt <= pressBegan(event) && placeOf(e) === e.where) {
+  if (e.readyAt <= pressBegan(event) && !moved(e, placeOf(e))) {
     if (keyDown) keyDown.used = true;
     return;
   }
