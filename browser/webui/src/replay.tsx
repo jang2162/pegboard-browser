@@ -499,19 +499,17 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
       <div id="main">
         <section id="stage" aria-label="화면">
           <div id="screen">
-            {frame ? (
-              <img
-                id="frame"
-                alt="그 시점의 화면"
-                src={frameUrl(frame)}
-                data-name={frame}
-                onError={() => lost(frame)}
-              />
-            ) : (
-              <p id="no-frame" data-reason={reason}>
-                {NO_SCREEN[reason]}
-              </p>
-            )}
+            <img
+              id="frame"
+              alt="그 시점의 화면"
+              hidden={!frame}
+              src={frame ? frameUrl(frame) : undefined}
+              data-name={frame ?? undefined}
+              onError={() => frame && lost(frame)}
+            />
+            <p id="no-frame" hidden={!!frame} data-reason={frame ? undefined : reason}>
+              {frame ? '' : NO_SCREEN[reason]}
+            </p>
           </div>
           <Text as="p" id="frame-info" color="muted" data-late={screen.late ? 'true' : 'false'}>
             {info.join(' · ')}

@@ -220,7 +220,7 @@ export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision
       ) : !decisions ? (
         <Loading />
       ) : !decisions.length ? (
-        <Card>
+        <Card className="history">
           <EmptyState size="sm" title="아직 지난 결정이 없습니다" />
         </Card>
       ) : (

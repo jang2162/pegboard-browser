@@ -321,7 +321,7 @@ function RemoteGroups({ kit, groups, error }) {
 function History({ kit, decisions, error }) {
   return /* @__PURE__ */ jsxs2(Fragment, { children: [
     /* @__PURE__ */ jsx3(ViewTitle, { children: "지난 결정" }),
-    error ? /* @__PURE__ */ jsx3(Failed, { text: error, again: () => kit.render() }) : !decisions ? /* @__PURE__ */ jsx3(Loading, {}) : !decisions.length ? /* @__PURE__ */ jsx3(Card2, { children: /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "아직 지난 결정이 없습니다" }) }) : /* @__PURE__ */ jsxs2(Table, { "aria-label": "지난 결정", narrow: "stack", className: "history", children: [
+    error ? /* @__PURE__ */ jsx3(Failed, { text: error, again: () => kit.render() }) : !decisions ? /* @__PURE__ */ jsx3(Loading, {}) : !decisions.length ? /* @__PURE__ */ jsx3(Card2, { className: "history", children: /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "아직 지난 결정이 없습니다" }) }) : /* @__PURE__ */ jsxs2(Table, { "aria-label": "지난 결정", narrow: "stack", className: "history", children: [
       /* @__PURE__ */ jsxs2(TableHeader, { children: [
         /* @__PURE__ */ jsx3(Column, { isRowHeader: true, children: "시각" }),
         /* @__PURE__ */ jsx3(Column, { children: "세션" }),
@@ -999,16 +999,20 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
   };
   return /* @__PURE__ */ jsx6("div", { className: "replay-view", children: /* @__PURE__ */ jsxs5("div", { id: "main", children: [
     /* @__PURE__ */ jsxs5("section", { id: "stage", "aria-label": "화면", children: [
-      /* @__PURE__ */ jsx6("div", { id: "screen", children: frame ? /* @__PURE__ */ jsx6(
-        "img",
-        {
-          id: "frame",
-          alt: "그 시점의 화면",
-          src: frameUrl(frame),
-          "data-name": frame,
-          onError: () => lost(frame)
-        }
-      ) : /* @__PURE__ */ jsx6("p", { id: "no-frame", "data-reason": reason, children: NO_SCREEN[reason] }) }),
+      /* @__PURE__ */ jsxs5("div", { id: "screen", children: [
+        /* @__PURE__ */ jsx6(
+          "img",
+          {
+            id: "frame",
+            alt: "그 시점의 화면",
+            hidden: !frame,
+            src: frame ? frameUrl(frame) : void 0,
+            "data-name": frame ?? void 0,
+            onError: () => frame && lost(frame)
+          }
+        ),
+        /* @__PURE__ */ jsx6("p", { id: "no-frame", hidden: !!frame, "data-reason": frame ? void 0 : reason, children: frame ? "" : NO_SCREEN[reason] })
+      ] }),
       /* @__PURE__ */ jsx6(Text4, { as: "p", id: "frame-info", color: "muted", "data-late": screen.late ? "true" : "false", children: info.join(" · ") }),
       /* @__PURE__ */ jsxs5("div", { id: "controls", children: [
         /* @__PURE__ */ jsx6("div", { id: "tabs", role: "group", "aria-label": "탭", children: tabs.map((t, n) => {

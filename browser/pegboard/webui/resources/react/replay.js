@@ -325,16 +325,20 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
   };
   return /* @__PURE__ */ jsx("div", { className: "replay-view", children: /* @__PURE__ */ jsxs("div", { id: "main", children: [
     /* @__PURE__ */ jsxs("section", { id: "stage", "aria-label": "화면", children: [
-      /* @__PURE__ */ jsx("div", { id: "screen", children: frame ? /* @__PURE__ */ jsx(
-        "img",
-        {
-          id: "frame",
-          alt: "그 시점의 화면",
-          src: frameUrl(frame),
-          "data-name": frame,
-          onError: () => lost(frame)
-        }
-      ) : /* @__PURE__ */ jsx("p", { id: "no-frame", "data-reason": reason, children: NO_SCREEN[reason] }) }),
+      /* @__PURE__ */ jsxs("div", { id: "screen", children: [
+        /* @__PURE__ */ jsx(
+          "img",
+          {
+            id: "frame",
+            alt: "그 시점의 화면",
+            hidden: !frame,
+            src: frame ? frameUrl(frame) : void 0,
+            "data-name": frame ?? void 0,
+            onError: () => frame && lost(frame)
+          }
+        ),
+        /* @__PURE__ */ jsx("p", { id: "no-frame", hidden: !!frame, "data-reason": frame ? void 0 : reason, children: frame ? "" : NO_SCREEN[reason] })
+      ] }),
       /* @__PURE__ */ jsx(Text, { as: "p", id: "frame-info", color: "muted", "data-late": screen.late ? "true" : "false", children: info.join(" · ") }),
       /* @__PURE__ */ jsxs("div", { id: "controls", children: [
         /* @__PURE__ */ jsx("div", { id: "tabs", role: "group", "aria-label": "탭", children: tabs.map((t, n) => {
