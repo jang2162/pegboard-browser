@@ -143,6 +143,8 @@ export type Kit = {
   confirmSentence(c: Confirmation): string;
   takesPress(click: MouseEvent, readyAt: number): boolean;
   render(): Promise<void>;
+  /** Reads the view again for a button in it that goes away with it. */
+  again(): Promise<void>;
   /** Reads the view again later, when the error may pass. */
   retryLater(e: unknown): void;
   go(view: string, recordingId?: string | null, browser?: string, sessionId?: string): void;

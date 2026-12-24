@@ -296,6 +296,8 @@ const Step = memo(function Step({a, i, kind, off, current, onSelect}: {
 }) {
   const row = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
+    // An action, not a page (ListItem says "page").
+    if (current) row.current!.querySelector('[data-list-row]')?.setAttribute('aria-current', 'true');
     // Within the list only: the page stays where the picture is.
     const pane = row.current!.closest('#list-pane');
     if (!current || !pane) return;
@@ -545,7 +547,8 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
             </div>
           </div>
           <Timeline model={model} actions={actions} kinds={kinds} index={action ? at.index : -1} onMark={clickMark} />
-          {lines.length > 0 && (
+          {/* It stays open from one action to the next. */}
+          <div hidden={!lines.length}>
             <Accordion>
               <AccordionItem title="네트워크 · 콘솔 (이 동작 전후)">
                 <ol id="extra-lines">
@@ -557,7 +560,7 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
                 </ol>
               </AccordionItem>
             </Accordion>
-          )}
+          </div>
           {/* What is shown now, said to a screen reader when ← → or a click changes it. */}
           <p id="replay-live" className="pilot-said" aria-live="polite">
             {info.join(', ')}

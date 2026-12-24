@@ -27,6 +27,17 @@ import {
 import {type ReactNode, useRef, useState} from 'react';
 import type {Decision, Kit, RecordingLine, RemoteGroup, Session} from './kit.ts';
 
+/** A key for each of `list`: its ID, told apart when a remote machine sent one twice. */
+export function keyed<T>(list: T[], id: (item: T) => unknown): [key: string, item: T][] {
+  const seen = new Map<string, number>();
+  return list.map((item) => {
+    const k = String(id(item));
+    const n = seen.get(k) || 0;
+    seen.set(k, n + 1);
+    return [n ? `${k} ${n}` : k, item];
+  });
+}
+
 /** A view's title. The focus goes to the first one after a link (app.js focusView). */
 export function ViewTitle({children}: {children: ReactNode}) {
   return (
@@ -46,15 +57,17 @@ export function Loading() {
 }
 
 /** A view that could not be read. */
-export function Failed({text, again}: {text: string; again: () => void}) {
+export function Failed({text, again}: {text: string; again?: () => void}) {
   return (
     <Alert
       color="danger"
       className="error"
       action={
-        <Button size="sm" color="neutral" onClick={again}>
-          다시 시도
-        </Button>
+        again && (
+          <Button size="sm" color="neutral" onClick={again}>
+            다시 시도
+          </Button>
+        )
       }
     >
       {text}
@@ -113,9 +126,9 @@ export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
           </EmptyState>
         </Card>
       )}
-      {sessions.map((s) => (
+      {keyed(sessions, (s) => s.id).map(([key, s]) => (
         <SessionCard
-          key={s.id}
+          key={key}
           kit={kit}
           s={s}
           where={kit.plain(s.profile, 40)}
@@ -188,8 +201,8 @@ export function RemoteGroups({kit, groups, error}: {kit: Kit; groups: RemoteGrou
       </Alert>
     );
   }
-  return groups.map(({b, got}) => (
-    <section key={String(b.browser)} className="remote-group" data-remote={String(b.browser)}>
+  return keyed(groups, (g) => g.b.browser).map(([key, {b, got}]) => (
+    <section key={key} className="remote-group" data-remote={String(b.browser)}>
       <ViewTitle>{`원격 · ${kit.plain(b.name, 61)}${got.sessions ? ` ${got.sessions.length}` : ''}`}</ViewTitle>
       <Text as="p" color="muted">
         {kit.presenceLine(b)}
@@ -199,7 +212,7 @@ export function RemoteGroups({kit, groups, error}: {kit: Kit; groups: RemoteGrou
           {`읽지 못했습니다: ${kit.errorWithMessage(got.error)}`}
         </Alert>
       ) : (
-        got.sessions!.map((s) => <RemoteSession key={s.id} kit={kit} b={b} s={s} />)
+        keyed(got.sessions!, (s) => s.id).map(([key, s]) => <RemoteSession key={key} kit={kit} b={b} s={s} />)
       )}
       {got.sessions && !got.sessions.length && (
         <Text as="p" color="muted">
@@ -216,7 +229,7 @@ export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision
     <>
       <ViewTitle>지난 결정</ViewTitle>
       {error ? (
-        <Failed text={error} again={() => kit.render()} />
+        <Failed text={error} again={() => void kit.again()} />
       ) : !decisions ? (
         <Loading />
       ) : !decisions.length ? (
@@ -267,8 +280,10 @@ export type RecordingsData = {
   filter: string;
   text: string;
   recordings: RecordingLine[];
-  totalBytes: number;
-  keptBytes: number;
+  totalBytes?: number;
+  keptBytes?: number;
+  /** Why the list could not be read. */
+  error?: string;
 };
 
 export function Recordings({
@@ -280,7 +295,17 @@ export function Recordings({
   data: RecordingsData;
   pick: (change: {browser?: string; filter?: string; text?: string}) => void;
 }) {
-  const {browsers, browser, recordings} = data;
+  const {browsers, recordings, error} = data;
+  // What was picked shows at once; its list comes with the next `data`.
+  const [picked, setPicked] = useState<{of: RecordingsData; browser?: string; filter?: string}>({of: data});
+  const next: {browser?: string; filter?: string} = picked.of === data ? picked : {};
+  const reading = !!(next.browser || next.filter);
+  const browser = next.browser ?? data.browser;
+  const filter = next.filter ?? data.filter;
+  const choose = (change: {browser?: string; filter?: string}) => {
+    setPicked({...next, of: data, ...change});
+    pick(change);
+  };
   const [text, setText] = useState(data.text);
   const field = useRef<HTMLInputElement>(null);
   const search = (t: string) => {
@@ -298,7 +323,7 @@ export function Recordings({
       <div className="pilot-tools">
         {browsers.length > 1 && (
           <Field label="브라우저">
-            <NativeSelect value={browser} onChange={(e) => pick({browser: e.target.value})}>
+            <NativeSelect data-at-once="true" value={browser} onChange={(e) => choose({browser: e.target.value})}>
               {browsers.map(([b, name]) => (
                 <option key={b} value={b}>
                   {name}
@@ -307,7 +332,7 @@ export function Recordings({
             </NativeSelect>
           </Field>
         )}
-        <SegmentedControl aria-label="거르기" value={data.filter} onChange={(f) => pick({filter: String(f)})}>
+        <SegmentedControl aria-label="거르기" value={filter} onChange={(f) => choose({filter: String(f)})}>
           {FILTERS.map(([f, w]) => (
             <Segment key={f} value={f!}>
               {w}
@@ -327,53 +352,66 @@ export function Recordings({
           }}
         />
       </div>
-      <Card>
-        <List
-          divider
-          wrap
-          className="recordings"
-          emptyState={
-            <EmptyState size="sm" title="녹화 없음">
-              {q || data.filter !== 'all' ? '거르기를 바꾸면 더 보일 수 있습니다.' : undefined}
-            </EmptyState>
-          }
-        >
-          {shown.length
-            ? shown.map((r) => {
-                const id = String(r.recordingId);
-                return (
-                  <ListItem
-                    key={id}
-                    data-recording={id}
-                    data-browser={browser}
-                    title={
-                      <>
-                        <span className="id">{kit.plain(r.sessionId, 64)}</span>
-                        {` · ${kit.clock(r.startedAt)}`}
-                      </>
-                    }
-                    onClick={() => {
-                      if (kit.RECORDING_ID.test(id)) kit.go('recordings', id, browser);
-                    }}
-                    action={
-                      <span className="pilot-badges">
-                        {r.running && <Badge color="info">진행 중</Badge>}
-                        {r.keep && <Badge color="primary">keep</Badge>}
+      {reading ? (
+        <Loading />
+      ) : error ? (
+        <Failed text={error} again={() => void kit.again()} />
+      ) : (
+        <Card>
+          <List
+            divider
+            wrap
+            className="recordings"
+            emptyState={
+              <EmptyState size="sm" title="녹화 없음">
+                {q || filter !== 'all' ? '거르기를 바꾸면 더 보일 수 있습니다.' : undefined}
+              </EmptyState>
+            }
+          >
+            {shown.length
+              ? keyed(shown, (r) => r.recordingId).map(([key, r]) => {
+                  const id = String(r.recordingId);
+                  return (
+                    <ListItem
+                      key={key}
+                      data-recording={id}
+                      data-browser={browser}
+                      title={
+                        <>
+                          <span className="id">{kit.plain(r.sessionId, 64)}</span>
+                          {` · ${kit.clock(r.startedAt)}`}
+                        </>
+                      }
+                      onClick={() => {
+                        if (kit.RECORDING_ID.test(id)) kit.go('recordings', id, browser);
+                      }}
+                      action={
+                        <span className="pilot-badges">
+                          {r.running && <Badge color="info">진행 중</Badge>}
+                          {r.keep && <Badge color="primary">keep</Badge>}
+                        </span>
+                      }
+                    >
+                      {/* What the daemon counted, then the name an agent gave, on a line of its own: it
+                          may pose as the counts otherwise. */}
+                      <span className="pilot-line">
+                        {`명령 ${kit.plain(r.commands, 12)} · 실패 ${kit.plain(r.failed, 12)}` +
+                          ` · 거부 ${kit.plain(r.denied, 12)} · 사람 개입 ${kit.plain(r.human, 12)}` +
+                          ` · ${kit.word(kit.SCREEN_WORD, r.screen, 20)} · ${kit.bytes(r.totalBytes)}`}
                       </span>
-                    }
-                  >
-                    {`«${kit.plain(r.sessionName, 40)}» · 명령 ${kit.plain(r.commands, 12)} · 실패 ${kit.plain(r.failed, 12)}` +
-                      ` · 거부 ${kit.plain(r.denied, 12)} · 사람 개입 ${kit.plain(r.human, 12)}` +
-                      ` · ${kit.word(kit.SCREEN_WORD, r.screen, 20)} · ${kit.bytes(r.totalBytes)}`}
-                  </ListItem>
-                );
-              })
-            : null}
-        </List>
-      </Card>
-      <Text as="p" color="muted">
-        {`저장 공간 ${kit.bytes(data.totalBytes)} (keep ${kit.bytes(data.keptBytes)})${where}`}
-      </Text>
+                      <span className="pilot-line name">{`에이전트가 붙인 이름: «${kit.plain(r.sessionName, 40)}»`}</span>
+                    </ListItem>
+                  );
+                })
+              : null}
+          </List>
+        </Card>
+      )}
+      {!reading && !error && (
+        <Text as="p" color="muted">
+          {`저장 공간 ${kit.bytes(data.totalBytes)} (keep ${kit.bytes(data.keptBytes)})${where}`}
+        </Text>
+      )}
     </>
   );
 }

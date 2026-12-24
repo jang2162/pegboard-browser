@@ -178,6 +178,7 @@ function Timeline({ model, actions, kinds, index, onMark }) {
 var Step = memo(function Step2({ a, i, kind, off, current, onSelect }) {
   const row = useRef(null);
   useLayoutEffect(() => {
+    if (current) row.current.querySelector("[data-list-row]")?.setAttribute("aria-current", "true");
     const pane = row.current.closest("#list-pane");
     if (!current || !pane) return;
     const [r, p] = [row.current, pane].map((e) => e.getBoundingClientRect());
@@ -359,7 +360,7 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
         ] })
       ] }),
       /* @__PURE__ */ jsx(Timeline, { model, actions, kinds, index: action ? at.index : -1, onMark: clickMark }),
-      lines.length > 0 && /* @__PURE__ */ jsx(Accordion, { children: /* @__PURE__ */ jsx(AccordionItem, { title: "네트워크 · 콘솔 (이 동작 전후)", children: /* @__PURE__ */ jsx("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx("li", { "data-kind": kind, children: text }, i)) }) }) }),
+      /* @__PURE__ */ jsx("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx(Accordion, { children: /* @__PURE__ */ jsx(AccordionItem, { title: "네트워크 · 콘솔 (이 동작 전후)", children: /* @__PURE__ */ jsx("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
       /* @__PURE__ */ jsx("p", { id: "replay-live", className: "pilot-said", "aria-live": "polite", children: info.join(", ") })
     ] }),
     /* @__PURE__ */ jsxs("aside", { id: "list-pane", "aria-label": "동작 목록", children: [
@@ -404,4 +405,11 @@ function Page() {
     )
   ] });
 }
-createRoot(document.getElementById("replay")).render(/* @__PURE__ */ jsx2(Page, {}));
+var place = document.getElementById("replay");
+createRoot(place, {
+  onUncaughtError: (e) => {
+    console.error(e);
+    document.body.dataset.ready = "error";
+    queueMicrotask(() => place.textContent = "녹화를 그리지 못했습니다.");
+  }
+}).render(/* @__PURE__ */ jsx2(Page, {}));

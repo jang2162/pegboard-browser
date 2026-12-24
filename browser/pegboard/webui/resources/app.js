@@ -347,6 +347,11 @@ function focusView() {
   target.focus({preventScroll: false});
 }
 
+// Reads the view again for a button of it that goes away: the focus goes where a link's does.
+function again() {
+  return render().then(focusView);
+}
+
 // Counts the routes: a render that failed after the person went elsewhere does not show its
 // error (failed). The path last routed: a new one does not leave the last view up while it
 // is read (a slow remote read kept it for 30 s, 5a manual check 8).
@@ -561,7 +566,9 @@ function editing() {
   const a = document.activeElement;
   if (a && a !== main && main.contains(a) &&
       ((a.tagName === 'INPUT' && FIELD_TYPES.includes(a.type)) || a.tagName === 'SELECT' ||
-       a.tagName === 'TEXTAREA')) {
+       a.tagName === 'TEXTAREA') &&
+      // (A field that takes effect at once holds no edit.)
+      a.dataset.atOnce !== 'true') {
     return true;
   }
   return !!main.querySelector('[data-dirty="true"]');
@@ -935,30 +942,38 @@ function recordingBrowsers(remote) {
   return list;
 }
 
+// What the pilot's list picks: a browser, a filter or a text.
+function pickRecordings(change) {
+  if ('text' in change) {
+    recordingText = change.text;
+    return;
+  }
+  if ('browser' in change) state.browser = change.browser;
+  if ('filter' in change) recordingFilter = change.filter;
+  render();
+}
+
 async function renderRecordings(main) {
   const seq = routeSeq;
+  const filter = recordingFilter;
+  // What the pilot shows, also when the list itself could not be read.
+  let shown = null;
   try {
     const remote = await loadRemote();
     const browsers = remote.noAccount ? [['local', '이 기기']] : recordingBrowsers(remote);
     if (!browsers.some(([b]) => b === state.browser)) state.browser = 'local';
     const browser = state.browser;
     const local = browser === 'local';
+    shown = {browsers, browser, filter, text: recordingText, recordings: []};
     const r = local ? await request('recordings.list', {filter: recordingFilter, limit: 100}) :
                       await request('remote.recordings.list', {browser, filter: recordingFilter, limit: 100});
     if (!stillShown(seq) || state.browser !== browser) return;
     if (pilot) {
+      if (filter !== recordingFilter) return;
       pilot.recordings(kit, main, {
-        browsers, browser, filter: recordingFilter, text: recordingText,
+        ...shown, text: recordingText,
         recordings: r.recordings || [], totalBytes: r.totalBytes, keptBytes: r.keptBytes,
-      }, (change) => {
-        if ('text' in change) {
-          recordingText = change.text;
-          return;
-        }
-        if ('browser' in change) state.browser = change.browser;
-        if ('filter' in change) recordingFilter = change.filter;
-        render();
-      });
+      }, pickRecordings);
       return;
     }
     // "브라우저": this machine or a remote one (hidden without an account).
@@ -1034,6 +1049,14 @@ async function renderRecordings(main) {
     main.replaceChildren(el('h2', null, '기록'), pick, filters, search, list,
                          el('p', 'muted', '저장 공간 ' + bytes(r.totalBytes) + ' (keep ' + bytes(r.keptBytes) + ')' + where));
   } catch (e) {
+    if (pilot && shown && !(e && e.code === 'being_captured')) {
+      // The other browsers can still be picked.
+      if (seq !== routeSeq || shown.browser !== state.browser || filter !== recordingFilter) return;
+      shown.error = '읽지 못했습니다: ' + errorText(e);
+      pilot.recordings(kit, main, shown, pickRecordings);
+      retryLater(e);
+      return;
+    }
     failed(main, e, seq);
   }
 }
@@ -1172,13 +1195,17 @@ async function renderRecording(main, id, browser) {
   }, 2000);
 }
 
-// The confirmations view with the pilot: the waiting cards first, then the history.
+// The confirmations view with the pilot: the waiting cards first, then the history. A read that
+// a later one overtook draws nothing.
+let confirmationsRead = 0;
+
 async function showConfirmations(main) {
   const seq = routeSeq;
+  const read = ++confirmationsRead;
   let waiting;
   try {
     const o = await loadOverview();
-    if (state.view !== 'confirmations') return;
+    if (state.view !== 'confirmations' || read !== confirmationsRead) return;
     waiting = fillConfirms(o.pending || [], o.remotePending || []);
     pilot.confirmations(kit, main, confirmBox, {waiting});
   } catch (e) {
@@ -1193,7 +1220,7 @@ async function showConfirmations(main) {
     history.error = '지난 결정을 읽지 못했습니다: ' + errorText(e);
     retryLater(e);
   }
-  if (seq === routeSeq && state.connected && !state.captured) {
+  if (seq === routeSeq && read === confirmationsRead && state.connected && !state.captured) {
     pilot.confirmations(kit, main, confirmBox, {waiting, history});
   }
 }
@@ -1895,9 +1922,9 @@ const page = {
 // this page: the words, the escaping and the requests stay here, one copy for both.
 const kit = {
   plain, nameText, clock, bytes, word, classWord, request, say, errorText, errorWithMessage,
-  saveError, secondsLeft, confirmSentence, detailText, takesPress, render, retryLater, go, policyLine,
+  saveError, secondsLeft, confirmSentence, detailText, takesPress, render, again, retryLater, go, policyLine,
   presenceLine: (b) => presenceLine(page, b),
-  change: (method, params, done) => change(page, method, params, done),
+  change: (method, params, done) => change(page, method, params, () => state.view === 'devices' && done()),
   auditLine: (event) => auditLine(page, event),
   ARMED_MS, LEVELS, MEMBER_ID, LEVEL_WORD, LEVEL_DANGER,
   send: sendWithPromise, RELAY_ID, SESSION_ID, RECORDING_ID, CLASS_WORD, VERDICT_WORD, OUTCOME_WORD, BY_WORD,

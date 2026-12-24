@@ -120,6 +120,8 @@ test('a name is changed, and what is typed is not read over', async ({page}) => 
   await change(row, 'rename').click();
   await expect(page.getByRole('status')).toHaveText('이름은 1~64자입니다');
   await field.fill('laptop-2');
+  // (The notice moved the row, which is seen within 100 ms.)
+  await page.waitForTimeout(250);
   await ready(row);
   await change(row, 'rename').click();
   expect(await asked(page, 'account.rename')).toEqual([{member: LAPTOP, name: 'laptop-2'}]);
@@ -169,4 +171,33 @@ test('names, the server’s words and the audit stay text', async ({page}) => {
   await expect(page.locator('.audit li').first()).toContainText('<img src=x');
   await expect(page.locator('#app img, #pwn')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('\u202e');
+});
+
+test('a change that ends after the person left does not draw another view again', async ({page}) => {
+  await open(page, '/devices', `(w) => { w.answers['account.ungrant'] = () => new Promise((ok) => (w.release = () => ok({}))) }`);
+  await ready(grant(page, ME));
+  await change(grant(page, ME), 'ungrant').first().click();
+  await page.getByRole('link', {name: '기록'}).click();
+  await page.locator('[data-recording]').click();
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-ready', 'true');
+  await page.locator('#delete').click();
+  await page.evaluate(() => window.__world.release());
+  await page.waitForTimeout(300);
+  await expect(page.locator('#delete')).toHaveAttribute('data-armed', 'true');
+  expect(await asked(page, 'recordings.get')).toHaveLength(1);
+});
+
+test('a name that is not changed after all: the focus stays at the row', async ({page, mode}) => {
+  test.skip(mode === 'off', 'only the React page has 취소');
+  await open(page, '/devices');
+  const row = member(page, LAPTOP);
+  await ready(row);
+  await change(row, 'rename-open').click();
+  await expect(row.locator('input')).toBeFocused();
+  await row.getByRole('button', {name: '취소'}).click();
+  await expect(row).toBeFocused();
+  await expect(row).not.toHaveAttribute('data-dirty', 'true');
+  await ready(row);
+  await page.keyboard.press('Tab');
+  await expect(change(row, 'rename-open')).toBeFocused();
 });

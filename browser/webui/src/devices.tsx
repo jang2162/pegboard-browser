@@ -20,7 +20,7 @@ import {
 } from '@develma/ui';
 import {type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {Account, Kit, Member} from './kit.ts';
-import {ViewTitle} from './lists.tsx';
+import {ViewTitle, keyed} from './lists.tsx';
 import {EditedContext, Part, Title} from './part.tsx';
 import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
 
@@ -63,9 +63,16 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
     const t = setTimeout(() => setArmed(false), kit.ARMED_MS);
     return () => clearTimeout(t);
   }, [armed, kit]);
+  // The focus goes with the form, and back to the row (its buttons are locked at first).
+  const named = useRef(false);
   useEffect(() => {
     if (naming) field.current?.focus();
-  }, [naming]);
+    else if (named.current) {
+      rootRef.current!.tabIndex = -1;
+      rootRef.current!.focus();
+    }
+    named.current = naming;
+  }, [naming, rootRef]);
 
   const me = m.id === account.me;
   const by = account.members.find((x) => x.id === m.addedBy);
@@ -154,7 +161,8 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
         }
       >
         <span className="id">{plain(m.id, 18)}</span>
-        {` · ${plain(m.os, 20)} · 더한 기기: ${added}`}
+        {/* The member's own word last: it cannot pose as what the log says. */}
+        {` · 더한 기기: ${added} · ${plain(m.os, 20)}`}
       </ListItem>
     </SteadyPart>
   );
@@ -285,10 +293,13 @@ function Audit({kit, relay}: {kit: Kit; relay: Member}) {
   };
   return (
     <div className="audit pilot-stack" data-relay={relay.id}>
-      <div>
-        <Button color="neutral" data-audit={relay.id} onClick={show}>
-          {`감사 보기: ${kit.plain(relay.name, 64)}`}
+      <div className="pilot-row-actions">
+        <Button color="neutral" data-audit={relay.id} onClick={show} title={kit.plain(relay.name, 64)}>
+          <span className="pilot-cut">{`감사 보기: ${kit.plain(relay.name, 64)}`}</span>
         </Button>
+        <Text color="muted" className="id pilot-beside">
+          {kit.plain(relay.id, 18)}
+        </Text>
       </div>
       {lines && !lines.length && <Text color="muted">없음</Text>}
       {!!lines?.length && (
@@ -332,8 +343,8 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
         </Text>
         <Card>
           <List divider wrap className="members" aria-label="구성원">
-            {members.map((m) => (
-              <Part key={m.id} read={[m, me, manages]} nth={nth} wrap={inList}>
+            {keyed(members, (m) => m.id).map(([key, m]) => (
+              <Part key={key} read={[m, me, manages]} nth={nth} wrap={inList}>
                 <MemberRow kit={kit} m={m} account={account} />
               </Part>
             ))}
@@ -345,16 +356,16 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
         {!manages.length && (
           <Alert color="info">권한을 주거나 빼려면 그 릴레이의 관리(manage) 권한이 있어야 합니다.</Alert>
         )}
-        {relays.map((r) => (
-          <div key={r.id} className="pilot-stack">
+        {keyed(relays, (r) => r.id).map(([key, r]) => (
+          <div key={key} className="pilot-stack">
             <Text as="p" weight="semibold">{`릴레이 ${kit.plain(r.name, 64)}`}</Text>
             <Card>
               <List divider wrap aria-label={`릴레이 ${kit.plain(r.name, 64)}의 권한`}>
-                {devices.map((d) => {
+                {keyed(devices, (d) => d.id).map(([dkey, d]) => {
                   const g = account.grants.find((x) => x.relay === r.id && x.device === d.id);
                   const held = Array.isArray(g?.levels) ? g.levels.map(String) : [];
                   return (
-                    <Part key={d.id} read={[held, r.name, d.name, me, manages]} nth={nth} wrap={inList}>
+                    <Part key={dkey} read={[held, r.name, d.name, me, manages]} nth={nth} wrap={inList}>
                       <GrantRow kit={kit} relay={r} device={d} held={held} account={account} />
                     </Part>
                   );

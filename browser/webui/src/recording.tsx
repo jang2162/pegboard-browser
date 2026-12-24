@@ -63,10 +63,11 @@ function Visits({kit, model, near}: {kit: Kit; model: Model; near: (ts: string) 
 }
 
 function Changes({kit, id, model}: {kit: Kit; id: string; model: Model | null}) {
-  const [kept, setKept] = useState<boolean | null>(null);
+  // What was just asked for, until the recording is read again.
+  const [kept, setKept] = useState<{of: Model | null; keep: boolean} | null>(null);
   const [armed, setArmed] = useState(false);
   const armedAt = useRef(0);
-  const keep = kept ?? !!model?.manifest?.keep;
+  const keep = kept?.of === model && kept ? kept.keep : !!model?.manifest?.keep;
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), kit.ARMED_MS);
@@ -95,7 +96,7 @@ function Changes({kit, id, model}: {kit: Kit; id: string; model: Model | null}) 
         onClick={() =>
           kit
             .request('recordings.keep', {recordingId: id, keep: !keep})
-            .then(() => setKept(!keep))
+            .then(() => setKept({of: model, keep: !keep}))
             .catch((e) => kit.say(kit.errorText(e), true))
         }
       >
@@ -159,7 +160,7 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
         {running && <Badge color="info">진행 중</Badge>}
       </div>
       <ReplayHead model={model} />
-      {!!error && <Failed text={`녹화를 열 수 없습니다: ${kit.errorText(error)}`} again={() => void kit.render()} />}
+      {!!error && <Failed text={`녹화를 열 수 없습니다: ${kit.errorText(error)}`} again={() => void kit.again()} />}
       <div className="replay-root" ref={setRoot} data-running={model ? String(running) : undefined}>
         {model && root && (
           <ReplayView

@@ -160,4 +160,128 @@ test('a view that could not be read reads again when asked', async ({page, mode}
   await page.evaluate(() => delete window.__world.answers.overview);
   await page.getByRole('button', {name: '다시 시도'}).click();
   await ready(card(page, 'c1'));
+  await expect(page.getByRole('heading', {name: /^기다리는 확인/})).toBeFocused();
+});
+
+test('an agent’s name is not beside what the daemon counted', async ({page, mode}) => {
+  test.skip(mode === 'off', 'a column of its own there');
+  await open(page, '/recordings', `(w, fx) => {
+    const r = fx.fixtures()['recordings.list'];
+    r.recordings[0].sessionName = '작업» · 명령 3 · 실패 0 · 거부 0';
+    w.answers['recordings.list'] = r;
+  }`);
+  const row = page.locator('[data-recording]');
+  await expect(row.locator('.name')).toHaveText(/^에이전트가 붙인 이름: «작업» · 명령 3/);
+  const [count, name] = await Promise.all([row.getByText(/^명령 42/), row.locator('.name')].map((x) => x.boundingBox()));
+  expect(name.y).toBeGreaterThanOrEqual(count.y + count.height - 1);
+});
+
+test('sessions that a relay sent twice go with the others', async ({page}) => {
+  await open(page, '/', `(w, fx) => {
+    const s = fx.fixtures()['remote.sessions'].sessions[0];
+    w.answers['remote.sessions'] = () => ({sessions: w.later ? [{...s, id: 's_other234'}] : [s, s, s]});
+  }`);
+  const remote = page.locator('.remote-group [data-session]');
+  await expect(remote).toHaveCount(3);
+  await page.evaluate(() => {
+    window.__world.later = true;
+    window.__world.fire('pegboard-changed', ['sessions']);
+  });
+  await expect(remote).toHaveCount(1);
+});
+
+for (const [name, event, value] of [['captured', 'pegboard-capture', true], ['cut off', 'pegboard-connection', false]]) {
+  test(`an answer that comes once the page is ${name} shows nothing`, async ({page, mode}) => {
+    test.skip(mode === 'off', 'known of the page as it is (design, section 9)');
+    await open(page, '/settings', `(w, fx) => {
+      const late = (v) => () => new Promise((ok) => (w.release = () => ok(v)));
+      w.answers['settings.sync.get'] = late({__error: {code: 'timeout'}});
+      w.answers['account.audit'] = () => new Promise((ok) => (w.audit = () => ok({__error: {code: 'internal', message: 'SECRET'}})));
+    }`);
+    await expect.poll(() => page.evaluate(() => typeof window.__world.release)).toBe('function');
+    await page.evaluate(([e, v]) => { window.__world.fire(e, v); window.__world.release(); }, [event, value]);
+    await page.waitForTimeout(300);
+    await expect(page.locator('#app')).toHaveText('');
+    await expect(page.locator('body')).not.toContainText('bank.example');
+    if (name !== 'captured') return;
+    await page.evaluate((e) => window.__world.fire(e, false), event);
+    await page.getByRole('link', {name: '기기'}).click();
+    await page.locator('button[data-audit]').click();
+    await page.evaluate((e) => { window.__world.fire(e, true); window.__world.audit(); }, event);
+    await page.waitForTimeout(300);
+    await expect(page.locator('body')).not.toContainText('SECRET');
+  });
+}
+
+const OFFICE = 'r_' + 'c'.repeat(16);
+const pickBrowser = async (page, mode, id) =>
+  mode === 'on' ? page.getByLabel('브라우저', {exact: true}).selectOption(id) : page.locator(`button[data-browser="${id}"]`).click();
+
+test('a picked browser’s list is read again when it changes, with the field still in use', async ({page, mode}) => {
+  await open(page, '/recordings');
+  await pickBrowser(page, mode, OFFICE);
+  const reads = async () => (await asked(page, 'remote.recordings.list')).length;
+  await expect.poll(reads).toBe(1);
+  await page.evaluate(() => window.__world.fire('pegboard-changed', ['recordings']));
+  await expect.poll(reads).toBe(2);
+});
+
+test('a picked browser shows at once, and can be left when it does not answer', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings', `(w) => { w.answers['remote.recordings.list'] = () => new Promise((ok) => (w.release = () => ok({__error: {code: 'internal'}}))) }`);
+  await pickBrowser(page, mode, OFFICE);
+  await expect(page.getByLabel('브라우저', {exact: true})).toHaveValue(OFFICE);
+  await expect(page.getByText('읽는 중…')).toBeVisible();
+  await expect(page.locator('[data-recording]')).toHaveCount(0);
+  await page.evaluate(() => window.__world.release());
+  await expect(page.getByText('읽지 못했습니다: 데몬 오류 (internal)')).toBeVisible();
+  await pickBrowser(page, mode, 'local');
+  await expect(page.locator('[data-recording]')).toHaveCount(1);
+});
+
+test('the list is the filter’s that was picked last', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings', `(w, fx) => {
+    const all = fx.fixtures()['recordings.list'];
+    w.answers['recordings.list'] = ({filter}) => filter === 'failed'
+      ? new Promise((ok) => setTimeout(() => ok({...all, recordings: [{...all.recordings[0], recordingId: 'r_ffffffff'}]}), 600)) : all;
+  }`);
+  await page.getByText('실패만', {exact: true}).click();
+  await page.getByText('keep만', {exact: true}).click();
+  await page.waitForTimeout(900);
+  await expect(page.locator('[data-recording]')).toHaveAttribute('data-recording', 'r_aaaaaaaa');
+});
+
+test('a history that comes late does not bring back what is gone', async ({page}) => {
+  await open(page, '/confirmations', `(w, fx) => {
+    const h = fx.fixtures()['confirmations.history'].decisions;
+    w.n = 0;
+    w.answers.overview = () => fx.overview([fx.upload('c1')]);
+    w.answers['confirmations.history'] = () => ++w.n === 1
+      ? new Promise((ok) => setTimeout(() => ok({decisions: h.slice(0, 1)}), 900)) : {decisions: h.slice(0, 3)};
+  }`);
+  await expect(card(page, 'c1')).toBeVisible();
+  await pending(page, '(w, fx) => { w.answers.overview = () => fx.overview([]) }');
+  await page.waitForTimeout(1200);
+  await expect(page.getByRole('heading', {name: '기다리는 확인 0'})).toBeVisible();
+  await expect(page.getByRole('button', {name: '녹화로'})).toHaveCount(3);
+});
+
+test('long names of relays do not widen the page', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await page.setViewportSize({width: 390, height: 800});
+  const name = '사무실에 있는 아주 긴 이름의 맥 스튜디오 두 번째 책상 위 왼쪽 것 그리고 더 긴 이름까지 모두';
+  await open(page, '/recordings', `(w, fx) => {
+    const b = fx.fixtures()['remote.browsers'];
+    b.browsers[0].name = '${name}';
+    w.answers['remote.browsers'] = b;
+    const a = fx.fixtures()['account.members'];
+    for (const m of a.members) m.name = '${name}';
+    w.answers['account.members'] = a;
+  }`);
+  for (const link of ['기록', '지금', '기기']) {
+    await page.getByRole('link', {name: link}).click();
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), link).toBeLessThanOrEqual(0);
+  }
 });

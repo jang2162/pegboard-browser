@@ -243,3 +243,33 @@ test('a recording that cannot be read says why', async ({page}) => {
   await open(page, '/recordings/r_aaaaaaaa', `(w) => { w.answers['recordings.get'] = {__error: {code: 'not_found'}} }`);
   await expect(page.locator('body')).toContainText('녹화를 열 수 없습니다: 찾을 수 없습니다');
 });
+
+test('a recording that cannot be drawn says so', async ({page, mode, problems}) => {
+  test.skip(mode === 'off', 'a guard of the React page');
+  await open(page, '/recordings/r_aaaaaaaa', `async (w) => {
+    const m = (await import('/model.js')).model();
+    m.actions[0].error = {not: 'a text'};
+    w.answers['recordings.get'] = () => m;
+  }`);
+  await expect(page.locator('#app')).toContainText('화면을 그리지 못했습니다');
+  problems.length = 0;
+});
+
+test('the lines beside an action stay open from one to the next', async ({page}) => {
+  await goTo(page);
+  await page.getByText('네트워크 · 콘솔 (이 동작 전후)').click();
+  await expect(page.locator('#extra-lines li').first()).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByText('네트워크 · 콘솔 (이 동작 전후)')).toBeHidden();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#extra-lines li').first()).toBeVisible();
+});
+
+test('the action shown is said as the one, not as a page', async ({page}) => {
+  await goTo(page);
+  await expect(step(page, 2)).toHaveAttribute('aria-current', 'true');
+  await step(page, 3).click();
+  await expect(step(page, 3)).toHaveAttribute('aria-current', 'true');
+  await expect(list(page).locator('[aria-current="page"]')).toHaveCount(0);
+  await expect(list(page).locator('[aria-current="true"]')).toHaveCount(1);
+});

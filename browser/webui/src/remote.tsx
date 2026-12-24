@@ -32,7 +32,7 @@ export function RemoteRest({kit, shown}: {kit: Kit; shown: RemoteShown}) {
         color="danger"
         className="error"
         action={
-          <Button size="sm" color="neutral" onClick={() => void kit.render()}>
+          <Button size="sm" color="neutral" onClick={() => void kit.again()}>
             다시 시도
           </Button>
         }

@@ -27,7 +27,7 @@ const onNarrow = (f: () => void) => {
 export function Shell({s, go}: {s: ShellState; go: (view: string) => void}) {
   const isNarrow = useSyncExternalStore(onNarrow, () => narrow.matches);
   const href = (view: string) => `/${view === 'now' ? '' : view}`;
-  const word = (view: string, w: string) => (view === 'confirmations' && s.waiting ? `${w} (${s.waiting})` : w);
+  const word = (view: string, w: string) => (view === 'confirmations' && s.waiting && !s.captured ? `${w} (${s.waiting})` : w);
   const status = s.connected === null ? '' : s.connected ? `데몬 연결됨${s.version ? ` · ${s.version}` : ''}` : '데몬 연결 없음';
   // Links, not buttons: a click with a modifier opens the view in a new tab as a link does.
   const navigate = (path: string) => {
@@ -80,7 +80,8 @@ export function Shell({s, go}: {s: ShellState; go: (view: string) => void}) {
       {createPortal(
         // It takes its place above the view (never over it), so what it moves locks again.
         <div role="status" className="pilot-notice">
-          {s.notice && (
+          {/* (What a late answer says may be a remote machine's text.) */}
+          {s.notice && !s.captured && (
             <Alert id="notice" color={s.notice.isError ? 'danger' : 'info'} data-error={s.notice.isError ? 'true' : 'false'}>
               {s.notice.text}
             </Alert>

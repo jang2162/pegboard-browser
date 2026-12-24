@@ -46,4 +46,11 @@ function Page() {
   );
 }
 
-createRoot(document.getElementById('replay')!).render(<Page />);
+const place = document.getElementById('replay')!;
+createRoot(place, {
+  onUncaughtError: (e) => {
+    console.error(e);
+    document.body.dataset.ready = 'error';
+    queueMicrotask(() => (place.textContent = '녹화를 그리지 못했습니다.'));
+  },
+}).render(<Page />);

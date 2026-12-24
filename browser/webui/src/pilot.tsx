@@ -17,18 +17,26 @@ import {Shell, type ShellState} from './shell.tsx';
 class Mount {
   #root: Root | null = null;
   #error: unknown;
+  #showing = false;
 
-  constructor(readonly node: HTMLElement) {}
+  // `broke`: what it draws by itself later (what it read itself came) failed.
+  constructor(
+    readonly node: HTMLElement,
+    readonly broke?: () => void,
+  ) {}
 
   show(content: ReactNode) {
     this.#root ??= createRoot(this.node, {
       onUncaughtError: (e) => {
         this.#error = e ?? new Error('the view could not be drawn');
         console.error(e);
+        if (!this.#showing) queueMicrotask(() => this.broke?.());
       },
     });
     this.#error = undefined;
+    this.#showing = true;
     flushSync(() => this.#root!.render(content));
+    this.#showing = false;
     if (this.#error) {
       this.close();
       throw this.#error;
@@ -58,7 +66,10 @@ function part(main: HTMLElement, name: string, content: ReactNode): HTMLElement 
   let m = parts.get(name);
   if (!m || m.node.parentNode !== main) {
     m?.close();
-    m = new Mount(document.createElement('div'));
+    m = new Mount(document.createElement('div'), () => {
+      leave();
+      place(main, part(main, 'failed', <Failed text="화면을 그리지 못했습니다" />));
+    });
     m.node.className = 'pilot-view';
     parts.set(name, m);
   }
@@ -69,11 +80,19 @@ function part(main: HTMLElement, name: string, content: ReactNode): HTMLElement 
 // `nodes`, in this order, are all of `main`. One already there is not moved: it would lose the
 // focus in it.
 function place(main: HTMLElement, ...nodes: HTMLElement[]) {
+  // An answer that was on its way when the daemon went or the tab began to be captured.
+  if (blank) {
+    leave();
+    return;
+  }
   for (const c of [...main.childNodes]) if (!nodes.includes(c as HTMLElement)) c.remove();
   nodes.forEach((n, i) => {
     if (main.childNodes[i] !== n) main.insertBefore(n, main.childNodes[i] ?? null);
   });
 }
+
+// Nothing of a view may be shown now.
+let blank = false;
 
 function leave() {
   for (const m of parts.values()) m.close();
@@ -100,6 +119,7 @@ export const pilot = {
 
   /** Draws what is around the views, in #shell and the places of index.html. */
   shell(s: ShellState, go: (view: string) => void) {
+    blank = s.captured || s.connected === false;
     inside(document.getElementById('shell')!).show(<Shell s={s} go={go} />);
   },
 
@@ -112,7 +132,7 @@ export const pilot = {
   /** The view could not be read. */
   failed(kit: Kit, main: HTMLElement, text: string) {
     leave();
-    place(main, part(main, 'failed', <Failed text={text} again={() => void kit.render()} />));
+    place(main, part(main, 'failed', <Failed text={text} again={() => void kit.again()} />));
   },
 
   /** Draws the waiting confirmations in `box`, which app.js keeps. */
