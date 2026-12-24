@@ -137,7 +137,7 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
   const seq = page.routeSeq;
   try {
     const remote = await page.loadRemote();
-    if (page.state.view !== 'remote') return;
+    if (page.routeSeq !== seq) return;
     const back = button('← 지금', () => page.go('now'));
     const b = (remote.browsers || []).find((x) => String(x.browser) === relay);
     if (remote.noAccount || !b) {
@@ -146,7 +146,7 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
       return;
     }
     const got = await sessionsOf(page, b);
-    if (page.state.view !== 'remote' || page.state.sessionId !== sessionId) return;
+    if (page.routeSeq !== seq) return;
     const head = el('h2', null, '원격 · ' + plain(b.name, 61) + ' · ' + sessionId);
     if (got.error) {
       dropLive(page);

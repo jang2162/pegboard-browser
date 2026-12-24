@@ -245,6 +245,12 @@ function failed(main, e, seq) {
   retryLater(e);
 }
 
+// Whether the view that a render started under `seq` for is still the one to draw: not left, and
+// neither captured nor cut off since (both count as a route).
+function stillShown(seq) {
+  return seq === routeSeq;
+}
+
 // ---- state ----
 
 const state = {
@@ -381,6 +387,12 @@ function render(unasked) {
       state.live.destroy();
       state.live = null;
     }
+    if (state.replay) {
+      state.replay.destroy();
+      state.replay = null;
+    }
+    clearInterval(state.refresh);
+    state.refresh = null;
     $('app').replaceChildren();
     return Promise.resolve();
   }
@@ -812,6 +824,7 @@ async function loadOverview() {
   state.overview = o;
   state.classDefaults = o.classDefaults || {};
   const status = o.status || {};
+  if (!state.connected) return o;
   $('status').textContent = '데몬 연결됨' + (status.version ? ' · ' + plain(status.version, 40) : '');
   const pending = (o.pending || []).length + (o.remotePending || []).length;
   const tab = document.querySelector('#nav a[data-view="confirmations"]');
@@ -856,7 +869,7 @@ async function renderNow(main) {
   const seq = routeSeq;
   try {
     const o = await loadOverview();
-    if (state.view !== 'now') return;
+    if (!stillShown(seq)) return;
     const sessions = o.sessions || [];
     // Confirmations first: a session that comes or goes does not move them. The remote cards
     // come with the overview (the daemon keeps them), so they are here at once as well.
@@ -900,7 +913,7 @@ async function renderRecordings(main) {
     const local = browser === 'local';
     const r = local ? await request('recordings.list', {filter: recordingFilter, limit: 100}) :
                       await request('remote.recordings.list', {browser, filter: recordingFilter, limit: 100});
-    if (state.view !== 'recordings' || state.recordingId || state.browser !== browser) return;
+    if (!stillShown(seq) || state.browser !== browser) return;
     // "브라우저": this machine or a remote one (hidden without an account).
     const pick = el('div', 'filters browsers');
     pick.setAttribute('role', 'group');
@@ -1023,6 +1036,11 @@ function visitsList(model, view) {
 // One recording's replay; of a remote browser when `browser` is a relay's id (read only: no
 // keep or delete, frames by frame/<relay>/<recording>/<name>, kept in the daemon's memory).
 async function renderRecording(main, id, browser) {
+  const seq = routeSeq;
+  // Drawn again (a read that failed): what drew it before ends.
+  if (state.replay) state.replay.destroy();
+  state.replay = null;
+  clearInterval(state.refresh);
   const local = !browser || browser === 'local';
   const head = el('div', 'detail-head');
   const back = button('← 기록', () => go('recordings'));
@@ -1076,6 +1094,7 @@ async function renderRecording(main, id, browser) {
       loadModel: () => getModel().then((m) => (model = m)),
       frameUrl: (name) => '/frame/' + (local ? '' : browser + '/') + id + '/' + name,
       onModel: (m) => {
+        if (!root.isConnected) return;
         const manifest = m.manifest || {};
         keep.dataset.keep = manifest.keep ? 'true' : 'false';
         keep.textContent = manifest.keep ? '★ keep 풀기' : '☆ keep';
@@ -1086,6 +1105,7 @@ async function renderRecording(main, id, browser) {
         main.append(visitsList(model || m, view));
       },
       onError: (e) => {
+        if (!stillShown(seq) || !root.isConnected) return;
         say('녹화를 열 수 없습니다: ' + errorText(e), true);
         retryLater(e);
       },
@@ -1098,7 +1118,7 @@ async function renderRecording(main, id, browser) {
     if (document.visibilityState !== 'visible' || root.dataset.running !== 'true') return;
     getModel().then((m) => {
       const shape = (m.actions || []).length + '/' + ((m.manifest || {}).endedAt || '');
-      if (shape === lastShape || state.recordingId !== id) return;
+      if (shape === lastShape || !stillShown(seq) || !root.isConnected) return;
       if (state.replay) state.replay.destroy();
       state.replay = start();
     }).catch(() => {});
@@ -1112,7 +1132,7 @@ async function renderConfirmations(main) {
     // The waiting cards first (the overview has the remote ones too), then the history: a
     // slow history does not hold the cards back.
     const o = await loadOverview();
-    if (state.view !== 'confirmations') return;
+    if (!stillShown(seq)) return;
     const waiting = fillConfirms(o.pending || [], o.remotePending || []);
     table = el('table', 'history');
     const head = el('tr');
@@ -1630,9 +1650,9 @@ async function renderSettings(main, unasked) {
       }),
       loadRemote(),
     ]);
-    if (state.view !== 'settings' || nth !== settingsReads) return;
+    if (!stillShown(seq) || nth !== settingsReads) return;
     let sync = remote.noAccount ? null : await readSync();
-    if (state.view !== 'settings' || nth !== settingsReads) return;
+    if (!stillShown(seq) || nth !== settingsReads) return;
     // A part that is being edited and could not be read this time stays as it was read before,
     // and is read again.
     const unread = (sync && sync.error) || (remote.noAccount ? null : remote.error);
@@ -1702,7 +1722,7 @@ async function renderSettings(main, unasked) {
     });
   } catch (e) {
     if (nth !== settingsReads) return;
-    if (state.view === 'settings' && settingsRead && holdsEdits()) {
+    if (stillShown(seq) && settingsRead && holdsEdits()) {
       // The edits stay up, with the versions they were made on; read again later.
       state.held = true;
       for (const part of Object.values(settingsParts)) if (part && !saving.has(part)) hold(part, false);
@@ -1770,7 +1790,7 @@ const TOPICS_OF = {
 // What devices.js and remote.js use of this page.
 const page = {
   el, button, plain, nameText, clock, bytes, request, say, errorText, errorWithMessage, failed,
-  go, steady, isSteady, loadRemote, sessionPolicyLine: policyLine, word, renderUnlessEditing,
+  go, render, steady, isSteady, loadRemote, sessionPolicyLine: policyLine, word, renderUnlessEditing,
   CLASS_WORD, LEVEL_WORD, LEVEL_DANGER, state,
   // A view's own timer (devices: read again every 30 s while shown); stopped on leaving.
   // The current route's number (failed takes the one a render started under).
@@ -1795,6 +1815,8 @@ build();
 window.addEventListener('popstate', () => route(true));
 addWebUiListener('pegboard-connection', (connected) => {
   setConnected(connected);
+  // What was asked before is not drawn any more.
+  routeSeq++;
   render();
 });
 addWebUiListener('pegboard-capture', (captured) => {

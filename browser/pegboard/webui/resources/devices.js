@@ -82,7 +82,7 @@ function memberRow(page, m, view) {
           page.say('이름은 1~64자입니다', true);
           return;
         }
-        change(page, 'account.rename', {member: m.id, name}, () => page.state.view === 'devices' && renderAgain(page));
+        change(page, 'account.rename', {member: m.id, name}, () => page.state.view === 'devices' && page.render());
       });
       ok.dataset.change = 'rename';
       cell.replaceChildren(input, ok);
@@ -120,7 +120,7 @@ function memberRow(page, m, view) {
         }
         if (now - armedAt < 600) return;
         disarm();
-        change(page, 'account.remove', {member: m.id}, () => page.state.view === 'devices' && renderAgain(page));
+        change(page, 'account.remove', {member: m.id}, () => page.state.view === 'devices' && page.render());
       }, 'danger');
       remove.dataset.change = 'remove';
       remove.dataset.armed = 'false';
@@ -161,7 +161,7 @@ function grantsTable(page, view, relays, devices) {
           const take = button('빼기', () => {
             if (!page.isSteady(cell)) return;
             change(page, 'account.ungrant', {relay: r.id, device: d.id, levels: [l]},
-                   () => page.state.view === 'devices' && renderAgain(page));
+                   () => page.state.view === 'devices' && page.render());
           }, 'danger');
           take.dataset.change = 'ungrant';
           take.setAttribute('aria-label', plain(d.name, 64) + '의 ' + plain(r.name, 64) + ' ' +
@@ -186,7 +186,7 @@ function grantsTable(page, view, relays, devices) {
           const give = button('권한 주기', () => {
             if (!page.isSteady(cell)) return;
             change(page, 'account.grant', {relay: r.id, device: d.id, levels: [pick.value]},
-                   () => page.state.view === 'devices' && renderAgain(page));
+                   () => page.state.view === 'devices' && page.render());
           });
           give.dataset.change = 'grant';
           // A level that lets the device act as a person there says so, and its button is a
@@ -277,10 +277,6 @@ function auditBox(page, relay) {
   return box;
 }
 
-function renderAgain(page) {
-  return renderDevices(page, document.getElementById('app'));
-}
-
 /** The devices view. */
 export async function renderDevices(page, main) {
   const {el, plain} = page;
@@ -291,7 +287,7 @@ export async function renderDevices(page, main) {
       view = await page.request('account.members');
     } catch (e) {
       if (e && e.code === 'no_account') {
-        if (page.state.view !== 'devices') return;
+        if (page.routeSeq !== seq) return;
         main.replaceChildren(el('h2', null, '기기'),
                              el('p', 'muted', '이 기기는 Pegboard 계정에 없습니다. 터미널에서 pegboard login 뒤 ' +
                                                   'Pegboard를 다시 띄우면 보입니다.'));
@@ -299,7 +295,7 @@ export async function renderDevices(page, main) {
       }
       throw e;
     }
-    if (page.state.view !== 'devices') return;
+    if (page.routeSeq !== seq) return;
     const members = Array.isArray(view.members) ? view.members : [];
     const v = {
       me: String(view.me || ''),
