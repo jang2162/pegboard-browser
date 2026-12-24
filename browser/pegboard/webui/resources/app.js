@@ -732,25 +732,33 @@ setInterval(tickConfirms, 100);
 // a click comes with the release, so a mouse button, a finger or a key held down since before
 // would answer what the person has not seen. The same for every button that holds still. A
 // click that no pointer and no key made (a screen reader's) has no such beginning.
-let pointerDownAt = -Infinity;
+//
+// When each pointer went down last, by its id: another pointer's press meanwhile says nothing of
+// this one's. (An event's own time: a busy page hears of it late.)
+const pointerDowns = new Map();
 // The Enter or Space that is down: when it went down, and whether it has clicked already (a
 // held Enter clicks again and again).
 let keyDown = null;
 
 function pressBegan(event) {
-  if (event.detail > 0) return pointerDownAt;
+  if (event.detail > 0) return pointerDowns.get(event.pointerId) ?? -Infinity;
   if (!keyDown) return Infinity;
   return keyDown.used ? -Infinity : keyDown.at;
 }
 
-window.addEventListener('pointerdown', () => {
-  pointerDownAt = performance.now();
+const timeOf = (event) => Math.min(event.timeStamp, performance.now());
+
+window.addEventListener('pointerdown', (e) => {
+  pointerDowns.delete(e.pointerId);
+  pointerDowns.set(e.pointerId, timeOf(e));
+  // (Each touch has an id of its own.)
+  if (pointerDowns.size > 32) pointerDowns.delete(pointerDowns.keys().next().value);
 }, true);
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
   // A repeat whose beginning was not seen here (the key went down in another window) began
   // before anything this page shows.
-  if (!e.repeat) keyDown = {at: performance.now(), used: false};
+  if (!e.repeat) keyDown = {at: timeOf(e), used: false};
   else if (!keyDown) keyDown = {at: -Infinity, used: true};
   // With Cmd held macOS does not say when the key goes up: it is forgotten soon after, not
   // before its own click.
@@ -764,15 +772,20 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => {
   keyDown = null;
 });
+
+// Whether the click `event` answers buttons that have worked since `readyAt`.
+function takesPress(event, readyAt) {
+  if (readyAt === Infinity || readyAt > pressBegan(event)) return false;
+  if (keyDown) keyDown.used = true;
+  return true;
+}
+
 window.addEventListener('click', (event) => {
   const e = [...cards.values(), ...steadies.values()].find(
       (x) => x.buttons.some((b) => b.contains(event.target)));
   if (!e) return;
   // (Where it is now: it may have moved since the last tick.)
-  if (e.readyAt <= pressBegan(event) && !moved(e, placeOf(e))) {
-    if (keyDown) keyDown.used = true;
-    return;
-  }
+  if (!moved(e, placeOf(e)) && takesPress(event, e.readyAt)) return;
   event.stopImmediatePropagation();
   event.preventDefault();
 }, true);
