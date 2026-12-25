@@ -4,6 +4,10 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 
 ## Unreleased
 
+## 156.0.8078.159-pb.7 (canary) - 2026-12-26
+
+- Chromium 156.0.8078.159, with [its security fixes](https://chromereleases.googleblog.com/2026/12/extended-stable-update-for-desktop_01884818848.html). Everything else is as in pb.6.
+
 ## 156.0.8078.157-pb.6 (canary) - 2026-12-26
 
 - Chromium 156.0.8078.157, as in pb.5.
