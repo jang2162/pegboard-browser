@@ -912,8 +912,8 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
         .unwrap();
     let shown = log.wait("confirm_shown", &id, 5).await;
     assert_eq!(shown["dialogKind"], "remote");
-    // 거부 is drawn as the default (as a local dialog's), and Return never presses 허용.
-    assert_eq!(shown["defaultButtonStyle"], "prominent", "{shown}");
+    // 거부 is drawn as 허용 is (as a local dialog's), and Return never presses 허용.
+    assert_eq!(shown["defaultButtonStyle"], "default", "{shown}");
     assert_eq!(shown["approveIsDefault"], false, "{shown}");
     // On the person's window, not an agent's.
     assert_eq!(shown["profile"], "Default");
@@ -977,9 +977,9 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     assert_eq!(done["buttons"], json!(["승인", "취소"]));
     assert_eq!(done["defaultButton"], "취소");
     assert_eq!(done["dialogKind"], "account");
-    // 취소 is drawn as the default, and Return never presses 승인.
+    // 취소 is drawn as 승인 is, and Return never presses 승인.
     let shown = log.wait("confirm_shown", &id, 5).await;
-    assert_eq!(shown["defaultButtonStyle"], "prominent", "{shown}");
+    assert_eq!(shown["defaultButtonStyle"], "default", "{shown}");
     assert_eq!(shown["approveIsDefault"], false, "{shown}");
 }
 

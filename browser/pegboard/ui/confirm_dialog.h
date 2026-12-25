@@ -21,6 +21,7 @@
 #include "base/values.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_occlusion_observer.h"
 #include "ui/events/event_handler.h"
+#include "ui/events/types/event_type.h"
 #include "ui/views/input_event_activation_protector.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
@@ -83,9 +84,10 @@ struct ConfirmRequest {
 // window-modal: on macOS that is a sheet, which AppKit makes the key window.) When the app is not the active
 // one the Dock icon bounces once.
 //
-// Its buttons are 허용 (approve), 거부 (deny, the default button: Return and
-// Esc are 거부) and, when offered, 이 세션에서 계속 허용 (allowForSession). An
-// account change's are 승인 (approve) and 취소 (deny, the default button), its
+// Its buttons are 허용 (approve), 거부 (deny: it has the initial focus, and Esc
+// is 거부) and, when offered, 이 세션에서 계속 허용 (allowForSession), all drawn
+// alike. Return presses none but the focused one. An
+// account change's are 승인 (approve) and 취소 (deny, as 거부), its
 // sentence's quoted names each in an isolate of their own. A remote session's
 // command has its own title (원격 기기의 에이전트가 허용을 요청합니다) and the
 // large line "원격: <relay's name> (<relay's member ID>)" first, then what a
@@ -94,7 +96,8 @@ struct ConfirmRequest {
 // shown and until 500 ms have passed without a key or a click on it (so a
 // person clicking or typing on and on, at a spot a page made them click, does
 // not answer it), then for 500 ms more once its buttons are enabled, and while
-// a picture-in-picture window covers it (and 500 ms after).
+// a picture-in-picture window covers it (and 500 ms after). A mouse press
+// counts by when it began as well as by when it ended.
 //
 // `done` runs once, in a task of its own, with the answer; the dialog closing
 // in any other way than Close() (its window or tab closing, Deny()) is kDeny.
@@ -150,9 +153,19 @@ class ConfirmDialog : public views::WidgetObserver,
   void OnAllowForSessionPressed(const ui::Event& event);
   // A key or a click during the lock: it lasts kQuiet more from now.
   void OnInputDuringLock();
-  // The test hook's click (PEGBOARD_TEST_DIALOG_INPUT_AT_MS), handed to the
-  // widget as a person's click would come.
-  void SendTestClick();
+  // The left mouse button went down, or up, on the dialog, or a key did:
+  // whether the press could answer when it began goes with its release.
+  void OnMouseDown();
+  void OnMouseUp();
+  void ForgetMousePress(int press);
+  void OnKeyDown();
+  // Why no press may answer now ("locked", "just_unlocked", "occluded"), or
+  // "" when one may.
+  std::string_view WhyIgnored() const;
+  // The test hook's clicks (PEGBOARD_TEST_DIALOG_INPUT_AT_MS): the mouse
+  // button pressed or released on `button` ("approve", "deny",
+  // "allowForSession"), handed to the widget as a person's would come.
+  void SendTestMouse(const std::string& button, ui::EventType type);
   void Ignored(std::string_view why);
   void StopTimers();
   void Finish(ConfirmAnswer answer, std::string_view by, std::string_view why);
@@ -190,6 +203,9 @@ class ConfirmDialog : public views::WidgetObserver,
   bool locked_ = true;
   base::TimeTicks unlocked_at_;
   bool occluded_ = false;
+  // The mouse press under way began while no press could answer.
+  bool mouse_press_refused_ = false;
+  int mouse_presses_ = 0;
   views::InputEventActivationProtector allow_for_session_protector_;
 
   // The widget goes before its delegate.

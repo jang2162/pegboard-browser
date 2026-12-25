@@ -22,6 +22,10 @@ bool RequestAttentionIfInactive() {
   return true;
 }
 
+bool IsMouseButtonDown() {
+  return NSEvent.pressedMouseButtons != 0;
+}
+
 KeyRelation KeyRelationOf(gfx::NativeWindow window) {
   NSWindow* ns_window = window.GetNativeNSWindow();
   NSWindow* key = NSApp.keyWindow;

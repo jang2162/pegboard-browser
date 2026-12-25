@@ -1396,10 +1396,10 @@ fn looks(entry: &Value, field: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// 거부 is drawn as the default button (prominent), 허용 is not.
+/// 거부 and 허용 are drawn alike: the dialog leans to neither answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
-async fn deny_is_drawn_as_the_default_button() {
+async fn the_answers_are_drawn_alike() {
     let Some((rig, log)) = fork_rig("*=deny", None, Vec::new()).await else {
         return;
     };
@@ -1410,21 +1410,17 @@ async fn deny_is_drawn_as_the_default_button() {
         .unwrap();
     assert_eq!(reason(&r), "denied");
     let shown = the_dialogs(&log, "confirm_shown").await;
-    assert_eq!(shown["defaultButtonStyle"], "prominent", "{shown}");
+    assert_eq!(shown["defaultButtonStyle"], "default", "{shown}");
     // Return never presses 허용.
     assert_eq!(shown["approveIsDefault"], false, "{shown}");
-    // On macOS views never makes a cancel button the default (Return): 거부 is drawn as the
-    // default but only Esc and a click press it; Return presses nothing.
+    // On macOS views never makes a cancel button the default (Return): only Esc and a click
+    // press 거부; Return presses nothing.
     println!(
         "OBSERVED 거부 IsDefault {}",
         shown["defaultButtonIsDefault"]
     );
     for (label, look) in looks(&shown, "buttonsLookLocked") {
-        if label == "거부" {
-            assert_eq!(look["style"], "prominent", "{label}: {shown}");
-        } else {
-            assert_ne!(look["style"], "prominent", "{label}: {shown}");
-        }
+        assert_eq!(look["style"], "default", "{label}: {shown}");
     }
     rig.finish().await;
 }

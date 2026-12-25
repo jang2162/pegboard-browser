@@ -433,11 +433,13 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
                         static_cast<int>(DialogButton::kCancel));
   delegate_->SetButtonLabel(DialogButton::kOk, approve_label);
   delegate_->SetButtonLabel(DialogButton::kCancel, deny_label);
-  // Return and the initial focus are 거부 (취소), never 허용 (승인). It is
-  // also drawn as the default button (prominent), set here rather than left
-  // to the dialog's default styles.
+  // The initial focus is 거부 (취소), never 허용 (승인). On macOS views makes no
+  // cancel button the default one, so Return presses neither. Both are drawn
+  // alike, set here rather than left to the dialog's default styles: the
+  // dialog does not lean to an answer.
   delegate_->SetDefaultButton(static_cast<int>(DialogButton::kCancel));
-  delegate_->SetButtonStyle(DialogButton::kCancel, ui::ButtonStyle::kProminent);
+  delegate_->SetButtonStyle(DialogButton::kOk, ui::ButtonStyle::kDefault);
+  delegate_->SetButtonStyle(DialogButton::kCancel, ui::ButtonStyle::kDefault);
   // The dialog never closes itself on a button: Press decides (the lock).
   delegate_->SetAcceptCallbackWithClose(base::BindRepeating(
       [](ConfirmDialog* d) {
@@ -445,7 +447,7 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
         return false;
       },
       base::Unretained(this)));
-  // The cancel button, Return (the default button) and Esc.
+  // The cancel button and Esc.
   delegate_->SetCancelCallbackWithClose(base::BindRepeating(
       [](ConfirmDialog* d) {
         d->Press(ConfirmAnswer::kDeny, "button");
@@ -499,9 +501,8 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
   widget_->ShowInactive();
   // On macOS a button of a window that is not active (this one never is, and
   // the agent's window behind it usually is not either) is drawn disabled
-  // whatever its state: the lock and the default button did not show. The
-  // buttons are drawn by their own state instead: dimmed while locked
-  // (SetEnabled(false)), 거부 prominent.
+  // whatever its state: the lock did not show. The buttons are drawn by their
+  // own state instead: dimmed while locked (SetEnabled(false)).
   for (views::MdTextButton* button : Buttons()) {
     button_look::FollowOwnState(button);
   }
@@ -560,12 +561,17 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
     }
     // Clicks a person might make on the dialog, through the widget's own
     // event path.
-    for (base::TimeDelta at : test_hooks::InputAt()) {
+    const auto send_at = [this](base::TimeDelta at, const std::string& button,
+                                ui::EventType type) {
       auto timer = std::make_unique<base::OneShotTimer>();
       timer->Start(FROM_HERE, at,
-                   base::BindOnce(&ConfirmDialog::SendTestClick,
-                                  base::Unretained(this)));
+                   base::BindOnce(&ConfirmDialog::SendTestMouse,
+                                  base::Unretained(this), button, type));
       input_timers_.push_back(std::move(timer));
+    };
+    for (const test_hooks::Click& click : test_hooks::InputAt()) {
+      send_at(click.press, click.button, ui::EventType::kMousePressed);
+      send_at(click.release, click.button, ui::EventType::kMouseReleased);
     }
   }
   return true;
@@ -574,12 +580,20 @@ bool ConfirmDialog::Open(BrowserWindowInterface* browser) {
 void ConfirmDialog::LockInputHandler::OnKeyEvent(ui::KeyEvent* event) {
   if (event->type() == ui::EventType::kKeyPressed) {
     dialog_->OnInputDuringLock();
+    dialog_->OnKeyDown();
   }
 }
 
 void ConfirmDialog::LockInputHandler::OnMouseEvent(ui::MouseEvent* event) {
+  const bool left =
+      (event->changed_button_flags() & ui::EF_LEFT_MOUSE_BUTTON) != 0;
   if (event->type() == ui::EventType::kMousePressed) {
     dialog_->OnInputDuringLock();
+    if (left) {
+      dialog_->OnMouseDown();
+    }
+  } else if (event->type() == ui::EventType::kMouseReleased && left) {
+    dialog_->OnMouseUp();
   }
 }
 
@@ -603,24 +617,50 @@ void ConfirmDialog::OnInputDuringLock() {
                                      base::Unretained(this)));
 }
 
-void ConfirmDialog::SendTestClick() {
+void ConfirmDialog::OnMouseDown() {
+  mouse_press_refused_ = !WhyIgnored().empty();
+  ++mouse_presses_;
+}
+
+void ConfirmDialog::OnMouseUp() {
+  // After the button took this release: what comes next without a mouse (a
+  // key, an accessibility action) is judged by itself.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ConfirmDialog::ForgetMousePress,
+                                weak_factory_.GetWeakPtr(), mouse_presses_));
+}
+
+void ConfirmDialog::ForgetMousePress(int press) {
+  if (press == mouse_presses_) {
+    mouse_press_refused_ = false;
+  }
+}
+
+void ConfirmDialog::OnKeyDown() {
+  // (A release may never come: another window took the mouse.)
+  if (!platform::IsMouseButtonDown()) {
+    mouse_press_refused_ = false;
+  }
+}
+
+void ConfirmDialog::SendTestMouse(const std::string& button,
+                                  ui::EventType type) {
   if (!widget_ || state_ != State::kOpen) {
     return;
   }
-  // A click at the dialog's top left corner (its frame, no button), as the
-  // window system hands one to the widget.
-  const gfx::Point at(2, 2);
-  ui::MouseEvent press(ui::EventType::kMousePressed, at, at,
-                       base::TimeTicks::Now(), ui::EF_LEFT_MOUSE_BUTTON,
-                       ui::EF_LEFT_MOUSE_BUTTON);
-  widget_->OnMouseEvent(&press);
-  if (!widget_ || state_ != State::kOpen) {
+  views::MdTextButton* target =
+      button == "deny"              ? delegate_->GetCancelButton()
+      : button == "allowForSession" ? allow_for_session_button_.get()
+                                    : delegate_->GetOkButton();
+  if (!target) {
     return;
   }
-  ui::MouseEvent release(ui::EventType::kMouseReleased, at, at,
-                         base::TimeTicks::Now(), ui::EF_LEFT_MOUSE_BUTTON,
-                         ui::EF_LEFT_MOUSE_BUTTON);
-  widget_->OnMouseEvent(&release);
+  // At the button's middle, as the window system hands one to the widget.
+  const gfx::Point at =
+      target->ConvertRectToWidget(target->GetLocalBounds()).CenterPoint();
+  ui::MouseEvent event(type, at, at, base::TimeTicks::Now(),
+                       ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
+  widget_->OnMouseEvent(&event);
 }
 
 void ConfirmDialog::OnAllowForSessionPressed(const ui::Event& event) {
@@ -650,20 +690,29 @@ void ConfirmDialog::Ignored(std::string_view why) {
   ignored_.Append(why);
 }
 
+std::string_view ConfirmDialog::WhyIgnored() const {
+  if (locked_) {
+    return "locked";
+  }
+  if (base::TimeTicks::Now() - unlocked_at_ < kAfterUnlock) {
+    return "just_unlocked";
+  }
+  if (occluded_) {
+    return "occluded";
+  }
+  return "";
+}
+
 void ConfirmDialog::Press(ConfirmAnswer answer, std::string_view by) {
   if (state_ != State::kOpen) {
     return;
   }
-  if (locked_) {
-    Ignored("locked");
+  if (std::string_view why = WhyIgnored(); !why.empty()) {
+    Ignored(why);
     return;
   }
-  if (base::TimeTicks::Now() - unlocked_at_ < kAfterUnlock) {
-    Ignored("just_unlocked");
-    return;
-  }
-  if (occluded_) {
-    Ignored("occluded");
+  if (by == "button" && mouse_press_refused_) {
+    Ignored("press_began_locked");
     return;
   }
   Finish(answer, by, "answered");

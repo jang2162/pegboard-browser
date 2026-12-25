@@ -1467,6 +1467,12 @@ async fn new_set_via_dialog() {
     assert_eq!(default_window(&st)["selector"], "여행");
 }
 
+/// What destroys and what went wrong have the danger colour (danger_color.h), light or dark.
+fn assert_danger_color(d: &Value) {
+    let color = d["dangerColor"].as_str().unwrap();
+    assert!(["157,53,51", "255,160,152"].contains(&color), "{d}");
+}
+
 /// The name dialog refuses a bad name: OK off and the reason shown.
 #[tokio::test]
 #[ignore]
@@ -1485,6 +1491,7 @@ async fn dialog_rejects_bad_names() {
         let d = dialog(&f).await;
         assert_eq!(d["okEnabled"], false, "{text}: {d}");
         assert_eq!(d["error"], why, "{text}: {d}");
+        assert_danger_color(&d);
         assert_eq!(
             f.err(json!({"cmd": "dialog.press", "button": "ok"})).await,
             "not pressed"
@@ -1545,6 +1552,7 @@ async fn delete_dialog_moves_by_default() {
     let d = dialog(&f).await;
     assert_eq!(d["kind"], "delete");
     assert_eq!(d["defaultButton"], "ok");
+    assert_danger_color(&d);
     assert!(d["message"].as_str().unwrap().contains("‘업무’"), "{d}");
     assert!(d["message"].as_str().unwrap().contains("2개"), "{d}");
     f.ok(json!({"cmd": "dialog.press", "button": "ok"})).await;

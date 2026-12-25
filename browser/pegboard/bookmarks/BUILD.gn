@@ -68,6 +68,7 @@ source_set("bar_hooks") {
     "//components/constrained_window",
     "//components/vector_icons",
     "//pegboard/ui:buildflags",
+    "//pegboard/ui:danger_color",
     "//ui/base",
     "//ui/gfx",
     "//ui/menus",

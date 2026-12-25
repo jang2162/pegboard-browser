@@ -159,6 +159,14 @@ class WebuiReactTest(unittest.TestCase):
                 got = contrast(rgb(t[ink]), rgb(t[ground]))
                 self.assertGreaterEqual(round(got, 2), least, f"{name} {ink} on {ground}: {got:.2f}:1")
 
+    def test_the_dialogs_take_the_same_danger_colour(self):
+        header = read(BROWSER, "pegboard", "ui", "danger_color.h")
+        css = read(BROWSER, "webui", "src", "brand.css")
+        inks = re.findall(r"--ui-danger-text:\s*(#[0-9a-f]{6});", css)
+        named = {name: "#" + "".join(re.findall(r"0x([0-9a-f]{2})", value)) for name, value in
+                 re.findall(r"kDangerText(\w+) = SkColorSetRGB\(([^)]*)\)", header)}
+        self.assertEqual(named, {"Light": inks[0], "Dark": inks[1]})
+
     def test_the_licenses_are_there(self):
         notices = read(REACT, "NOTICES.txt")
         for package in ("react ", "react-dom ", "react-aria ", "react-aria-components ", "@develma/ui ", "cva ",

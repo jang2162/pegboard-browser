@@ -20,9 +20,13 @@
 #include "pegboard/bookmarks/sets_model.h"
 #include "pegboard/bookmarks/strings.h"
 #include "pegboard/ui/buildflags.h"
+#include "pegboard/ui/danger_color.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
+#include "ui/color/color_id.h"
+#include "ui/color/color_provider.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/gfx/font_list.h"
 #include "ui/views/controls/button/md_text_button.h"
@@ -108,6 +112,7 @@ void SetDialog::Show(BrowserWindowInterface* browser,
   d->widget_.reset(constrained_window::CreateBrowserModalDialogViews(
       d->delegate_.get(), browser->GetWindow()->GetNativeWindow()));
   d->widget_observation_.Observe(d->widget_.get());
+  d->UpdateDangerColor();
   d->widget_->Show();
 }
 
@@ -117,6 +122,22 @@ void SetDialog::OnWidgetDestroying(views::Widget* widget) {
     g_current = nullptr;
   }
   base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
+}
+
+void SetDialog::OnWidgetThemeChanged(views::Widget* widget) {
+  UpdateDangerColor();
+}
+
+void SetDialog::UpdateDangerColor() {
+  const bool dark = color_utils::IsDark(
+      widget_->GetColorProvider()->GetColor(ui::kColorDialogBackground));
+  const SkColor color = dark ? kDangerTextDark : kDangerTextLight;
+  if (delete_contents_) {
+    delete_contents_->SetEnabledTextColors(color);
+  }
+  if (error_) {
+    error_->SetEnabledColor(color);
+  }
 }
 
 SetDialog::SetDialog(Kind kind, Profile* profile, const BookmarkNode* set)
@@ -158,7 +179,7 @@ SetDialog::SetDialog(Kind kind, Profile* profile, const BookmarkNode* set)
         base::BindRepeating(&SetDialog::OnDeleteContents,
                             base::Unretained(this)),
         s::kDeleteWithContents);
-    d->SetExtraView(std::move(delete_contents));
+    delete_contents_ = d->SetExtraView(std::move(delete_contents));
   } else {
     d->SetTitle(kind_ == Kind::kNew ? s::kNewSetTitle : s::kRenameSetTitle);
     auto* label =
@@ -323,6 +344,11 @@ base::DictValue SetDialog::DescribeForTesting() const {
   if (message_) {
     out.Set("message", base::UTF16ToUTF8(message_->GetText()));
   }
+  // The colour of what destroys (deleting) or of the error (naming).
+  const SkColor danger = delete_contents_
+                             ? delete_contents_->GetCurrentTextColor()
+                             : error_->GetEnabledColor();
+  out.Set("dangerColor", color_utils::SkColorToRgbString(danger));
   return out;
 }
 

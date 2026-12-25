@@ -108,7 +108,7 @@ PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p pe
 - `PEGBOARD_TEST_HOOKS`는 데몬의 시험용 메서드와 진단 기록(daemon.log)도 켠다.
 - 녹화의 시험용 메서드는 모두 세션 토큰이 필요하다: `test.recordTarget`(탭이 녹화되는지), `test.setScreen`(세션의 화면 기록을 끄고 켠다), `test.dropRecorder`(녹화기 연결을 끊어 둔다), `test.detachBridge`(브리지가 워커에서 떨어진다). `test.linkStats`(데몬의 한 브라우저 연결 위에 열린 가상 연결 수)도 세션 토큰이 필요하다.
 - 확인: `PEGBOARD_TEST_CONFIRM_TIMEOUT_MS`(확인 대기를 줄이기만 한다. 데몬에는 자동으로 답하는 훅이 없다), `PEGBOARD_TEST_BROWSER_NO_HOOKS`(시험 데몬이 띄우는 포크의 환경에서 `PEGBOARD_TEST_HOOKS`를 뺀다).
-- 포크 브라우저 자신의 시험 훅은 브라우저 환경에 `PEGBOARD_TEST_HOOKS`가 있고 빌드가 GN 인자 `pegboard_test_hooks`를 켰을 때만 읽는다: `PEGBOARD_TEST_DIALOG_LOG`(확인 창과 알림이 보인 글, 키 창, 누름을 한 줄씩), `PEGBOARD_TEST_DIALOG_ANSWER`(`<세션 이름>=<답>` 쉼표 목록, `*`는 나머지. 답 `approve`, `deny`, `allowForSession`, `none`, 알림의 `restart`, `close`), `PEGBOARD_TEST_DIALOG_ANSWER_AFTER_MS`(기본 1,700), `PEGBOARD_TEST_DIALOG_INPUT_AT_MS`(잠금 중 클릭).
+- 포크 브라우저 자신의 시험 훅은 브라우저 환경에 `PEGBOARD_TEST_HOOKS`가 있고 빌드가 GN 인자 `pegboard_test_hooks`를 켰을 때만 읽는다: `PEGBOARD_TEST_DIALOG_LOG`(확인 창과 알림이 보인 글, 키 창, 누름을 한 줄씩), `PEGBOARD_TEST_DIALOG_ANSWER`(`<세션 이름>=<답>` 쉼표 목록, `*`는 나머지. 답 `approve`, `deny`, `allowForSession`, `none`, 알림의 `restart`, `close`), `PEGBOARD_TEST_DIALOG_ANSWER_AFTER_MS`(기본 1,700), `PEGBOARD_TEST_DIALOG_INPUT_AT_MS`(단추에 오는 마우스. `[<단추>:]<누름 ms>[-<뗌 ms>]` 쉼표 목록, 단추의 기본은 `approve`).
 - `PEGBOARD_TEST_MCP_SLOW_CREATE`는 디버그 빌드의 MCP 서버에만 있다.
 
 ## 사용자 문서의 그림

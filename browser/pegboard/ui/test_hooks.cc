@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/environment.h"
@@ -121,20 +122,35 @@ base::TimeDelta AnswerAfter() {
   return base::Milliseconds(value);
 }
 
-std::vector<base::TimeDelta> InputAt() {
-  std::vector<base::TimeDelta> at;
+std::vector<Click> InputAt() {
+  std::vector<Click> clicks;
   std::optional<std::string> spec = Var(kInputAt);
   if (!spec) {
-    return at;
+    return clicks;
   }
   for (std::string_view item : base::SplitStringPiece(
            *spec, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
-    int ms = 0;
-    if (base::StringToInt(item, &ms) && ms >= 0) {
-      at.push_back(base::Milliseconds(ms));
+    Click click;
+    click.button = "approve";
+    if (const size_t colon = item.find(':'); colon != std::string_view::npos) {
+      click.button = std::string(item.substr(0, colon));
+      item.remove_prefix(colon + 1);
+    }
+    const size_t dash = item.find('-');
+    const std::string_view press = item.substr(0, dash);
+    const std::string_view release =
+        dash == std::string_view::npos ? press : item.substr(dash + 1);
+    int press_ms = 0;
+    int release_ms = 0;
+    if (base::StringToInt(press, &press_ms) &&
+        base::StringToInt(release, &release_ms) && press_ms >= 0 &&
+        release_ms >= press_ms) {
+      click.press = base::Milliseconds(press_ms);
+      click.release = base::Milliseconds(release_ms);
+      clicks.push_back(std::move(click));
     }
   }
-  return at;
+  return clicks;
 }
 
 bool UpdaterForced() {
@@ -235,7 +251,7 @@ base::TimeDelta AnswerAfter() {
   return kDefaultAnswerAfter;
 }
 
-std::vector<base::TimeDelta> InputAt() {
+std::vector<Click> InputAt() {
   return {};
 }
 

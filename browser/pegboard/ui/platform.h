@@ -17,6 +17,9 @@ bool AppIsActive();
 // active one. Activates nothing. Returns whether it asked.
 bool RequestAttentionIfInactive();
 
+// Whether a mouse button is held down now, anywhere.
+bool IsMouseButtonDown();
+
 // How `window` stands to the app's key window.
 enum class KeyRelation {
   kNotKey,

@@ -27,6 +27,7 @@ class BookmarkNode;
 
 namespace views {
 class Label;
+class MdTextButton;
 class Textfield;
 }  // namespace views
 
@@ -75,6 +76,7 @@ class SetDialog : public views::TextfieldController,
 
   // views::WidgetObserver:
   void OnWidgetDestroying(views::Widget* widget) override;
+  void OnWidgetThemeChanged(views::Widget* widget) override;
 
  private:
   SetDialog(Kind kind, Profile* profile, const bookmarks::BookmarkNode* set);
@@ -85,6 +87,9 @@ class SetDialog : public views::TextfieldController,
   // The set this dialog is about, if it is still a set.
   const bookmarks::BookmarkNode* Set() const;
   void UpdateName();
+  // Gives what destroys and what went wrong the danger colour that can be read
+  // on the dialog's background.
+  void UpdateDangerColor();
   bool OnAccept();
   void OnDeleteContents();
 
@@ -98,6 +103,7 @@ class SetDialog : public views::TextfieldController,
   raw_ptr<views::Textfield> name_ = nullptr;
   raw_ptr<views::Label> error_ = nullptr;
   raw_ptr<views::Label> message_ = nullptr;
+  raw_ptr<views::MdTextButton> delete_contents_ = nullptr;
 };
 
 }  // namespace pegboard

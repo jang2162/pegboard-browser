@@ -43,10 +43,17 @@ std::optional<std::string> AnswerFor(const std::string& session_name);
 // dialog's lock: 1 s, then 500 ms after its buttons are enabled).
 base::TimeDelta AnswerAfter();
 
-// When, after the dialog is shown, a click comes to it (on its frame, as a
-// person's would; PEGBOARD_TEST_DIALOG_INPUT_AT_MS, comma-separated
-// milliseconds): input during the lock prolongs it.
-std::vector<base::TimeDelta> InputAt();
+// The clicks that come to a dialog, as a person's would:
+// PEGBOARD_TEST_DIALOG_INPUT_AT_MS, a comma-separated list of
+// "[<button>:]<press>[-<release>]" in milliseconds after the dialog is shown.
+// The button is "approve" (the default), "deny" or "allowForSession"; without
+// a release the press ends at once.
+struct Click {
+  std::string button;
+  base::TimeDelta press;
+  base::TimeDelta release;
+};
+std::vector<Click> InputAt();
 
 // The updater's hooks (//pegboard/updater/updater.h).
 // PEGBOARD_TEST_UPDATER=1: the updater starts even with --user-data-dir (a

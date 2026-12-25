@@ -106,8 +106,8 @@ impl Fork {
         Fork::with_dialogs_and(answer, after_ms, None).await
     }
 
-    /// `with_dialogs`, and clicks coming to each dialog `input_at` ms after it shows
-    /// (`PEGBOARD_TEST_DIALOG_INPUT_AT_MS`, comma-separated).
+    /// `with_dialogs`, and clicks coming to each dialog's buttons `input_at` ms after it shows
+    /// (`PEGBOARD_TEST_DIALOG_INPUT_AT_MS`: comma-separated `[<button>:]<press>[-<release>]`).
     async fn with_dialogs_and(
         answer: &str,
         after_ms: Option<u64>,
@@ -1940,6 +1940,44 @@ async fn input_during_the_lock_prolongs_it() {
         e["ignored"] == "locked" || e["ignored"] == "just_unlocked",
         "{e}"
     );
+}
+
+/// A mouse press counts only when it also began while the dialog took answers; one that did
+/// from its start does.
+#[tokio::test]
+#[ignore]
+async fn a_mouse_press_counts_from_its_start() {
+    for button in ["approve", "deny", "allowForSession"] {
+        // Pressed in the lock (which then lasts until 1.1 s): a disabled button never gets it.
+        // Pressed in the 500 ms after a lock of 1 s: the button does. Both released well after;
+        // then a whole press.
+        for (early, ignored) in [
+            ("600-2600", Value::Null),
+            ("1300-2600", json!("press_began_locked")),
+        ] {
+            let clicks = format!("{button}:{early},{button}:3400-3500");
+            let Some((f, log)) = Fork::with_dialogs_and("*=none", None, Some(&clicks)).await else {
+                return;
+            };
+            let c = f.control().await;
+            let mut events = c.events();
+            let (ctx, tab) = agent_tab(&c, AGENT).await;
+            request(&c, &ask(&cid(1), &ctx, AGENT, &[&tab], "n"))
+                .await
+                .unwrap();
+            // Measured from when the dialog is there, as its clicks are.
+            log.wait("confirm_shown", &cid(1), 5).await;
+            let early_answers = answers_within(&mut events, 3000).await;
+            assert!(early_answers.is_empty(), "{clicks}: {early_answers:?}");
+            let e = log.wait("confirm", &cid(1), 5).await;
+            assert_eq!(e["ignored"], ignored, "{clicks}: {e}");
+            assert_eq!(
+                (&e["pressed"], &e["by"]),
+                (&json!(button), &json!("button")),
+                "{clicks}: {e}"
+            );
+        }
+    }
 }
 
 /// A session's name cannot pass for the dialog's own header: the ID and the profile come

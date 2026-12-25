@@ -11,6 +11,14 @@ buildflag_header("buildflags") {
   flags = [ "PEGBOARD_TEST_HOOKS=$pegboard_test_hooks" ]
 }
 
+# Only constants: also for the bookmark bar's dialogs, which cannot depend on
+# :ui.
+source_set("danger_color") {
+  visibility = [ "//pegboard/bookmarks:*" ]
+  sources = [ "danger_color.h" ]
+  public_deps = [ "//skia" ]
+}
+
 source_set("ui") {
   visibility = [
     "//pegboard/bookmarks:*",
