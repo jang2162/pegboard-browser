@@ -110,8 +110,8 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 |---|---|
 | `app-icon.svg` | 32px보다 큰 자리(`IDR_PRODUCT_LOGO_SVG`, 확장 아이콘 48·128px) |
 | `app-icon-macos.svg` | macOS 앱 아이콘(1024 중 824 판, 둘레는 투명) |
-| `favicon.svg` | 32px 이하의 작은 그림(구멍 셋과 커서). `chrome://pegboard`와 녹화 재생 화면의 탭 아이콘은 이 파일을 그대로 쓴다 |
-| `mark-small-current.svg` | 판 없는 작은 마크: 단색 벡터 아이콘, 어두운 도구 막대 로고(`#6B8BFF`), 새 탭 페이지의 탭 아이콘(`#141414`) |
+| `favicon.svg` | 32px 이하의 작은 그림(구멍 셋과 커서). 녹화 재생 화면(루프백)의 탭 아이콘은 이 파일을 그대로 쓴다 |
+| `mark-small-current.svg` | 판 없는 작은 마크: 단색 벡터 아이콘, 어두운 도구 막대 로고(`#6B8BFF`), 새 탭 페이지의 탭 아이콘(`#141414`), `chrome://pegboard`의 탭 아이콘(이 파일 그대로. Chromium이 `chrome://` 페이지의 아이콘은 모양만 남기고 한 색으로 칠해서, 판이 있으면 네모가 된다) |
 | `logo-light.svg`, `logo-dark.svg` | 이름이 든 로고(밝은·어두운 화면) |
 
 - 그리는 순서: `vector-logos.py --flat`이 원본에서 `mask`와 `paint-order`를 같은 모양의 경로로 펴고, `icon.swift`가 AppKit으로 PNG를 그린다. AppKit은 `paint-order`를 무시해 커서가 작아지고 `mask`를 거칠게 그리므로 원본을 바로 그리지 않는다.

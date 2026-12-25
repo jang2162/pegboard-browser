@@ -22,7 +22,7 @@ BROWSER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 WEBUI = os.path.join(BROWSER, "pegboard", "webui")
 REACT = os.path.join(WEBUI, "resources", "react")
 REPLAY = os.path.join(BROWSER, "..", "crates", "pegboard-core", "src", "recording", "replay", "mod.rs")
-ALWAYS = {"favicon.svg", "app.css", "app.js", "devices.js", "remote.js", "remote_screen.js",
+ALWAYS = {"mark-small-current.svg", "app.css", "app.js", "devices.js", "remote.js", "remote_screen.js",
           "replay_view.js", "tokens.css", "index.html"}
 
 
@@ -52,6 +52,15 @@ class WebuiReactTest(unittest.TestCase):
         self.assertRegex(read(WEBUI, "react_ui.gni"), r"(?m)^  pegboard_react_ui = false$")
         for args in ("args.gn", "args.release.gn"):
             self.assertNotIn("pegboard_react_ui", read(BROWSER, args))
+
+    def test_the_tab_icon_has_no_plate(self):
+        # Chromium keeps only the shape of a chrome:// page's icon: a plate would be a square.
+        for on in (False, True):
+            got = embedded(on)
+            icon = re.search(r'<link rel="icon" type="image/svg\+xml" href="/([^"]+)">', got["index.html"].decode())[1]
+            svg = got[icon].decode()
+            self.assertIn('fill="currentColor"', svg)
+            self.assertRegex(svg, r'<rect [^>]*mask="url\(#cut\)"/>')
 
     def test_an_off_build_has_none_of_it(self):
         off = embedded(False)

@@ -10,7 +10,9 @@ action("resources") {
   visibility = [ ":*" ]
   script = "embed_resources.py"
   inputs = [
-    "//pegboard/branding/source/favicon.svg",
+    # The tab icon. Chromium paints a chrome:// page's in one colour, by its shape
+    # only: the mark without its plate.
+    "//pegboard/branding/source/mark-small-current.svg",
     "resources/app.css",
     "resources/app.js",
     "resources/devices.js",
