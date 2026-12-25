@@ -1414,12 +1414,20 @@ async fn page_in_front(owner: &CdpConn, c: &CdpConn) {
         .await
         .unwrap();
     for _ in 0..50 {
-        if page_targets(c)
-            .await
-            .unwrap()
+        let targets = page_targets(c).await.unwrap();
+        if let Some(t) = targets
             .iter()
-            .any(|t| t.url.starts_with("chrome://pegboard"))
+            .find(|t| t.url.starts_with("chrome://pegboard"))
         {
+            // The target has the address before the tab shows the page: an extension is then
+            // refused for another reason.
+            let page = c.attach(&t.target_id).await.unwrap();
+            until(
+                c,
+                &page,
+                "location.protocol === 'chrome:' && document.readyState === 'complete' ? 1 : null",
+            )
+            .await;
             return;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
