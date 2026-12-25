@@ -195,7 +195,7 @@ export function liveScreen(page, browser, session, lost) {
       if (fails >= FAILS_BEFORE_REOPEN) {
         // The stream ended (closed, idle, the remote shows nothing): open another.
         closeStream();
-        say('화면이 끊겼습니다. 다시 여는 중…');
+        say('화면 연결이 끊겼습니다. 다시 연결하는 중…');
         later(open);
         return;
       }

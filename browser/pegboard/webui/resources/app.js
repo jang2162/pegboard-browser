@@ -472,7 +472,7 @@ function policyLine(s) {
   const domains = Array.isArray(p.allowDomains) ? p.allowDomains : [];
   parts.push(domains.length ? '도메인 ' + domains.map((d) => plain(d, 253)).join(', ') + '만' :
                               '도메인 제한 없음');
-  if (p.uploadDir) parts.push('업로드 폴더 있음');
+  if (p.uploadDir) parts.push('업로드 폴더 설정됨');
   if (p.noExpire) parts.push('만료 없음');
   return '정책: ' + parts.join(' · ');
 }

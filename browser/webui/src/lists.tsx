@@ -375,7 +375,7 @@ export function Recordings({
             className="recordings"
             emptyState={
               <EmptyState size="sm" title="녹화가 없습니다">
-                {q || filter !== 'all' ? '검색어나 필터를 바꿔 보세요.' : undefined}
+                {q || filter !== 'all' ? '검색어나 필터를 변경하세요.' : undefined}
               </EmptyState>
             }
           >

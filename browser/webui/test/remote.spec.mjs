@@ -117,6 +117,16 @@ test('without screen.input it is view only; without screen.view there is none', 
   await expect(page.locator('[data-session="s_rmt2abcd"]')).toBeVisible();
 });
 
+test('a screen that breaks off says so and opens again', async ({page}) => {
+  await open(page, PATH, FULL);
+  await expect(page.locator('img.live')).toBeVisible();
+  // (Not an image: an aborted request would be an error of the console.)
+  await page.route('**/live/**', (r) => r.fulfill({contentType: 'image/svg+xml', body: 'gone'}));
+  await expect(live(page)).toContainText('화면 연결이 끊겼습니다. 다시 연결하는 중…');
+  await page.unroute('**/live/**');
+  await expect.poll(async () => (await asked(page, 'remote.screen.open')).length).toBeGreaterThan(1);
+});
+
 test('the far side ends control', async ({page}) => {
   await control(page);
   await page.evaluate(() => {

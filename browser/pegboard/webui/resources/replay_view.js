@@ -204,7 +204,7 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
 
   function renderHead() {
     const m = state.model.manifest || {};
-    ui.title.textContent = '세션 "' + (m.sessionName || m.sessionId || '') + '"';
+    ui.title.textContent = '세션 ‘' + (m.sessionName || m.sessionId || '') + '’';
     const commands = state.actions.filter((a) => a.kind !== 'human').length;
     const count = (k) => (state.model.incidents || []).filter((i) => i.kind === k).length;
     const parts = [

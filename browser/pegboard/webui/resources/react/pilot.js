@@ -416,7 +416,7 @@ function Recordings({
         divider: true,
         wrap: true,
         className: "recordings",
-        emptyState: /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "녹화가 없습니다", children: q || filter !== "all" ? "검색어나 필터를 바꿔 보세요." : void 0 }),
+        emptyState: /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "녹화가 없습니다", children: q || filter !== "all" ? "검색어나 필터를 변경하세요." : void 0 }),
         children: shown.length ? keyed(shown, (r) => r.recordingId).map(([key, r]) => {
           const id = String(r.recordingId);
           return /* @__PURE__ */ jsxs2(

@@ -32,7 +32,7 @@ for (const [where, {show, root}] of Object.entries(hosts)) {
 
     test('it starts at the first incident and says what the recording holds', async ({page, mode}) => {
       await at(page, 2, 'before');
-      await expect(page.getByRole('heading', {level: 1})).toHaveText(mode === 'on' ? '세션 ‘가격 조사’' : '세션 "가격 조사"');
+      await expect(page.getByRole('heading', {level: 1})).toHaveText('세션 ‘가격 조사’');
       await expect(page.locator('#summary')).toHaveText(
         /^10:12:00–10:13:00 · 명령 10 · 실패 6 · 거부 1 · 사람 개입 1 · r_aaaaaaaa$/,
       );

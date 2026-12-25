@@ -89,6 +89,13 @@ test('a session that comes or goes keeps the cards and the focus in them', async
   await expect(c.getByRole('button', {name: '거부'})).toBeFocused();
 });
 
+test('a session’s policy is one line, and only says that there is an upload folder', async ({page}) => {
+  await open(page, '/', none);
+  await expect(page.locator('[data-session="s_q7m3wxyz"] .policy')).toHaveText(
+    '정책: 업로드 허용 · 스크립트 실행 거부 · 쿠키·저장소 세션 동안 허용 · 도메인 wiki.example, docs.example만 · 업로드 폴더 설정됨 · 만료 없음',
+  );
+});
+
 test('names of agents and remote machines stay text', async ({page}) => {
   await open(page, '/', `(w, fx) => {
     const evil = '${EVIL}';
@@ -131,7 +138,7 @@ test('a decision goes to its recording', async ({page}) => {
   await expect(page).toHaveURL(/\/recordings\/r_aaaaaaaa$/);
 });
 
-test('the recordings are filtered by their kind, their text and their browser', async ({page}) => {
+test('the recordings are filtered by their kind, their text and their browser', async ({page, mode}) => {
   await open(page, '/recordings');
   const rows = page.locator('[data-recording]');
   await expect(rows).toHaveCount(1);
@@ -139,6 +146,7 @@ test('the recordings are filtered by their kind, their text and their browser', 
   await search.fill('없는 것');
   await expect(rows).toHaveCount(0);
   await expect(page.getByText('녹화가 없습니다')).toBeVisible();
+  if (mode === 'on') await expect(page.getByText('검색어나 필터를 변경하세요.')).toBeVisible();
   await search.fill('가격');
   await expect(rows).toHaveCount(1);
   await page.getByText('실패', {exact: true}).click();
