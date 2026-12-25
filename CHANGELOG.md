@@ -4,10 +4,15 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 
 ## Unreleased
 
+## 156.0.8078.157-pb.6 (canary) - 2026-12-26
+
+- Chromium 156.0.8078.157, as in pb.5.
+- `chrome://pegboard`: watch the screen of a remote session live, and take over its mouse and keyboard. A device needs the levels `screen-view` and `screen-input`. The agent's commands are refused while a person is in control.
 - New Pegboard logo in the app icons and web pages. `chrome://pegboard` takes its colours from the logo.
 - `chrome://pegboard`: a request's buttons, and the other buttons that are locked for a second, take only a press that began after they were unlocked.
 - Clearer Korean wording in `chrome://pegboard`, the replay page, Pegboard's own windows and menus. The views are now called 세션, 녹화 and 요청, and a kept recording is 보관.
 - `chrome://pegboard`: the devices view no longer offers the `credential.provide` level, which nothing uses yet. A level already given still shows and can be removed.
+- `chrome://pegboard`: the tab icon is the Pegboard mark, not a plain square.
 - Pegboard's confirmation window: 허용 and 거부 look alike, and a mouse press counts by when it began too.
 - Bookmark sets: the button that deletes the bookmarks, and an error, are red.
 - Self-hosted server: `docker compose up` always builds the image from the current checkout.

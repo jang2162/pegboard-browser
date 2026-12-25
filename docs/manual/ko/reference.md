@@ -83,7 +83,7 @@
 | `pegboard relay grant`, `ungrant <relay> <device> [--level <level>]` | 릴레이를 쓸 권한을 주거나 뺍니다 |
 | `pegboard relay rename <relay> <name>`, `remove <relay>` | 릴레이의 이름을 바꾸거나 뺍니다 |
 
-지금 쓰이는 권한은 `use`, `manage`, `recording-read`, `confirm`입니다. `screen-view`, `screen-input`, `credential-provide`는 아직 어느 릴리스에도 없는 기능을 위한 자리입니다.
+지금 쓰이는 권한은 `use`, `manage`, `recording-read`, `confirm`이고, 카나리 `156.0.8078.157-pb.6`부터는 `screen-view`와 `screen-input`도 쓰입니다. `credential-provide`는 아직 어느 릴리스에도 없는 기능을 위한 자리입니다.
 
 ## 브라우저 명령
 

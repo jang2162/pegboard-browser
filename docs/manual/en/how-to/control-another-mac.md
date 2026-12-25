@@ -77,6 +77,20 @@ The other Mac sets the limits in its `relay.toml`. By default, a remote session 
 
 Recordings stay on the other Mac. If your device may read them, `chrome://pegboard` shows them in **녹화** (Recordings). It also shows requests from remote sessions, so you can answer them on your device.
 
+## Watch a remote session and take control
+
+From canary `156.0.8078.157-pb.6` on both Macs, `chrome://pegboard` shows the screen of a remote session live. Give your device the levels first, on a device that manages the relay:
+
+```bash
+pegboard relay grant <relay> <device> --level screen-view
+pegboard relay grant <relay> <device> --level screen-input
+```
+
+Open **세션** (Sessions), then **화면 보기** (View screen) on the session. Press **조작** (Control) to use your mouse and keyboard there. The agent's commands are refused until you press **조작 종료** (End control) or leave the page.
+
+> [!WARNING]
+> The remote page and the agent can see what you type. Do not type passwords.
+
 ## Manage devices and relays
 
 ```bash

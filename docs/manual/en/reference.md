@@ -82,7 +82,7 @@ With `--json`, `recording list` prints `recordings`, `totalBytes` and `keptBytes
 | `pegboard relay grant`, `ungrant <relay> <device> [--level <level>]` | Give or take access to a relay |
 | `pegboard relay rename <relay> <name>`, `remove <relay>` | Rename or remove a relay |
 
-Levels that do something today are `use`, `manage`, `recording-read` and `confirm`. `screen-view`, `screen-input` and `credential-provide` are reserved for features no release offers yet.
+Levels that do something today are `use`, `manage`, `recording-read` and `confirm`, and from canary `156.0.8078.157-pb.6` also `screen-view` and `screen-input`. `credential-provide` is reserved for a feature no release offers yet.
 
 ## Browser commands
 
