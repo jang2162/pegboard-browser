@@ -159,7 +159,7 @@ async fn the_page_grants_on_the_real_log_only_after_the_dialog() {
     assert_eq!(asked["kind"], "account");
     assert_eq!(
         asked["summary"],
-        "「phone」에게 「office-mac」의 화면 보기 권한을 준다"
+        "「phone」에 「office-mac」의 화면 보기 권한을 추가합니다"
     );
     // phone holds no manage: its page refuses, and nothing is asked.
     let (phone_page, phone_dialog) = page_of(&b);

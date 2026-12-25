@@ -6,17 +6,17 @@ const none = '(w, fx) => { w.answers.overview = () => fx.overview([]) }';
 const nav = (page) => page.getByRole('navigation', {name: 'Pegboard'});
 const EVIL = '<img src=x onerror=alert(1)><b id=pwn>\\u202e';
 
-test('the links go to the views, say which is shown, and the focus follows', async ({page}) => {
+test('the links go to the views, say which is shown, and the focus follows', async ({page, mode}) => {
   await open(page, '/', none);
-  await expect(nav(page).getByRole('link')).toHaveText(['지금', '기록', '확인', '설정', '기기']);
-  for (const [name, path, title] of [['기록', '/recordings', '기록'], ['확인', '/confirmations', '기다리는 확인 0']]) {
+  await expect(nav(page).getByRole('link')).toHaveText(['세션', '녹화', '요청', '설정', '기기']);
+  for (const [name, path, title] of [['녹화', '/recordings', '녹화'], ['요청', '/confirmations', mode === 'on' ? '대기 중인 요청' : '대기 중인 요청 0']]) {
     await nav(page).getByRole('link', {name}).click();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(nav(page).locator('[aria-current="page"]')).toHaveText(name);
     await expect(page.getByRole('heading', {name: title, exact: true})).toBeFocused();
   }
   await page.goBack();
-  await expect(nav(page).locator('[aria-current="page"]')).toHaveText('기록');
+  await expect(nav(page).locator('[aria-current="page"]')).toHaveText('녹화');
 });
 
 test('a link with a modifier is left to the browser', async ({page, browserName}) => {
@@ -24,7 +24,7 @@ test('a link with a modifier is left to the browser', async ({page, browserName}
   await open(page, '/', none);
   const [other] = await Promise.all([
     page.context().waitForEvent('page'),
-    nav(page).getByRole('link', {name: '기록'}).click({modifiers: ['ControlOrMeta']}),
+    nav(page).getByRole('link', {name: '녹화'}).click({modifiers: ['ControlOrMeta']}),
   ]);
   await expect(other).toHaveURL(/\/recordings$/);
   await expect(page).toHaveURL(/\/$/);
@@ -36,14 +36,15 @@ test('the only links are the views', async ({page}) => {
   await expect(page.locator('a[href]')).toHaveCount(5);
 });
 
-test('the shell says the daemon, the waiting ones and what a click did', async ({page}) => {
+test('the shell says the daemon, the waiting ones and what a click did', async ({page, mode}) => {
   await open(page, '/');
-  await expect(page.locator('#status')).toHaveText('데몬 연결됨 · 0.5.0');
-  await expect(nav(page).getByRole('link', {name: /^확인/})).toHaveText('확인 (2)');
+  if (mode === 'off') await expect(page.locator('#status')).toHaveText('데몬 연결됨 · 0.5.0');
+  else await expect(page.locator('body')).toHaveAttribute('data-connected', 'true');
+  await expect(nav(page).getByRole('link', {name: /^요청/})).toHaveText('요청 (2)');
   await page.getByRole('button', {name: '세션 닫기'}).first().click();
   expect(await asked(page, 'sessions.close')).toEqual([{sessionId: 's_8fk2abcd'}]);
-  await expect(page.getByRole('status')).toHaveText('세션을 닫았습니다');
-  await nav(page).getByRole('link', {name: '기록'}).click();
+  await expect(page.getByRole('status')).toHaveText(mode === 'off' ? '세션을 닫았습니다' : '');
+  await nav(page).getByRole('link', {name: '녹화'}).click();
   await expect(page.getByText('세션을 닫았습니다')).toHaveCount(0);
 });
 
@@ -69,7 +70,7 @@ test('nothing is shown while the daemon is away or the tab is captured', async (
 });
 
 test('a line that comes above the cards locks them again', async ({page}) => {
-  await open(page, '/');
+  await open(page, '/', `(w) => { w.answers['sessions.close'] = {__error: {code: 'timeout'}} }`);
   await ready(card(page, 'c1'));
   await page.getByRole('button', {name: '세션 닫기'}).first().click();
   await expect(card(page, 'c1')).toHaveAttribute('data-ready', 'false');
@@ -112,12 +113,12 @@ test('a remote session goes to its recording and its view', async ({page}) => {
   const s = page.locator('[data-session="s_rmt2abcd"]');
   await s.getByRole('button', {name: '화면 보기'}).click();
   await expect(page).toHaveURL(/\/remote\/r_c{16}\/s_rmt2abcd$/);
-  await expect(nav(page).locator('[aria-current="page"]')).toHaveText('지금');
+  await expect(nav(page).locator('[aria-current="page"]')).toHaveText('세션');
 });
 
 test('the history says why it could not be read, and the cards stay', async ({page}) => {
   await open(page, '/confirmations', `(w) => { w.answers['confirmations.history'] = {__error: {code: 'internal'}} }`);
-  await expect(page.getByText('지난 결정을 읽지 못했습니다: 데몬 오류 (internal)')).toBeVisible();
+  await expect(page.getByText('지난 요청을 불러오지 못했습니다. 데몬에서 오류가 발생했습니다. (internal)')).toBeVisible();
   await ready(card(page, 'c1'));
 });
 
@@ -126,7 +127,7 @@ test('a decision goes to its recording', async ({page}) => {
   const table = page.locator('table').filter({hasText: '항공권 비교'});
   // Its head and six decisions.
   await expect(table.locator('tr')).toHaveCount(7);
-  await table.getByRole('button', {name: '녹화로'}).first().click();
+  await table.getByRole('button', {name: '녹화 보기'}).first().click();
   await expect(page).toHaveURL(/\/recordings\/r_aaaaaaaa$/);
 });
 
@@ -134,13 +135,13 @@ test('the recordings are filtered by their kind, their text and their browser', 
   await open(page, '/recordings');
   const rows = page.locator('[data-recording]');
   await expect(rows).toHaveCount(1);
-  const search = page.getByRole('searchbox', {name: '세션 이름·ID로 거르기'});
+  const search = page.getByRole('searchbox', {name: '세션 이름 또는 ID 검색'});
   await search.fill('없는 것');
   await expect(rows).toHaveCount(0);
-  await expect(page.getByText('녹화 없음')).toBeVisible();
+  await expect(page.getByText('녹화가 없습니다')).toBeVisible();
   await search.fill('가격');
   await expect(rows).toHaveCount(1);
-  await page.getByText('실패만', {exact: true}).click();
+  await page.getByText('실패', {exact: true}).click();
   await expect.poll(async () => (await asked(page, 'recordings.list')).map((a) => a.filter)).toEqual(['all', 'failed']);
   await expect(search).toHaveValue('가격');
 });
@@ -156,11 +157,11 @@ test('a recording opens from the keyboard', async ({page}) => {
 test('a view that could not be read reads again when asked', async ({page, mode}) => {
   test.skip(mode === 'off', 'only the pilot has the button');
   await open(page, '/', `(w) => { w.answers.overview = {__error: {code: 'internal'}} }`);
-  await expect(page.getByText('읽지 못했습니다: 데몬 오류 (internal)')).toBeVisible();
+  await expect(page.getByText('불러오지 못했습니다. 데몬에서 오류가 발생했습니다. (internal)')).toBeVisible();
   await page.evaluate(() => delete window.__world.answers.overview);
   await page.getByRole('button', {name: '다시 시도'}).click();
   await ready(card(page, 'c1'));
-  await expect(page.getByRole('heading', {name: /^기다리는 확인/})).toBeFocused();
+  await expect(page.getByRole('heading', {name: /^대기 중인 요청/})).toBeFocused();
 });
 
 test('an agent’s name is not beside what the daemon counted', async ({page, mode}) => {
@@ -208,10 +209,10 @@ test('a picked browser shows at once, and can be left when it does not answer', 
   await open(page, '/recordings', `(w) => { w.answers['remote.recordings.list'] = () => new Promise((ok) => (w.release = () => ok({__error: {code: 'internal'}}))) }`);
   await pickBrowser(page, mode, OFFICE);
   await expect(page.getByLabel('브라우저', {exact: true})).toHaveValue(OFFICE);
-  await expect(page.getByText('읽는 중…')).toBeVisible();
+  await expect(page.getByText('불러오는 중…')).toBeVisible();
   await expect(page.locator('[data-recording]')).toHaveCount(0);
   await page.evaluate(() => window.__world.release());
-  await expect(page.getByText('읽지 못했습니다: 데몬 오류 (internal)')).toBeVisible();
+  await expect(page.getByText('불러오지 못했습니다. 데몬에서 오류가 발생했습니다. (internal)')).toBeVisible();
   await pickBrowser(page, mode, 'local');
   await expect(page.locator('[data-recording]')).toHaveCount(1);
 });
@@ -223,13 +224,13 @@ test('the list is the filter’s that was picked last', async ({page, mode}) => 
     w.answers['recordings.list'] = ({filter}) => filter === 'failed'
       ? new Promise((ok) => setTimeout(() => ok({...all, recordings: [{...all.recordings[0], recordingId: 'r_ffffffff'}]}), 600)) : all;
   }`);
-  await page.getByText('실패만', {exact: true}).click();
-  await page.getByText('keep만', {exact: true}).click();
+  await page.getByText('실패', {exact: true}).click();
+  await page.getByText('보관', {exact: true}).click();
   await page.waitForTimeout(900);
   await expect(page.locator('[data-recording]')).toHaveAttribute('data-recording', 'r_aaaaaaaa');
 });
 
-test('a history that comes late does not bring back what is gone', async ({page}) => {
+test('a history that comes late does not bring back what is gone', async ({page, mode}) => {
   await open(page, '/confirmations', `(w, fx) => {
     const h = fx.fixtures()['confirmations.history'].decisions;
     w.n = 0;
@@ -240,8 +241,8 @@ test('a history that comes late does not bring back what is gone', async ({page}
   await expect(card(page, 'c1')).toBeVisible();
   await pending(page, '(w, fx) => { w.answers.overview = () => fx.overview([]) }');
   await page.waitForTimeout(1200);
-  await expect(page.getByRole('heading', {name: '기다리는 확인 0'})).toBeVisible();
-  await expect(page.getByRole('button', {name: '녹화로'})).toHaveCount(3);
+  await expect(page.getByRole('heading', {name: mode === 'on' ? '대기 중인 요청' : '대기 중인 요청 0', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: '녹화 보기'})).toHaveCount(3);
 });
 
 test('long names of relays do not widen the page', async ({page, mode}) => {
@@ -256,7 +257,7 @@ test('long names of relays do not widen the page', async ({page, mode}) => {
     for (const m of a.members) m.name = '${name}';
     w.answers['account.members'] = a;
   }`);
-  for (const link of ['기록', '지금', '기기']) {
+  for (const link of ['녹화', '세션', '기기']) {
     await page.getByRole('link', {name: link}).click();
     await page.waitForTimeout(200);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), link).toBeLessThanOrEqual(0);

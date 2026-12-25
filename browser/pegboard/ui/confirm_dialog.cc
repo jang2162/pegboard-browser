@@ -80,16 +80,16 @@ constexpr char16_t kLrm = 0x200E;  // LEFT-TO-RIGHT MARK
 constexpr char16_t kOpenQuote = 0x300C;   // 「 LEFT CORNER BRACKET
 constexpr char16_t kCloseQuote = 0x300D;  // 」 RIGHT CORNER BRACKET
 
-constexpr char16_t kTitle[] = u"에이전트가 확인을 요청합니다";
+constexpr char16_t kTitle[] = u"에이전트가 허용을 요청합니다";
 // A remote session's command: its own title, so it is not taken for one of
 // this machine's agents.
-constexpr char16_t kRemoteTitle[] = u"원격 머신의 에이전트가 확인을 요청합니다";
+constexpr char16_t kRemoteTitle[] = u"원격 기기의 에이전트가 허용을 요청합니다";
 constexpr char16_t kApproveLabel[] = u"허용";
 constexpr char16_t kDenyLabel[] = u"거부";
 constexpr char16_t kAllowForSessionLabel[] = u"이 세션에서 계속 허용";
 constexpr char16_t kFooter[] = u"60초 안에 답하지 않으면 거부됩니다";
 // An account change (phase 5a).
-constexpr char16_t kAccountTitle[] = u"Pegboard 계정 바꾸기";
+constexpr char16_t kAccountTitle[] = u"Pegboard 계정 변경";
 constexpr char16_t kAccountApproveLabel[] = u"승인";
 constexpr char16_t kAccountDenyLabel[] = u"취소";
 constexpr char16_t kAccountFooter[] = u"60초 안에 답하지 않으면 취소됩니다";
@@ -185,17 +185,17 @@ std::u16string Sentence(const ConfirmRequest& request) {
     const std::u16string count =
         base::StrCat({u"파일 ", base::NumberToString16(files), u"개를 "});
     if (const std::string* page = DetailValue(request, "대상 페이지")) {
-      return base::StrCat({count, shown(*page), u" 에 올리려 합니다"});
+      return base::StrCat({count, shown(*page), u"에 업로드하려고 합니다"});
     }
-    return base::StrCat({count, u"올리려 합니다"});
+    return base::StrCat({count, u"업로드하려고 합니다"});
   }
   if (const std::string* origin = DetailValue(request, "출처")) {
-    return base::StrCat({shown(*origin), u" 의 저장소를 바꾸려 합니다"});
+    return base::StrCat({shown(*origin), u"의 저장소를 변경하려고 합니다"});
   }
   if (const std::string* host = DetailValue(request, "호스트")) {
-    return base::StrCat({shown(*host), u" 의 쿠키를 쓰려 합니다"});
+    return base::StrCat({shown(*host), u"의 쿠키를 저장하려고 합니다"});
   }
-  return u"쿠키나 저장소를 바꾸려 합니다";
+  return u"쿠키나 저장소를 변경하려고 합니다";
 }
 
 std::unique_ptr<views::Label> MakeLabel(

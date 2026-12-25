@@ -87,7 +87,7 @@ struct ConfirmRequest {
 // Esc are 거부) and, when offered, 이 세션에서 계속 허용 (allowForSession). An
 // account change's are 승인 (approve) and 취소 (deny, the default button), its
 // sentence's quoted names each in an isolate of their own. A remote session's
-// command has its own title (원격 머신의 에이전트가 확인을 요청합니다) and the
+// command has its own title (원격 기기의 에이전트가 허용을 요청합니다) and the
 // large line "원격: <relay's name> (<relay's member ID>)" first, then what a
 // local one shows, with the remote machine's profile directory.
 // Every press is ignored while it is locked: for at least 1 s after it is

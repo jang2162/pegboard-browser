@@ -84,8 +84,8 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
   const me = m.id === account.me;
   const by = account.members.find((x) => x.id === m.addedBy);
   const added = m.addedBy
-    ? `${by ? plain(by.name, 64) : plain(m.addedBy, 18)} (${(m.addedSeq || 0) | 0}번 항목)`
-    : '처음 기기';
+    ? `${by ? plain(by.name, 64) : plain(m.addedBy, 18)}`
+    : '';
   const kind = m.kind === 'relay' ? '릴레이' : m.kind === 'device' ? '기기' : plain(m.kind, 10);
   const mayChange = m.alive && account.manages.length > 0 && kit.MEMBER_ID.test(String(m.id));
 
@@ -98,7 +98,7 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
   const rename = () => {
     const name = field.current!.value.trim();
     if (!name || [...name].length > 64) {
-      kit.say('이름은 1~64자입니다', true);
+      kit.say('이름을 1~64자로 입력하세요', true);
       return;
     }
     kit.change('account.rename', {member: m.id, name}, done);
@@ -122,7 +122,6 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
         title={
           <span className="pilot-held">
             <span className="name">{plain(m.name, 64) + (me ? ' (이 기기)' : '')}</span>
-            <Badge>{kind}</Badge>
             {!m.alive && <Badge color="danger">폐기됨</Badge>}
           </span>
         }
@@ -135,7 +134,7 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
               {/* This machine leaves with `pegboard logout` in a terminal. */}
               {!me && (
                 <SteadyButton size="sm" danger change="remove" armed={armed} onPress={remove}>
-                  {armed ? '정말 폐기 (한 번 더 누르기)' : '폐기'}
+                  {armed ? '한 번 더 눌러 폐기' : '폐기'}
                 </SteadyButton>
               )}
             </>
@@ -150,7 +149,7 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
                   onChange={touch}
                   maxLength={64}
                   defaultValue={asLogged ? shown : ''}
-                  placeholder={asLogged ? undefined : `새 이름 (지금: ${plain(shown, 64)})`}
+                  placeholder={asLogged ? undefined : `새 이름 (현재: ${plain(shown, 64)})`}
                 />
               </Field>
               <SteadyButton primary change="rename" onPress={rename}>
@@ -162,15 +161,16 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
             </div>
           ) : armed ? (
             <Text as="p" color="danger" weight="semibold" className="warn">
-              {`폐기하면 ${plain(m.name, 64)}은(는) 계정에서 빠지고 계정 키의 세대가 바뀝니다. ` +
-                '되돌릴 수 없습니다(다시 넣으려면 새로 짝짓기).'}
+              {`폐기하면 ${plain(m.name, 64)} ${kind}가 계정에서 제거되고 계정 키가 교체됩니다. ` +
+                '되돌릴 수 없습니다. 다시 사용하려면 새로 짝짓기하세요.'}
             </Text>
           ) : undefined
         }
       >
+        {`${kind} · `}
         <span className="id">{plain(m.id, 18)}</span>
         {/* The member's own word last: it cannot pose as what the log says. */}
-        {` · 더한 기기: ${added} · ${plain(m.os, 20)}`}
+        {` · ${added ? `추가한 기기: ${added}` : '계정을 만든 기기'} · ${plain(m.os, 20)}`}
       </ListItem>
     </SteadyPart>
   );
@@ -187,7 +187,7 @@ function GrantRow({kit, relay, device, held, account}: {
   const {plain, LEVEL_WORD} = kit;
   const manages = account.manages.includes(relay.id);
   const mine = device.id === account.me;
-  const missing = manages ? kit.LEVELS.filter((l) => !held.includes(l)) : [];
+  const missing = manages ? kit.GIVABLE.filter((l) => !held.includes(l)) : [];
   const [picked, setPicked] = useState<string | null>(null);
   const select = useRef<HTMLSelectElement>(null);
   const {steady, rootRef, done, touch} = useRow(kit, {relay: relay.id, device: device.id}, picked !== null);
@@ -210,10 +210,10 @@ function GrantRow({kit, relay, device, held, account}: {
                       size="sm"
                       danger
                       change="ungrant"
-                      label={`${plain(device.name, 64)}의 ${plain(relay.name, 64)} ${wordOf(l)} 권한 빼기`}
+                      label={`${plain(device.name, 64)}의 ${plain(relay.name, 64)} ${wordOf(l)} 권한 제거`}
                       onPress={() => kit.change('account.ungrant', params(l), done)}
                     >
-                      빼기
+                      제거
                     </SteadyButton>
                   )}
                 </span>
@@ -225,7 +225,7 @@ function GrantRow({kit, relay, device, held, account}: {
                 <div className="pilot-row-actions">
                   <NativeSelect
                     ref={select}
-                    aria-label={`${plain(device.name, 64)}에게 줄 ${plain(relay.name, 64)} 권한`}
+                    aria-label={`${plain(device.name, 64)}에 추가할 ${plain(relay.name, 64)} 권한`}
                     onChange={(e) => {
                       touch();
                       setPicked(e.target.value);
@@ -243,7 +243,7 @@ function GrantRow({kit, relay, device, held, account}: {
                     change="grant"
                     onPress={() => kit.change('account.grant', params(select.current!.value), done)}
                   >
-                    권한 주기
+                    권한 추가
                   </SteadyButton>
                 </div>
                 <Text as="p" color="danger" weight="semibold" className="warn" hidden={!danger}>
@@ -262,7 +262,7 @@ function Presence({kit, account}: {kit: Kit; account: Account}) {
   const {presence} = account;
   return (
     <section className="presence pilot-stack">
-      <Title level={3}>릴레이 접속 (서버가 본 것)</Title>
+      <Title level={3}>릴레이 연결 상태</Title>
       {Array.isArray(presence) ? (
         <>
           <DescriptionList>
@@ -271,19 +271,19 @@ function Presence({kit, account}: {kit: Kit; account: Account}) {
               return (
                 <DescriptionItem key={r.id} term={<span className="pilot-term">{kit.plain(r.name, 64)}</span>}>
                   {p
-                    ? `${p.online ? '접속' : '끊김'} · 마지막 ${kit.clock(p.lastSeen)} · 판 ${kit.plain(p.version, 40)}`
-                    : '서버가 말하지 않음'}
+                    ? `${p.online ? '연결됨' : '연결 끊김'} · 마지막 ${kit.clock(p.lastSeen)} · 버전 ${kit.plain(p.version, 40)}`
+                    : '정보 없음'}
                 </DescriptionItem>
               );
             })}
           </DescriptionList>
           <Text as="p" color="muted">
-            접속 상태와 판은 서버의 말입니다. 구성원과 권한은 이 기기가 검증한 기록입니다.
+            서버가 알려 준 상태입니다. 위의 기기와 권한은 이 기기가 검증한 값입니다.
           </Text>
         </>
       ) : (
         <Text as="p" color="muted">
-          서버에 물을 수 없었습니다
+          서버에서 상태를 불러오지 못했습니다.
         </Text>
       )}
     </section>
@@ -300,19 +300,19 @@ function Audit({kit, relay}: {kit: Kit; relay: Member}) {
         const events = (r as {events?: unknown[]} | null)?.events;
         setLines((Array.isArray(events) ? events : []).map(kit.auditLine));
       })
-      .catch((e) => kit.say(`감사를 읽지 못했습니다: ${kit.errorWithMessage(e)}`, true));
+      .catch((e) => kit.say(`감사 기록을 불러오지 못했습니다. ${kit.errorWithMessage(e)}`, true));
   };
   return (
     <div className="audit pilot-stack" data-relay={relay.id}>
       <div className="pilot-row-actions">
         <Button color="neutral" data-audit={relay.id} onClick={show} title={kit.plain(relay.name, 64)}>
-          <span className="pilot-cut">{`감사 보기: ${kit.plain(relay.name, 64)}`}</span>
+          <span className="pilot-cut">{`감사 기록 보기: ${kit.plain(relay.name, 64)}`}</span>
         </Button>
         <Text color="muted" className="id pilot-beside">
           {kit.plain(relay.id, 18)}
         </Text>
       </div>
-      {lines && !lines.length && <Text color="muted">없음</Text>}
+      {lines && !lines.length && <Text color="muted">감사 기록이 없습니다</Text>}
       {!!lines?.length && (
         <Card>
           <CardBody>
@@ -336,8 +336,8 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
       <>
         <ViewTitle>기기</ViewTitle>
         <Card>
-          <EmptyState title="이 기기는 Pegboard 계정에 없습니다">
-            터미널에서 pegboard login 뒤 Pegboard를 다시 띄우면 보입니다.
+          <EmptyState title="이 기기는 Pegboard 계정에 연결되어 있지 않습니다">
+            터미널에서 pegboard login을 실행한 뒤 Pegboard를 다시 시작하세요.
           </EmptyState>
         </Card>
       </>
@@ -349,11 +349,8 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
     <div className="pilot-settings">
       <section className="pilot-part">
         <ViewTitle>기기</ViewTitle>
-        <Text as="p" color="muted">
-          구성원과 권한은 이 기기가 검증한 계정 기록에서 읽었습니다.
-        </Text>
         <Card>
-          <List divider wrap className="members" aria-label="구성원">
+          <List divider wrap className="members" aria-label="기기와 릴레이">
             {keyed(members, (m) => m.id).map(([key, m]) => (
               <Part key={key} read={[m, me, manages]} nth={nth} wrap={inList}>
                 <MemberRow kit={kit} m={m} account={account} />
@@ -365,7 +362,7 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
       <section className="pilot-part">
         <Title level={3}>권한</Title>
         {!manages.length && (
-          <Alert color="info">권한을 주거나 빼려면 그 릴레이의 관리(manage) 권한이 있어야 합니다.</Alert>
+          <Alert color="info">권한을 변경하려면 릴레이의 관리(manage) 권한이 필요합니다.</Alert>
         )}
         {keyed(relays, (r) => r.id).map(([key, r]) => (
           <div key={key} className="pilot-stack">
@@ -389,7 +386,7 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
       <Presence kit={kit} account={account} />
       {audits.length > 0 && (
         <section className="pilot-part">
-          <Title level={3}>릴레이 감사</Title>
+          <Title level={3}>릴레이 감사 기록</Title>
           {audits.map((r) => (
             <Audit key={r.id} kit={kit} relay={r} />
           ))}
@@ -398,8 +395,8 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
       <section className="pilot-part">
         <Title level={3}>새 기기</Title>
         <Text as="p">
-          {'새 기기에서 pegboard login 을 하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 ' +
-            'pegboard approve <코드> 로 승인하세요. 이 화면에서는 승인하지 않습니다.'}
+          {'새 기기에서 pegboard login을 실행하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 ' +
+            'pegboard approve <코드>를 실행해 승인하세요.'}
         </Text>
       </section>
     </div>

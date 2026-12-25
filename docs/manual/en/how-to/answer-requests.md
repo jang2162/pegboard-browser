@@ -22,7 +22,7 @@ The buttons work one second after the dialog opens, so that a stray click does n
 
 ## In the Pegboard page
 
-From canary `156.0.8078.157-pb.5`, `chrome://pegboard` shows waiting requests too. Answer in either place. The other one closes. **확인** (Requests) also lists past decisions.
+From canary `156.0.8078.157-pb.5`, `chrome://pegboard` shows waiting requests too. Answer in either place. The other one closes. **요청** (Requests) also lists past requests.
 
 ## What the agent sees
 

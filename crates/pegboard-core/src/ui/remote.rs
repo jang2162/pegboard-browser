@@ -106,13 +106,13 @@ impl Default for RemoteTimings {
 
 /// The levels, in the log's order, and what the dialog calls each.
 pub const LEVELS: [(&str, &str); 7] = [
-    ("use", "원격 세션 사용"),
+    ("use", "세션 사용"),
     ("manage", "관리"),
     ("recording.read", "녹화 보기"),
     ("screen.view", "화면 보기"),
     ("screen.input", "화면 조작"),
-    ("confirm", "확인 답하기"),
-    ("credential.provide", "로그인 정보 주기"),
+    ("confirm", "요청에 답하기"),
+    ("credential.provide", "로그인 정보 제공"),
 ];
 
 /// Whether `method` is one of the methods answered here.
@@ -865,7 +865,7 @@ fn same_names(view: &AccountView, named: &[(&str, &str)]) -> Option<ConfirmDetai
         shown_detail(
             "주의",
             format!(
-                "같은 이름의 구성원이 또 있다: {}. ID로 확인한다",
+                "이름이 같은 기기나 릴레이가 있습니다: {}. ID를 확인하세요.",
                 twins.join(", ")
             ),
         )
@@ -961,8 +961,8 @@ fn items(v: &[Value]) -> String {
 fn scalar(v: &Value) -> String {
     match v {
         Value::Null => "제한 없음".to_string(),
-        Value::Bool(true) => "켬".to_string(),
-        Value::Bool(false) => "끔".to_string(),
+        Value::Bool(true) => "켜짐".to_string(),
+        Value::Bool(false) => "꺼짐".to_string(),
         Value::Array(a) => items(a),
         v => item(v),
     }
@@ -1680,9 +1680,9 @@ impl RemotePage {
         let (rn, dn) = (quoted(&r.name), quoted(&d.name));
         let words = level_words(&levels);
         let summary = if give {
-            format!("{dn}에게 {rn}의 {words} 권한을 준다")
+            format!("{dn}에 {rn}의 {words} 권한을 추가합니다")
         } else {
-            format!("{dn}에게서 {rn}의 {words} 권한을 뺀다")
+            format!("{dn}에서 {rn}의 {words} 권한을 제거합니다")
         };
         let mut details = vec![
             shown_detail("릴레이", format!("{rn} ({relay})")),
@@ -1728,7 +1728,7 @@ impl RemotePage {
             .member(&p.member)
             .ok_or_else(|| UiError::not_found("no such member in the account"))?;
         let (old, new) = (quoted(&m.name), quoted(&name));
-        let summary = format!("{} {old}의 이름을 {new}(으)로 바꾼다", kind_word(m.kind));
+        let summary = format!("{} 이름을 변경합니다: {old} → {new}", kind_word(m.kind));
         let mut details = vec![
             shown_detail(kind_word(m.kind), format!("{old} ({})", m.id)),
             shown_detail("새 이름", new),
@@ -1762,7 +1762,7 @@ impl RemotePage {
         }
         let name = quoted(&m.name);
         let summary = format!(
-            "{} {name}을(를) 계정에서 폐기한다. 되돌릴 수 없다",
+            "{}를 계정에서 폐기합니다: {name}. 되돌릴 수 없습니다.",
             kind_word(m.kind)
         );
         let mut details = vec![shown_detail(
@@ -1851,7 +1851,7 @@ impl RemotePage {
         let mut details = Vec::new();
         for l in lines {
             let value = if l.loosens {
-                format!("푼다 · {}", l.value)
+                format!("제한 완화 · {}", l.value)
             } else {
                 l.value
             };
@@ -1870,10 +1870,10 @@ impl RemotePage {
         let next = now_version.unwrap_or(0) + 1;
         let summary = if loosening > 0 {
             format!(
-                "계정의 모든 기기에 동기화 설정 {next}판을 적용한다. 그중 {loosening}줄은 설정을 푼다"
+                "계정의 모든 기기에 동기화 설정(버전 {next})을 적용합니다. 그중 {loosening}개 항목은 제한을 완화합니다."
             )
         } else {
-            format!("계정의 모든 기기에 동기화 설정 {next}판을 적용한다")
+            format!("계정의 모든 기기에 동기화 설정(버전 {next})을 적용합니다.")
         };
         self.ask(summary, details).await?;
         let done = backend.sync_set(new, p.based_on).await.map_err(from_remote);

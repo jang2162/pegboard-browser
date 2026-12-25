@@ -2,6 +2,7 @@
 // is tested here is that nothing around it takes its focus, its events or its place.
 import {asked, expect, open, test} from './page.mjs';
 
+const BACK = {off: '← 세션', on: '세션'};
 const OFFICE = 'r_' + 'c'.repeat(16);
 const PATH = `/remote/${OFFICE}/s_rmt2abcd`;
 const STREAM = 'v_0123456789abcdef';
@@ -80,18 +81,18 @@ test('the wheel over the picture goes to it and does not scroll the page', async
 });
 
 for (const [name, leave] of [
-  ['the focus leaves it', (page) => page.getByRole('button', {name: '← 지금'}).focus()],
+  ['the focus leaves it', (page, mode) => page.getByRole('button', {name: BACK[mode], exact: true}).focus()],
   ['the window goes away', (page) => page.evaluate(() => window.dispatchEvent(new Event('blur')))],
-  ['조작 끝 is pressed', (page) => page.getByRole('button', {name: '조작 끝'}).click()],
-  ['the view closes', (page) => page.getByRole('link', {name: '기록'}).click()],
+  ['조작 종료 is pressed', (page) => page.getByRole('button', {name: '조작 종료'}).click()],
+  ['the view closes', (page) => page.getByRole('link', {name: '녹화'}).click()],
   ['the browser lets go', (page) => page.evaluate(() => window.__world.fire('pegboard-control'))],
   ['the tab is captured', (page) => page.evaluate(() => window.__world.fire('pegboard-capture', true))],
   ['the daemon goes', (page) => page.evaluate(() => window.__world.fire('pegboard-connection', false))],
 ]) {
-  test(`control ends when ${name}`, async ({page}) => {
+  test(`control ends when ${name}`, async ({page, mode}) => {
     await control(page);
     const root = await live(page).elementHandle();
-    await leave(page);
+    await leave(page, mode);
     await expect.poll(() => root.evaluate((e) => e.dataset.control)).toBe('off');
     const before = (await events(page)).length;
     await page.keyboard.press('z');
@@ -103,7 +104,7 @@ for (const [name, leave] of [
 test('without screen.input it is view only; without screen.view there is none', async ({page}) => {
   await open(page, PATH, levels(['use', 'screen.view']));
   await expect(page.locator('img.live')).toBeVisible();
-  await expect(live(page)).toContainText('보기만');
+  await expect(live(page)).toContainText('보기 전용');
   await expect(page.getByRole('button', {name: '조작'})).toHaveCount(0);
   await page.evaluate(() => {
     const w = window.__world;
@@ -127,15 +128,15 @@ test('the far side ends control', async ({page}) => {
 });
 
 for (const [name, path, setup, words] of [
-  ['a session that ended', `/remote/${OFFICE}/s_gone2345`, FULL, '이 세션은 끝났거나 없습니다'],
-  ['a relay of no account', `/remote/r_${'z'.repeat(16)}/s_rmt2abcd`, FULL, '이 릴레이는 계정에 없습니다'],
-  ['a relay that does not answer', PATH, `(w) => { w.answers['remote.sessions'] = {__error: {code: 'offline'}} }`, '읽지 못했습니다: 릴레이가 꺼져 있습니다'],
+  ['a session that ended', `/remote/${OFFICE}/s_gone2345`, FULL, '이미 종료된 세션입니다'],
+  ['a relay of no account', `/remote/r_${'z'.repeat(16)}/s_rmt2abcd`, FULL, '이 계정에 없는 릴레이입니다'],
+  ['a relay that does not answer', PATH, `(w) => { w.answers['remote.sessions'] = {__error: {code: 'offline'}} }`, '불러오지 못했습니다. 릴레이가 꺼져 있습니다.'],
 ]) {
-  test(`${name} says so and has no screen`, async ({page}) => {
+  test(`${name} says so and has no screen`, async ({page, mode}) => {
     await open(page, path, setup);
     await expect(page.locator('#app')).toContainText(words);
     await expect(live(page)).toHaveCount(0);
-    await page.getByRole('button', {name: '← 지금'}).click();
+    await page.getByRole('button', {name: BACK[mode], exact: true}).click();
     await expect(page).toHaveURL(/\/$/);
   });
 }

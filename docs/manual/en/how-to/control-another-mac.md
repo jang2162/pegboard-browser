@@ -75,7 +75,7 @@ For an MCP client, you choose the browsers the agent may use. The first one is t
 
 The other Mac sets the limits in its `relay.toml`. By default, a remote session uses only the profile `default`, and cannot upload, use the clipboard, or reach `localhost` and private networks. See [Configuration](../configuration.md#relaytoml).
 
-Recordings stay on the other Mac. If your device may read them, `chrome://pegboard` shows them in **기록** (Recordings). It also shows requests from remote sessions, so you can answer them on your device.
+Recordings stay on the other Mac. If your device may read them, `chrome://pegboard` shows them in **녹화** (Recordings). It also shows requests from remote sessions, so you can answer them on your device.
 
 ## Manage devices and relays
 

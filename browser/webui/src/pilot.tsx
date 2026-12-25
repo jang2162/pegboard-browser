@@ -1,5 +1,6 @@
 // The pilot's entry: what app.js calls when the build has pegboard_react_ui (react_ui.gni).
 // app.js keeps the routes, the requests and the views that did not move yet.
+import {Card, EmptyState} from '@develma/ui';
 import type {ReactNode} from 'react';
 import {flushSync} from 'react-dom';
 import {type Root, createRoot} from 'react-dom/client';
@@ -55,7 +56,7 @@ const kept = new WeakMap<HTMLElement, Mount>();
 function inside(node: HTMLElement): Mount {
   let m = kept.get(node);
   if (!m) {
-    const made = new Mount(node, () => made.show(<Failed text="이 부분을 그리지 못했습니다" />));
+    const made = new Mount(node, () => made.show(<Failed text="이 부분을 표시하지 못했습니다" />));
     kept.set(node, (m = made));
   }
   return m;
@@ -71,7 +72,7 @@ function part(main: HTMLElement, name: string, content: ReactNode): HTMLElement 
     m?.close();
     m = new Mount(document.createElement('div'), () => {
       leave();
-      place(main, part(main, 'failed', <Failed text="화면을 그리지 못했습니다" />));
+      place(main, part(main, 'failed', <Failed text="화면을 표시하지 못했습니다" />));
     });
     m.node.className = 'pilot-view';
     parts.set(name, m);
@@ -114,7 +115,16 @@ let recordingsShown = 0;
 // The history last read, shown while it is read again.
 let history: HistoryData = {};
 
-const Waiting = ({n}: {n: number}) => <ViewTitle>{`기다리는 확인 ${n}`}</ViewTitle>;
+const Waiting = ({n}: {n: number}) => (
+  <>
+    <ViewTitle>{n ? `대기 중인 요청 ${n}` : '대기 중인 요청'}</ViewTitle>
+    {!n && (
+      <Card>
+        <EmptyState size="sm" title="대기 중인 요청이 없습니다" />
+      </Card>
+    )}
+  </>
+);
 
 export const pilot = {
   /** Nothing of the view stays: another one comes, or none may be shown. */
@@ -150,7 +160,7 @@ export const pilot = {
   now(kit: Kit, main: HTMLElement, box: HTMLElement, remote: HTMLElement, d: {waiting: number; sessions: Session[]}) {
     place(
       main,
-      part(main, 'waiting', <Waiting n={d.waiting} />),
+      part(main, 'waiting', d.waiting ? <Waiting n={d.waiting} /> : null),
       box,
       part(main, 'sessions', <Sessions kit={kit} sessions={d.sessions} />),
       remote,

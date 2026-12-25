@@ -2,16 +2,14 @@
 // itself and takes the person's input: nothing of that is React's).
 import {Alert, Button, Text} from '@develma/ui';
 import type {Kit, RemoteShown} from './kit.ts';
-import {RemoteSession, ViewTitle} from './lists.tsx';
+import {Back, RemoteSession, ViewTitle} from './lists.tsx';
 
 export function RemoteHead({kit, shown}: {kit: Kit; shown: RemoteShown}) {
   const {b, sessionId} = shown;
   return (
     <>
       <div>
-        <Button color="neutral" onClick={() => kit.go('now')}>
-          ← 지금
-        </Button>
+        <Back to="세션" onClick={() => kit.go('now')} />
       </div>
       <ViewTitle>{b ? `원격 · ${kit.plain(b.name, 61)} · ${kit.plain(sessionId, 64)}` : '원격'}</ViewTitle>
       {b && !shown.error && (
@@ -25,7 +23,7 @@ export function RemoteHead({kit, shown}: {kit: Kit; shown: RemoteShown}) {
 
 export function RemoteRest({kit, shown}: {kit: Kit; shown: RemoteShown}) {
   const {b, session, error} = shown;
-  if (!b) return <Alert color="info">이 릴레이는 계정에 없습니다</Alert>;
+  if (!b) return <Alert color="info">이 계정에 없는 릴레이입니다</Alert>;
   if (error) {
     return (
       <Alert
@@ -37,10 +35,10 @@ export function RemoteRest({kit, shown}: {kit: Kit; shown: RemoteShown}) {
           </Button>
         }
       >
-        {`읽지 못했습니다: ${kit.errorWithMessage(error)}`}
+        {`불러오지 못했습니다. ${kit.errorWithMessage(error)}`}
       </Alert>
     );
   }
-  if (!session) return <Alert color="info">이 세션은 끝났거나 없습니다</Alert>;
-  return <RemoteSession kit={kit} b={b} s={session} />;
+  if (!session) return <Alert color="info">이미 종료된 세션입니다</Alert>;
+  return <RemoteSession kit={kit} b={b} s={session} here />;
 }

@@ -15,11 +15,16 @@ import {
   ListItem,
   SettingsGroup,
   SettingsRow,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   Text,
   TextInput,
 } from '@develma/ui';
 import {type ReactNode, type Ref, useContext, useEffect, useRef, useState} from 'react';
 import type {Kit, Policy, SettingsData, SyncSettings} from './kit.ts';
+import {ViewTitle} from './lists.tsx';
 import {EditedContext, Part, SavingContext, Title} from './part.tsx';
 import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
 
@@ -91,14 +96,17 @@ function NumberRow({
   );
 }
 
-// Checkboxes for `all`; the value keeps the order of `all`.
+// Checkboxes for `all`; the value keeps the order of `all`. `of`: whose they are, for a screen
+// reader (the title above says it to the eye).
 function Checks({
+  of,
   label,
   all,
   words,
   value,
   onChange,
 }: {
+  of?: string;
   label: string;
   all: string[];
   words: Record<string, string>;
@@ -106,7 +114,14 @@ function Checks({
   onChange: (value: string[]) => void;
 }) {
   return (
-    <Field label={label}>
+    <Field
+      label={
+        <>
+          {of && <span className="pilot-said">{`${of}: `}</span>}
+          {label}
+        </>
+      }
+    >
       <CheckboxGroup
         orientation="horizontal"
         value={value}
@@ -153,14 +168,14 @@ function Domains({
                 <Button
                   size="sm"
                   color="neutral"
-                  aria-label={`${kit.plain(d, 253)} 빼기`}
+                  aria-label={`${kit.plain(d, 253)} 제거`}
                   onClick={() => {
                     onChange(domains.filter((_, j) => j !== i));
                     // The button goes with its line: the focus stays in the group.
                     field.current!.focus();
                   }}
                 >
-                  빼기
+                  제거
                 </Button>
               }
             />
@@ -188,7 +203,7 @@ const both =
   };
 
 // The policy both scopes share: deny, neverSkipConfirm and the four switches.
-function usePolicy(kit: Kit, p: Policy, prefix: string, touch: () => void) {
+function usePolicy(kit: Kit, p: Policy, of: string | undefined, touch: () => void) {
   const [deny, setDeny] = useState(() => own(p.deny, kit.ALL_CLASSES));
   const [never, setNever] = useState(() => own(p.neverSkipConfirm, kit.CONFIRM_CLASSES));
   const [flags, setFlags] = useState(() => kit.POLICY_FLAGS.map(([k]) => k).filter((k) => p[k]));
@@ -196,21 +211,24 @@ function usePolicy(kit: Kit, p: Policy, prefix: string, touch: () => void) {
     fields: (
       <>
         <Checks
-          label={`${prefix}언제나 거부할 명령`}
+          of={of}
+          label="항상 거부할 명령"
           all={kit.ALL_CLASSES}
           words={kit.CLASS_WORD}
           value={deny}
           onChange={both(setDeny, touch)}
         />
         <Checks
-          label={`${prefix}--allow로도 묻기를 건너뛰지 않을 명령`}
+          of={of}
+          label="--allow를 지정해도 물어볼 명령"
           all={kit.CONFIRM_CLASSES}
           words={kit.CLASS_WORD}
           value={never}
           onChange={both(setNever, touch)}
         />
         <Checks
-          label={`${prefix}모든 세션에 거는 제한`}
+          of={of}
+          label="모든 세션에 적용할 제한"
           all={kit.POLICY_FLAGS.map(([k]) => k)}
           words={Object.fromEntries(kit.POLICY_FLAGS)}
           value={flags}
@@ -256,11 +274,11 @@ function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
         setSaving(false);
         if (e && e.code === 'conflict') {
           settle();
-          kit.say('다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
+          kit.say('저장하지 못했습니다. 다른 곳에서 설정을 변경했습니다. 새 값을 확인하고 다시 저장하세요.', true);
           void kit.settingsAgain();
         } else {
           kit.say(
-            `저장하지 못했습니다: ${kit.errorText(e)}${e && e.message ? ` — ${kit.plain(e.message, 200)}` : ''}`,
+            `저장하지 못했습니다. ${kit.errorText(e)}${e && e.message ? ` ${kit.plain(e.message, 200)}` : ''}`,
             true,
           );
         }
@@ -269,29 +287,29 @@ function DeviceRecording({kit, s}: {kit: Kit; s: SettingsData['s']}) {
   return (
     <div className="pilot-part" {...marks}>
       <SettingsGroup title={<Title level={3}>녹화</Title>}>
-        <NumberRow label="보존 일수" value={rec.maxAgeDays} step="1" ref={days} />
-        <NumberRow label="전체 GB" value={rec.maxTotalGb} step="0.1" ref={total} />
-        <NumberRow label="녹화 하나 GB" value={rec.maxPerRecordingGb} step="0.1" ref={each} />
+        <NumberRow label="보존 기간(일)" value={rec.maxAgeDays} step="1" ref={days} />
+        <NumberRow label="전체 용량 한도(GB)" value={rec.maxTotalGb} step="0.1" ref={total} />
+        <NumberRow label="녹화당 용량 한도(GB)" value={rec.maxPerRecordingGb} step="0.1" ref={each} />
       </SettingsGroup>
       <Domains
         kit={kit}
-        label="더할 도메인"
-        add="더하기"
+        label="추가할 도메인"
+        add="추가"
         domains={domains}
         onChange={both(setDomains, touch)}
       />
       <Text as="p" color="muted">
-        도메인을 더하거나 보존 일수·용량을 줄이면 바로 적용됩니다. 도메인을 빼면 그 탭이 다음 페이지로 갈
-        때부터, 녹화 하나 GB는 다음 녹화부터 적용됩니다.
+        도메인을 추가하거나 보존 기간, 전체 용량 한도를 줄이면 바로 적용됩니다. 도메인을 제거하면 탭이 다음 페이지로
+        이동할 때부터, 녹화당 용량 한도는 다음 녹화부터 적용됩니다.
       </Text>
       {s.fileMatches === false && (
         <Alert color="warn">
-          config.toml이 손으로 고쳐져 지금 적용된 값과 다릅니다. 저장하면 이 값이 적용됩니다.
+          config.toml의 값이 현재 적용된 값과 다릅니다. 저장하면 아래 값이 적용됩니다.
         </Alert>
       )}
       <div className="pilot-actions">
         <Button id="save" onClick={save}>
-          저장
+          녹화 설정 저장
         </Button>
       </div>
     </div>
@@ -302,7 +320,7 @@ function LocalPolicy({kit, lp}: {kit: Kit; lp: NonNullable<SettingsData['lp']>})
   const p = lp.policy!;
   const {ref, ready, steady} = useSteady(kit);
   const {marks, touch, settle, setSaving, answered} = useDirty('local');
-  const policy = usePolicy(kit, p, '', touch);
+  const policy = usePolicy(kit, p, undefined, touch);
   const [extras, setExtras] = useState(() => own(p.forbidRecordExtras, kit.EXTRAS));
   const save = () => {
     const sent = kit.settingsVersion('local');
@@ -321,7 +339,7 @@ function LocalPolicy({kit, lp}: {kit: Kit; lp: NonNullable<SettingsData['lp']>})
       .catch((e) => {
         setSaving(false);
         if (e && e.code === 'conflict') settle();
-        kit.saveError(e, '정책');
+        kit.saveError(e, '정책을');
       });
   };
   return (
@@ -331,7 +349,7 @@ function LocalPolicy({kit, lp}: {kit: Kit; lp: NonNullable<SettingsData['lp']>})
         <CardBody className="pilot-fields">
           {policy.fields}
           <Checks
-            label="녹화에 남기지 않을 것"
+            label="녹화에서 제외할 항목"
             all={kit.EXTRAS}
             words={kit.EXTRA_WORD}
             value={extras}
@@ -340,12 +358,12 @@ function LocalPolicy({kit, lp}: {kit: Kit; lp: NonNullable<SettingsData['lp']>})
         </CardBody>
       </Card>
       <Text as="p" color="muted">
-        조이는 바뀜은 열린 세션에 바로, 푸는 바뀜은 열린 세션이 모두 닫힌 뒤 적용됩니다.
+        제한을 강화하면 열린 세션에 바로 적용되고, 완화하면 열린 세션이 모두 닫힌 뒤 적용됩니다.
       </Text>
       <SteadyPart value={steady}>
         <div className="pilot-actions">
           <SteadyButton id="save-local-policy" primary onPress={save}>
-            이 기기 정책 저장
+            정책 저장
           </SteadyButton>
         </div>
       </SteadyPart>
@@ -362,29 +380,32 @@ function DeviceInfo({kit, data: {s, o}}: {kit: Kit; data: SettingsData}) {
         <Title level={3}>저장 공간</Title>
         <DescriptionList>
           <DescriptionItem term="전체">{kit.bytes(st.totalBytes)}</DescriptionItem>
-          <DescriptionItem term="keep">{kit.bytes(st.keptBytes)}</DescriptionItem>
+          <DescriptionItem term="보관">{kit.bytes(st.keptBytes)}</DescriptionItem>
         </DescriptionList>
         <Text as="p" color="muted">
-          지금 정리하려면 터미널에서 pegboard recording prune
+          바로 정리하려면 터미널에서 pegboard recording prune을 실행하세요.
         </Text>
       </section>
       <section className="policy pilot-part">
-        <Title level={3}>기본 정책 (읽기 전용)</Title>
+        <Title level={3}>기본 정책</Title>
         <DescriptionList>
-          {Object.entries(s.classDefaults || {}).map(([c, v]) => (
-            <DescriptionItem key={c} term={kit.classWord(c)}>
-              {kit.word(kit.VERDICT_WORD, v, 20)}
+          {[...new Set(Object.values(s.classDefaults || {}))].map((v) => (
+            <DescriptionItem key={v} term={kit.word(kit.VERDICT_WORD, v, 20)}>
+              {Object.entries(s.classDefaults || {})
+                .filter(([, x]) => x === v)
+                .map(([c]) => kit.classWord(c))
+                .join(', ')}
             </DescriptionItem>
           ))}
         </DescriptionList>
         <Text as="p" color="muted">
-          세션마다의 정책은 세션을 만들 때(CLI, MCP 옵션) 정해집니다.
+          세션마다 다르게 하려면 세션을 만들 때 CLI나 MCP 옵션으로 정하세요.
         </Text>
       </section>
       <section className="daemon pilot-part">
         <Title level={3}>데몬</Title>
         <DescriptionList>
-          <DescriptionItem term="판">{kit.plain(status.version || '-', 40)}</DescriptionItem>
+          <DescriptionItem term="버전">{kit.plain(status.version || '-', 40)}</DescriptionItem>
           <DescriptionItem term="브라우저">{kit.plain(status.chromeVersion || '-', 60)}</DescriptionItem>
           <DescriptionItem term="세션">{kit.plain(status.sessions || 0, 20)}</DescriptionItem>
         </DescriptionList>
@@ -394,8 +415,8 @@ function DeviceInfo({kit, data: {s, o}}: {kit: Kit; data: SettingsData}) {
 }
 
 const SYNC_ABOUT =
-  '계정의 모든 기기와 릴레이에 적용됩니다. 각 머신의 로컬 설정보다 넓어지지 않습니다. ' +
-  '저장하면 Pegboard 확인 창이 뜹니다.';
+  '계정의 모든 기기와 릴레이에 적용됩니다. 각 기기에서 정한 제한은 풀리지 않습니다. ' +
+  '저장하면 Pegboard 확인 창이 열립니다.';
 
 type RelayFields = {profiles: string; max: string; deny: string[]};
 
@@ -417,7 +438,7 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
 
   const {ref, ready, steady} = useSteady(kit);
   const {marks, touch, settle, setSaving, answered} = useDirty('all');
-  const policy = usePolicy(kit, current.policy || {}, '모든 기기: ', touch);
+  const policy = usePolicy(kit, current.policy || {}, '모든 기기', touch);
   const days = useRef<HTMLInputElement>(null);
   const [domains, setDomains] = useState(() => [...(rec.screenOffDomains || [])]);
   const [extras, setExtras] = useState(() => own(rec.forbidRecordExtras, kit.EXTRAS));
@@ -470,16 +491,15 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
         basedOn: kit.settingsVersion('all'),
       })
       .then((r) => {
-        const v = (r as {version?: number} | null)?.version;
         if (answered()) kit.savedAll(r);
         settle();
-        kit.say(`저장했습니다${v != null ? ` (${v}판)` : ''}`);
+        kit.say('저장했습니다');
         void kit.settingsAgain().then(() => setSaving(false));
       })
       .catch((e) => {
         setSaving(false);
         if (e && e.code === 'conflict') settle();
-        kit.saveError(e, '모든 기기 설정', true);
+        kit.saveError(e, '모든 기기 설정을', true);
       });
   };
 
@@ -491,17 +511,13 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
       data-ready={ready ? 'true' : 'false'}
       {...marks}
     >
-      <Title level={2}>모든 기기</Title>
       <Text as="p" color="muted">
-        {SYNC_ABOUT}
-      </Text>
-      <Text as="p" color="muted">
-        {version === null ? '아직 동기화 설정이 없습니다' : `지금 ${version}판`}
+        {`${SYNC_ABOUT} ${version === null ? '저장된 설정이 없습니다.' : `현재 버전 ${version}`}`}
       </Text>
       {got.behind && (
         <Alert color="danger">
-          {`이 기기가 새 판(${kit.plain(got.behind.version, 20)})을 받지 못해 ` +
-            `${kit.clock(got.behind.since)}부터 알던 설정을 쓰고 있습니다`}
+          {`이 기기에서 새 설정(버전 ${kit.plain(got.behind.version, 20)})을 받지 못했습니다. ` +
+            `${kit.clock(got.behind.since)}부터 이전 설정을 사용하고 있습니다.`}
         </Alert>
       )}
       <Title level={3}>정책</Title>
@@ -509,10 +525,11 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
         <CardBody className="pilot-fields">{policy.fields}</CardBody>
       </Card>
       <SettingsGroup title={<Title level={3}>녹화</Title>}>
-        <NumberRow label="보존 일수" description="비우면 없음" value={rec.maxAgeDays} step="1" ref={days} />
+        <NumberRow label="보존 기간(일)" description="비우면 제한 없음" value={rec.maxAgeDays} step="1" ref={days} />
         <div className="pilot-block">
           <Checks
-            label="모든 기기: 녹화에 남기지 않을 것"
+            of="모든 기기"
+            label="녹화에서 제외할 항목"
             all={kit.EXTRAS}
             words={kit.EXTRA_WORD}
             value={extras}
@@ -522,17 +539,17 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
       </SettingsGroup>
       <Domains
         kit={kit}
-        label="모든 기기: 더할 도메인"
-        add="도메인 더하기"
+        label="모든 기기: 추가할 도메인"
+        add="도메인 추가"
         domains={domains}
         onChange={both(setDomains, touch)}
       />
       {ids.map((id) => (
         <SettingsGroup key={id} data-relay={id} title={<Title level={3}>{`릴레이 ${nameOf(id)}`}</Title>}>
-          <SettingsRow label="pegboard 프로필" description="쓸 수 있는 프로필(쉼표, 비우면 상한 그대로)">
+          <SettingsRow label="pegboard 프로필" description="쉼표로 구분합니다. 비우면 제한하지 않습니다.">
             <TextInput value={relays[id]!.profiles} onChange={(e) => put(id, {profiles: e.target.value})} />
           </SettingsRow>
-          <SettingsRow label="세션 수 상한" description="비우면 없음">
+          <SettingsRow label="최대 세션 수" description="비우면 제한 없음">
             <TextInput
               type="number"
               step="1"
@@ -542,7 +559,8 @@ function SyncForm({kit, remote, got}: {kit: Kit; remote: SettingsData['remote'];
           </SettingsRow>
           <div className="pilot-block">
             <Checks
-              label={`${nameOf(id)}: 거부할 명령`}
+              of={nameOf(id)}
+              label="거부할 명령"
               all={kit.ALL_CLASSES}
               words={kit.CLASS_WORD}
               value={relays[id]!.deny}
@@ -604,7 +622,6 @@ function SyncSection({kit, remote, sync}: {kit: Kit; remote: SettingsData['remot
   if ('got' in now) return <SyncForm kit={kit} remote={remote} got={now.got} />;
   return (
     <section className="sync pilot-part" data-scope="all">
-      <Title level={2}>모든 기기</Title>
       <Text as="p" color="muted">
         {SYNC_ABOUT}
       </Text>
@@ -617,7 +634,7 @@ function SyncSection({kit, remote, sync}: {kit: Kit; remote: SettingsData['remot
           setNow(read);
         }}
       >
-        {`모든 기기 설정을 읽지 못했습니다: ${kit.errorWithMessage(now.error)}`}
+        {`모든 기기 설정을 불러오지 못했습니다. ${kit.errorWithMessage(now.error)}`}
       </Unread>
     </section>
   );
@@ -638,7 +655,7 @@ function LocalPolicySection({kit, lp}: {kit: Kit; lp: SettingsData['lp']}) {
           setNow(read);
         }}
       >
-        이 기기의 정책을 읽지 못했습니다
+        이 기기의 정책을 불러오지 못했습니다
       </Unread>
     </section>
   );
@@ -646,10 +663,10 @@ function LocalPolicySection({kit, lp}: {kit: Kit; lp: SettingsData['lp']}) {
 
 export function Settings({kit, data, nth}: {kit: Kit; data: SettingsData; nth: number}) {
   const {s, lp, sync, remote, shown} = data;
-  return (
+  const [scope, setScope] = useState('device');
+  const device = (
     <div className="pilot-settings">
       <section className="settings pilot-part" data-scope="device">
-        <Title level={2}>이 기기</Title>
         <Part read={shown.device} nth={nth}>
           <DeviceRecording kit={kit} s={s} />
         </Part>
@@ -658,9 +675,32 @@ export function Settings({kit, data, nth}: {kit: Kit; data: SettingsData; nth: n
         </Part>
       </section>
       <DeviceInfo kit={kit} data={data} />
-      <Part read={shown.all} nth={nth}>
-        <SyncSection kit={kit} remote={remote} sync={sync} />
-      </Part>
+    </div>
+  );
+  return (
+    <div className="pilot-stack">
+      <ViewTitle>설정</ViewTitle>
+      {sync ? (
+        // Both are kept: what is being edited in the one not shown stays.
+        <Tabs selectedKey={scope} onSelectionChange={(k) => setScope(String(k))}>
+          <TabList aria-label="적용할 범위" className="pilot-tabs">
+            <Tab id="device">이 기기</Tab>
+            <Tab id="all">모든 기기</Tab>
+          </TabList>
+          <TabPanel id="device" shouldForceMount className="pilot-panel">
+            {device}
+          </TabPanel>
+          <TabPanel id="all" shouldForceMount className="pilot-panel">
+            <div className="pilot-settings">
+              <Part read={shown.all} nth={nth}>
+                <SyncSection kit={kit} remote={remote} sync={sync} />
+              </Part>
+            </div>
+          </TabPanel>
+        </Tabs>
+      ) : (
+        device
+      )}
     </div>
   );
 }

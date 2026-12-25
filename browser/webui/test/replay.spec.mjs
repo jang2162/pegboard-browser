@@ -30,24 +30,24 @@ for (const [where, {show, root}] of Object.entries(hosts)) {
       await expect(root(page)).toHaveAttribute('data-tab', tab);
     };
 
-    test('it starts at the first incident and says what the recording holds', async ({page}) => {
+    test('it starts at the first incident and says what the recording holds', async ({page, mode}) => {
       await at(page, 2, 'before');
-      await expect(page.getByRole('heading', {level: 1})).toHaveText('세션 "가격 조사"');
+      await expect(page.getByRole('heading', {level: 1})).toHaveText(mode === 'on' ? '세션 ‘가격 조사’' : '세션 "가격 조사"');
       await expect(page.locator('#summary')).toHaveText(
         /^10:12:00–10:13:00 · 명령 10 · 실패 6 · 거부 1 · 사람 개입 1 · r_aaaaaaaa$/,
       );
       expect(await frameNow(page)).toBe(F(T1, 2));
-      await expect(step(page, 3)).toContainText('fill #pw [redacted] 🔒');
+      await expect(step(page, 3)).toHaveText(mode === 'on' ? /fill #pw \[redacted\]$/ : /fill #pw \[redacted\] 🔒$/);
       await expect(step(page, 4)).toContainText('사람 개입: click (가능성)');
       await expect(list(page).locator('[data-seq]')).toHaveCount(11);
       await expect(list(page).locator('[data-screen="off"]')).toHaveCount(1);
     });
 
     test('the sides, the tabs and what was beside the action', async ({page}) => {
-      await side(page, '직후 ▶').click();
+      await side(page, '동작 후').click();
       await at(page, 2, 'after');
       expect(await frameNow(page)).toBe(F(T1, 20));
-      await expect(page.locator('#frame-info')).toContainText('직후 · click #buy');
+      await expect(page.locator('#frame-info')).toContainText('동작 후 · click #buy');
       const tabs = page.locator('#tabs button');
       // The tab's page after the action is another one.
       await expect(tabs).toHaveText(['1: pay.example', '2: bank.example']);
@@ -57,7 +57,7 @@ for (const [where, {show, root}] of Object.entries(hosts)) {
       await expect(page.locator('#no-frame')).toHaveText('화면 없음');
       await tabs.nth(0).click();
       await at(page, 2, 'after');
-      await page.getByText('네트워크 · 콘솔 (이 동작 전후)').click();
+      await page.getByText('이 동작 전후의 네트워크와 콘솔').click();
       await expect(page.locator('#extra-lines li')).toHaveText([
         '10:12:10 GET https://shop.example/api 200',
         '10:12:11 POST https://shop.example/buy net::ERR_FAILED',
@@ -68,17 +68,17 @@ for (const [where, {show, root}] of Object.entries(hosts)) {
     test('the screens that are not there say why, and a late one says so', async ({page}) => {
       await step(page, 3).click();
       await at(page, 3, 'before', T2);
-      await expect(page.locator('#no-frame')).toHaveText('화면 지워짐');
+      await expect(page.locator('#no-frame')).toHaveText('화면 삭제됨');
       await step(page, 11).click();
       await expect(page.locator('#no-frame')).toHaveText('화면 기록 꺼짐');
       await step(page, 5).click();
-      await side(page, '직후 ▶').click();
-      await expect(page.locator('#frame-info')).toContainText('직후 캡처 없음 · 10:12:45의 화면');
+      await side(page, '동작 후').click();
+      await expect(page.locator('#frame-info')).toContainText('동작 후 화면 없음 · 10:12:45의 화면');
       await expect(page.locator('#frame-info')).toHaveAttribute('data-late', 'true');
     });
 
     test('the arrows step through the actions, also after a button was pressed', async ({page}) => {
-      await side(page, '직후 ▶').click();
+      await side(page, '동작 후').click();
       await page.keyboard.press('ArrowRight');
       await at(page, 3, 'before', T2);
       await page.keyboard.press('ArrowLeft');
@@ -147,7 +147,7 @@ test('the loopback page: a frame that is gone, and a link that ended', async ({p
 
 test('the loopback page of a link that ended says so', async ({page, problems}) => {
   await goTo(page, 'gone');
-  await expect(page.locator('#error')).toContainText('녹화를 열 수 없습니다');
+  await expect(page.locator('#error')).toContainText('녹화를 열지 못했습니다');
   await expect(page.locator('body')).toHaveAttribute('data-ready', 'error');
   problems.splice(0, problems.length, ...problems.filter((p) => !/404/.test(p)));
 });
@@ -191,21 +191,39 @@ test('a visited page goes to its moment, and copies its address as text', async 
   await expect(root).toHaveAttribute('data-seq', '4');
 });
 
-test('keep, and delete in two presses', async ({page}) => {
+test('keep, and delete once asked', async ({page, mode}) => {
   await open(page, '/recordings/r_aaaaaaaa');
   await expect(page.locator('.replay-root')).toHaveAttribute('data-ready', 'true');
   await page.locator('#keep').click();
-  await expect(page.locator('#keep')).toHaveText('★ keep 풀기');
+  await expect(page.locator('#keep')).toHaveText('보관 해제');
   await page.locator('#keep').click();
-  await expect(page.locator('#keep')).toHaveText('☆ keep');
+  await expect(page.locator('#keep')).toHaveText('보관');
   expect(await asked(page, 'recordings.keep')).toEqual([true, false].map((keep) => ({recordingId: 'r_aaaaaaaa', keep})));
   await page.locator('#delete').dblclick();
-  await expect(page.locator('#delete')).toHaveAttribute('data-armed', 'true');
+  if (mode === 'on') await expect(page.getByRole('alertdialog')).toContainText('되돌릴 수 없습니다');
+  else await expect(page.locator('#delete')).toHaveAttribute('data-armed', 'true');
   expect(await asked(page, 'recordings.delete')).toEqual([]);
   await page.waitForTimeout(650);
-  await page.locator('#delete').click();
+  if (mode === 'on') await page.getByRole('alertdialog').getByRole('button', {name: '삭제'}).click();
+  else await page.locator('#delete').click();
   expect(await asked(page, 'recordings.delete')).toEqual([{recordingId: 'r_aaaaaaaa'}]);
   await expect(page).toHaveURL(/\/recordings$/);
+});
+
+test('deleting asks first: no is where the focus starts, and it goes back to the button', async ({page, mode, browserName}) => {
+  test.skip(mode === 'off', 'app.js asks with a second press');
+  await open(page, '/recordings/r_aaaaaaaa');
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-ready', 'true');
+  const ask = page.getByRole('alertdialog', {name: '녹화를 삭제할까요?'});
+  for (const no of [() => page.keyboard.press('Escape'), () => ask.getByRole('button', {name: '취소'}).click()]) {
+    await page.locator('#delete').click();
+    await expect(ask.getByRole('button', {name: '취소'})).toBeFocused();
+    await no();
+    await expect(ask).toHaveCount(0);
+    // (Safari gives a clicked button no focus to go back to.)
+    if (browserName !== 'webkit') await expect(page.locator('#delete')).toBeFocused();
+  }
+  expect(await asked(page, 'recordings.delete')).toEqual([]);
 });
 
 test('a remote recording is read only', async ({page}) => {
@@ -240,7 +258,7 @@ test('a running recording is read again and shows what came', async ({page}) => 
 
 test('a recording that cannot be read says why', async ({page}) => {
   await open(page, '/recordings/r_aaaaaaaa', `(w) => { w.answers['recordings.get'] = {__error: {code: 'not_found'}} }`);
-  await expect(page.locator('body')).toContainText('녹화를 열 수 없습니다: 찾을 수 없습니다');
+  await expect(page.locator('body')).toContainText('녹화를 열지 못했습니다. 찾을 수 없습니다');
 });
 
 test('a recording that cannot be drawn says so', async ({page, mode, problems}) => {
@@ -250,16 +268,16 @@ test('a recording that cannot be drawn says so', async ({page, mode, problems}) 
     m.actions[0].error = {not: 'a text'};
     w.answers['recordings.get'] = () => m;
   }`);
-  await expect(page.locator('#app')).toContainText('화면을 그리지 못했습니다');
+  await expect(page.locator('#app')).toContainText('화면을 표시하지 못했습니다');
   problems.length = 0;
 });
 
 test('the lines beside an action stay open from one to the next', async ({page}) => {
   await goTo(page);
-  await page.getByText('네트워크 · 콘솔 (이 동작 전후)').click();
+  await page.getByText('이 동작 전후의 네트워크와 콘솔').click();
   await expect(page.locator('#extra-lines li').first()).toBeVisible();
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByText('네트워크 · 콘솔 (이 동작 전후)')).toBeHidden();
+  await expect(page.getByText('이 동작 전후의 네트워크와 콘솔')).toBeHidden();
   await page.keyboard.press('ArrowLeft');
   await expect(page.locator('#extra-lines li').first()).toBeVisible();
 });

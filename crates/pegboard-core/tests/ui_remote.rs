@@ -504,7 +504,7 @@ async fn account_changes_need_activation_and_the_native_confirm() {
     assert_eq!(params["kind"], "account");
     assert_eq!(
         params["summary"],
-        "「laptop-2」에게 「office-mac」의 화면 조작 권한을 준다"
+        "「laptop-2」에 「office-mac」의 화면 조작 권한을 추가합니다"
     );
     assert_eq!(params["offerAllowForSession"], false);
     assert!(params.get("browserContextId").is_none());
@@ -525,7 +525,7 @@ async fn account_changes_need_activation_and_the_native_confirm() {
     let q = r.asker.shown.lock().unwrap()[1].request_params();
     assert_eq!(q["kind"], "account");
     assert_eq!(q["details"][0]["label"], "policy.forbidClipboard");
-    assert_eq!(q["details"][0]["value"], "끔 → 켬");
+    assert_eq!(q["details"][0]["value"], "꺼짐 → 켜짐");
     // Read at version 0 (none), now 1: a conflict, before anyone is asked.
     let e = r.page.call("settings.sync.set", set).await.unwrap_err();
     assert_eq!(e.code, "conflict");
@@ -1511,7 +1511,7 @@ async fn account_dialog_names_are_shown_once_and_twins_warned() {
     let q = r.asker.shown.lock().unwrap()[0].request_params();
     assert_eq!(
         q["summary"],
-        "「laptop\\\\2」에게 「office-mac」의 화면 조작 권한을 준다"
+        "「laptop\\\\2」에 「office-mac」의 화면 조작 권한을 추가합니다"
     );
     assert_eq!(
         q["details"][1]["value"],
@@ -1597,18 +1597,21 @@ async fn the_synced_settings_dialog_hides_nothing() {
     assert_eq!(
         lines,
         vec![
-            ("policy.deny".into(), "푼다 · −제거: eval".into()),
-            ("policy.forbidClipboard".into(), "푼다 · 켬 → 끔".into()),
+            ("policy.deny".into(), "제한 완화 · −제거: eval".into()),
+            (
+                "policy.forbidClipboard".into(),
+                "제한 완화 · 켜짐 → 꺼짐".into()
+            ),
             (
                 format!("relays.{OFFICE}.maxSessions"),
-                "푼다 · 2 → 4".into()
+                "제한 완화 · 2 → 4".into()
             ),
             ("policy.deny".into(), "+추가: state".into()),
         ]
     );
     assert_eq!(
         q["summary"],
-        "계정의 모든 기기에 동기화 설정 2판을 적용한다. 그중 3줄은 설정을 푼다"
+        "계정의 모든 기기에 동기화 설정(버전 2)을 적용합니다. 그중 3개 항목은 제한을 완화합니다."
     );
     // More than the dialog shows, or a value too long: refused before anyone is asked.
     let relays: serde_json::Map<String, Value> = (0..41)
@@ -1682,9 +1685,9 @@ async fn the_synced_settings_dialog_hides_nothing() {
     let profiles = |p: Value| json!({ "relays": { OFFICE: { "maxSessions": 4, "profiles": p } } });
     for (n, (p, line)) in [
         (json!(["default"]), "제한 없음 → default"),
-        (json!(["default", "work"]), "푼다 · +추가: work"),
+        (json!(["default", "work"]), "제한 완화 · +추가: work"),
         (json!(["work"]), "−제거: default"),
-        (Value::Null, "푼다 · work → 제한 없음"),
+        (Value::Null, "제한 완화 · work → 제한 없음"),
     ]
     .into_iter()
     .enumerate()

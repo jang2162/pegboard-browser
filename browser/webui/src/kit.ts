@@ -176,7 +176,8 @@ export type Kit = {
   auditLine(event: unknown): string;
   ARMED_MS: number;
   MEMBER_ID: RegExp;
-  LEVELS: string[];
+  /** The levels the devices view gives. */
+  GIVABLE: string[];
   LEVEL_WORD: Record<string, string>;
   LEVEL_DANGER: Record<string, string>;
   EXTRAS: string[];

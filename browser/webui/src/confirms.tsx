@@ -14,7 +14,7 @@ function TimeLeft({kit, expiresAt}: {kit: Kit; expiresAt: string}) {
   }, [kit, expiresAt]);
   return (
     <Text color="muted" className="left">
-      {left === null ? '' : left > 0 ? ` · ${left}초 남음` : ' · 시간 끝'}
+      {left === null ? '' : left > 0 ? ` · ${left}초 남음` : ' · 시간 초과'}
     </Text>
   );
 }
@@ -29,7 +29,7 @@ function ConfirmCard({kit, c}: {kit: Kit; c: Confirmation}) {
         confirmId: c.confirmId,
         answer: a,
       })
-      .then(() => kit.say('답했습니다'))
+      .then(() => kit.say(a === 'deny' ? '거부했습니다' : '허용했습니다'))
       .catch((e) => kit.say(kit.errorText(e), true));
   };
   return (
@@ -41,7 +41,7 @@ function ConfirmCard({kit, c}: {kit: Kit; c: Confirmation}) {
       data-ready={ready ? 'true' : 'false'}
       aria-label={
         (remote ? `원격 ${nameText(remote.relayName, 61)} (${plain(remote.relay, 18)})의 ` : '') +
-        `기다리는 확인, 세션 ${plain(c.sessionId, 64)}`
+        `대기 중인 요청, 세션 ${plain(c.sessionId, 64)}`
       }
     >
       <Card>

@@ -38,7 +38,7 @@ export function Part({
       {shown.lost &&
         wrap(
         <Alert color="warn" live="polite">
-          이 부분은 다른 곳에서 바뀌어 새 값으로 다시 보입니다. 고치던 것은 저장되지 않았습니다.
+          다른 곳에서 변경해 새 값을 표시합니다. 수정하던 내용은 저장하지 않았습니다.
         </Alert>,
         )}
       <EditedContext key={shown.key} value={edited}>

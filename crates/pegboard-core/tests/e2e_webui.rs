@@ -1762,6 +1762,11 @@ async fn texts(c: &CdpConn, s: &str, selector: &str) -> Vec<String> {
     serde_json::from_value(eval(c, s, &js, false).await).unwrap()
 }
 
+/// Whether the page is the React one (`pegboard_react_ui`): it has no `#nav`.
+async fn is_react(c: &CdpConn, s: &str) -> bool {
+    eval(c, s, "!document.getElementById('nav')", false).await == json!(true)
+}
+
 async fn wait_for(c: &CdpConn, s: &str, selector: &str) {
     until(
         c,
@@ -1785,7 +1790,7 @@ async fn now_lists_sessions_and_pending_confirmations() {
     assert!(policy[0].contains("스크립트 실행 허용"), "{policy:?}");
     assert_eq!(
         texts(&c, &s, &format!("{LINKS} a[data-view=\"confirmations\"]")).await,
-        ["확인 (1)"]
+        ["요청 (1)"]
     );
     // The card as the dialog: session and profile first, what is asked in a sentence, the
     // time left counting down; above the sessions.
@@ -1796,7 +1801,7 @@ async fn now_lists_sessions_and_pending_confirmations() {
     );
     assert_eq!(
         texts(&c, &s, "[data-confirm] .sentence").await,
-        ["파일 1개를 https://upload.test 에 올리려 합니다"]
+        ["파일 1개를 https://upload.test에 업로드하려고 합니다"]
     );
     let left = || async {
         let t = texts(&c, &s, "[data-confirm] .left").await;
@@ -1886,7 +1891,7 @@ async fn recordings_filter_and_open() {
         eval(&c, &s, "location.pathname", false).await,
         json!("/recordings")
     );
-    click_named(&c, &s, "#app", "실패만").await;
+    click_named(&c, &s, "#app", "실패").await;
     until(
         &c,
         &s,
@@ -2019,6 +2024,20 @@ async fn keep_and_delete_need_a_click() {
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(d.asked("recordings.keep").is_empty() && d.asked("recordings.delete").is_empty());
+    let react = is_react(&c, &s).await;
+    const ASKS: &str = "[role=\"alertdialog\"]";
+    if react {
+        // That click opened the question; it is answered with no.
+        wait_for(&c, &s, ASKS).await;
+        click_named(&c, &s, ASKS, "취소").await;
+        until(
+            &c,
+            &s,
+            "document.querySelector('[role=\"alertdialog\"]') ? null : 1",
+        )
+        .await;
+        assert!(d.asked("recordings.delete").is_empty());
+    }
     click(&c, &s, "#keep").await;
     for _ in 0..50 {
         if !d.asked("recordings.keep").is_empty() {
@@ -2030,22 +2049,29 @@ async fn keep_and_delete_need_a_click() {
         d.asked("recordings.keep"),
         [json!({ "recordingId": "r_aaaaaaaa", "keep": true })]
     );
-    // Deleting takes two clicks, and a double click is not two.
+    // Deleting takes two clicks (React: the button, then the question's), and a double click is
+    // not two.
     click(&c, &s, "#delete").await;
     click(&c, &s, "#delete").await;
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert!(d.asked("recordings.delete").is_empty());
-    assert_eq!(
-        eval(
-            &c,
-            &s,
-            "document.getElementById('delete').dataset.armed",
-            false
-        )
-        .await,
-        json!("true")
-    );
-    click(&c, &s, "#delete").await;
+    if react {
+        let asks = texts(&c, &s, ASKS).await;
+        assert!(asks[0].contains("되돌릴 수 없습니다"), "{asks:?}");
+        click_named(&c, &s, ASKS, "삭제").await;
+    } else {
+        assert_eq!(
+            eval(
+                &c,
+                &s,
+                "document.getElementById('delete').dataset.armed",
+                false
+            )
+            .await,
+            json!("true")
+        );
+        click(&c, &s, "#delete").await;
+    }
     for _ in 0..50 {
         if !d.asked("recordings.delete").is_empty() {
             break;
@@ -2069,8 +2095,8 @@ async fn settings_round_trip_and_conflict() {
     eval(
         &c,
         &s,
-        "const i = document.querySelector('input[aria-label=\"더할 도메인\"]'); i.value = 'Mail.Test'; \
-         [...document.querySelectorAll('button')].find(b => b.textContent === '더하기').click(); true",
+        "const i = document.querySelector('input[aria-label=\"추가할 도메인\"]'); i.value = 'Mail.Test'; \
+         [...document.querySelectorAll('button')].find(b => b.textContent === '추가').click(); true",
         false,
     )
     .await;
@@ -2645,7 +2671,7 @@ async fn a_view_that_got_no_answer_asks_again() {
         let shown = eval(
             &c,
             &s,
-            "!!document.querySelector('[data-session]') && document.getElementById('status').textContent.startsWith('데몬 연결됨')",
+            "!!document.querySelector('[data-session]') && document.body.dataset.connected === 'true' && (s => !s || s.textContent.startsWith('데몬 연결됨'))(document.getElementById('status'))",
             false,
         )
         .await;
@@ -2781,7 +2807,10 @@ async fn keyboard_and_screen_reader_find_their_way() {
     .await;
     assert_eq!(live["polite"], "polite");
     assert_ne!(live["text"], said, "{live}");
-    assert!(live["text"].as_str().unwrap().starts_with("직전"), "{live}");
+    assert!(
+        live["text"].as_str().unwrap().starts_with("동작 전"),
+        "{live}"
+    );
 }
 
 /// No past decisions: the table says so in a row of its own, not a bare header (3-3 manual
@@ -2804,7 +2833,7 @@ async fn an_empty_history_says_so() {
         &c,
         &s,
         "(() => { const h = document.querySelector('.history'); \
-           if (!h || !h.textContent.includes('아직 지난 결정이 없습니다')) return null; \
+           if (!h || !h.textContent.includes('지난 요청이 없습니다')) return null; \
            const row = h.querySelector('tr.empty td'); \
            const table = h.querySelector('table') || h.closest('table'); \
            return { span: table ? (row ? row.colSpan : null) : 6, \

@@ -1344,10 +1344,10 @@ async fn dialog_shows_every_detail_in_order() {
     cancel(&c, &cid(1)).await.unwrap();
     let e = log.wait("confirm", &cid(1), 5).await;
     let lines = common::DialogLog::lines(&e);
-    assert_eq!(lines[0], "에이전트가 확인을 요청합니다", "{lines:?}");
+    assert_eq!(lines[0], "에이전트가 허용을 요청합니다", "{lines:?}");
     assert_eq!(lines[1], "세션 s_0123abcd · 프로필 PegboardAgent");
     assert_eq!(lines[2], "에이전트가 붙인 세션 이름: «build»");
-    assert_eq!(lines[3], "파일 1개를 https://a.test 에 올리려 합니다");
+    assert_eq!(lines[3], "파일 1개를 https://a.test에 업로드하려고 합니다");
     let rows: Vec<String> = details
         .iter()
         .flat_map(|d| {

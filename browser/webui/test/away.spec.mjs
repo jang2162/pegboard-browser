@@ -38,13 +38,14 @@ for (const [view, path, method, value, words] of [
   ['the devices', '/devices', 'account.members', "fx.fixtures()['account.members']", 'this-mac'],
   ['a remote session', `/remote/r_${'c'.repeat(16)}/s_rmt2abcd`, 'remote.sessions', "fx.fixtures()['remote.sessions']", '재고 확인'],
 ]) {
-  test(`${view}, answered once the daemon went, are not drawn`, async ({page}) => {
+  test(`${view}, answered once the daemon went, are not drawn`, async ({page, mode}) => {
     await open(page, path, `(w, fx) => {${later(method, value)}}`);
     await waits(page, method);
     await thenLet(page, CUT, method);
     await expect(page.locator('#banner')).toBeVisible();
     await expect(page.locator('#app')).toHaveText('');
-    await expect(page.locator('#status')).toHaveText('데몬 연결 없음');
+    if (mode === 'off') await expect(page.locator('#status')).toHaveText('데몬 연결 없음');
+    else await expect(page.locator('body')).toHaveAttribute('data-connected', 'false');
     // It comes back: the view reads again and shows.
     await page.evaluate((m) => {
       delete window.__world.answers[m];

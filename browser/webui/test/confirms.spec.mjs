@@ -95,7 +95,7 @@ test('a card never changes what it says while it waits', async ({page}) => {
   await ready(c);
   await pending(page, `(w, fx) => { w.answers.overview = () => fx.overview([{...fx.cookies("c1"), profile: "other"}]) }`);
   await page.waitForTimeout(250);
-  await expect(c).toContainText('파일 2개를 https://shop.example 에 올리려 합니다');
+  await expect(c).toContainText('파일 2개를 https://shop.example에 업로드하려고 합니다');
   await expect(c).not.toContainText('other');
 });
 
@@ -176,9 +176,9 @@ test('the keyboard answers: Tab from the heading, Enter', async ({page, browserN
   await open(page, '/confirmations', one);
   const c = card(page, 'c1');
   await ready(c);
-  await page.getByRole('link', {name: /지금/}).focus();
+  await page.getByRole('link', {name: /세션/}).focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('h2:focus')).toHaveText('기다리는 확인 1');
+  await expect(page.locator('h2:focus')).toHaveText('대기 중인 요청 1');
   await ready(c);
   await page.keyboard.press('Tab');
   await expect(c.locator('button:focus')).toHaveCount(1);
@@ -253,7 +253,7 @@ test('the time left counts down and ends', async ({page}) => {
   await open(page, '/', '(w, fx) => { w.answers.overview = () => fx.overview([fx.upload("c1", "n", {expiresAt: w.at ??= fx.in_(3)})]) }');
   const left = card(page, 'c1').locator('.left');
   await expect(left).toHaveText(/[123]초 남음/);
-  await expect(left).toHaveText(' · 시간 끝', {timeout: 6000});
+  await expect(left).toHaveText(' · 시간 초과', {timeout: 6000});
 });
 
 test('nothing is shown while the tab is captured, and the lock starts again after', async ({page}) => {

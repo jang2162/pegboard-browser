@@ -18,13 +18,13 @@ test('the members and their levels, and buttons only where this machine may ask'
   await expect(change(member(page, ME), 'remove')).toHaveCount(0);
   await expect(change(member(page, LAPTOP), 'remove')).toHaveCount(1);
   await expect(change(grant(page, ME), 'ungrant')).toHaveCount(2);
-  await expect(page.locator('section.presence')).toContainText('서버가 본 것');
+  await expect(page.locator('section.presence')).toContainText('서버가 알려 준 상태');
   await expect(page.locator('#app')).toContainText('pegboard approve <코드>');
 });
 
 test('without manage nothing but its own levels can be given up', async ({page}) => {
   await open(page, '/devices', `(w, fx) => { const a = fx.fixtures()['account.members']; a.manages = []; w.answers['account.members'] = a }`);
-  await expect(page.getByText('관리(manage) 권한이 있어야 합니다')).toBeVisible();
+  await expect(page.getByText('관리(manage) 권한이 필요합니다')).toBeVisible();
   for (const what of ['rename-open', 'remove', 'grant']) await expect(change(page, what)).toHaveCount(0);
   await expect(change(page, 'ungrant')).toHaveCount(2);
   await expect(page.locator('button[data-audit]')).toHaveCount(0);
@@ -32,7 +32,7 @@ test('without manage nothing but its own levels can be given up', async ({page})
 
 test('without an account it says how to come in', async ({page}) => {
   await open(page, '/devices', `(w) => { w.answers['account.members'] = {__error: {code: 'no_account'}} }`);
-  await expect(page.locator('#app')).toContainText('이 기기는 Pegboard 계정에 없습니다');
+  await expect(page.locator('#app')).toContainText('이 기기는 Pegboard 계정에 연결되어 있지 않습니다');
   await expect(page.locator('#app')).toContainText('pegboard login');
 });
 
@@ -53,27 +53,46 @@ for (const [what, row, method, params] of [
     await ready(row(page));
     await b.click();
     expect(await asked(page, method)).toEqual([params]);
-    await expect(page.getByRole('status')).toHaveText('바꿨습니다');
+    await expect(page.getByRole('status')).toHaveText('변경했습니다');
   });
 }
+
+test('a level that nothing uses is not given, and one held already can be taken', async ({page}) => {
+  await open(page, '/devices', `(w, fx) => {
+    const a = fx.fixtures()['account.members'];
+    a.grants.push({relay: fx.OFFICE, device: a.members[1].id, levels: ['use', 'credential.provide']});
+    w.answers['account.members'] = a;
+  }`);
+  const given = page.locator('[data-device] option');
+  await expect(given.filter({hasText: '화면 조작'}).first()).toBeAttached();
+  await expect(given.filter({hasText: '로그인 정보'})).toHaveCount(0);
+  const row = grant(page, LAPTOP);
+  const held = row.locator('[data-level="credential.provide"]');
+  await expect(held).toContainText('로그인 정보 제공');
+  await ready(row);
+  await held.getByRole('button').click();
+  expect(await asked(page, 'account.ungrant')).toEqual([
+    {relay: OFFICE, device: LAPTOP, levels: ['credential.provide']},
+  ]);
+});
 
 test('a level that acts as a person says so, and is what is given', async ({page}) => {
   await open(page, '/devices');
   const row = grant(page, LAPTOP);
   const give = change(row, 'grant');
   await expect(row.locator('p.warn')).toBeHidden();
-  await row.locator('select').selectOption('credential.provide');
-  await expect(row.locator('p.warn')).toContainText('릴레이 머신');
+  await row.locator('select').selectOption('screen.input');
+  await expect(row.locator('p.warn')).toContainText('릴레이의 브라우저');
   await expect(give).toHaveAttribute('data-danger', 'true');
   // The view is not read again over the level that was picked.
   const before = await reads(page);
   await again(page);
   await page.waitForTimeout(400);
   expect(await reads(page)).toBe(before);
-  await expect(row.locator('select')).toHaveValue('credential.provide');
+  await expect(row.locator('select')).toHaveValue('screen.input');
   await ready(row);
   await give.click();
-  expect(await asked(page, 'account.grant')).toEqual([{relay: OFFICE, device: LAPTOP, levels: ['credential.provide']}]);
+  expect(await asked(page, 'account.grant')).toEqual([{relay: OFFICE, device: LAPTOP, levels: ['screen.input']}]);
 });
 
 test('removing takes two presses, and the row holds still between them', async ({page}) => {
@@ -118,7 +137,7 @@ test('a name is changed, and what is typed is not read over', async ({page}) => 
   expect(await reads(page)).toBe(before);
   await ready(row);
   await change(row, 'rename').click();
-  await expect(page.getByRole('status')).toHaveText('이름은 1~64자입니다');
+  await expect(page.getByRole('status')).toHaveText('이름을 1~64자로 입력하세요');
   await field.fill('laptop-2');
   // (The notice moved the row, which is seen within 100 ms.)
   await page.waitForTimeout(250);
@@ -152,7 +171,7 @@ test('the dialog’s no is said as no', async ({page}) => {
   await open(page, '/devices', `(w) => { w.answers['account.ungrant'] = {__error: {code: 'denied'}} }`);
   await ready(grant(page, ME));
   await change(grant(page, ME), 'ungrant').first().click();
-  await expect(page.getByRole('status')).toHaveText('바꾸지 않았습니다(확인 창에서 취소)');
+  await expect(page.getByRole('status')).toHaveText('확인 창에서 취소해 변경하지 않았습니다');
 });
 
 test('names, the server’s words and the audit stay text', async ({page}) => {
@@ -173,17 +192,18 @@ test('names, the server’s words and the audit stay text', async ({page}) => {
   await expect(page.locator('body')).not.toContainText('\u202e');
 });
 
-test('a change that ends after the person left does not draw another view again', async ({page}) => {
+test('a change that ends after the person left does not draw another view again', async ({page, mode}) => {
   await open(page, '/devices', `(w) => { w.answers['account.ungrant'] = () => new Promise((ok) => (w.release = () => ok({}))) }`);
   await ready(grant(page, ME));
   await change(grant(page, ME), 'ungrant').first().click();
-  await page.getByRole('link', {name: '기록'}).click();
+  await page.getByRole('link', {name: '녹화'}).click();
   await page.locator('[data-recording]').click();
   await expect(page.locator('.replay-root')).toHaveAttribute('data-ready', 'true');
   await page.locator('#delete').click();
   await page.evaluate(() => window.__world.release());
   await page.waitForTimeout(300);
-  await expect(page.locator('#delete')).toHaveAttribute('data-armed', 'true');
+  if (mode === 'on') await expect(page.getByRole('alertdialog')).toBeVisible();
+  else await expect(page.locator('#delete')).toHaveAttribute('data-armed', 'true');
   expect(await asked(page, 'recordings.get')).toHaveLength(1);
 });
 
@@ -217,5 +237,5 @@ test('a name that was changed slowly is not said to be lost', async ({page}) => 
   await change(row, 'rename').click();
   await expect(row.locator('.name')).toHaveText('slow');
   await expect(row.locator('input')).toHaveCount(0);
-  await expect(page.locator('body')).not.toContainText('저장되지 않았습니다');
+  await expect(page.locator('body')).not.toContainText('저장하지 않았습니다');
 });

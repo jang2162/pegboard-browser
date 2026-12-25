@@ -29,7 +29,7 @@ namespace pegboard {
 
 // The notice that the daemon will not be started again (design B16): a small
 // window of the browser's own over the person's most recently active normal
-// window, "Pegboard 에이전트 데몬이 멈췄습니다" with 다시 시작 (restart) and
+// window, "Pegboard 에이전트 데몬이 종료되었습니다" with 다시 시작 (restart) and
 // 닫기 (close). Like the confirmation dialog, it is a child window shown
 // inactive (not window-modal: on macOS that is a sheet, which takes the key
 // window), so it takes no keyboard focus and does not activate the app; the

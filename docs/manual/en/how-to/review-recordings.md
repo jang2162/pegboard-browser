@@ -48,7 +48,7 @@ pegboard recording delete <recording-id>
 pegboard recording prune --dry-run
 ```
 
-A kept recording is never deleted by these rules, and its size does not count.
+A kept recording is never deleted by these rules, and its size does not count. In `chrome://pegboard`, **보관** and **보관 해제** on a recording are `keep` and `unkeep`.
 
 ## Save files a session made
 

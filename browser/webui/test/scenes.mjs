@@ -72,8 +72,8 @@ const SCENES = {
   'recordings-empty': {path: '/recordings', setup: `w.answers['recordings.list'] = {recordings: [], totalBytes: 0, keptBytes: 0};`},
   'recordings-error': {path: '/recordings', setup: `w.answers['recordings.list'] = ${err('timeout')};`},
   'recordings-loading': {path: '/recordings', setup: `w.hold.add('recordings.list');`},
-  'recordings-filtered': {path: '/recordings', act: (p) => p.getByText('실패만', {exact: true}).click()},
-  'recordings-kept': {path: '/recordings', act: (p) => p.getByText('keep만', {exact: true}).click()},
+  'recordings-filtered': {path: '/recordings', act: (p) => p.getByText('실패', {exact: true}).click()},
+  'recordings-kept': {path: '/recordings', act: (p) => p.getByText('보관', {exact: true}).click()},
   'recordings-remote': {path: '/recordings', act: async (p) => {
     const b = p.locator(`button[data-browser="${OFFICE}"]`);
     if (await b.count()) await b.click();
@@ -96,7 +96,7 @@ const SCENES = {
   'remote-session-gone': {path: `/remote/${OFFICE}/s_gone2345`},
   'remote-session-error': remote(`w.answers['remote.sessions'] = ${err('offline')};`),
   'recording-detail': {path: DETAIL, dark: true, mobile: true},
-  'recording-detail-after': {path: DETAIL, act: (p) => p.getByRole('button', {name: '직후 ▶'}).click()},
+  'recording-detail-after': {path: DETAIL, act: (p) => p.getByRole('button', {name: '동작 후'}).click()},
   'recording-detail-capped': detail(`m.manifest.screen = 'capped';`),
   'recording-detail-empty': detail(`m.actions = []; m.views = []; m.incidents = []; m.visits = [];`),
   'recording-detail-error': {path: DETAIL, setup: `w.answers['recordings.get'] = ${err('not_found')};`},
@@ -108,7 +108,7 @@ const SCENES = {
   'recording-detail-running': detail(`m.manifest.endedAt = null;`),
   'recording-detail-screen-off': {path: DETAIL, act: (p) => p.locator('[aria-label="동작 목록"] [data-seq="11"]').click()},
   'recording-detail-visits': {path: DETAIL, act: at('.visits')},
-  'recording-extras': {path: DETAIL, act: (p) => p.getByText('네트워크 · 콘솔 (이 동작 전후)').click()},
+  'recording-extras': {path: DETAIL, act: (p) => p.getByText('이 동작 전후의 네트워크와 콘솔').click()},
   'recording-mark-list': {path: DETAIL, act: (p) => p.locator('#timeline .mark.more').click()},
   'recording-delete-armed': {path: DETAIL, act: (p) => p.locator('#delete').click()},
   'replay-page': {path: '/replay/ok/', dark: true, mobile: true},
@@ -124,7 +124,7 @@ const SCENES = {
     {ts: '2026-12-22T01:00:00Z', event: 'session.open', via: 'relay', deviceName: 'laptop', method: 'open', outcome: 'ok', sessionId: 's_rmt2abcd'},
     {ts: '2026-12-22T01:05:00Z', event: 'confirm', deviceName: 'laptop', outcome: 'approved', confirmId: 'c3'}]};`, act: press('button[data-audit]')},
   'devices-audit-empty': {path: '/devices', setup: `w.answers['account.audit'] = {events: []};`, act: press('button[data-audit]')},
-  'devices-grant-danger': {path: '/devices', act: (p) => p.locator('[data-device] select').last().selectOption('credential.provide')},
+  'devices-grant-danger': {path: '/devices', act: (p) => p.locator('[data-device] select').last().selectOption('screen.input')},
   'devices-remove-armed': {path: '/devices', act: press('button[data-change="remove"]')},
   'devices-rename': {path: '/devices', act: press('button[data-change="rename-open"]')},
   'devices-waiting': {path: '/devices', setup: `w.hold.add('account.ungrant');`, act: press('button[data-change="ungrant"]')},

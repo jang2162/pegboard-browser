@@ -40,7 +40,7 @@ browser/scripts/package-dev.sh <src> ~/Applications/Pegboard.app   # pegboard와
 - `package-dev.sh`는 이 저장소의 `pegboard`를 배포용으로 빌드해 `Contents/Helpers/pegboard`에, agent-browser를 `Contents/Helpers/agent-browser`에 넣는다. Rust만 고쳤으면 Chromium을 다시 빌드하지 않고 이것만 다시 돌린다.
 - 켜기: Dock이나 Finder, `open -a Pegboard`, 또는 `pegboard browser start`(앱이 `/Applications`나 `~/Applications`에 있으면 기본이 포크다. 「브라우저 고르기」). 브라우저 데이터는 `~/Library/Application Support/Pegboard`, pegboard 데이터는 `.../Pegboard Agent`에 있다.
 - 앱이 켜지면 데몬(`pegboard daemon --cdp-pipe`)이 따라 뜬다. CLI와 MCP는 순정 모드와 똑같이 쓴다. CLI는 앱 안의 `Contents/Helpers/pegboard`를 쓰거나 같은 판으로 빌드한 것을 쓴다(데몬과 판이 다르면 세션 만들기가 거부될 수 있다).
-- 데몬이 죽으면 앱이 1초 뒤 다시 띄운다. 1분 안에 3번까지이고, 넘으면 다시 띄우지 않고 사람 창에 알림 "Pegboard 에이전트 데몬이 멈췄습니다"를 띄운다(초점을 가져가지 않는다). **다시 시작**을 누르면 횟수를 비우고 데몬을 띄운다. 닫기를 누르면 브라우저를 다시 켤 때까지 데몬 없이 간다. 다른 데몬(순정 모드 데몬 등)이 이미 같은 홈을 쥐고 있으면 앱의 데몬은 종료 코드 4로 끝나고 다시 띄우지 않는다.
+- 데몬이 죽으면 앱이 1초 뒤 다시 띄운다. 1분 안에 3번까지이고, 넘으면 다시 띄우지 않고 사람 창에 알림 "Pegboard 에이전트 데몬이 종료되었습니다"를 띄운다(초점을 가져가지 않는다). **다시 시작**을 누르면 횟수를 비우고 데몬을 띄운다. 닫기를 누르면 브라우저를 다시 켤 때까지 데몬 없이 간다. 다른 데몬(순정 모드 데몬 등)이 이미 같은 홈을 쥐고 있으면 앱의 데몬은 종료 코드 4로 끝나고 다시 띄우지 않는다.
 - 새 데몬은 시작할 때 에이전트 프로필에 남은 탭을 닫고 이전 세션의 녹화를 마감한다. 세션은 이어지지 않으므로 에이전트는 세션을 다시 만든다.
 - 브라우저를 끄면(Cmd-Q, `pegboard browser stop`) 데몬은 파이프가 끝난 것을 보고 세션을 정리한 뒤 끝난다. 5초 안에 끝나지 않으면 브라우저가 `SIGTERM`을, 다시 3초 뒤 `SIGKILL`을 보낸다.
 - 에이전트 프로필은 디렉터리 이름이 `PegboardAgent` 또는 `PegboardAgent-`로 시작하는 프로필이다. 그 밖의 모든 프로필(사람이 더 만든 프로필 포함)은 사람 것이고, 브라우저의 `Pegboard` 도메인이 그 컨텍스트와 탭을 거부한다.

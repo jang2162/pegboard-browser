@@ -19,6 +19,7 @@ import {
   Segment,
   SegmentedControl,
   Spinner,
+  SystemIcon,
   Table,
   TableBody,
   TableHeader,
@@ -47,11 +48,21 @@ export function ViewTitle({children}: {children: ReactNode}) {
   );
 }
 
+/** What goes back to the view above. */
+export function Back({to, onClick}: {to: string; onClick: () => void}) {
+  return (
+    <Button color="neutral" onClick={onClick}>
+      <SystemIcon name="chevronLeft" />
+      {to}
+    </Button>
+  );
+}
+
 export function Loading() {
   return (
     <div className="pilot-loading">
       <Spinner size="sm" />
-      <Text color="muted">읽는 중…</Text>
+      <Text color="muted">불러오는 중…</Text>
     </div>
   );
 }
@@ -118,11 +129,11 @@ function SessionCard({
 export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
   return (
     <>
-      <ViewTitle>{`열린 세션 ${sessions.length}`}</ViewTitle>
+      <ViewTitle>{sessions.length ? `열린 세션 ${sessions.length}` : '열린 세션'}</ViewTitle>
       {!sessions.length && (
         <Card>
           <EmptyState size="sm" title="열린 세션이 없습니다">
-            에이전트가 세션을 만들면 여기에 보입니다.
+            에이전트가 세션을 만들면 표시됩니다.
           </EmptyState>
         </Card>
       )}
@@ -153,7 +164,7 @@ export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
             onClick={() =>
               kit
                 .request('sessions.close', {sessionId: s.id})
-                .then(() => kit.say('세션을 닫았습니다'))
+                .then(() => kit.say(''))
                 .catch((e) => kit.say(kit.errorText(e), true))
             }
           >
@@ -166,7 +177,7 @@ export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
 }
 
 /** One remote session's card (also in its own view). */
-export function RemoteSession({kit, b, s}: {kit: Kit; b: RemoteGroup['b']; s: Session}) {
+export function RemoteSession({kit, b, s, here}: {kit: Kit; b: RemoteGroup['b']; s: Session; here?: boolean}) {
   const relay = String(b.browser);
   const levels = b.levels || [];
   const recording = String(s.recordingId || '');
@@ -183,9 +194,9 @@ export function RemoteSession({kit, b, s}: {kit: Kit; b: RemoteGroup['b']; s: Se
           녹화 보기
         </Button>
       )}
-      {kit.SESSION_ID.test(String(s.id)) && (
+      {!here && kit.SESSION_ID.test(String(s.id)) && (
         <Button color="neutral" onClick={() => kit.go('remote', null, relay, String(s.id))}>
-          {levels.includes('screen.view') ? '화면 보기' : '자세히'}
+          {levels.includes('screen.view') ? '화면 보기' : '상세 보기'}
         </Button>
       )}
     </SessionCard>
@@ -203,20 +214,20 @@ export function RemoteGroups({kit, groups, error}: {kit: Kit; groups: RemoteGrou
   }
   return keyed(groups, (g) => g.b.browser).map(([key, {b, got}]) => (
     <section key={key} className="remote-group" data-remote={String(b.browser)}>
-      <ViewTitle>{`원격 · ${kit.plain(b.name, 61)}${got.sessions ? ` ${got.sessions.length}` : ''}`}</ViewTitle>
+      <ViewTitle>{`원격 · ${kit.plain(b.name, 61)}${got.sessions?.length ? ` ${got.sessions.length}` : ''}`}</ViewTitle>
       <Text as="p" color="muted">
         {kit.presenceLine(b)}
       </Text>
       {got.error ? (
         <Alert color="danger" className="error">
-          {`읽지 못했습니다: ${kit.errorWithMessage(got.error)}`}
+          {`불러오지 못했습니다. ${kit.errorWithMessage(got.error)}`}
         </Alert>
       ) : (
         keyed(got.sessions!, (s) => s.id).map(([key, s]) => <RemoteSession key={key} kit={kit} b={b} s={s} />)
       )}
       {got.sessions && !got.sessions.length && (
         <Text as="p" color="muted">
-          이 기기가 연 원격 세션이 없습니다
+          이 기기에서 연 원격 세션이 없습니다
         </Text>
       )}
     </section>
@@ -227,23 +238,23 @@ export function RemoteGroups({kit, groups, error}: {kit: Kit; groups: RemoteGrou
 export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision[]; error?: string}) {
   return (
     <>
-      <ViewTitle>지난 결정</ViewTitle>
+      <ViewTitle>지난 요청</ViewTitle>
       {error ? (
         <Failed text={error} again={() => void kit.again()} />
       ) : !decisions ? (
         <Loading />
       ) : !decisions.length ? (
         <Card className="history">
-          <EmptyState size="sm" title="아직 지난 결정이 없습니다" />
+          <EmptyState size="sm" title="지난 요청이 없습니다" />
         </Card>
       ) : (
-        <Table aria-label="지난 결정" narrow="stack" className="history">
+        <Table aria-label="지난 요청" narrow="stack" className="history">
           <TableHeader>
-            <Column isRowHeader>시각</Column>
+            <Column isRowHeader>시간</Column>
             <Column>세션</Column>
             <Column>명령</Column>
             <Column>결과</Column>
-            <Column>누가</Column>
+            <Column>답한 곳</Column>
             <Column>녹화</Column>
           </TableHeader>
           <TableBody>
@@ -256,7 +267,7 @@ export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision
                 <Cell>{d.by ? kit.word(kit.BY_WORD, d.by, 20) : '-'}</Cell>
                 <Cell label="">
                   <Button size="sm" color="neutral" onClick={() => kit.go('recordings', d.recordingId)}>
-                    녹화로
+                    녹화 보기
                   </Button>
                 </Cell>
               </Row>
@@ -270,8 +281,8 @@ export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision
 
 const FILTERS = [
   ['all', '전체'],
-  ['failed', '실패만'],
-  ['kept', 'keep만'],
+  ['failed', '실패'],
+  ['kept', '보관'],
 ];
 
 export type RecordingsData = {
@@ -316,10 +327,10 @@ export function Recordings({
   const shown = recordings.filter(
     (r) => !q || `${r.sessionName} ${r.sessionId} ${r.recordingId}`.toLowerCase().includes(q),
   );
-  const where = browser === 'local' ? '' : ` (원격 ${browsers.find(([b]) => b === browser)?.[1]}, 원격에 남음)`;
+  const where = browser === 'local' ? '' : ` · ${browsers.find(([b]) => b === browser)?.[1]}에 저장됨`;
   return (
     <>
-      <ViewTitle>기록</ViewTitle>
+      <ViewTitle>녹화</ViewTitle>
       <div className="pilot-tools">
         {browsers.length > 1 && (
           <Field label="브라우저">
@@ -332,7 +343,7 @@ export function Recordings({
             </NativeSelect>
           </Field>
         )}
-        <SegmentedControl aria-label="거르기" value={filter} onChange={(f) => choose({filter: String(f)})}>
+        <SegmentedControl aria-label="필터" value={filter} onChange={(f) => choose({filter: String(f)})}>
           {FILTERS.map(([f, w]) => (
             <Segment key={f} value={f!}>
               {w}
@@ -342,8 +353,8 @@ export function Recordings({
         <SearchInput
           ref={field}
           className="pilot-search"
-          aria-label="세션 이름·ID로 거르기"
-          placeholder="세션 이름·ID로 거르기"
+          aria-label="세션 이름 또는 ID 검색"
+          placeholder="세션 이름 또는 ID 검색"
           defaultValue={data.text}
           onInput={(e) => search(e.currentTarget.value)}
           onClear={() => {
@@ -363,8 +374,8 @@ export function Recordings({
             wrap
             className="recordings"
             emptyState={
-              <EmptyState size="sm" title="녹화 없음">
-                {q || filter !== 'all' ? '거르기를 바꾸면 더 보일 수 있습니다.' : undefined}
+              <EmptyState size="sm" title="녹화가 없습니다">
+                {q || filter !== 'all' ? '검색어나 필터를 바꿔 보세요.' : undefined}
               </EmptyState>
             }
           >
@@ -388,16 +399,23 @@ export function Recordings({
                       action={
                         <span className="pilot-badges">
                           {r.running && <Badge color="info">진행 중</Badge>}
-                          {r.keep && <Badge color="primary">keep</Badge>}
+                          {r.keep && <Badge color="primary">보관</Badge>}
                         </span>
                       }
                     >
                       {/* What the daemon counted, then the name an agent gave, on a line of its own: it
                           may pose as the counts otherwise. */}
                       <span className="pilot-line">
-                        {`명령 ${kit.plain(r.commands, 12)} · 실패 ${kit.plain(r.failed, 12)}` +
-                          ` · 거부 ${kit.plain(r.denied, 12)} · 사람 개입 ${kit.plain(r.human, 12)}` +
-                          ` · ${kit.word(kit.SCREEN_WORD, r.screen, 20)} · ${kit.bytes(r.totalBytes)}`}
+                        {[
+                          `명령 ${kit.plain(r.commands, 12)}`,
+                          !!r.failed && `실패 ${kit.plain(r.failed, 12)}`,
+                          !!r.denied && `거부 ${kit.plain(r.denied, 12)}`,
+                          !!r.human && `사람 개입 ${kit.plain(r.human, 12)}`,
+                          r.screen !== 'recorded' && kit.word(kit.SCREEN_WORD, r.screen, 20),
+                          kit.bytes(r.totalBytes),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </span>
                       <span className="pilot-line name">{`에이전트가 붙인 이름: «${kit.plain(r.sessionName, 40)}»`}</span>
                     </ListItem>
@@ -409,7 +427,7 @@ export function Recordings({
       )}
       {!reading && !error && (
         <Text as="p" color="muted">
-          {`저장 공간 ${kit.bytes(data.totalBytes)} (keep ${kit.bytes(data.keptBytes)})${where}`}
+          {`저장 공간 ${kit.bytes(data.totalBytes)}${data.keptBytes ? ` (보관 ${kit.bytes(data.keptBytes)})` : ''}${where}`}
         </Text>
       )}
     </>

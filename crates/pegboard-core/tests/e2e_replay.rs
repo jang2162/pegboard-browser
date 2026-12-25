@@ -363,7 +363,7 @@ fn replay_page_starts_at_the_first_incident() {
         )
         .await;
         assert!(
-            error.as_str().unwrap().contains("녹화를 열 수 없습니다"),
+            error.as_str().unwrap().contains("녹화를 열지 못했습니다"),
             "{error}"
         );
         conn.navigate(&session, "about:blank").await.unwrap();
@@ -533,7 +533,7 @@ fn replay_page_marks_screen_off_missing_and_pruned() {
         .await;
         assert_eq!(
             until(conn, &session, NO_FRAME).await,
-            json!(["capped", "화면 기록 멈춤(녹화 하나 1GB)"])
+            json!(["capped", "화면 기록 중지(용량 한도)"])
         );
 
         // A recording whose screen was pruned: every frame is gone.
@@ -551,14 +551,14 @@ fn replay_page_marks_screen_off_missing_and_pruned() {
         open_page(conn, &session, &pruned).await;
         assert_eq!(
             until(conn, &session, NO_FRAME).await,
-            json!(["pruned", "화면 지워짐"])
+            json!(["pruned", "화면 삭제됨"])
         );
         let summary = conn
             .evaluate(&session, "document.getElementById('summary').textContent")
             .await
             .unwrap();
         assert!(
-            summary.as_str().unwrap().contains("화면 지워짐"),
+            summary.as_str().unwrap().contains("화면 삭제됨"),
             "{summary}"
         );
         conn.navigate(&session, "about:blank").await.unwrap();
@@ -717,7 +717,7 @@ fn replay_page_follows_tabs_keys_extras_and_same_time_rules() {
         )
         .await;
         shows(conn, &session, &t1(1)).await;
-        // Arrow right: seq 1, the fill, with its lock.
+        // Arrow right: seq 1, the fill, with its lock (React: none).
         key(conn, &session, "ArrowRight").await;
         shows(conn, &session, &t1(1)).await;
         let line = conn
@@ -727,7 +727,12 @@ fn replay_page_follows_tabs_keys_extras_and_same_time_rules() {
             )
             .await
             .unwrap();
-        assert_eq!(line, json!("fill @e1 [redacted] 🔒"));
+        let lock = if cfg!(feature = "react-replay") {
+            ""
+        } else {
+            " 🔒"
+        };
+        assert_eq!(line, json!(format!("fill @e1 [redacted]{lock}")));
         // Arrow right: seq 2 at :03 in T1, which navigated at :03 after its :01 frame. A
         // navigation at the action's own moment has not reached the screen yet (3-3, was
         // "missing"): the :01 frame.
@@ -941,8 +946,14 @@ fn incident_marks_never_overlap() {
         }
         // The three of one second are all there, each its own mark.
         let texts: Vec<&str> = marks.iter().map(|m| m[0].as_str().unwrap()).collect();
-        for sign in ["⛔", "👤"] {
-            assert!(texts.contains(&sign), "{texts:?}");
+        for kind in ["denied", "human"] {
+            let of = boxes(
+                conn,
+                &session,
+                &format!("#timeline .mark[data-kind=\"{kind}\"]"),
+            )
+            .await;
+            assert!(!of.is_empty(), "{kind}: {texts:?}");
         }
         // Rows ran out for the ten: a "+n" mark holds the rest, and opens their list.
         let more = boxes(conn, &session, "#timeline .mark.more").await;
@@ -951,7 +962,9 @@ fn incident_marks_never_overlap() {
             .iter()
             .map(|m| m[0].as_str().unwrap()[1..].parse::<usize>().unwrap())
             .sum();
-        let shown = texts.iter().filter(|t| **t == "✗").count();
+        let shown = boxes(conn, &session, "#timeline .mark[data-kind=\"failed\"]")
+            .await
+            .len();
         assert_eq!(held + shown, 11, "{texts:?}");
         click(conn, &session, "#timeline .mark.more").await;
         let items = until(
@@ -1173,7 +1186,7 @@ fn leaving_an_off_page_shows_a_late_after() {
             .await
             .unwrap();
         assert!(
-            info[0].as_str().unwrap().contains("직후 캡처 없음 · ")
+            info[0].as_str().unwrap().contains("동작 후 화면 없음 · ")
                 && info[0].as_str().unwrap().contains("의 화면"),
             "{info}"
         );

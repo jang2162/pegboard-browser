@@ -6,6 +6,8 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 
 - New Pegboard logo in the app icons and web pages. `chrome://pegboard` takes its colours from the logo.
 - `chrome://pegboard`: a request's buttons, and the other buttons that are locked for a second, take only a press that began after they were unlocked.
+- Clearer Korean wording in `chrome://pegboard`, the replay page, Pegboard's own windows and menus. The views are now called 세션, 녹화 and 요청, and a kept recording is 보관.
+- `chrome://pegboard`: the devices view no longer offers the `credential.provide` level, which nothing uses yet. A level already given still shows and can be removed.
 - Self-hosted server: `docker compose up` always builds the image from the current checkout.
 
 ## 156.0.8078.157-pb.5 (canary) - 2026-12-17

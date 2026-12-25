@@ -38,10 +38,10 @@ namespace {
 
 using ui::mojom::DialogButton;
 
-constexpr char16_t kTitle[] = u"Pegboard 에이전트 데몬이 멈췄습니다";
+constexpr char16_t kTitle[] = u"Pegboard 에이전트 데몬이 종료되었습니다";
 constexpr char16_t kBody[] =
-    u"데몬이 1분 안에 네 번 끝나서 다시 띄우지 않습니다. 에이전트 기능을 다시 "
-    u"쓰려면 다시 시작하세요.";
+    u"1분 안에 네 번 종료되어 자동으로 다시 시작하지 않습니다. 에이전트 "
+    u"기능을 사용하려면 다시 시작하세요.";
 constexpr char16_t kRestartLabel[] = u"다시 시작";
 constexpr char16_t kCloseLabel[] = u"닫기";
 

@@ -147,8 +147,8 @@ SetDialog::SetDialog(Kind kind, Profile* profile, const BookmarkNode* set)
     const std::u16string name = node ? node->GetTitle() : std::u16string();
     const size_t count = node ? CountUrls(node) : 0;
     message_ = body->AddChildView(std::make_unique<views::Label>(
-        u"‘" + name + u"’ 세트를 삭제합니다. 안의 북마크 " +
-        base::NumberToString16(count) + u"개는 어떻게 할까요?"));
+        u"‘" + name + u"’ 세트를 삭제할까요? 북마크 " +
+        base::NumberToString16(count) + u"개를 어떻게 할지 선택하세요."));
     message_->SetMultiLine(true);
     message_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     d->SetButtonLabel(ui::mojom::DialogButton::kOk, s::kDeleteMoveToOther);
@@ -176,7 +176,8 @@ SetDialog::SetDialog(Kind kind, Profile* profile, const BookmarkNode* set)
     }
     error_ = body->AddChildView(std::make_unique<views::Label>());
     error_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    d->SetButtonLabel(ui::mojom::DialogButton::kOk, s::kOk);
+    d->SetButtonLabel(ui::mojom::DialogButton::kOk,
+                      kind_ == Kind::kNew ? s::kCreate : s::kRename);
     d->SetButtonLabel(ui::mojom::DialogButton::kCancel, s::kCancel);
     d->SetInitiallyFocusedView(name_);
     UpdateName();

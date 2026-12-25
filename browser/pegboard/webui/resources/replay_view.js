@@ -12,8 +12,8 @@
 // ---- words ----
 
 const NO_SCREEN = {
-  pruned: '화면 지워짐',
-  capped: '화면 기록 멈춤(녹화 하나 1GB)',
+  pruned: '화면 삭제됨',
+  capped: '화면 기록 중지(용량 한도)',
   off: '화면 기록 꺼짐',
   missing: '화면 없음',
 };
@@ -100,7 +100,7 @@ function build() {
   screen.id = 'screen';
   const img = el('img');
   img.id = 'frame';
-  img.alt = '그 시점의 화면';
+  img.alt = '이 시점의 화면';
   img.hidden = true;
   const noFrame = el('p');
   noFrame.id = 'no-frame';
@@ -116,23 +116,23 @@ function build() {
   tabs.setAttribute('aria-label', '탭');
   const sides = el('div');
   sides.id = 'sides';
-  const before = button(null, '◀ 직전');
+  const before = button(null, '동작 전');
   before.id = 'before';
-  const after = button(null, '직후 ▶');
+  const after = button(null, '동작 후');
   after.id = 'after';
   sides.append(before, after);
   controls.append(tabs, sides);
   const timeline = el('div');
   timeline.id = 'timeline';
   timeline.setAttribute('role', 'group');
-  timeline.setAttribute('aria-label', '시간축');
+  timeline.setAttribute('aria-label', '타임라인');
   const markList = el('ol');
   markList.id = 'mark-list';
   markList.hidden = true;
-  markList.setAttribute('aria-label', '묶인 동작');
+  markList.setAttribute('aria-label', '겹친 동작');
   const extras = el('details');
   extras.id = 'extras';
-  const extrasSummary = el('summary', null, '네트워크 · 콘솔 (이 동작 전후)');
+  const extrasSummary = el('summary', null, '이 동작 전후의 네트워크와 콘솔');
   const extraLines = el('ol');
   extraLines.id = 'extra-lines';
   extras.append(extrasSummary, extraLines);
@@ -260,7 +260,7 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
       });
       list.append(li);
     });
-    if (state.actions.length === 0) list.append(el('li', null, '동작 없음'));
+    if (state.actions.length === 0) list.append(el('li', null, '동작이 없습니다'));
   }
 
   function markTitle(a) {
@@ -378,7 +378,7 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
       group.mark.textContent = '+' + group.indexes.length;
       group.mark.dataset.seqs = group.indexes.map((n) => state.actions[n].seq).join(' ');
       group.mark.title = group.indexes.map((n) => markTitle(state.actions[n])).join('\n');
-      group.mark.setAttribute('aria-label', '동작 ' + group.indexes.length + '개 묶음: ' +
+      group.mark.setAttribute('aria-label', '동작 ' + group.indexes.length + '개: ' +
                                                 group.indexes.map((n) => markTitle(state.actions[n])).join(', '));
     }
     line.style.height = 34 + (rows - 1) * ROW_HEIGHT + 'px';
@@ -487,8 +487,8 @@ export default function ReplayView({ root, loadModel, frameUrl, checkAlive, onMo
     } else {
       showNoFrame(screen.kind);
     }
-    const info = [state.side === 'before' ? '직전' : '직후', describe(a)];
-    if (screen.late) info.push('직후 캡처 없음 · ' + clock(screen.ts) + '의 화면');
+    const info = [state.side === 'before' ? '동작 전' : '동작 후', describe(a)];
+    if (screen.late) info.push('동작 후 화면 없음 · ' + clock(screen.ts) + '의 화면');
     else if (screen.ts) info.push(clock(screen.ts));
     if (screen.url) info.push(screen.url);
     ui.info.textContent = info.join(' · ');

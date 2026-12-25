@@ -5,8 +5,8 @@
 // It draws what the model says (the daemon judges which screen goes with which action and tab:
 // model.rs `views`) and makes no judgment of its own. Everything comes from the recording's own
 // files (addresses, error texts, what a person did) and goes in as text.
-import {Accordion, AccordionItem, Heading, List, ListItem, Text, ToggleButton} from '@develma/ui';
-import {type Ref, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {Accordion, AccordionItem, Heading, List, ListItem, SystemIcon, Text, ToggleButton} from '@develma/ui';
+import {type ReactNode, type Ref, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
 
 export type Action = {
   seq: number;
@@ -53,12 +53,28 @@ type Side = 'before' | 'after';
 // ---- words ----
 
 const NO_SCREEN: Record<string, string> = {
-  pruned: '화면 지워짐',
-  capped: '화면 기록 멈춤(녹화 하나 1GB)',
+  pruned: '화면 삭제됨',
+  capped: '화면 기록 중지(용량 한도)',
   off: '화면 기록 꺼짐',
   missing: '화면 없음',
 };
-const SIGN: Record<string, string> = {failed: '✗', denied: '⛔', human: '👤', ok: '✓'};
+// An action that went as it should has no sign.
+const SIGN: Record<string, ReactNode> = {
+  failed: <SystemIcon name="close" />,
+  // (Not in @develma/ui: lucide's "ban" and "user-round".)
+  denied: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M4.9 4.9l14.2 14.2" />
+    </svg>
+  ),
+  human: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="8" r="5" />
+      <path d="M20 21a8 8 0 0 0-16 0" />
+    </svg>
+  ),
+};
 const KIND_WORD: Record<string, string> = {failed: '실패', denied: '거부'};
 
 // Only names the frame routes take are ever asked for.
@@ -96,8 +112,8 @@ function commandLine(a: Action): string {
 
 function describe(a: Action): string {
   if (a.kind === 'human') return `사람 개입: ${a.what || ''}${a.certain === false ? ' (가능성)' : ''}`;
-  // A typed value the log did not keep is shown as it was logged, with a lock.
-  return commandLine(a) + (a.redacted ? ' 🔒' : '');
+  // A typed value the log did not keep is shown as it was logged ([redacted]).
+  return commandLine(a);
 }
 
 const listOf = <T,>(x: T[] | null | undefined): T[] => (Array.isArray(x) ? x : []);
@@ -113,10 +129,10 @@ export function ReplayHead({model}: {model: Model | null}) {
     const parts = [
       `${clock(m.startedAt)}–${m.endedAt ? clock(m.endedAt) : '진행 중'}`,
       `명령 ${listOf(model.actions).filter((a) => a.kind !== 'human').length}`,
-      `실패 ${count('failed')}`,
-      `거부 ${count('denied')}`,
-      `사람 개입 ${count('human')}`,
     ];
+    for (const [word, kind] of [['실패', 'failed'], ['거부', 'denied'], ['사람 개입', 'human']] as const) {
+      if (count(kind)) parts.push(`${word} ${count(kind)}`);
+    }
     if (m.screen === 'pruned' || m.screen === 'capped') parts.push(NO_SCREEN[m.screen]!);
     if (m.screen === 'none') parts.push('화면 기록 없음');
     parts.push(m.recordingId || '');
@@ -125,7 +141,7 @@ export function ReplayHead({model}: {model: Model | null}) {
   return (
     <div className="pilot-stack">
       <Heading level={1} size="sm" className="pilot-title">
-        {model ? `세션 "${m.sessionName || m.sessionId || ''}"` : '녹화'}
+        {model ? `세션 ‘${m.sessionName || m.sessionId || ''}’` : '녹화'}
       </Heading>
       {summary && (
         <Text as="p" id="summary" color="muted">
@@ -218,12 +234,12 @@ const Mark = memo(function Mark({
       data-seq={at.more ? undefined : seqs[0]}
       data-seqs={at.more ? seqs.join(' ') : undefined}
       title={titles.join('\n')}
-      aria-label={at.more ? `동작 ${titles.length}개 묶음: ${titles.join(', ')}` : titles[0]}
+      aria-label={at.more ? `동작 ${titles.length}개: ${titles.join(', ')}` : titles[0]}
       aria-current={current ? 'true' : 'false'}
       style={{left: `${at.left}%`, top: `${-9 + at.row * ROW_HEIGHT}px`}}
       onClick={() => onClick(at)}
     >
-      {at.more ? `+${at.indexes.length}` : at.kind === 'ok' ? '' : SIGN[at.kind]}
+      {at.more ? `+${at.indexes.length}` : SIGN[at.kind]}
     </button>
   );
 });
@@ -259,18 +275,18 @@ function Timeline({model, actions, kinds, index, onMark}: {
   const listed = open && marks.includes(open) ? open.indexes : [];
   return (
     <>
-      <div id="timeline" ref={line} role="group" aria-label="시간축" style={{height: `${34 + (rows - 1) * ROW_HEIGHT}px`}}>
+      <div id="timeline" ref={line} role="group" aria-label="타임라인" style={{height: `${34 + (rows - 1) * ROW_HEIGHT}px`}}>
         {marks.map((at, n) => (
           <Mark key={n} at={at} actions={actions} kinds={kinds} current={at.indexes.includes(index)} onClick={click} />
         ))}
       </div>
       <div id="mark-list" hidden={!listed.length}>
-        <List aria-label="묶인 동작" size="sm" wrap>
+        <List aria-label="겹친 동작" size="sm" wrap>
           {listed.map((i) => (
             <ListItem
               key={i}
               data-seq={String(actions[i]!.seq)}
-              title={`${SIGN[kinds[i]!]} ${markTitle(actions[i]!, kinds[i]!)}`}
+              title={markTitle(actions[i]!, kinds[i]!)}
               onClick={() => {
                 setOpen(null);
                 onMark(i);
@@ -326,7 +342,7 @@ const Step = memo(function Step({a, i, kind, off, current, onSelect}: {
               <>
                 {' '}
                 <span className="off-sign" title={NO_SCREEN.off} role="img" aria-label={NO_SCREEN.off}>
-                  📷
+                  <SystemIcon name="eyeOff" />
                 </span>
               </>
             )}
@@ -444,8 +460,8 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
 
   const info: string[] = [];
   if (action) {
-    info.push(at.side === 'before' ? '직전' : '직후', describe(action));
-    if (screen.late) info.push(`직후 캡처 없음 · ${clock(screen.ts)}의 화면`);
+    info.push(at.side === 'before' ? '동작 전' : '동작 후', describe(action));
+    if (screen.late) info.push(`동작 후 화면 없음 · ${clock(screen.ts)}의 화면`);
     else if (screen.ts) info.push(clock(screen.ts));
     if (screen.url) info.push(screen.url);
   }
@@ -502,7 +518,7 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
           <div id="screen">
             <img
               id="frame"
-              alt="그 시점의 화면"
+              alt="이 시점의 화면"
               hidden={!frame}
               src={frame ? frameUrl(frame) : undefined}
               data-name={frame ?? undefined}
@@ -532,15 +548,15 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
                 );
               })}
             </div>
-            <div id="sides" role="group" aria-label="동작의 앞뒤">
+            <div id="sides" role="group" aria-label="동작 전후">
               <span id="before">
                 <ToggleButton size="sm" isSelected={at.side === 'before'} onChange={() => change({side: 'before'})}>
-                  ◀ 직전
+                  동작 전
                 </ToggleButton>
               </span>
               <span id="after">
                 <ToggleButton size="sm" isSelected={at.side === 'after'} onChange={() => change({side: 'after'})}>
-                  직후 ▶
+                  동작 후
                 </ToggleButton>
               </span>
             </div>
@@ -549,7 +565,7 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
           {/* It stays open from one action to the next. */}
           <div hidden={!lines.length}>
             <Accordion>
-              <AccordionItem title="네트워크 · 콘솔 (이 동작 전후)">
+              <AccordionItem title="이 동작 전후의 네트워크와 콘솔">
                 <ol id="extra-lines">
                   {lines.map(([kind, text], i) => (
                     <li key={i} data-kind={kind}>
@@ -569,7 +585,7 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
           <Heading level={2} size="title">
             동작 목록
           </Heading>
-          <List className="actions-list" size="sm" wrap emptyState="동작 없음">
+          <List className="actions-list" size="sm" wrap emptyState="동작이 없습니다">
             {actions.length
               ? actions.map((a, i) => {
                   const tv = a.targetId ? views[i]?.tabs?.[a.targetId] : undefined;

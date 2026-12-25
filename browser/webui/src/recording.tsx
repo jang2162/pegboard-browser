@@ -1,12 +1,12 @@
 // One recording of the built-in page: its replay (replay.tsx), keep and delete, and the pages
 // visited. A remote browser's is read only: it stays there.
-import {Badge, Button, Card, EmptyState, Heading, List, ListItem, Text} from '@develma/ui';
+import {Badge, Button, Card, ConfirmDialog, EmptyState, Heading, List, ListItem, Text} from '@develma/ui';
 import {useEffect, useRef, useState} from 'react';
 import type {Kit} from './kit.ts';
-import {Failed, Loading} from './lists.tsx';
+import {Back, Failed, Loading} from './lists.tsx';
 import {type Model, type ReplayHandle, ReplayHead, ReplayView} from './replay.tsx';
 
-const BY: Record<string, string> = {command: '명령', human: '사람 개입', other: '그 밖'};
+const BY: Record<string, string> = {command: '명령', human: '사람 개입', other: '기타'};
 
 // The visited pages. An address is text, never a link: it would open with the person's cookies.
 function Visits({kit, model, near}: {kit: Kit; model: Model; near: (ts: string) => void}) {
@@ -33,7 +33,7 @@ function Visits({kit, model, near}: {kit: Kit; model: Model; near: (ts: string) 
                     action={
                       <span
                         className="copy"
-                        title={same ? undefined : '보이지 않는 글자가 들어 있거나 너무 길어 복사하지 않습니다'}
+                        title={same ? undefined : '보이지 않는 문자가 있거나 너무 길어 복사할 수 없습니다'}
                       >
                         <Button
                           size="sm"
@@ -65,28 +65,8 @@ function Visits({kit, model, near}: {kit: Kit; model: Model; near: (ts: string) 
 function Changes({kit, id, model}: {kit: Kit; id: string; model: Model | null}) {
   // What was just asked for, until the recording is read again.
   const [kept, setKept] = useState<{of: Model | null; keep: boolean} | null>(null);
-  const [armed, setArmed] = useState(false);
-  const armedAt = useRef(0);
+  const [asking, setAsking] = useState(false);
   const keep = kept?.of === model && kept ? kept.keep : !!model?.manifest?.keep;
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), kit.ARMED_MS);
-    return () => clearTimeout(t);
-  }, [armed, kit]);
-  // Two clicks: the first arms the button for 5 s, the second (not part of a double click) deletes.
-  const remove = () => {
-    const now = performance.now();
-    if (!armed) {
-      armedAt.current = now;
-      setArmed(true);
-    } else if (now - armedAt.current >= 600) {
-      setArmed(false);
-      kit
-        .request('recordings.delete', {recordingId: id})
-        .then(() => kit.go('recordings'))
-        .catch((e) => kit.say(kit.errorText(e), true));
-    }
-  };
   return (
     <>
       <Button
@@ -100,11 +80,21 @@ function Changes({kit, id, model}: {kit: Kit; id: string; model: Model | null}) 
             .catch((e) => kit.say(kit.errorText(e), true))
         }
       >
-        {keep ? '★ keep 풀기' : '☆ keep'}
+        {keep ? '보관 해제' : '보관'}
       </Button>
-      <Button id="delete" color="danger" data-armed={armed ? 'true' : 'false'} onClick={remove}>
-        {armed ? '정말 삭제 (한 번 더 누르기)' : '삭제'}
+      <Button id="delete" color="danger" onClick={() => setAsking(true)}>
+        삭제
       </Button>
+      <ConfirmDialog
+        isOpen={asking}
+        onOpenChange={setAsking}
+        tone="danger"
+        title="녹화를 삭제할까요?"
+        description="화면과 동작 기록이 모두 삭제되며 되돌릴 수 없습니다."
+        confirmLabel="삭제"
+        errorMessage={(e) => `삭제하지 못했습니다. ${kit.errorText(e)}`}
+        onConfirm={() => kit.request('recordings.delete', {recordingId: id}).then(() => kit.go('recordings'))}
+      />
     </>
   );
 }
@@ -147,14 +137,12 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
   return (
     <>
       <div className="pilot-actions detail-head">
-        <Button color="neutral" onClick={() => kit.go('recordings')}>
-          ← 기록
-        </Button>
+        <Back to="녹화" onClick={() => kit.go('recordings')} />
         {local ? (
           <Changes kit={kit} id={id} model={model} />
         ) : (
           <Text color="muted" className="pilot-beside">
-            {`원격 녹화 (${kit.plain(browser, 18)}) · 원격에 남고 이 기기에 저장하지 않습니다`}
+            {`원격 녹화 (${kit.plain(browser, 18)}) · 이 기기에는 저장하지 않습니다`}
           </Text>
         )}
         {running && (
@@ -165,7 +153,7 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
       </div>
       <ReplayHead model={model} />
       {!model && !error && <Loading />}
-      {!!error && <Failed text={`녹화를 열 수 없습니다: ${kit.errorText(error)}`} again={() => void kit.again()} />}
+      {!!error && <Failed text={`녹화를 열지 못했습니다. ${kit.errorText(error)}`} again={() => void kit.again()} />}
       <div className="replay-root" ref={setRoot} data-running={model ? String(running) : undefined}>
         {model && root && (
           <ReplayView

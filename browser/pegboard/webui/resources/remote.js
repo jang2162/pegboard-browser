@@ -15,9 +15,9 @@ export const SESSION_ID = /^s_[a-z2-7]{8}$/;
 
 // What the server said of a relay, said as its word (S18: "서버가 본 상태").
 export function presenceLine(page, b) {
-  const online = b.online === true ? '접속' : b.online === false ? '끊김' : '알 수 없음';
-  const version = b.version == null ? '' : ' · 판 ' + page.plain(b.version, 40);
-  return '서버가 본 상태: ' + online + version;
+  const online = b.online === true ? '연결됨' : b.online === false ? '연결 끊김' : '알 수 없음';
+  const version = b.version == null ? '' : ' · 버전 ' + page.plain(b.version, 40);
+  return '서버가 알려 준 상태: ' + online + version;
 }
 
 function remoteSessionCard(page, b, s) {
@@ -47,7 +47,7 @@ function remoteSessionCard(page, b, s) {
   }
   if (SESSION_ID.test(String(s.id))) {
     // With screen.view the session's view shows its live screen (task 10b).
-    const word = levels.includes('screen.view') ? '화면 보기' : '자세히';
+    const word = levels.includes('screen.view') ? '화면 보기' : '상세 보기';
     actions.append(button(word, () => page.go('remote', null, relay, String(s.id))));
   }
   card.append(actions);
@@ -88,9 +88,9 @@ export function remoteGroups(page, groups) {
     group.append(el('h2', null, '원격 · ' + plain(b.name, 61) + count),
                  el('p', 'muted', presenceLine(page, b)));
     if (got.error) {
-      group.append(el('p', 'error', '읽지 못했습니다: ' + page.errorWithMessage(got.error)));
+      group.append(el('p', 'error', '불러오지 못했습니다. ' + page.errorWithMessage(got.error)));
     } else if (!got.sessions.length) {
-      group.append(el('p', 'muted', '이 기기가 연 원격 세션이 없습니다'));
+      group.append(el('p', 'muted', '이 기기에서 연 원격 세션이 없습니다'));
     } else {
       for (const s of got.sessions) group.append(remoteSessionCard(page, b, s));
     }
@@ -142,7 +142,7 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
   try {
     const remote = await page.loadRemote();
     if (page.routeSeq !== seq) return;
-    const back = button('← 지금', () => page.go('now'));
+    const back = button('← 세션', () => page.go('now'));
     const b = (remote.browsers || []).find((x) => String(x.browser) === relay);
     if (remote.noAccount || !b) {
       dropLive(page);
@@ -150,7 +150,7 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
         page.showRemote(main, null, {sessionId});
         return;
       }
-      main.replaceChildren(back, el('p', 'muted', '이 릴레이는 계정에 없습니다'));
+      main.replaceChildren(back, el('p', 'muted', '이 계정에 없는 릴레이입니다'));
       return;
     }
     const got = await sessionsOf(page, b);
@@ -162,7 +162,7 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
         page.showRemote(main, null, {b, sessionId, error: got.error});
         return;
       }
-      main.replaceChildren(back, head, el('p', 'error', '읽지 못했습니다: ' + page.errorWithMessage(got.error)));
+      main.replaceChildren(back, head, el('p', 'error', '불러오지 못했습니다. ' + page.errorWithMessage(got.error)));
       return;
     }
     const s = got.sessions.find((x) => String(x.id) === sessionId);
@@ -173,7 +173,7 @@ export async function renderRemoteSession(page, main, relay, sessionId) {
       return;
     }
     place(main, [back, head, el('p', 'muted', presenceLine(page, b))], live,
-          [s ? remoteSessionCard(page, b, s) : el('p', 'muted', '이 세션은 끝났거나 없습니다')]);
+          [s ? remoteSessionCard(page, b, s) : el('p', 'muted', '이미 종료된 세션입니다')]);
   } catch (e) {
     page.failed(main, e, seq);
   }

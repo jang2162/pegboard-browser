@@ -104,7 +104,7 @@ Find the symptom, its cause and what to do. This page is for anyone for whom som
 
 ## The daemon
 
-### "Pegboard 에이전트 데몬이 멈췄습니다" appears
+### "Pegboard 에이전트 데몬이 종료되었습니다" appears
 
 **Cause:** The daemon stopped several times within a minute, so the browser no longer restarts it.
 

@@ -11,6 +11,7 @@ The English word and its Korean translation in the README and the manual. Use th
 | class | 분류 | A kind of command the policy allows, asks about or denies |
 | request | 요청 | A question to you before an upload or a cookie or storage write |
 | recording | 녹화 | The record of one session |
+| keep, unkeep | 보관, 보관 해제 | Taking a recording out of the automatic deletion, and putting it back |
 | action log | 동작 기록 | The part of a recording that lists commands and results |
 | screen | 화면 | The part of a recording that keeps pictures of the tabs |
 | daemon | 데몬 | The background process that runs sessions |

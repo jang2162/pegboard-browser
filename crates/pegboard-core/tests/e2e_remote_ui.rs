@@ -355,6 +355,22 @@ async fn texts(c: &CdpConn, s: &str, selector: &str) -> Vec<String> {
     serde_json::from_value(eval(c, s, &js, false).await).unwrap()
 }
 
+/// Whether the page is the React one (`pegboard_react_ui`): it has no `#nav`.
+async fn is_react(c: &CdpConn, s: &str) -> bool {
+    eval(c, s, "!document.getElementById('nav')", false).await == json!(true)
+}
+
+/// Shows the settings of `scope` ("device" or "all"): the React page has a tab for each.
+async fn show_scope(c: &CdpConn, s: &str, scope: &str) {
+    if !is_react(c, s).await {
+        return;
+    }
+    let tab = format!("[role=\"tab\"][data-key=\"{scope}\"]");
+    wait_for(c, s, &tab).await;
+    click(c, s, &tab).await;
+    wait_for(c, s, &format!("{tab}[aria-selected=\"true\"]")).await;
+}
+
 async fn wait_for(c: &CdpConn, s: &str, selector: &str) {
     until(
         c,
@@ -733,7 +749,7 @@ async fn the_view_shown_is_the_addresses() {
     until(
         &c,
         &s,
-        &format!("({heads}).startsWith('기다리는 확인') || null"),
+        &format!("({heads}).startsWith('대기 중인 요청') || null"),
     )
     .await;
     // Slow: the confirmations view is not left up under /devices.
@@ -742,7 +758,7 @@ async fn the_view_shown_is_the_addresses() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     let shown = eval(&c, &s, heads, false).await;
     assert!(
-        !shown.as_str().unwrap().contains("기다리는 확인"),
+        !shown.as_str().unwrap().contains("대기 중인 요청"),
         "{shown}"
     );
     // Late failure: left for /confirmations, its error does not come over it.
@@ -754,7 +770,7 @@ async fn the_view_shown_is_the_addresses() {
     until(
         &c,
         &s,
-        &format!("({heads}).startsWith('기다리는 확인') || null"),
+        &format!("({heads}).startsWith('대기 중인 요청') || null"),
     )
     .await;
     tokio::time::sleep(Duration::from_millis(1800)).await;
@@ -767,7 +783,7 @@ async fn the_view_shown_is_the_addresses() {
     .await;
     assert_eq!(got["errors"], json!([]), "{got}");
     assert!(
-        got["heads"].as_str().unwrap().starts_with("기다리는 확인"),
+        got["heads"].as_str().unwrap().starts_with("대기 중인 요청"),
         "{got}"
     );
 }
@@ -904,7 +920,7 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     let done = log.wait("confirm", &id, 10).await;
     let lines = common::DialogLog::lines(&done);
     assert_eq!(
-        lines[0], "원격 머신의 에이전트가 확인을 요청합니다",
+        lines[0], "원격 기기의 에이전트가 허용을 요청합니다",
         "{lines:?}"
     );
     assert_eq!(lines[1], format!("원격: home-mac ({HOME})"), "{lines:?}");
@@ -929,8 +945,8 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
     // The account kind, in the daemon's words (names in 「」, the warning when two members
     // share a name).
     let id = "4c".repeat(16);
-    let summary = "「laptop-2」에게 「office-mac」의 원격 화면 조작 권한을 준다";
-    let twins = "같은 이름의 구성원이 또 있다: 「laptop-2」. ID로 확인한다";
+    let summary = "「laptop-2」에 「office-mac」의 화면 조작 권한을 추가합니다";
+    let twins = "이름이 같은 기기나 릴레이가 있습니다: 「laptop-2」. ID를 확인하세요.";
     owner
         .send(
             "Pegboard.requestConfirmation",
@@ -944,17 +960,17 @@ async fn remote_confirmation_shows_a_remote_header_and_answers() {
         .unwrap();
     let done = log.wait("confirm", &id, 10).await;
     let lines = common::DialogLog::lines(&done);
-    assert_eq!(lines[0], "Pegboard 계정 바꾸기");
+    assert_eq!(lines[0], "Pegboard 계정 변경");
     assert_eq!(lines[1], summary);
     // Each quoted name is isolated from the sentence (a right-to-left name cannot reorder it).
     assert_eq!(
         done["lines"][1],
-        "「\u{2068}laptop-2\u{2069}」에게 「\u{2068}office-mac\u{2069}」의 원격 화면 조작 권한을 준다"
+        "「\u{2068}laptop-2\u{2069}」에 「\u{2068}office-mac\u{2069}」의 화면 조작 권한을 추가합니다"
     );
     assert!(lines.contains(&twins.to_string()), "{lines:?}");
     assert!(
         done["lines"].as_array().unwrap().contains(&json!(
-            "같은 이름의 구성원이 또 있다: 「\u{2068}laptop-2\u{2069}」. ID로 확인한다"
+            "이름이 같은 기기나 릴레이가 있습니다: 「\u{2068}laptop-2\u{2069}」. ID를 확인하세요."
         )),
         "{done}"
     );
@@ -1232,7 +1248,7 @@ async fn devices_view_shows_the_verified_log_not_presence_names() {
     );
     assert!(!names.iter().any(|n| n.contains("server-said")));
     let presence = texts(&c, &s, "section.presence").await;
-    assert!(presence[0].contains("서버가 본 것"), "{presence:?}");
+    assert!(presence[0].contains("서버가 알려 준 상태"), "{presence:?}");
     assert!(presence[0].contains("server-said"), "{presence:?}");
     // Grant buttons on office (manage) only.
     let grants = texts(&c, &s, "button[data-change=\"grant\"]").await;
@@ -1258,7 +1274,7 @@ async fn devices_view_shows_the_verified_log_not_presence_names() {
     .is_empty());
     assert_eq!(
         texts(&c, &s, "button[data-audit]").await,
-        ["감사 보기: office n"]
+        ["감사 기록 보기: office n"]
     );
     let body = eval(&c, &s, "document.getElementById('app').textContent", false).await;
     assert!(
@@ -1291,9 +1307,10 @@ async fn settings_scopes_this_device_and_all_devices() {
     wait_for(&c, &s, "[data-scope=\"device\"] #save").await;
     wait_for(&c, &s, "[data-scope=\"device\"] #save-local-policy").await;
     let all = texts(&c, &s, "[data-scope=\"all\"]").await;
-    assert!(all[0].contains("지금 3판"), "{all:?}");
-    assert!(all[0].contains("새 판(4)"), "{all:?}");
+    assert!(all[0].contains("현재 버전 3"), "{all:?}");
+    assert!(all[0].contains("새 설정(버전 4)"), "{all:?}");
     // Save all devices, once it holds still.
+    show_scope(&c, &s, "all").await;
     wait_for(&c, &s, "section.sync[data-ready=\"true\"]").await;
     click(&c, &s, "#save-sync").await;
     let sent = d.wait_asked("settings.sync.set").await;
@@ -1303,6 +1320,7 @@ async fn settings_scopes_this_device_and_all_devices() {
     assert_eq!(sent[0]["settings"].get("version"), None);
     // This device's policy. (The sync save draws the view again: a click on the part that was
     // there, or on a still dim button, sends nothing; click again once the new part is still.)
+    show_scope(&c, &s, "device").await;
     let mut sent = Vec::new();
     for _ in 0..10 {
         wait_for(&c, &s, "section.local-policy[data-ready=\"true\"]").await;
@@ -1332,6 +1350,7 @@ async fn settings_scopes_this_device_and_all_devices() {
     .await;
     assert_eq!(stale["err"]["code"], "conflict", "{stale}");
     // Too much at once: the daemon's message and how to go on (save in parts).
+    show_scope(&c, &s, "all").await;
     wait_for(&c, &s, "section.sync[data-ready=\"true\"]").await;
     eval(
         &c,
@@ -2035,8 +2054,8 @@ async fn every_change_button_is_dim_after_a_render() {
         json!(false)
     );
     let said = texts(&c, &s, &warn).await;
-    assert!(said[0].contains("계정에서 빠지고"), "{said:?}");
-    assert!(said[0].contains("세대"), "{said:?}");
+    assert!(said[0].contains("계정에서 제거되고"), "{said:?}");
+    assert!(said[0].contains("계정 키가 교체됩니다"), "{said:?}");
     assert!(said[0].contains("되돌릴 수 없습니다"), "{said:?}");
     tokio::time::sleep(Duration::from_millis(5600)).await;
     assert_eq!(
@@ -2167,14 +2186,17 @@ async fn every_change_button_is_dim_after_a_render() {
 
     // The two saves of the settings view.
     visit(&c, &s, "/settings").await;
-    for (button, part, method) in [
-        ("#save-sync", "section.sync", "settings.sync.set"),
+    for (scope, button, part, method) in [
+        ("all", "#save-sync", "section.sync", "settings.sync.set"),
         (
+            "device",
             "#save-local-policy",
             "section.local-policy",
             "policy.local.set",
         ),
     ] {
+        wait_for(&c, &s, button).await;
+        show_scope(&c, &s, scope).await;
         wait_for(&c, &s, &format!("{part}[data-ready=\"true\"] {button}")).await;
         rendered_again(&c, &s, &owner, "settings", button).await;
         click(&c, &s, button).await;
@@ -2198,9 +2220,10 @@ async fn dangerous_levels_say_what_they_give() {
     let cell = format!("[data-relay=\"{OFFICE}\"][data-device=\"{LAPTOP}\"]");
     wait_for(&c, &s, &format!("{cell} select")).await;
     let words = texts(&c, &s, &format!("{cell} option")).await;
-    assert!(words.contains(&"원격 화면 조작".to_string()), "{words:?}");
+    assert!(words.contains(&"화면 조작".to_string()), "{words:?}");
+    // Nothing uses credential.provide yet: it is not offered.
     assert!(
-        words.contains(&"로그인 정보 제공(비밀번호·패스키)".to_string()),
+        !words.iter().any(|w| w.contains("로그인 정보")),
         "{words:?}"
     );
     let pick = |level: &str| {
@@ -2213,16 +2236,14 @@ async fn dangerous_levels_say_what_they_give() {
             json!(level)
         )
     };
-    for level in ["screen.input", "credential.provide"] {
-        let got = eval(&c, &s, &pick(level), false).await;
-        assert_eq!(got["danger"], true, "{level}: {got}");
-        assert!(
-            got["warn"]
-                .as_str()
-                .is_some_and(|w| w.contains("릴레이 머신")),
-            "{level}: {got}"
-        );
-    }
+    let got = eval(&c, &s, &pick("screen.input"), false).await;
+    assert_eq!(got["danger"], true, "{got}");
+    assert!(
+        got["warn"]
+            .as_str()
+            .is_some_and(|w| w.contains("릴레이의 브라우저")),
+        "{got}"
+    );
     let got = eval(&c, &s, &pick("recording.read"), false).await;
     assert_eq!(got, json!({ "danger": false, "warn": null }));
 }
@@ -2819,14 +2840,18 @@ async fn live_screen_errors_show_fixed_words() {
     let said = until(&c, &s, &state("화면을 열지 못했습니다")).await;
     assert_eq!(
         said,
-        json!("화면을 열지 못했습니다: 원격 화면 오류"),
+        json!("화면을 열지 못했습니다. 원격 화면에서 오류가 발생했습니다."),
         "{said}"
     );
     // A code the page knows: its own word, nothing of the message.
     *code.lock().unwrap() = "not_allowed".into();
     c.navigate(&s, &format!("{PAGE}{VIEW}")).await.unwrap();
     let said = until(&c, &s, &state("권한")).await;
-    assert_eq!(said, json!("화면을 열지 못했습니다: 권한 없음"), "{said}");
+    assert_eq!(
+        said,
+        json!("화면을 열지 못했습니다. 권한이 없습니다."),
+        "{said}"
+    );
     let all = eval(&c, &s, "document.body.textContent", false).await;
     assert!(!all.as_str().unwrap().contains("RELAY-SAYS"), "{all}");
 }
@@ -2970,9 +2995,9 @@ async fn ended_control_says_so_when_the_tab_comes_back() {
     );
     assert_eq!(
         texts(&c, &s, ".live .live-state").await,
-        ["조작이 꺼졌습니다"]
+        ["조작을 종료했습니다"]
     );
-    // "조작 끝" says the same.
+    // "조작 종료" says the same.
     tokio::time::sleep(SETTLE).await;
     control_on(&c, &s).await;
     click(&c, &s, ".live button.control").await;
@@ -2984,7 +3009,7 @@ async fn ended_control_says_so_when_the_tab_comes_back() {
     .await;
     assert_eq!(
         texts(&c, &s, ".live .live-state").await,
-        ["조작이 꺼졌습니다"]
+        ["조작을 종료했습니다"]
     );
 }
 
@@ -3030,7 +3055,7 @@ async fn control_ended_on_the_far_side_reaches_the_page() {
     assert_eq!(texts(&c, &s, ".live button.control").await, ["조작"]);
     assert_eq!(
         texts(&c, &s, ".live .live-state").await,
-        ["조작이 꺼졌습니다"]
+        ["조작을 종료했습니다"]
     );
     // On again; then this device loses screen.input.
     tokio::time::sleep(SETTLE).await;
@@ -3045,16 +3070,16 @@ async fn control_ended_on_the_far_side_reaches_the_page() {
     .await;
     assert_eq!(eval(&c, &s, CONTROL_STATE, false).await, json!("off"));
     let bar = texts(&c, &s, ".live .live-bar").await.join("");
-    assert!(bar.contains("보기만"), "{bar}");
+    assert!(bar.contains("보기 전용"), "{bar}");
     assert_eq!(
         texts(&c, &s, ".live .live-state").await,
-        ["조작이 꺼졌습니다"]
+        ["조작을 종료했습니다"]
     );
 }
 
 /// A live screen whose screen.view went (it opens again and is refused) has its view drawn
-/// again: no live screen, and the session's card offers "자세히", not "화면 보기" (manual
-/// check 8b).
+/// again: no live screen, and the session's card offers "상세 보기", not "화면 보기" (manual
+/// check 8b); the React card has neither, the view being its own.
 #[tokio::test]
 #[ignore]
 async fn a_lost_screen_view_redraws_the_session_card() {
@@ -3063,7 +3088,11 @@ async fn a_lost_screen_view_redraws_the_session_card() {
         return;
     };
     let card = ".session[data-remote] button";
-    assert!(texts(&c, &s, card).await.contains(&"화면 보기".to_string()));
+    let react = is_react(&c, &s).await;
+    assert_eq!(
+        texts(&c, &s, card).await.contains(&"화면 보기".to_string()),
+        !react
+    );
     *k.levels.lock().unwrap() = vec!["use", "recording.read"];
     k.refuse_open
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3071,6 +3100,10 @@ async fn a_lost_screen_view_redraws_the_session_card() {
     k.jpeg.store(false, std::sync::atomic::Ordering::SeqCst);
     until(&c, &s, "document.querySelector('[data-live]') ? null : 1").await;
     let buttons = texts(&c, &s, card).await;
-    assert!(buttons.contains(&"자세히".to_string()), "{buttons:?}");
+    assert_eq!(
+        buttons.contains(&"상세 보기".to_string()),
+        !react,
+        "{buttons:?}"
+    );
     assert!(!buttons.contains(&"화면 보기".to_string()), "{buttons:?}");
 }

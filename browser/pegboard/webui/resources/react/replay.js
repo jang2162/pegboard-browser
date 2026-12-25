@@ -24,6 +24,7 @@ import {
   Segment,
   SegmentedControl,
   Spinner,
+  SystemIcon,
   Table,
   TableBody,
   TableHeader,
@@ -34,21 +35,32 @@ import { Fragment, jsx, jsxs } from "./ui_vendor.js";
 function Loading() {
   return /* @__PURE__ */ jsxs("div", { className: "pilot-loading", children: [
     /* @__PURE__ */ jsx(Spinner, { size: "sm" }),
-    /* @__PURE__ */ jsx(Text, { color: "muted", children: "읽는 중…" })
+    /* @__PURE__ */ jsx(Text, { color: "muted", children: "불러오는 중…" })
   ] });
 }
 
 // src/replay.tsx
-import { Accordion, AccordionItem, Heading as Heading2, List as List2, ListItem as ListItem2, Text as Text2, ToggleButton } from "./ui_vendor.js";
+import { Accordion, AccordionItem, Heading as Heading2, List as List2, ListItem as ListItem2, SystemIcon as SystemIcon2, Text as Text2, ToggleButton } from "./ui_vendor.js";
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef as useRef2, useState as useState2 } from "./ui_vendor.js";
 import { Fragment as Fragment2, jsx as jsx2, jsxs as jsxs2 } from "./ui_vendor.js";
 var NO_SCREEN = {
-  pruned: "화면 지워짐",
-  capped: "화면 기록 멈춤(녹화 하나 1GB)",
+  pruned: "화면 삭제됨",
+  capped: "화면 기록 중지(용량 한도)",
   off: "화면 기록 꺼짐",
   missing: "화면 없음"
 };
-var SIGN = { failed: "✗", denied: "⛔", human: "👤", ok: "✓" };
+var SIGN = {
+  failed: /* @__PURE__ */ jsx2(SystemIcon2, { name: "close" }),
+  // (Not in @develma/ui: lucide's "ban" and "user-round".)
+  denied: /* @__PURE__ */ jsxs2("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
+    /* @__PURE__ */ jsx2("circle", { cx: "12", cy: "12", r: "10" }),
+    /* @__PURE__ */ jsx2("path", { d: "M4.9 4.9l14.2 14.2" })
+  ] }),
+  human: /* @__PURE__ */ jsxs2("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
+    /* @__PURE__ */ jsx2("circle", { cx: "12", cy: "8", r: "5" }),
+    /* @__PURE__ */ jsx2("path", { d: "M20 21a8 8 0 0 0-16 0" })
+  ] })
+};
 var KIND_WORD = { failed: "실패", denied: "거부" };
 var FRAME_NAME = /^[0-9A-F]{32}\/[0-9]{6,10}\.jpg$/;
 var MARK_WIDTH = 16;
@@ -73,7 +85,7 @@ function commandLine(a) {
 }
 function describe(a) {
   if (a.kind === "human") return `사람 개입: ${a.what || ""}${a.certain === false ? " (가능성)" : ""}`;
-  return commandLine(a) + (a.redacted ? " 🔒" : "");
+  return commandLine(a);
 }
 var listOf = (x) => Array.isArray(x) ? x : [];
 function ReplayHead({ model }) {
@@ -83,18 +95,18 @@ function ReplayHead({ model }) {
     const count = (kind) => listOf(model.incidents).filter((i) => i.kind === kind).length;
     const parts = [
       `${clock(m.startedAt)}–${m.endedAt ? clock(m.endedAt) : "진행 중"}`,
-      `명령 ${listOf(model.actions).filter((a) => a.kind !== "human").length}`,
-      `실패 ${count("failed")}`,
-      `거부 ${count("denied")}`,
-      `사람 개입 ${count("human")}`
+      `명령 ${listOf(model.actions).filter((a) => a.kind !== "human").length}`
     ];
+    for (const [word, kind] of [["실패", "failed"], ["거부", "denied"], ["사람 개입", "human"]]) {
+      if (count(kind)) parts.push(`${word} ${count(kind)}`);
+    }
     if (m.screen === "pruned" || m.screen === "capped") parts.push(NO_SCREEN[m.screen]);
     if (m.screen === "none") parts.push("화면 기록 없음");
     parts.push(m.recordingId || "");
     summary = parts.join(" · ");
   }
   return /* @__PURE__ */ jsxs2("div", { className: "pilot-stack", children: [
-    /* @__PURE__ */ jsx2(Heading2, { level: 1, size: "sm", className: "pilot-title", children: model ? `세션 "${m.sessionName || m.sessionId || ""}"` : "녹화" }),
+    /* @__PURE__ */ jsx2(Heading2, { level: 1, size: "sm", className: "pilot-title", children: model ? `세션 ‘${m.sessionName || m.sessionId || ""}’` : "녹화" }),
     summary && /* @__PURE__ */ jsx2(Text2, { as: "p", id: "summary", color: "muted", children: summary })
   ] });
 }
@@ -164,11 +176,11 @@ var Mark = memo(function Mark2({
       "data-seq": at.more ? void 0 : seqs[0],
       "data-seqs": at.more ? seqs.join(" ") : void 0,
       title: titles.join("\n"),
-      "aria-label": at.more ? `동작 ${titles.length}개 묶음: ${titles.join(", ")}` : titles[0],
+      "aria-label": at.more ? `동작 ${titles.length}개: ${titles.join(", ")}` : titles[0],
       "aria-current": current ? "true" : "false",
       style: { left: `${at.left}%`, top: `${-9 + at.row * ROW_HEIGHT}px` },
       onClick: () => onClick(at),
-      children: at.more ? `+${at.indexes.length}` : at.kind === "ok" ? "" : SIGN[at.kind]
+      children: at.more ? `+${at.indexes.length}` : SIGN[at.kind]
     }
   );
 });
@@ -194,12 +206,12 @@ function Timeline({ model, actions, kinds, index, onMark }) {
   }, []);
   const listed = open && marks.includes(open) ? open.indexes : [];
   return /* @__PURE__ */ jsxs2(Fragment2, { children: [
-    /* @__PURE__ */ jsx2("div", { id: "timeline", ref: line, role: "group", "aria-label": "시간축", style: { height: `${34 + (rows - 1) * ROW_HEIGHT}px` }, children: marks.map((at, n) => /* @__PURE__ */ jsx2(Mark, { at, actions, kinds, current: at.indexes.includes(index), onClick: click }, n)) }),
-    /* @__PURE__ */ jsx2("div", { id: "mark-list", hidden: !listed.length, children: /* @__PURE__ */ jsx2(List2, { "aria-label": "묶인 동작", size: "sm", wrap: true, children: listed.map((i) => /* @__PURE__ */ jsx2(
+    /* @__PURE__ */ jsx2("div", { id: "timeline", ref: line, role: "group", "aria-label": "타임라인", style: { height: `${34 + (rows - 1) * ROW_HEIGHT}px` }, children: marks.map((at, n) => /* @__PURE__ */ jsx2(Mark, { at, actions, kinds, current: at.indexes.includes(index), onClick: click }, n)) }),
+    /* @__PURE__ */ jsx2("div", { id: "mark-list", hidden: !listed.length, children: /* @__PURE__ */ jsx2(List2, { "aria-label": "겹친 동작", size: "sm", wrap: true, children: listed.map((i) => /* @__PURE__ */ jsx2(
       ListItem2,
       {
         "data-seq": String(actions[i].seq),
-        title: `${SIGN[kinds[i]]} ${markTitle(actions[i], kinds[i])}`,
+        title: markTitle(actions[i], kinds[i]),
         onClick: () => {
           setOpen(null);
           onMark(i);
@@ -235,7 +247,7 @@ var Step = memo(function Step2({ a, i, kind, off, current, onSelect }) {
           describe(a),
           off && /* @__PURE__ */ jsxs2(Fragment2, { children: [
             " ",
-            /* @__PURE__ */ jsx2("span", { className: "off-sign", title: NO_SCREEN.off, role: "img", "aria-label": NO_SCREEN.off, children: "📷" })
+            /* @__PURE__ */ jsx2("span", { className: "off-sign", title: NO_SCREEN.off, role: "img", "aria-label": NO_SCREEN.off, children: /* @__PURE__ */ jsx2(SystemIcon2, { name: "eyeOff" }) })
           ] })
         ] })
       ] }),
@@ -316,8 +328,8 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
   const reason = Object.hasOwn(NO_SCREEN, screen.kind) ? screen.kind : "missing";
   const info = [];
   if (action) {
-    info.push(at.side === "before" ? "직전" : "직후", describe(action));
-    if (screen.late) info.push(`직후 캡처 없음 · ${clock(screen.ts)}의 화면`);
+    info.push(at.side === "before" ? "동작 전" : "동작 후", describe(action));
+    if (screen.late) info.push(`동작 후 화면 없음 · ${clock(screen.ts)}의 화면`);
     else if (screen.ts) info.push(clock(screen.ts));
     if (screen.url) info.push(screen.url);
   }
@@ -364,7 +376,7 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
           "img",
           {
             id: "frame",
-            alt: "그 시점의 화면",
+            alt: "이 시점의 화면",
             hidden: !frame,
             src: frame ? frameUrl(frame) : void 0,
             "data-name": frame ?? void 0,
@@ -387,18 +399,18 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
             }
           ) }, t);
         }) }),
-        /* @__PURE__ */ jsxs2("div", { id: "sides", role: "group", "aria-label": "동작의 앞뒤", children: [
-          /* @__PURE__ */ jsx2("span", { id: "before", children: /* @__PURE__ */ jsx2(ToggleButton, { size: "sm", isSelected: at.side === "before", onChange: () => change({ side: "before" }), children: "◀ 직전" }) }),
-          /* @__PURE__ */ jsx2("span", { id: "after", children: /* @__PURE__ */ jsx2(ToggleButton, { size: "sm", isSelected: at.side === "after", onChange: () => change({ side: "after" }), children: "직후 ▶" }) })
+        /* @__PURE__ */ jsxs2("div", { id: "sides", role: "group", "aria-label": "동작 전후", children: [
+          /* @__PURE__ */ jsx2("span", { id: "before", children: /* @__PURE__ */ jsx2(ToggleButton, { size: "sm", isSelected: at.side === "before", onChange: () => change({ side: "before" }), children: "동작 전" }) }),
+          /* @__PURE__ */ jsx2("span", { id: "after", children: /* @__PURE__ */ jsx2(ToggleButton, { size: "sm", isSelected: at.side === "after", onChange: () => change({ side: "after" }), children: "동작 후" }) })
         ] })
       ] }),
       /* @__PURE__ */ jsx2(Timeline, { model, actions, kinds, index: action ? at.index : -1, onMark: clickMark }),
-      /* @__PURE__ */ jsx2("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx2(Accordion, { children: /* @__PURE__ */ jsx2(AccordionItem, { title: "네트워크 · 콘솔 (이 동작 전후)", children: /* @__PURE__ */ jsx2("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx2("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
+      /* @__PURE__ */ jsx2("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx2(Accordion, { children: /* @__PURE__ */ jsx2(AccordionItem, { title: "이 동작 전후의 네트워크와 콘솔", children: /* @__PURE__ */ jsx2("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx2("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
       /* @__PURE__ */ jsx2("p", { id: "replay-live", className: "pilot-said", "aria-live": "polite", children: info.join(", ") })
     ] }),
     /* @__PURE__ */ jsxs2("aside", { id: "list-pane", "aria-label": "동작 목록", children: [
       /* @__PURE__ */ jsx2(Heading2, { level: 2, size: "title", children: "동작 목록" }),
-      /* @__PURE__ */ jsx2(List2, { className: "actions-list", size: "sm", wrap: true, emptyState: "동작 없음", children: actions.length ? actions.map((a, i) => {
+      /* @__PURE__ */ jsx2(List2, { className: "actions-list", size: "sm", wrap: true, emptyState: "동작이 없습니다", children: actions.length ? actions.map((a, i) => {
         const tv = a.targetId ? views[i]?.tabs?.[a.targetId] : void 0;
         const off = tv?.before?.kind === "off" && (tv.after || tv.before).kind === "off";
         return /* @__PURE__ */ jsx2(Step, { a, i, kind: kinds[i], off, current: i === at.index, onSelect: choose }, i);
@@ -424,7 +436,7 @@ function Page() {
     }).catch(fail);
   }, []);
   return /* @__PURE__ */ jsxs3("div", { className: "pilot-content pilot-view", children: [
-    failed && /* @__PURE__ */ jsx3(Alert2, { id: "error", color: "danger", live: "assertive", children: "녹화를 열 수 없습니다. 링크가 끝났거나(30분) 녹화가 지워졌을 수 있습니다. pegboard recording open으로 다시 여세요." }),
+    failed && /* @__PURE__ */ jsx3(Alert2, { id: "error", color: "danger", live: "assertive", children: "녹화를 열지 못했습니다. 링크가 만료되었거나(30분) 녹화가 삭제되었습니다. 터미널에서 pegboard recording open을 실행해 다시 여세요." }),
     /* @__PURE__ */ jsx3(ReplayHead, { model }),
     !model && !failed && /* @__PURE__ */ jsx3(Loading, {}),
     model && !failed && /* @__PURE__ */ jsx3(
@@ -444,6 +456,6 @@ createRoot(place, {
   onUncaughtError: (e) => {
     console.error(e);
     document.body.dataset.ready = "error";
-    queueMicrotask(() => place.textContent = "녹화를 그리지 못했습니다.");
+    queueMicrotask(() => place.textContent = "녹화를 표시하지 못했습니다.");
   }
 }).render(/* @__PURE__ */ jsx3(Page, {}));

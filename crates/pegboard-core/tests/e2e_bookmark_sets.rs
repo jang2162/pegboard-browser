@@ -1479,7 +1479,7 @@ async fn dialog_rejects_bad_names() {
     for (text, why) in [
         ("   ", "이름을 입력하세요."),
         ("업무", "같은 이름의 세트가 있습니다."),
-        ("기본", "‘기본’은 세트 이름으로 쓸 수 없습니다."),
+        ("기본", "‘기본’은 세트 이름으로 사용할 수 없습니다."),
     ] {
         f.ok(json!({"cmd": "dialog.type", "text": text})).await;
         let d = dialog(&f).await;

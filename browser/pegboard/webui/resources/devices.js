@@ -12,8 +12,9 @@
 // Every name comes from the log or the server, escaped by the daemon, and goes in with
 // textContent only.
 
-export const LEVELS = ['use', 'manage', 'recording.read', 'screen.view', 'screen.input', 'confirm',
-                'credential.provide'];
+// The levels this page gives. credential.provide is not one of them while nothing uses it; where
+// a device holds it already, it shows and can be taken.
+export const GIVABLE = ['use', 'manage', 'recording.read', 'screen.view', 'screen.input', 'confirm'];
 export const MEMBER_ID = /^[dr]_[a-z2-7]{16}$/;
 // How often the view reads the log again while it is shown (another device's change is not
 // told to this page).
@@ -29,17 +30,17 @@ function nameOf(page, members, id) {
 // What a change answered: quiet when the person said no in the dialog.
 function changeError(page, e) {
   if (e && e.code === 'denied') {
-    page.say('바꾸지 않았습니다(확인 창에서 취소)');
+    page.say('확인 창에서 취소해 변경하지 않았습니다');
     return;
   }
-  page.say('바꾸지 못했습니다: ' + page.errorWithMessage(e), true);
+  page.say('변경하지 못했습니다. ' + page.errorWithMessage(e), true);
 }
 
 export function change(page, method, params, done) {
   page.say('Pegboard 확인 창에서 승인하세요');
   page.request(method, params)
       .then(() => {
-        page.say('바꿨습니다');
+        page.say('변경했습니다');
         if (done) done();
       })
       .catch((e) => changeError(page, e));
@@ -53,8 +54,8 @@ function memberRow(page, m, view) {
   const me = m.id === view.me;
   const name = el('td', 'name', plain(m.name, 64) + (me ? ' (이 기기)' : ''));
   const kind = m.kind === 'relay' ? '릴레이' : m.kind === 'device' ? '기기' : plain(m.kind, 10);
-  const added = m.addedBy ? nameOf(page, view.members, m.addedBy) + ' (' + (m.addedSeq | 0) + '번 항목)' :
-                            '처음 기기';
+  const added = m.addedBy ? nameOf(page, view.members, m.addedBy) :
+                            '계정을 만든 기기';
   row.append(name, el('td', null, kind), el('td', 'id', plain(m.id, 18)), el('td', null, plain(m.os, 20)),
              el('td', null, added), el('td', null, m.alive ? '' : '폐기됨'));
   const cell = el('td', 'actions');
@@ -73,13 +74,13 @@ function memberRow(page, m, view) {
       const shown = String(m.name == null ? '' : m.name);
       const asLogged = !shown.includes('\\') && !shown.endsWith('…') && plain(shown, 64) === shown;
       input.value = asLogged ? shown : '';
-      if (!asLogged) input.placeholder = '새 이름 (지금: ' + plain(shown, 64) + ')';
+      if (!asLogged) input.placeholder = '새 이름 (현재: ' + plain(shown, 64) + ')';
       input.setAttribute('aria-label', plain(m.name, 64) + '의 새 이름');
       const ok = button('이름 저장', () => {
         if (!page.isSteady(row)) return;
         const name = input.value.trim();
         if (!name || [...name].length > 64) {
-          page.say('이름은 1~64자입니다', true);
+          page.say('이름을 1~64자로 입력하세요', true);
           return;
         }
         change(page, 'account.rename', {member: m.id, name}, () => page.state.view === 'devices' && page.render());
@@ -96,8 +97,8 @@ function memberRow(page, m, view) {
     // a double click) removes; unanswered, the button goes back.
     if (!me) {
       let armedAt = 0;
-      const what = el('p', 'warn', '폐기하면 ' + plain(m.name, 64) + '은(는) 계정에서 빠지고 계정 키의 세대가 바뀝니다. ' +
-                                       '되돌릴 수 없습니다(다시 넣으려면 새로 짝짓기).');
+      const what = el('p', 'warn', '폐기하면 ' + plain(m.name, 64) + ' 기기가 계정에서 제거되고 계정 키가 교체됩니다. ' +
+                                       '되돌릴 수 없습니다. 다시 사용하려면 새로 짝짓기하세요.');
       what.hidden = true;
       const disarm = () => {
         armedAt = 0;
@@ -111,7 +112,7 @@ function memberRow(page, m, view) {
         if (!armedAt || now - armedAt > ARMED_MS) {
           armedAt = now;
           remove.dataset.armed = 'true';
-          remove.textContent = '정말 폐기 (한 번 더 누르기)';
+          remove.textContent = '한 번 더 눌러 폐기';
           what.hidden = false;
           setTimeout(() => {
             if (armedAt && performance.now() - armedAt >= ARMED_MS) disarm();
@@ -158,14 +159,14 @@ function grantsTable(page, view, relays, devices) {
         li.dataset.level = l;
         // Ungrant: with manage on the relay, or one's own level.
         if (manages || d.id === view.me) {
-          const take = button('빼기', () => {
+          const take = button('제거', () => {
             if (!page.isSteady(cell)) return;
             change(page, 'account.ungrant', {relay: r.id, device: d.id, levels: [l]},
                    () => page.state.view === 'devices' && page.render());
           }, 'danger');
           take.dataset.change = 'ungrant';
           take.setAttribute('aria-label', plain(d.name, 64) + '의 ' + plain(r.name, 64) + ' ' +
-                                              (LEVEL_WORD[l] || l) + ' 권한 빼기');
+                                              (LEVEL_WORD[l] || l) + ' 권한 제거');
           li.append(' ', take);
           page.steady(cell, [take]);
         }
@@ -174,16 +175,16 @@ function grantsTable(page, view, relays, devices) {
       if (!held.length) list.append(el('li', 'muted', '없음'));
       cell.append(list);
       if (manages) {
-        const missing = LEVELS.filter((l) => !held.includes(l));
+        const missing = GIVABLE.filter((l) => !held.includes(l));
         if (missing.length) {
           const pick = el('select');
-          pick.setAttribute('aria-label', plain(d.name, 64) + '에게 줄 ' + plain(r.name, 64) + ' 권한');
+          pick.setAttribute('aria-label', plain(d.name, 64) + '에 추가할 ' + plain(r.name, 64) + ' 권한');
           for (const l of missing) {
             const o = el('option', null, LEVEL_WORD[l] || l);
             o.value = l;
             pick.append(o);
           }
-          const give = button('권한 주기', () => {
+          const give = button('권한 추가', () => {
             if (!page.isSteady(cell)) return;
             change(page, 'account.grant', {relay: r.id, device: d.id, levels: [pick.value]},
                    () => page.state.view === 'devices' && page.render());
@@ -219,9 +220,9 @@ function grantsTable(page, view, relays, devices) {
 function presenceList(page, view, relays) {
   const {el, plain, clock} = page;
   const box = el('section', 'presence');
-  box.append(el('h3', null, '릴레이 접속 (서버가 본 것)'));
+  box.append(el('h3', null, '릴레이 연결 상태'));
   if (!Array.isArray(view.presence)) {
-    box.append(el('p', 'muted', '서버에 물을 수 없었습니다'));
+    box.append(el('p', 'muted', '서버에서 상태를 불러오지 못했습니다.'));
     return box;
   }
   const list = el('ul');
@@ -230,11 +231,11 @@ function presenceList(page, view, relays) {
     const li = el('li');
     li.dataset.relay = r.id;
     li.textContent = plain(r.name, 64) + ': ' +
-        (!p ? '서버가 말하지 않음' :
-              (p.online ? '접속' : '끊김') + ' · 마지막 ' + clock(p.lastSeen) + ' · 판 ' + plain(p.version, 40));
+        (!p ? '정보 없음' :
+              (p.online ? '연결됨' : '연결 끊김') + ' · 마지막 ' + clock(p.lastSeen) + ' · 버전 ' + plain(p.version, 40));
     list.append(li);
   }
-  box.append(list, el('p', 'muted', '접속 상태와 판은 서버의 말입니다. 구성원과 권한은 이 기기가 검증한 기록입니다.'));
+  box.append(list, el('p', 'muted', '서버가 알려 준 상태입니다. 위의 기기와 권한은 이 기기가 검증한 값입니다.'));
   return box;
 }
 
@@ -262,7 +263,7 @@ function auditBox(page, relay) {
   const {el, button, plain} = page;
   const box = el('div', 'audit');
   box.dataset.relay = relay.id;
-  const show = button('감사 보기: ' + plain(relay.name, 64), () => {
+  const show = button('감사 기록 보기: ' + plain(relay.name, 64), () => {
     page.request('account.audit', {browser: relay.id, limit: 100}).then((r) => {
       const list = el('ol', 'audit-lines');
       for (const ev of Array.isArray(r.events) ? r.events : []) {
@@ -270,7 +271,7 @@ function auditBox(page, relay) {
       }
       if (!list.firstChild) list.append(el('li', 'muted', '없음'));
       box.replaceChildren(show, list);
-    }).catch((e) => page.say('감사를 읽지 못했습니다: ' + page.errorWithMessage(e), true));
+    }).catch((e) => page.say('감사 기록을 불러오지 못했습니다. ' + page.errorWithMessage(e), true));
   });
   show.dataset.audit = relay.id;
   box.append(show);
@@ -293,8 +294,8 @@ export async function renderDevices(page, main) {
           return;
         }
         main.replaceChildren(el('h2', null, '기기'),
-                             el('p', 'muted', '이 기기는 Pegboard 계정에 없습니다. 터미널에서 pegboard login 뒤 ' +
-                                                  'Pegboard를 다시 띄우면 보입니다.'));
+                             el('p', 'muted', '이 기기는 Pegboard 계정에 연결되어 있지 않습니다. 터미널에서 pegboard login을 실행한 뒤 ' +
+                                                  'Pegboard를 다시 시작하세요.'));
         return;
       }
       throw e;
@@ -326,27 +327,27 @@ export async function renderDevices(page, main) {
     }
     const table = el('table', 'members');
     const head = el('tr');
-    for (const t of ['이름', '종류', 'ID', 'OS', '더한 기기', '', '']) head.append(el('th', null, t));
+    for (const t of ['이름', '종류', 'ID', 'OS', '추가한 기기', '', '']) head.append(el('th', null, t));
     table.append(head);
     for (const m of members) table.append(memberRow(page, m, v));
     const parts = [
       el('h2', null, '기기'),
-      el('p', 'muted', '구성원과 권한은 이 기기가 검증한 계정 기록에서 읽었습니다.'),
+      el('p', 'muted', '기기와 권한은 이 기기가 검증한 계정 기록에서 가져옵니다.'),
       table,
-      el('h3', null, '권한 (릴레이 × 기기)'),
+      el('h3', null, '권한'),
       grantsTable(page, v, relays, devices),
     ];
     if (!v.manages.length) {
-      parts.push(el('p', 'muted', '권한을 주거나 빼려면 그 릴레이의 관리(manage) 권한이 있어야 합니다.'));
+      parts.push(el('p', 'muted', '권한을 변경하려면 릴레이의 관리(manage) 권한이 필요합니다.'));
     }
     parts.push(presenceList(page, v, relays));
     const audits = relays.filter((r) => v.manages.includes(r.id));
     if (audits.length) {
-      parts.push(el('h3', null, '릴레이 감사'), ...audits.map((r) => auditBox(page, r)));
+      parts.push(el('h3', null, '릴레이 감사 기록'), ...audits.map((r) => auditBox(page, r)));
     }
     parts.push(el('h3', null, '새 기기'),
-               el('p', null, '새 기기에서 pegboard login 을 하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 ' +
-                                 'pegboard approve <코드> 로 승인하세요. 이 화면에서는 승인하지 않습니다.'));
+               el('p', null, '새 기기에서 pegboard login을 실행하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 ' +
+                                 'pegboard approve <코드>를 실행해 승인하세요.'));
     main.replaceChildren(...parts);
     again();
   } catch (e) {

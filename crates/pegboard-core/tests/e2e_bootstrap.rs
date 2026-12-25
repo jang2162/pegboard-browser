@@ -1105,8 +1105,9 @@ fn the_page_reads_again_when_its_daemon_comes_back() {
     assert_eq!(opened["ok"], true, "{opened}");
     let shows = |what: &str| {
         let expr = format!(
-            "(document.getElementById('status').textContent === '데몬 연결됨' || \
-              document.getElementById('status').textContent.startsWith('데몬 연결됨 ·')) && \
+            "document.body.dataset.connected === 'true' && \
+             (s => !s || s.textContent === '데몬 연결됨' || s.textContent.startsWith('데몬 연결됨 ·'))\
+               (document.getElementById('status')) && \
              !!document.querySelector('#app h2') && !document.querySelector('#app p.error') \
              ? '{what}' : null"
         );

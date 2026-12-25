@@ -17,7 +17,7 @@
 //   also lets go itself when the tab leaves the front or is captured). It also ends on the
 //   far side (this device lost screen.input, the remote turned it off, its lease ran out):
 //   the daemon tells the page ("screens") and the page reads remote.screen.state. Once
-//   control was on, the line under the picture says "조작이 꺼졌습니다" when it ends, also
+//   control was on, the line under the picture says "조작을 종료했습니다" when it ends, also
 //   after the stream opened again; without screen.input any more the view is view only.
 // - The stream closes when the view closes or the tab is hidden, and opens again when it is
 //   shown (2 s, then twice as long each time up to 15 s, as the page's other reads).
@@ -41,29 +41,29 @@ const MAX_KEY = 32;
 const BUTTONS = ['left', 'middle', 'right'];
 const RETRYABLE = ['timeout', 'daemon_unavailable', 'busy', 'page_gone', 'offline'];
 // What the line says once control that was on ended (whatever ended it).
-const CONTROL_ENDED = '조작이 꺼졌습니다';
-const VIEW_ONLY = '보기만(이 기기에 원격 화면 조작 권한이 없습니다)';
+const CONTROL_ENDED = '조작을 종료했습니다';
+const VIEW_ONLY = '보기 전용(이 기기에 화면 조작 권한이 없습니다)';
 // What a live screen's error says (by its code only).
 const SCREEN_ERROR = {
-  timeout: '제때 답이 없습니다',
-  daemon_unavailable: '데몬이 연결되어 있지 않습니다',
-  busy: '원격 화면이 너무 많이 열려 있거나 요청이 너무 많습니다',
-  page_gone: '페이지가 바뀌었습니다',
-  offline: '릴레이가 꺼져 있습니다',
-  not_allowed: '권한 없음',
-  not_found: '찾을 수 없습니다',
-  no_account: '이 기기는 Pegboard 계정에 없습니다',
-  needs_click: '버튼을 눌러서만 할 수 있습니다',
-  being_captured: '이 탭이 캡처되는 동안에는 할 수 없습니다',
-  too_soon: '화면이 막 바뀌었습니다. 잠시 뒤 다시 누르세요',
-  control_off: '조작이 꺼져 있습니다',
-  bad_params: '잘못된 요청입니다',
-  outdated: '옛 판 구성원이 있습니다',
+  timeout: '응답이 없습니다.',
+  daemon_unavailable: '데몬과 연결되어 있지 않습니다.',
+  busy: '열린 원격 화면이나 요청이 너무 많습니다.',
+  page_gone: '페이지가 변경되었습니다.',
+  offline: '릴레이가 꺼져 있습니다.',
+  not_allowed: '권한이 없습니다.',
+  not_found: '찾을 수 없습니다.',
+  no_account: '이 기기는 Pegboard 계정에 연결되어 있지 않습니다.',
+  needs_click: '버튼을 직접 눌러야 합니다.',
+  being_captured: '이 탭을 캡처하는 동안에는 사용할 수 없습니다.',
+  too_soon: '화면이 방금 변경되었습니다. 잠시 후 다시 누르세요.',
+  control_off: '조작이 꺼져 있습니다.',
+  bad_params: '사용할 수 없는 값이 있습니다.',
+  outdated: '이전 버전을 사용하는 기기나 릴레이가 있습니다.',
 };
 
 function screenError(e) {
   const code = e && e.code;
-  return Object.hasOwn(SCREEN_ERROR, code) ? SCREEN_ERROR[code] : '원격 화면 오류';
+  return Object.hasOwn(SCREEN_ERROR, code) ? SCREEN_ERROR[code] : '원격 화면에서 오류가 발생했습니다.';
 }
 
 function modifiers(e) {
@@ -149,12 +149,12 @@ export function liveScreen(page, browser, session, lost) {
     } catch (e) {
       if (!alive) return;
       if (e && RETRYABLE.includes(e.code)) {
-        say('화면을 열지 못했습니다: ' + screenError(e) + ' (곧 다시 엽니다)');
+        say('화면을 열지 못했습니다. ' + screenError(e) + ' 곧 다시 시도합니다.');
         later(open);
       } else if (e && e.code === 'not_found') {
-        say('이 세션의 화면을 볼 수 없습니다(세션이 끝났거나 탭이 없습니다)');
+        say('화면을 볼 수 없습니다. 세션이 종료되었거나 탭이 없습니다.');
       } else {
-        say('화면을 열지 못했습니다: ' + screenError(e));
+        say('화면을 열지 못했습니다. ' + screenError(e));
         // The levels changed (screen.view taken): the view draws itself again with them.
         if (e && e.code === 'not_allowed' && lost) lost();
       }
@@ -236,7 +236,7 @@ export function liveScreen(page, browser, session, lost) {
   }
   if (targets.length > 1) {
     const pick = el('select', 'live-tab');
-    pick.setAttribute('aria-label', '볼 탭');
+    pick.setAttribute('aria-label', '표시할 탭');
     targets.forEach((t, i) => {
       const o = el('option', null, '탭 ' + (i + 1));
       o.value = String(i);
@@ -262,7 +262,7 @@ export function liveScreen(page, browser, session, lost) {
     }
     root.dataset.control = on ? 'on' : 'off';
     if (control) {
-      control.textContent = on ? '조작 끝' : '조작';
+      control.textContent = on ? '조작 종료' : '조작';
       control.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     if (!on) {
@@ -271,8 +271,8 @@ export function liveScreen(page, browser, session, lost) {
       move = null;
       wheel = null;
     }
-    say(on ? '조작 중: 마우스와 키보드가 원격 탭으로 갑니다. 에이전트의 명령은 멈추지만, ' +
-                 '친 글은 원격 페이지와 에이전트가 볼 수 있습니다. 비밀번호는 로그인 도움으로 넘기세요.' :
+    say(on ? '조작 중입니다. 에이전트의 명령은 멈추지만 입력한 내용은 원격 페이지와 에이전트가 볼 수 있습니다. ' +
+                 '비밀번호는 입력하지 마세요.' :
              (why || (was ? CONTROL_ENDED : '원격 화면')));
   }
 
@@ -292,7 +292,7 @@ export function liveScreen(page, browser, session, lost) {
     } catch (e) {
       // No screen.input any more (here or at the relay): view only from now on.
       if (e && e.code === 'not_allowed') loseInput();
-      say('조작을 켜지 못했습니다: ' + screenError(e));
+      say('조작을 시작하지 못했습니다. ' + screenError(e));
     }
   }
 
@@ -391,7 +391,7 @@ export function liveScreen(page, browser, session, lost) {
       if (e && e.code === 'control_off') {
         setControl(false, CONTROL_ENDED);
       } else if (e && e.code !== 'needs_click') {
-        say('입력을 보내지 못했습니다: ' + screenError(e));
+        say('입력을 보내지 못했습니다. ' + screenError(e));
       }
     } finally {
       sending = false;
@@ -480,7 +480,7 @@ export function liveScreen(page, browser, session, lost) {
     if (document.hidden) {
       clearTimeout(timer);
       closeStream();
-      say('탭이 숨겨져 화면을 닫았습니다');
+      say('탭이 보이지 않아 화면을 닫았습니다');
     } else {
       reopenDelay = RETRY_FIRST;
       open();

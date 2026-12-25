@@ -1,5 +1,18 @@
 // The settings view: what is read is what is shown, what is shown is what is sent.
-import {asked, clickNow, expect, open, ready, test} from './page.mjs';
+import {asked, clickNow, expect, open, ready as unlocked, test} from './page.mjs';
+
+// Shows the tab `part` is in (the React page has one for each scope).
+const shown = async (part) => {
+  await part.first().evaluate((e) => {
+    const panel = e.closest('.pilot-panel');
+    const n = [...document.querySelectorAll('.pilot-panel')].indexOf(panel);
+    const tab = panel && document.querySelectorAll('[role="tab"]')[n];
+    if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
+  });
+  return part;
+};
+const ready = async (part) => unlocked(await shown(part));
+const press = async (page, id) => (await shown(page.locator(id))).click();
 
 const sent = (page, method) => expect.poll(() => asked(page, method)).toHaveLength(1);
 const notice = (page) => page.locator('#notice');
@@ -11,7 +24,7 @@ const group = (scope, name) => scope.getByRole('group', {name, exact: true});
 test('saving untouched sends what was read', async ({page}) => {
   await open(page, '/settings');
   await ready(sync(page));
-  await page.locator('#save').click();
+  await press(page, '#save');
   await sent(page, 'settings.set');
   expect(await asked(page, 'settings.set')).toEqual([
     {
@@ -24,7 +37,7 @@ test('saving untouched sends what was read', async ({page}) => {
   await expect(notice(page)).toHaveText('저장했습니다');
 
   await ready(local(page));
-  await page.locator('#save-local-policy').click();
+  await press(page, '#save-local-policy');
   await sent(page, 'policy.local.set');
   expect(await asked(page, 'policy.local.set')).toEqual([
     {
@@ -38,7 +51,7 @@ test('saving untouched sends what was read', async ({page}) => {
 
   await page.waitForTimeout(300);
   await ready(sync(page));
-  await page.locator('#save-sync').click();
+  await press(page, '#save-sync');
   await sent(page, 'settings.sync.set');
   expect(await asked(page, 'settings.sync.set')).toEqual([
     {
@@ -56,7 +69,7 @@ test('saving untouched sends what was read', async ({page}) => {
       basedOn: 3,
     },
   ]);
-  await expect(notice(page)).toHaveText('저장했습니다 (4판)');
+  await expect(notice(page)).toHaveText('저장했습니다');
 });
 
 test('edits of this machine are sent as typed', async ({page}) => {
@@ -66,10 +79,10 @@ test('edits of this machine are sent as typed', async ({page}) => {
   await numbers.nth(0).fill('7');
   await numbers.nth(1).fill('2.55');
   await numbers.nth(2).fill('0.3');
-  await device.getByRole('textbox', {name: '더할 도메인'}).fill('  Shop.Example ');
-  await device.getByRole('button', {name: '더하기', exact: true}).click();
-  await device.getByRole('listitem').filter({hasText: 'bank.example'}).getByRole('button', {name: /빼기/}).click();
-  await page.locator('#save').click();
+  await device.getByRole('textbox', {name: '추가할 도메인'}).fill('  Shop.Example ');
+  await device.getByRole('button', {name: '추가', exact: true}).click();
+  await device.getByRole('listitem').filter({hasText: 'bank.example'}).getByRole('button', {name: /제거/}).click();
+  await press(page, '#save');
   await sent(page, 'settings.set');
   expect((await asked(page, 'settings.set'))[0].recording).toEqual({
     maxAgeDays: 7, maxTotalGb: 2.55, maxPerRecordingGb: 0.3, screenOffDomains: ['mail.example', 'shop.example'],
@@ -78,13 +91,13 @@ test('edits of this machine are sent as typed', async ({page}) => {
 
 test('the policy boxes are sent in the order of the list', async ({page}) => {
   await open(page, '/settings');
-  const deny = group(local(page), '언제나 거부할 명령');
+  const deny = group(local(page), '항상 거부할 명령');
   await deny.getByText('업로드', {exact: true}).click();
   await deny.getByText('이동', {exact: true}).click();
   await deny.getByText('클립보드', {exact: true}).click();
-  await local(page).getByText('localhost 막기').click();
+  await local(page).getByText('localhost 차단').click();
   await ready(local(page));
-  await page.locator('#save-local-policy').click();
+  await press(page, '#save-local-policy');
   await sent(page, 'policy.local.set');
   const {policy} = (await asked(page, 'policy.local.set'))[0];
   expect(policy.deny).toEqual(['navigate', 'upload']);
@@ -94,14 +107,14 @@ test('the policy boxes are sent in the order of the list', async ({page}) => {
 
 test('all devices: emptied fields are none, each relay its own', async ({page}) => {
   await open(page, '/settings');
-  const numbers = sync(page).locator('input[type="number"]');
+  const numbers = (await shown(sync(page))).locator('input[type="number"]');
   await numbers.nth(0).fill('');
   await numbers.nth(1).fill('');
   await numbers.nth(2).fill('5');
   const home = group(sync(page), 'home-mac: 거부할 명령');
   await home.getByText('클릭', {exact: true}).click();
   await ready(sync(page));
-  await page.locator('#save-sync').click();
+  await press(page, '#save-sync');
   await sent(page, 'settings.sync.set');
   const {settings} = (await asked(page, 'settings.sync.set'))[0];
   expect(settings.recording.maxAgeDays).toBe(null);
@@ -117,6 +130,7 @@ test('the policy saves are locked for a second, and again after each read', asyn
     [local(page), '#save-local-policy', 'policy.local.set'],
     [sync(page), '#save-sync', 'settings.sync.set'],
   ]) {
+    await shown(part);
     await page.evaluate(() => window.__world.fire('pegboard-changed', ['settings']));
     await expect(part).toHaveAttribute('data-ready', 'false');
     await expect(page.locator(id)).toBeDisabled();
@@ -124,7 +138,7 @@ test('the policy saves are locked for a second, and again after each read', asyn
     await clickNow(page, page.locator(id));
     expect(await asked(page, method)).toEqual([]);
     await ready(part);
-    await page.locator(id).click();
+    await press(page, id);
     await sent(page, method);
   }
 });
@@ -137,7 +151,7 @@ test('a notice does not read the view over an edit, and does after it', async ({
   await page.waitForTimeout(500);
   await expect(days).toHaveValue('9');
   expect(await asked(page, 'settings.get')).toHaveLength(1);
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBeGreaterThan(1);
   await expect(days).toHaveValue('14');
 });
@@ -145,16 +159,16 @@ test('a notice does not read the view over an edit, and does after it', async ({
 test('a box changed with the mouse is an edit too, in every part', async ({page}) => {
   await open(page, '/settings');
   const boxes = [
-    [local(page), '언제나 거부할 명령', '이동'],
-    [local(page), '녹화에 남기지 않을 것', '콘솔'],
-    [sync(page), '모든 기기: 언제나 거부할 명령', '이동'],
-    [sync(page), '모든 기기: 녹화에 남기지 않을 것', '콘솔'],
+    [local(page), '항상 거부할 명령', '이동'],
+    [local(page), '녹화에서 제외할 항목', '콘솔'],
+    [sync(page), '모든 기기: 항상 거부할 명령', '이동'],
+    [sync(page), '모든 기기: 녹화에서 제외할 항목', '콘솔'],
     [sync(page), 'office-mac: 거부할 명령', '이동'],
   ];
   for (const [i, [scope, name, box]] of boxes.entries()) {
     if (i) await page.reload();
     const target = group(scope, name).getByRole('checkbox', {name: box, exact: true});
-    await group(scope, name).getByText(box, {exact: true}).click();
+    await group(await shown(scope), name).getByText(box, {exact: true}).click();
     await expect(target).toBeChecked();
     await page.evaluate(() => window.__world.fire('pegboard-changed', ['devices']));
     await page.waitForTimeout(250);
@@ -171,15 +185,15 @@ test('saving one part keeps the edits of the others, and their save goes through
     w.answers['policy.local.get'] = () => ({...b['policy.local.get'], version: 'p' + w.v});
     w.answers['settings.set'] = () => ((w.v += 1), {});
   }`);
-  const deny = group(local(page), '언제나 거부할 명령');
+  const deny = group(local(page), '항상 거부할 명령');
   await deny.getByText('이동', {exact: true}).click();
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect(notice(page)).toHaveText('저장했습니다');
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
   await page.waitForTimeout(200);
   await expect(deny.getByRole('checkbox', {name: '이동', exact: true})).toBeChecked();
   await ready(local(page));
-  await page.locator('#save-local-policy').click();
+  await press(page, '#save-local-policy');
   await sent(page, 'policy.local.set');
   const [{policy, expectedVersion}] = await asked(page, 'policy.local.set');
   expect(policy.deny).toEqual(['navigate', 'clipboard']);
@@ -188,16 +202,16 @@ test('saving one part keeps the edits of the others, and their save goes through
 
 test('what another place changed replaces an edit after a save elsewhere', async ({page}) => {
   await open(page, '/settings');
-  const deny = group(local(page), '언제나 거부할 명령');
+  const deny = group(local(page), '항상 거부할 명령');
   await deny.getByText('이동', {exact: true}).click();
   await page.evaluate(() => {
     const p = window.__world.fx.fixtures()['policy.local.get'];
     window.__world.answers['policy.local.get'] = {version: 'p9', policy: {...p.policy, deny: ['eval']}};
   });
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect(deny.getByRole('checkbox', {name: '스크립트 실행', exact: true})).toBeChecked();
   await expect(deny.getByRole('checkbox', {name: '이동', exact: true})).not.toBeChecked();
-  await expect(page.getByText('고치던 것은 저장되지 않았습니다')).toHaveCount(1);
+  await expect(page.getByText('수정하던 내용은 저장하지 않았습니다')).toHaveCount(1);
 });
 
 test('an edit that began while the view was read again stays', async ({page}) => {
@@ -207,7 +221,7 @@ test('an edit that began while the view was read again stays', async ({page}) =>
     w.answers['settings.get'] = () => new Promise((ok) => (w.late = () => ok(w.fx.fixtures()['settings.get'])));
     w.fire('pegboard-changed', ['settings']);
   });
-  const deny = group(local(page), '언제나 거부할 명령');
+  const deny = group(local(page), '항상 거부할 명령');
   await deny.getByText('이동', {exact: true}).click();
   await page.evaluate(() => window.__world.late());
   await page.waitForTimeout(300);
@@ -226,19 +240,19 @@ test('an edit kept over a read that brought other values: it says so, and its sa
     w.answers['settings.get'] = () => new Promise((ok) => (w.late = () => ok(w.fx.fixtures()['settings.get'])));
     w.fire('pegboard-changed', ['settings']);
   });
-  const deny = group(local(page), '언제나 거부할 명령');
+  const deny = group(local(page), '항상 거부할 명령');
   await deny.getByText('이동', {exact: true}).click();
   await page.evaluate(() => {
     window.__world.late();
     delete window.__world.answers['settings.get'];
   });
-  await expect(notice(page)).toContainText('다른 곳에서 설정이 바뀌었습니다. 고치던 것은 그대로 두었습니다');
+  await expect(notice(page)).toContainText('다른 곳에서 설정을 변경했습니다. 수정하던 내용은 그대로 있습니다');
   await expect(deny.getByRole('checkbox', {name: '이동', exact: true})).toBeChecked();
   await page.waitForTimeout(250);
   await ready(local(page));
   // What was typed over other values is not written: the daemon refuses its version.
-  await page.locator('#save-local-policy').click();
-  await expect(notice(page)).toContainText('다시 읽었으니 확인하고 다시 저장하세요');
+  await press(page, '#save-local-policy');
+  await expect(notice(page)).toContainText('새 값을 확인하고 다시 저장하세요');
   expect((await asked(page, 'policy.local.set'))[0].expectedVersion).not.toBe('p9');
   await expect(deny.getByRole('checkbox', {name: '스크립트 실행', exact: true})).toBeChecked();
   await expect(deny.getByRole('checkbox', {name: '이동', exact: true})).not.toBeChecked();
@@ -254,22 +268,22 @@ test('a read that brought nothing new over an edit is quiet', async ({page}) => 
   await page.locator('[data-scope="device"] input[type="number"]').first().fill('9');
   await page.evaluate(() => window.__world.late());
   await page.waitForTimeout(300);
-  await expect(page.locator('body')).not.toContainText('다른 곳에서 설정이 바뀌었습니다');
+  await expect(page.locator('body')).not.toContainText('다른 곳에서 설정을 변경했습니다');
 });
 
 test('saving a part keeps an edited domain and number of another', async ({page}) => {
   await open(page, '/settings');
   const days = page.locator('[data-scope="device"] input[type="number"]').first();
   await days.fill('9');
-  await page.getByRole('textbox', {name: '더할 도메인', exact: true}).fill('Mail.Test');
-  await page.getByRole('button', {name: '더하기', exact: true}).click();
+  await page.getByRole('textbox', {name: '추가할 도메인', exact: true}).fill('Mail.Test');
+  await page.getByRole('button', {name: '추가', exact: true}).click();
   await ready(sync(page));
-  await page.locator('#save-sync').click();
-  await expect(notice(page)).toHaveText('저장했습니다 (4판)');
+  await press(page, '#save-sync');
+  await expect(notice(page)).toHaveText('저장했습니다');
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
   await page.waitForTimeout(200);
   await expect(days).toHaveValue('9');
-  await page.locator('#save').click();
+  await press(page, '#save');
   await sent(page, 'settings.set');
   expect((await asked(page, 'settings.set'))[0].recording).toMatchObject({
     maxAgeDays: 9, screenOffDomains: ['bank.example', 'mail.example', 'mail.test'],
@@ -278,8 +292,8 @@ test('saving a part keeps an edited domain and number of another', async ({page}
 
 const daysOf = (page) => page.locator('[data-scope="device"] input[type="number"]').first();
 const box = (scope, name, what) => group(scope, name).getByRole('checkbox', {name: what, exact: true});
-const tick = (scope, name, what) => group(scope, name).getByText(what, {exact: true}).click();
-const DENY = '언제나 거부할 명령';
+const tick = async (scope, name, what) => group(await shown(scope), name).getByText(what, {exact: true}).click();
+const DENY = '항상 거부할 명령';
 
 test('an edited part that stays holds still as before: moved, it takes no press', async ({page}) => {
   await open(page, '/settings');
@@ -302,34 +316,34 @@ test('an edited part that stays holds still as before: moved, it takes no press'
   expect(await asked(page, 'policy.local.set')).toEqual([]);
   await page.waitForTimeout(200);
   await ready(local(page));
-  await page.locator('#save-local-policy').click();
+  await press(page, '#save-local-policy');
   await sent(page, 'policy.local.set');
 });
 
 test('a read that fails after a save, or under an edit, does not take the edit away', async ({page, mode}) => {
   await open(page, '/settings');
-  await daysOf(page).fill('9');
+  await (await shown(daysOf(page))).fill('9');
   await ready(local(page));
   await page.evaluate(() => {
     const w = window.__world;
     w.answers['settings.get'] = () => (w.failed = (w.failed || 0) + 1, {__error: {code: 'timeout', message: ''}});
   });
-  await page.locator('#save-local-policy').click();
+  await press(page, '#save-local-policy');
   await expect.poll(() => page.evaluate(() => window.__world.failed)).toBe(1);
-  await expect(notice(page)).toContainText('고치던 것은 그대로 두었습니다');
+  await expect(notice(page)).toContainText('수정하던 내용은 그대로 있습니다');
   await expect(daysOf(page)).toHaveValue('9');
   // It reads again by itself, and the edit still stands.
   await page.evaluate(() => delete window.__world.answers['settings.get']);
   await page.waitForTimeout(2500);
   await expect(daysOf(page)).toHaveValue('9');
-  await page.locator('#save').click();
+  await press(page, '#save');
   await sent(page, 'settings.set');
   expect((await asked(page, 'settings.set'))[0].recording.maxAgeDays).toBe(9);
 });
 
 for (const [name, method, change] of [
-  ['the synced settings', 'settings.sync.get', async (page) => tick(sync(page), '모든 기기: 언제나 거부할 명령', '이동')],
-  ['the relays', 'remote.browsers', async (page) => tick(sync(page), '모든 기기: 언제나 거부할 명령', '이동')],
+  ['the synced settings', 'settings.sync.get', async (page) => tick(sync(page), '모든 기기: 항상 거부할 명령', '이동')],
+  ['the relays', 'remote.browsers', async (page) => tick(sync(page), '모든 기기: 항상 거부할 명령', '이동')],
   ['the policy', 'policy.local.get', async (page) => tick(local(page), DENY, '이동')],
 ]) {
   test(`${name} that cannot be read after another save: the edit there stays`, async ({page, mode}) => {
@@ -338,21 +352,21 @@ for (const [name, method, change] of [
     await page.evaluate((m) => {
       window.__world.answers[m] = {__error: {code: 'timeout', message: ''}};
     }, method);
-    await page.locator('#save').click();
+    await press(page, '#save');
     await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
     await page.waitForTimeout(300);
-    const name = method === 'policy.local.get' ? [local(page), DENY] : [sync(page), '모든 기기: 언제나 거부할 명령'];
-    await expect(box(...name, '이동')).toBeChecked();
-    await expect(page.locator('body')).not.toContainText('다른 곳에서 바뀌어');
+    const name = method === 'policy.local.get' ? [local(page), DENY] : [sync(page), '모든 기기: 항상 거부할 명령'];
+    await expect(box(await shown(name[0]), name[1], '이동')).toBeChecked();
+    await expect(page.locator('body')).not.toContainText('다른 곳에서 변경해');
   });
 }
 
 test('a part being saved cannot be changed until it is answered; the others can', async ({page, mode}) => {
   await open(page, '/settings', `(w) => { w.answers['settings.set'] = () => new Promise((ok) => (w.saved = () => ok({version: 'v2'}))) }`);
-  await daysOf(page).fill('9');
-  await page.locator('#save').click();
+  await (await shown(daysOf(page))).fill('9');
+  await press(page, '#save');
   await expect.poll(() => page.evaluate(() => typeof window.__world.saved)).toBe('function');
-  await daysOf(page).click({force: true});
+  await (await shown(daysOf(page))).click({force: true});
   await page.keyboard.type('77');
   await expect(daysOf(page)).toHaveValue('9');
   await tick(local(page), DENY, '이동');
@@ -361,28 +375,28 @@ test('a part being saved cannot be changed until it is answered; the others can'
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
   await page.waitForTimeout(200);
   await expect(box(local(page), DENY, '이동')).toBeChecked();
-  await daysOf(page).fill('8');
+  await (await shown(daysOf(page))).fill('8');
   await expect(daysOf(page)).toHaveValue('8');
 });
 
 test('a part that was saved is not changed before it is read again', async ({page, mode}) => {
   await open(page, '/settings');
   await tick(local(page), DENY, '이동');
-  await daysOf(page).fill('9');
+  await (await shown(daysOf(page))).fill('9');
   await page.evaluate(() => {
     const w = window.__world;
     w.answers['settings.get'] = () => new Promise((ok) => (w.late = () => ok({...w.fx.fixtures()['settings.get'], recording: {...w.fx.fixtures()['settings.get'].recording, maxAgeDays: 9}})));
   });
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect(notice(page)).toHaveText('저장했습니다');
-  await daysOf(page).click({force: true});
+  await (await shown(daysOf(page))).click({force: true});
   await page.keyboard.type('5');
   await page.evaluate(() => window.__world.late());
   await page.waitForTimeout(300);
   await expect(daysOf(page)).toHaveValue('9');
-  await expect(page.locator('body')).not.toContainText('다른 곳에서 바뀌어');
+  await expect(page.locator('body')).not.toContainText('다른 곳에서 변경해');
   await expect(box(local(page), DENY, '이동')).toBeChecked();
-  await daysOf(page).fill('7');
+  await (await shown(daysOf(page))).fill('7');
   await expect(daysOf(page)).toHaveValue('7');
 });
 
@@ -403,11 +417,11 @@ test('a part that is not edited and could not be read is not said to have change
 
 test('a save that fails gives the part back as it was typed', async ({page}) => {
   await open(page, '/settings', refuse('settings.set', {code: 'bad_params', message: 'no'}));
-  await daysOf(page).fill('0');
-  await page.locator('#save').click();
+  await (await shown(daysOf(page))).fill('0');
+  await press(page, '#save');
   await expect(notice(page)).toContainText('저장하지 못했습니다');
   await expect(daysOf(page)).toHaveValue('0');
-  await daysOf(page).fill('5');
+  await (await shown(daysOf(page))).fill('5');
   await expect(daysOf(page)).toHaveValue('5');
 });
 
@@ -425,15 +439,15 @@ const FILE = `(w, fx) => {
 
 test('two parts saved one after the other, before the view is read again', async ({page, mode}) => {
   await open(page, '/settings', FILE);
-  await daysOf(page).fill('9');
+  await (await shown(daysOf(page))).fill('9');
   await tick(local(page), DENY, '이동');
   await ready(local(page));
   await page.evaluate(() => window.__world.hold.add('remote.browsers'));
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect(notice(page)).toHaveText('저장했습니다');
   await page.waitForTimeout(250);
   await ready(local(page));
-  await page.locator('#save-local-policy').click();
+  await press(page, '#save-local-policy');
   await expect.poll(() => page.evaluate(() => window.__world.file)).toBe(3);
   await expect(notice(page)).toHaveText('저장했습니다');
 });
@@ -446,8 +460,8 @@ test('another place wrote the file between the two: the second save is a conflic
     window.__world.hold.add('remote.browsers');
     window.__world.file = 7;
   });
-  await page.locator('#save-local-policy').click();
-  await expect(notice(page)).toContainText('바뀌었습니다');
+  await press(page, '#save-local-policy');
+  await expect(notice(page)).toContainText('변경했습니다');
   expect(await page.evaluate(() => window.__world.file)).toBe(7);
 });
 
@@ -466,7 +480,7 @@ test('an old read that comes late does not show what was before the save', async
     delete w.answers['settings.get'];
   });
   await tick(local(page), DENY, '이동');
-  await page.locator('#save-local-policy').click();
+  await press(page, '#save-local-policy');
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(3);
   await page.waitForTimeout(200);
   await page.evaluate(() => window.__world.old());
@@ -477,8 +491,8 @@ test('an old read that comes late does not show what was before the save', async
 test('typing goes on while another part is read again', async ({page}) => {
   await open(page, '/settings', `(w) => { w.answers['policy.local.set'] = () => new Promise((ok) => (w.saved = () => ok({version: 'p2'}))) }`);
   await ready(local(page));
-  await page.locator('#save-local-policy').click();
-  const add = page.getByRole('textbox', {name: '더할 도메인', exact: true});
+  await press(page, '#save-local-policy');
+  const add = page.getByRole('textbox', {name: '추가할 도메인', exact: true});
   await add.click();
   await page.keyboard.type('first');
   await page.evaluate(() => window.__world.saved());
@@ -516,36 +530,36 @@ const failing = (page) => page.evaluate(() => {
 
 test('a view opened while a save waits does not undo it once it is approved', async ({page, mode}) => {
   await open(page, '/settings', DIALOG);
-  await syncDays(page).fill('55');
+  await (await shown(syncDays(page))).fill('55');
   await ready(sync(page));
-  await page.locator('#save-sync').click();
+  await press(page, '#save-sync');
   await expect.poll(() => page.evaluate(() => typeof window.__world.approve)).toBe('function');
   await page.getByRole('link', {name: '기기'}).click();
   await page.getByRole('link', {name: '설정'}).click();
   await expect(syncDays(page)).toHaveValue('14');
-  await tick(sync(page), '모든 기기: 언제나 거부할 명령', '이동');
+  await tick(sync(page), '모든 기기: 항상 거부할 명령', '이동');
   await ready(sync(page));
   await page.evaluate(() => window.__world.hold.add('settings.get'));
   await approve(page);
   await page.waitForTimeout(400);
   await ready(sync(page));
-  await page.locator('#save-sync').click();
+  await press(page, '#save-sync');
   await approve(page);
-  await expect(notice(page)).toContainText('바뀌었습니다');
+  await expect(notice(page)).toContainText('변경했습니다');
   expect(await page.evaluate(() => window.__world.all().settings.recording.maxAgeDays)).toBe(55);
 });
 
 test('a part that waits for the dialog stays shut when another part cannot be read', async ({page, mode}) => {
   await open(page, '/settings', DIALOG);
-  await syncDays(page).fill('55');
+  await (await shown(syncDays(page))).fill('55');
   await ready(sync(page));
-  await page.locator('#save-sync').click();
-  await daysOf(page).fill('9');
+  await press(page, '#save-sync');
+  await (await shown(daysOf(page))).fill('9');
   await failing(page);
-  await page.locator('#save').click();
-  await expect(notice(page)).toContainText(/읽지 못했습니다|저장했습니다/);
+  await press(page, '#save');
+  await expect(notice(page)).toContainText(/불러오지 못했습니다|저장했습니다/);
   await page.waitForTimeout(300);
-  await syncDays(page).click({force: true});
+  await (await shown(syncDays(page))).click({force: true});
   await page.keyboard.type('77');
   await expect(syncDays(page)).toHaveValue('55');
 });
@@ -553,21 +567,21 @@ test('a part that waits for the dialog stays shut when another part cannot be re
 test('a part that waits stays when the others are drawn again, and is given back on a no', async ({page, mode}) => {
   await open(page, '/settings', `(w) => { w.answers['settings.sync.set'] = () => new Promise((ok) => (w.no = () => ok({__error: {code: 'denied', message: ''}}))) }`);
   await ready(sync(page));
-  await page.locator('#save-sync').click();
+  await press(page, '#save-sync');
   // Another device writes meanwhile, and another part is saved here.
   await page.evaluate(() => {
     const g = window.__world.fx.fixtures()['settings.sync.get'];
     window.__world.answers['settings.sync.get'] = {version: 9, settings: {...g.settings, recording: {...g.settings.recording, maxAgeDays: 3}}};
   });
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
   await page.waitForTimeout(300);
   await page.evaluate(() => window.__world.no());
-  await expect(notice(page)).toHaveText('바꾸지 않았습니다(확인 창에서 취소)');
+  await expect(notice(page)).toHaveText('확인 창에서 취소해 변경하지 않았습니다');
   await page.waitForTimeout(1300);
   // It shows the old values still: its save must not pass for the new version.
   if ((await syncDays(page).inputValue()) === '14') {
-    await page.locator('#save-sync').click();
+    await press(page, '#save-sync');
     await expect.poll(async () => (await asked(page, 'settings.sync.set')).length).toBe(2);
     expect((await asked(page, 'settings.sync.set'))[1].basedOn).toBe(3);
   }
@@ -578,20 +592,20 @@ test('an edit made on top of one’s own save is not said to be changed elsewher
     .replace("({...b['settings.get'], version: v()})", "({...b['settings.get'], recording: {...b['settings.get'].recording, maxAgeDays: days}, version: v()})")
     .replace("w.answers['settings.set'] = save;", "w.answers['settings.set'] = (p) => ((days = p.recording.maxAgeDays), save(p));"));
   await tick(local(page), DENY, '이동');
-  await daysOf(page).fill('9');
+  await (await shown(daysOf(page))).fill('9');
   await page.evaluate(() => {
     window.__world.read = window.__world.answers['settings.get'];
     window.__world.answers['settings.get'] = {__error: {code: 'timeout', message: ''}};
   });
-  await page.locator('#save').click();
-  await expect(notice(page)).toContainText('고치던 것은 그대로 두었습니다');
-  await daysOf(page).fill('8');
+  await press(page, '#save');
+  await expect(notice(page)).toContainText('수정하던 내용은 그대로 있습니다');
+  await (await shown(daysOf(page))).fill('8');
   await page.evaluate(() => (window.__world.answers['settings.get'] = window.__world.read));
   await page.waitForTimeout(2600);
   await expect(daysOf(page)).toHaveValue('8');
   await expect(box(local(page), DENY, '이동')).toBeChecked();
   await expect(page.locator('body')).not.toContainText('다른 곳에서');
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect.poll(() => page.evaluate(() => window.__world.days())).toBe(8);
   await expect(notice(page)).toHaveText('저장했습니다');
 });
@@ -607,22 +621,22 @@ test('what another place put back to how it was before one’s own save is a cha
     w.answers['policy.local.set'] = (p) => p.expectedVersion === 'f' + n
       ? (w.write(p.policy.deny), {version: 'f' + n}) : {__error: {code: 'conflict', message: ''}};
   }`);
-  await daysOf(page).fill('9');
+  await (await shown(daysOf(page))).fill('9');
   await tick(local(page), DENY, '클립보드');
   await ready(local(page));
   await page.evaluate(() => {
     window.__world.read = window.__world.answers['settings.get'];
     window.__world.answers['settings.get'] = {__error: {code: 'timeout', message: ''}};
   });
-  await page.locator('#save-local-policy').click();
-  await expect(notice(page)).toContainText('고치던 것은 그대로 두었습니다');
+  await press(page, '#save-local-policy');
+  await expect(notice(page)).toContainText('수정하던 내용은 그대로 있습니다');
   expect(await page.evaluate(() => window.__world.deny())).toEqual([]);
   await tick(local(page), DENY, '이동');
   await page.evaluate(() => {
     window.__world.write(['clipboard']);
     window.__world.answers['settings.get'] = window.__world.read;
   });
-  await expect(page.getByText('고치던 것은 저장되지 않았습니다')).toHaveCount(1, {timeout: 8000});
+  await expect(page.getByText('수정하던 내용은 저장하지 않았습니다')).toHaveCount(1, {timeout: 8000});
   await expect(box(local(page), DENY, '클립보드')).toBeChecked();
   expect(await page.evaluate(() => window.__world.deny())).toEqual(['clipboard']);
 });
@@ -630,13 +644,13 @@ test('what another place put back to how it was before one’s own save is a cha
 test('a save approved after the person left does not draw the view they are in', async ({page, mode}) => {
   await open(page, '/settings', DIALOG);
   await ready(sync(page));
-  await page.locator('#save-sync').click();
+  await press(page, '#save-sync');
   await expect.poll(() => page.evaluate(() => typeof window.__world.approve)).toBe('function');
   await page.getByRole('link', {name: '기기'}).click();
   await expect(page.locator('[data-member]').first()).toBeVisible();
   const reads = (await asked(page, 'account.members')).length;
   await approve(page);
-  await expect(notice(page)).toHaveText('저장했습니다 (4판)');
+  await expect(notice(page)).toHaveText('저장했습니다');
   await page.waitForTimeout(200);
   expect(await asked(page, 'account.members')).toHaveLength(reads);
 });
@@ -647,7 +661,7 @@ test('다시 시도 reads its own part and keeps the edits of the others', async
   const days = page.locator('[data-scope="device"] input[type="number"]').first();
   await days.fill('77');
   await page.evaluate(() => delete window.__world.answers['settings.sync.get']);
-  await page.getByRole('button', {name: '다시 시도'}).click();
+  await (await shown(sync(page))).getByRole('button', {name: '다시 시도'}).click();
   await expect(page.locator('#save-sync')).toBeVisible();
   await expect(days).toHaveValue('77');
 });
@@ -663,21 +677,21 @@ test('the link of the view shown keeps it up while it is read again', async ({pa
 
 test('a conflict is said and the view read again', async ({page}) => {
   await open(page, '/settings', refuse('settings.set', {code: 'conflict', message: 'changed'}));
-  await page.locator('#save').click();
-  await expect(notice(page)).toHaveText('다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.');
+  await press(page, '#save');
+  await expect(notice(page)).toHaveText('저장하지 못했습니다. 다른 곳에서 설정을 변경했습니다. 새 값을 확인하고 다시 저장하세요.');
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
 });
 
 test('too much at once says how to go on, and 취소 is quiet', async ({page}) => {
   await open(page, '/settings', refuse('settings.sync.set', {code: 'bad_params', message: 'too many changed lines'}));
   await ready(sync(page));
-  await page.locator('#save-sync').click();
-  await expect(notice(page)).toContainText('몇 칸씩 나눠 저장하세요');
+  await press(page, '#save-sync');
+  await expect(notice(page)).toContainText('여러 번 나눠 저장하세요');
   await page.evaluate(() => (window.__world.answers['settings.sync.set'] = {__error: {code: 'denied', message: ''}}));
   await page.waitForTimeout(250);
   await ready(sync(page));
-  await page.locator('#save-sync').click();
-  await expect(notice(page)).toHaveText('바꾸지 않았습니다(확인 창에서 취소)');
+  await press(page, '#save-sync');
+  await expect(notice(page)).toHaveText('확인 창에서 취소해 변경하지 않았습니다');
 });
 
 test('no account, no 모든 기기; a part that could not be read says so', async ({page}) => {
@@ -690,20 +704,20 @@ test('no account, no 모든 기기; a part that could not be read says so', asyn
     }`,
   );
   await expect(page.locator('#save')).toBeVisible();
-  await expect(page.getByText('이 기기의 정책을 읽지 못했습니다')).toBeVisible();
+  await expect(page.getByText('이 기기의 정책을 불러오지 못했습니다')).toBeVisible();
   await expect(sync(page)).toHaveCount(0);
   expect(await asked(page, 'settings.sync.get')).toEqual([]);
 });
 
 test('all devices could not be read, or is behind', async ({page}) => {
   await open(page, '/settings', refuse('settings.sync.get', {code: 'timeout', message: 'slow'}));
-  await expect(sync(page)).toContainText('모든 기기 설정을 읽지 못했습니다: 데몬이 제때 답하지 않았습니다 (timeout) — slow');
+  await expect(sync(page)).toContainText('모든 기기 설정을 불러오지 못했습니다. 데몬이 응답하지 않았습니다. (timeout) slow');
   await expect(page.locator('#save-sync')).toHaveCount(0);
   await page.evaluate(() => {
     window.__world.answers['settings.sync.get'] = {version: 3, behind: {version: 4, since: '2026-12-22T00:00:00Z'}};
     window.__world.fire('pegboard-changed', ['settings']);
   });
-  await expect(sync(page)).toContainText('이 기기가 새 판(4)을 받지 못해');
+  await expect(sync(page)).toContainText('이 기기에서 새 설정(버전 4)을 받지 못했습니다');
 });
 
 test('text of a relay or the daemon never becomes HTML', async ({page}) => {
@@ -729,11 +743,11 @@ test('text of a relay or the daemon never becomes HTML', async ({page}) => {
   ).toEqual(['undefined', 0]);
 });
 
-test('the focus goes to the heading after a link, and the view is let go after', async ({page}) => {
+test('the focus goes to the heading after a link, and the view is let go after', async ({page, mode}) => {
   await open(page, '/');
   await page.getByRole('link', {name: '설정'}).click();
-  await expect(page.locator('h2:focus')).toHaveText('이 기기');
-  await page.getByRole('link', {name: '지금'}).click();
+  await expect(page.locator('h2:focus')).toHaveText(mode === 'on' ? '설정' : '이 기기');
+  await page.getByRole('link', {name: '세션'}).click();
   await expect(page.locator('#save')).toHaveCount(0);
   await page.goBack();
   await expect(page.locator('#save')).toBeVisible();
@@ -765,12 +779,12 @@ test('by keyboard alone: a number, a box, a domain and the saves', async ({page,
   await tabTo(page.locator('[data-scope="device"] input[type="number"]').first());
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('9');
-  await tabTo(page.getByRole('textbox', {name: '더할 도메인', exact: true}));
+  await tabTo(page.getByRole('textbox', {name: '추가할 도메인', exact: true}));
   await page.keyboard.type('shop.example');
-  await tabTo(page.getByRole('button', {name: '더하기', exact: true}));
+  await tabTo(page.getByRole('button', {name: '추가', exact: true}));
   await page.keyboard.press('Space');
   await expect(local(page)).toHaveAttribute('data-ready', 'false');
-  await tabTo(group(local(page), '언제나 거부할 명령').getByRole('checkbox').first());
+  await tabTo(group(local(page), '항상 거부할 명령').getByRole('checkbox').first());
   await page.keyboard.press('Space');
   await ready(local(page));
   await tabTo(page.locator('#save-local-policy'));
@@ -787,17 +801,17 @@ test('by keyboard alone: a number, a box, a domain and the saves', async ({page,
 
 test('a relay that comes or goes does not take an edit of the synced settings', async ({page}) => {
   await open(page, '/settings');
-  await tick(sync(page), '모든 기기: 언제나 거부할 명령', '이동');
+  await tick(sync(page), '모든 기기: 항상 거부할 명령', '이동');
   await page.evaluate(() => {
     const b = window.__world.fx.fixtures()['remote.browsers'];
     b.browsers[0].online = false;
     b.browsers[0].version = '0.9.9';
     window.__world.answers['remote.browsers'] = b;
   });
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
   await page.waitForTimeout(300);
-  await expect(box(sync(page), '모든 기기: 언제나 거부할 명령', '이동')).toBeChecked();
+  await expect(box(await shown(sync(page)), '모든 기기: 항상 거부할 명령', '이동')).toBeChecked();
 });
 
 for (const [name, method, part, save] of [
@@ -808,14 +822,14 @@ for (const [name, method, part, save] of [
     test.skip(mode === 'off', 'only the React page has the button');
     await open(page, '/settings', refuse(method, {code: 'internal', message: ''}));
     await page.evaluate((m) => delete window.__world.answers[m], method);
-    await part(page).getByRole('button', {name: '다시 시도'}).click();
-    const words = method === 'policy.local.get' ? DENY : '모든 기기: 언제나 거부할 명령';
+    await (await shown(part(page))).getByRole('button', {name: '다시 시도'}).click();
+    const words = method === 'policy.local.get' ? DENY : '모든 기기: 항상 거부할 명령';
     await tick(part(page), words, '이동');
     // Another part is saved between: the edit stays.
-    await page.locator('#save').click();
+    await press(page, '#save');
     await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
     await page.waitForTimeout(300);
-    await expect(box(part(page), words, '이동')).toBeChecked();
+    await expect(box(await shown(part(page)), words, '이동')).toBeChecked();
     await ready(part(page));
     await page.locator(save).click();
     const set = method.replace(/get$/, 'set');
@@ -827,16 +841,16 @@ for (const [name, method, part, save] of [
 
 test('a relay that joins while the synced settings are edited', async ({page}) => {
   await open(page, '/settings');
-  await tick(sync(page), '모든 기기: 언제나 거부할 명령', '이동');
+  await tick(sync(page), '모든 기기: 항상 거부할 명령', '이동');
   await page.evaluate(() => {
     const b = window.__world.fx.fixtures()['remote.browsers'];
     b.browsers.push({browser: 'r_' + 'e'.repeat(16), name: 'new-mac', online: true, version: '1', levels: []});
     window.__world.answers['remote.browsers'] = b;
   });
-  await page.locator('#save').click();
+  await press(page, '#save');
   await expect.poll(async () => (await asked(page, 'settings.get')).length).toBe(2);
   await page.waitForTimeout(300);
-  await expect(box(sync(page), '모든 기기: 언제나 거부할 명령', '이동')).toBeChecked();
+  await expect(box(await shown(sync(page)), '모든 기기: 항상 거부할 명령', '이동')).toBeChecked();
 });
 
 test('다시 시도 answered after the view was read again changes nothing', async ({page, mode}) => {
@@ -859,7 +873,7 @@ test('다시 시도 answered after the view was read again changes nothing', asy
   await tick(local(page), DENY, '이동');
   await page.waitForTimeout(250);
   await ready(local(page));
-  await page.locator('#save-local-policy').click();
+  await press(page, '#save-local-policy');
   await sent(page, 'policy.local.set');
   expect((await asked(page, 'policy.local.set'))[0].expectedVersion).toBe('142-0123456789abcdef');
 });

@@ -9,72 +9,72 @@
 // click only; the browser checks that a person's input came with it.
 import {addWebUiListener, sendWithPromise} from 'chrome://resources/js/cr.js';
 import ReplayView from '/replay_view.js';
-import {ARMED_MS, LEVELS, MEMBER_ID, auditLine, change, renderDevices} from '/devices.js';
+import {ARMED_MS, GIVABLE, MEMBER_ID, auditLine, change, renderDevices} from '/devices.js';
 import {pilot} from '/pilot.js';
 import {presenceLine, readRemoteGroups, remoteGroups, renderRemoteSession, RELAY_ID, SESSION_ID} from '/remote.js';
 
 // ---- words ----
 
 const VIEWS = [
-  ['now', '지금'],
-  ['recordings', '기록'],
-  ['confirmations', '확인'],
+  ['now', '세션'],
+  ['recordings', '녹화'],
+  ['confirmations', '요청'],
   ['settings', '설정'],
   ['devices', '기기'],
 ];
 
 const CLASS_WORD = {
   navigate: '이동', click: '클릭', fill: '입력', snapshot: '스냅샷', scroll: '스크롤',
-  wait: '기다리기', read: '읽기', get: '가져오기', interact: '조작', eval: '스크립트 실행',
+  wait: '대기', read: '읽기', get: '가져오기', interact: '조작', eval: '스크립트 실행',
   download: '다운로드', upload: '업로드', state: '쿠키·저장소', clipboard: '클립보드',
 };
 const VERDICT_WORD = {allow: '허용', ask: '묻기', deny: '거부'};
 const OUTCOME_WORD = {
   approved: '허용', approvedForSession: '세션 동안 허용', denied: '거부', timedOut: '시간 초과',
-  noResponder: '답할 사람 없음', cancelled: '취소', stale: '페이지 바뀜',
+  noResponder: '표시할 곳 없음', cancelled: '취소', stale: '페이지 이동함',
 };
 const BY_WORD = {
-  browser: '브라우저 창', ui: 'Pegboard 화면', api: 'API', session: '세션 동안 허용',
+  browser: '브라우저 창', ui: 'Pegboard 화면', api: 'API', session: '자동 허용',
 };
 const ERROR_WORD = {
-  daemon_unavailable: '데몬이 연결되어 있지 않습니다',
-  timeout: '데몬이 제때 답하지 않았습니다',
-  needs_click: '버튼을 눌러서만 할 수 있습니다',
-  not_found: '찾을 수 없습니다(이미 끝났거나 지워졌습니다)',
-  recording_running: '진행 중인 녹화는 지울 수 없습니다',
-  conflict: '다른 곳에서 바뀌었습니다',
-  too_large: '너무 큽니다',
-  busy: '요청이 너무 많습니다',
-  bad_params: '잘못된 요청입니다',
-  internal: '데몬 오류',
-  too_soon: '화면이 막 바뀌었습니다. 잠시 뒤 다시 누르세요',
-  being_captured: '이 탭이 캡처되는 동안에는 보이지 않습니다',
-  page_gone: '페이지가 바뀌었습니다',
+  daemon_unavailable: '데몬과 연결되어 있지 않습니다.',
+  timeout: '데몬이 응답하지 않았습니다.',
+  needs_click: '버튼을 직접 눌러야 합니다.',
+  not_found: '찾을 수 없습니다. 이미 종료되었거나 삭제되었습니다.',
+  recording_running: '진행 중인 녹화는 삭제할 수 없습니다.',
+  conflict: '다른 곳에서 변경했습니다.',
+  too_large: '크기가 너무 큽니다.',
+  busy: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.',
+  bad_params: '사용할 수 없는 값이 있습니다.',
+  internal: '데몬에서 오류가 발생했습니다.',
+  too_soon: '화면이 방금 변경되었습니다. 잠시 후 다시 누르세요.',
+  being_captured: '이 탭을 캡처하는 동안에는 표시하지 않습니다.',
+  page_gone: '페이지가 변경되었습니다.',
   // Phase 5a (ui-protocol-5a.md section 2).
-  no_account: '이 기기는 Pegboard 계정에 없습니다',
-  not_allowed: '권한 없음',
-  denied: '바꾸지 않았습니다(확인 창에서 거절)',
-  no_dialog: 'Pegboard 확인 창을 열 수 없습니다',
-  offline: '릴레이가 꺼져 있습니다',
-  outdated: '옛 판 구성원이 있습니다. 그 릴레이·기기를 업데이트한 뒤 다시 하세요',
-  remote_failed: '원격에서 실패했습니다',
+  no_account: '이 기기는 Pegboard 계정에 연결되어 있지 않습니다.',
+  not_allowed: '권한이 없습니다.',
+  denied: '확인 창에서 취소했습니다.',
+  no_dialog: 'Pegboard 확인 창을 열지 못했습니다.',
+  offline: '릴레이가 꺼져 있습니다.',
+  outdated: '이전 버전을 사용하는 기기나 릴레이가 있습니다. 업데이트한 뒤 다시 시도하세요.',
+  remote_failed: '원격 기기에서 오류가 발생했습니다.',
   // Task 10b: the live remote screen.
-  control_off: '원격 화면 조작이 꺼져 있습니다',
+  control_off: '원격 화면 조작이 꺼져 있습니다.',
 };
 // A device's levels on a relay (the account's log).
 const LEVEL_WORD = {
-  use: '사용', manage: '관리', 'recording.read': '녹화 보기', 'screen.view': '화면 보기',
-  'screen.input': '원격 화면 조작', confirm: '확인 답하기',
-  'credential.provide': '로그인 정보 제공(비밀번호·패스키)',
+  use: '세션 사용', manage: '관리', 'recording.read': '녹화 보기', 'screen.view': '화면 보기',
+  'screen.input': '화면 조작', confirm: '요청에 답하기',
+  'credential.provide': '로그인 정보 제공',
 };
 // The levels that let a device act as a person on the relay's machine: picking one says what
 // it gives, and its give button is drawn as a dangerous one.
 const LEVEL_DANGER = {
-  'screen.input': '이 기기가 그 릴레이 머신의 브라우저 화면을 마우스와 키보드로 직접 조작할 수 있게 됩니다.',
-  'credential.provide': '이 기기가 그 릴레이 머신의 브라우저에 비밀번호·패스키를 넘겨 로그인시킬 수 있게 됩니다.',
+  'screen.input': '이 기기에서 릴레이의 브라우저 화면을 마우스와 키보드로 직접 조작할 수 있습니다.',
+  'credential.provide': '이 기기에서 릴레이의 브라우저에 비밀번호와 패스키를 보내 로그인할 수 있습니다.',
 };
 const SCREEN_WORD = {
-  none: '화면 기록 없음', recorded: '화면 있음', capped: '화면 멈춤(용량)', pruned: '화면 지워짐',
+  none: '화면 기록 없음', recorded: '화면 있음', capped: '화면 기록 중지(용량 한도)', pruned: '화면 삭제됨',
 };
 
 // ---- helpers ----
@@ -139,12 +139,12 @@ function bytes(n) {
 
 function errorText(e) {
   const code = e && e.code;
-  return (ERROR_WORD[code] || '오류') + (code ? ' (' + code + ')' : '');
+  return (ERROR_WORD[code] || '오류가 발생했습니다.') + (code ? ' (' + code + ')' : '');
 }
 
 // errorText and the message (a remote one comes escaped and cut by the daemon), as text.
 function errorWithMessage(e) {
-  return errorText(e) + (e && e.message ? ' — ' + plain(e.message, 300) : '');
+  return errorText(e) + (e && e.message ? ' ' + plain(e.message, 300) : '');
 }
 
 // ---- remote reads take turns ----
@@ -241,7 +241,7 @@ function retryLater(e) {
 // elsewhere) does not write its error over the one shown now (5a manual check 13).
 function failed(main, e, seq) {
   if (seq !== routeSeq) return;
-  const text = '읽지 못했습니다: ' + errorText(e);
+  const text = '불러오지 못했습니다. ' + errorText(e);
   if (pilot) pilot.failed(kit, main, text);
   else main.replaceChildren(el('p', 'error', text));
   retryLater(e);
@@ -363,7 +363,7 @@ function route(moveFocus) {
   if (location.pathname !== routedPath) {
     routedPath = location.pathname;
     if (pilot) pilot.loading($('app'));
-    else $('app').replaceChildren(el('p', 'muted', '읽는 중…'));
+    else $('app').replaceChildren(el('p', 'muted', '불러오는 중…'));
     steadies.clear();
     settingsAsked = false;
   }
@@ -616,13 +616,14 @@ function confirmSentence(c) {
   if (c.class === 'upload') {
     const files = details.filter((d) => d.label === '파일').length;
     const page = value('대상 페이지');
-    return '파일 ' + files + '개를 ' + (page ? page + ' 에 ' : '') + '올리려 합니다';
+    const count = '파일 ' + files + '개를 ';
+    return page ? count + page + '에 업로드하려고 합니다' : count + '업로드하려고 합니다';
   }
   const origin = value('출처');
-  if (origin) return origin + ' 의 저장소를 바꾸려 합니다';
+  if (origin) return origin + '의 저장소를 변경하려고 합니다';
   const host = value('호스트');
-  if (host) return host + ' 의 쿠키를 쓰려 합니다';
-  return '쿠키나 저장소를 바꾸려 합니다';
+  if (host) return host + '의 쿠키를 저장하려고 합니다';
+  return '쿠키나 저장소를 변경하려고 합니다';
 }
 
 // A detail's value as shown. A mark after each '/' of a path keeps its directories in order
@@ -639,7 +640,7 @@ function confirmCard(c) {
   if (remote) card.dataset.remote = String(remote.relay);
   card.setAttribute('aria-label', (remote ? '원격 ' + nameText(remote.relayName, 61) + ' (' +
                                                  plain(remote.relay, 18) + ')의 ' : '') +
-                                      '기다리는 확인, 세션 ' + plain(c.sessionId, 64));
+                                      '대기 중인 요청, 세션 ' + plain(c.sessionId, 64));
   card.dataset.ready = 'false';
   // A remote one says first which relay asks, by its name and its member ID (the dialog's
   // "원격: <name> (<relay>)" line): a relay that took another's name still shows its own ID.
@@ -670,7 +671,7 @@ function confirmCard(c) {
     if (card.dataset.ready !== 'true') return;
     request(remote ? 'remote.confirm.respond' : 'confirmations.respond',
             {confirmId: c.confirmId, answer: a})
-        .then(() => say('답했습니다'))
+        .then(() => say(a === 'deny' ? '거부했습니다' : '허용했습니다'))
         .catch((e) => say(errorText(e), true));
   };
   const actions = el('div', 'actions');
@@ -779,7 +780,7 @@ function tickConfirms() {
     for (const b of e.buttons) b.disabled = !ready || b.dataset.off === 'true';
     if (!e.left) continue;
     const left = secondsLeft(e.expiresAt);
-    const text = left === null ? '' : left > 0 ? ' · ' + left + '초 남음' : ' · 시간 끝';
+    const text = left === null ? '' : left > 0 ? ' · ' + left + '초 남음' : ' · 시간 초과';
     if (e.left.textContent !== text) e.left.textContent = text;
   }
 }
@@ -860,7 +861,7 @@ async function loadOverview() {
   }
   $('status').textContent = '데몬 연결됨' + (status.version ? ' · ' + plain(status.version, 40) : '');
   const tab = document.querySelector('#nav a[data-view="confirmations"]');
-  if (tab) tab.textContent = '확인' + (pending ? ' (' + pending + ')' : '');
+  if (tab) tab.textContent = '요청' + (pending ? ' (' + pending + ')' : '');
   return o;
 }
 
@@ -887,7 +888,7 @@ function fillRemoteSlot() {
     } catch (e) {
       // (While captured the view shows nothing; it reads again afterwards.)
       if (!(e && e.code === 'being_captured')) {
-        error = '원격 브라우저를 읽지 못했습니다: ' + errorText(e);
+        error = '원격 브라우저를 불러오지 못했습니다. ' + errorText(e);
         retryLater(e);
       }
     }
@@ -915,7 +916,7 @@ async function renderNow(main) {
       const after = [el('h2', null, '열린 세션 ' + sessions.length)];
       for (const s of sessions) after.push(sessionCard(s));
       after.push(remoteSlot);
-      placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + waiting)], after);
+      placeAroundConfirms(main, [el('h2', null, '대기 중인 요청 ' + waiting)], after);
     }
   } catch (e) {
     failed(main, e, seq);
@@ -992,7 +993,7 @@ async function renderRecordings(main) {
     }
     pick.hidden = browsers.length < 2;
     const filters = el('div', 'filters');
-    for (const [f, word] of [['all', '전체'], ['failed', '실패만'], ['kept', 'keep만']]) {
+    for (const [f, word] of [['all', '전체'], ['failed', '실패'], ['kept', '보관']]) {
       const b = button(word, () => {
         recordingFilter = f;
         render();
@@ -1003,9 +1004,9 @@ async function renderRecordings(main) {
     }
     const search = el('input');
     search.type = 'search';
-    search.placeholder = '세션 이름·ID로 거르기';
+    search.placeholder = '세션 이름 또는 ID 검색';
     search.value = recordingText;
-    search.setAttribute('aria-label', '세션 이름·ID로 거르기');
+    search.setAttribute('aria-label', '세션 이름 또는 ID 검색');
     const list = el('ul', 'recordings');
     const fill = () => {
       const q = recordingText.trim().toLowerCase();
@@ -1035,10 +1036,10 @@ async function renderRecordings(main) {
             el('span', 'screen',
                (rec.running ? '진행 중 · ' : '') + word(SCREEN_WORD, rec.screen, 20)),
             el('span', 'size', bytes(rec.totalBytes)),
-            el('span', 'keep', rec.keep ? '★' : ''));
+            el('span', 'keep', rec.keep ? '보관' : ''));
         list.append(li);
       }
-      if (!list.firstChild) list.append(el('li', 'empty', '녹화 없음'));
+      if (!list.firstChild) list.append(el('li', 'empty', '녹화가 없습니다'));
     };
     search.addEventListener('input', () => {
       recordingText = search.value;
@@ -1046,13 +1047,13 @@ async function renderRecordings(main) {
     });
     fill();
     const where = local ? '' : ' (원격 ' + browsers.find(([b]) => b === browser)[1] + ', 원격에 남음)';
-    main.replaceChildren(el('h2', null, '기록'), pick, filters, search, list,
-                         el('p', 'muted', '저장 공간 ' + bytes(r.totalBytes) + ' (keep ' + bytes(r.keptBytes) + ')' + where));
+    main.replaceChildren(el('h2', null, '녹화'), pick, filters, search, list,
+                         el('p', 'muted', '저장 공간 ' + bytes(r.totalBytes) + ' (보관 ' + bytes(r.keptBytes) + ')' + where));
   } catch (e) {
     if (pilot && shown && !(e && e.code === 'being_captured')) {
       // The other browsers can still be picked.
       if (seq !== routeSeq || shown.browser !== state.browser || filter !== recordingFilter) return;
-      shown.error = '읽지 못했습니다: ' + errorText(e);
+      shown.error = '불러오지 못했습니다. ' + errorText(e);
       pilot.recordings(kit, main, shown, pickRecordings);
       retryLater(e);
       return;
@@ -1065,7 +1066,7 @@ function visitsList(model, view) {
   const box = el('section', 'visits');
   box.append(el('h3', null, '방문한 페이지'));
   const label = new Map((model.tabInfo || []).map((t) => [t.targetId, t.label]));
-  const by = {command: '명령', human: '사람 개입', other: '그 밖'};
+  const by = {command: '명령', human: '사람 개입', other: '기타'};
   const list = el('ol');
   for (const v of model.visits || []) {
     const li = el('li', 'visit');
@@ -1084,7 +1085,7 @@ function visitsList(model, view) {
     // Only what is shown is copied: an address with hidden characters (or cut) is not.
     if (shown !== String(v.url)) {
       copy.disabled = true;
-      copy.title = '보이지 않는 글자가 들어 있거나 너무 길어 복사하지 않습니다';
+      copy.title = '보이지 않는 문자가 있거나 너무 길어 복사할 수 없습니다';
     }
     li.append(copy);
     // In the Tab order: Enter (or Space) goes to that moment, as a click does.
@@ -1113,13 +1114,13 @@ async function renderRecording(main, id, browser) {
   clearInterval(state.refresh);
   const local = !browser || browser === 'local';
   const head = el('div', 'detail-head');
-  const back = button('← 기록', () => go('recordings'));
-  const keep = button('keep', () => {
+  const back = button('← 녹화', () => go('recordings'));
+  const keep = button('보관', () => {
     const on = keep.dataset.keep !== 'true';
     request('recordings.keep', {recordingId: id, keep: on})
         .then(() => {
           keep.dataset.keep = on ? 'true' : 'false';
-          keep.textContent = on ? '★ keep 풀기' : '☆ keep';
+          keep.textContent = on ? '보관 해제' : '보관';
         })
         .catch((e) => say(errorText(e), true));
   });
@@ -1132,7 +1133,7 @@ async function renderRecording(main, id, browser) {
     if (!armedAt || now - armedAt > 5000) {
       armedAt = now;
       del.dataset.armed = 'true';
-      del.textContent = '정말 삭제 (한 번 더 누르기)';
+      del.textContent = '한 번 더 눌러 삭제';
       setTimeout(() => {
         if (performance.now() - armedAt >= 5000) {
           armedAt = 0;
@@ -1151,7 +1152,7 @@ async function renderRecording(main, id, browser) {
   del.id = 'delete';
   head.append(back);
   if (local) head.append(keep, del);
-  else head.append(el('span', 'muted', '원격 녹화 (' + plain(browser, 18) + ') · 원격에 남고 이 기기에 저장하지 않습니다'));
+  else head.append(el('span', 'muted', '원격 녹화 (' + plain(browser, 18) + ') · 이 기기에는 저장하지 않습니다'));
   const getModel = () => local ? request('recordings.get', {recordingId: id}) :
                                  request('remote.recordings.get', {browser, recordingId: id});
   const root = el('div', 'replay-root');
@@ -1167,7 +1168,7 @@ async function renderRecording(main, id, browser) {
         if (!root.isConnected) return;
         const manifest = m.manifest || {};
         keep.dataset.keep = manifest.keep ? 'true' : 'false';
-        keep.textContent = manifest.keep ? '★ keep 풀기' : '☆ keep';
+        keep.textContent = manifest.keep ? '보관 해제' : '보관';
         lastShape = (m.actions || []).length + '/' + (manifest.endedAt || '');
         root.dataset.running = manifest.endedAt ? 'false' : 'true';
         const old = main.querySelector('section.visits');
@@ -1176,7 +1177,7 @@ async function renderRecording(main, id, browser) {
       },
       onError: (e) => {
         if (!stillShown(seq) || !root.isConnected) return;
-        say('녹화를 열 수 없습니다: ' + errorText(e), true);
+        say('녹화를 열지 못했습니다. ' + errorText(e), true);
         retryLater(e);
       },
     });
@@ -1217,7 +1218,7 @@ async function showConfirmations(main) {
     history.decisions = (await request('confirmations.history')).decisions || [];
   } catch (e) {
     if (e && e.code === 'being_captured') return;
-    history.error = '지난 결정을 읽지 못했습니다: ' + errorText(e);
+    history.error = '지난 요청을 불러오지 못했습니다. ' + errorText(e);
     retryLater(e);
   }
   if (stillShown(seq) && read === confirmationsRead) {
@@ -1236,10 +1237,10 @@ async function renderConfirmations(main) {
     const waiting = fillConfirms(o.pending || [], o.remotePending || []);
     table = el('table', 'history');
     const head = el('tr');
-    for (const t of ['시각', '세션', '명령', '결과', '누가', '']) head.append(el('th', null, t));
+    for (const t of ['시간', '세션', '명령', '결과', '답한 곳', '']) head.append(el('th', null, t));
     table.append(head);
-    placeAroundConfirms(main, [el('h2', null, '기다리는 확인 ' + waiting)],
-                        [el('h2', null, '지난 결정'), table]);
+    placeAroundConfirms(main, [el('h2', null, '대기 중인 요청 ' + waiting)],
+                        [el('h2', null, '지난 요청'), table]);
   } catch (e) {
     failed(main, e, seq);
     return;
@@ -1256,7 +1257,7 @@ async function renderConfirmations(main) {
     h = await request('confirmations.history');
   } catch (e) {
     if (table.isConnected && !(e && e.code === 'being_captured')) {
-      table.append(line('지난 결정을 읽지 못했습니다: ' + errorText(e)));
+      table.append(line('지난 요청을 불러오지 못했습니다. ' + errorText(e)));
       retryLater(e);
     }
     return;
@@ -1271,11 +1272,11 @@ async function renderConfirmations(main) {
                el('td', null, OUTCOME_WORD[d.outcome] || plain(d.outcome, 30)),
                el('td', null, d.by ? BY_WORD[d.by] || plain(d.by, 20) : '-'));
     const cell = el('td');
-    cell.append(button('녹화로', () => go('recordings', d.recordingId)));
+    cell.append(button('녹화 보기', () => go('recordings', d.recordingId)));
     row.append(cell);
     table.append(row);
   }
-  if (!(h.decisions || []).length) table.append(line('아직 지난 결정이 없습니다'));
+  if (!(h.decisions || []).length) table.append(line('지난 요청이 없습니다'));
 }
 
 function numberField(label, value, step) {
@@ -1325,7 +1326,7 @@ function domainList(initial, what, addWord) {
     domains.forEach((d, i) => {
       const li = el('li');
       li.dataset.domain = d;
-      li.append(el('span', null, plain(d, 253)), button('빼기', () => {
+      li.append(el('span', null, plain(d, 253)), button('제거', () => {
         domains.splice(i, 1);
         list.dataset.dirty = 'true';
         fill();
@@ -1355,16 +1356,16 @@ const CONFIRM_CLASSES = ['upload', 'state'];
 const EXTRAS = ['network', 'console'];
 const EXTRA_WORD = {network: '네트워크', console: '콘솔'};
 const POLICY_FLAGS = [
-  ['forceNoLocalhost', 'localhost 막기'],
-  ['forbidPrivateNetwork', '사설망 막기'],
-  ['forbidClipboard', '클립보드 막기'],
-  ['requireAllowDomain', '허용 도메인 없는 세션 막기'],
+  ['forceNoLocalhost', 'localhost 차단'],
+  ['forbidPrivateNetwork', '사설망 차단'],
+  ['forbidClipboard', '클립보드 차단'],
+  ['requireAllowDomain', '허용 도메인이 없는 세션 차단'],
 ];
 
 // The policy fields both scopes share (deny, neverSkipConfirm and the four switches).
 function policyFields(p, prefix) {
-  const deny = checks(prefix + '언제나 거부할 명령', ALL_CLASSES, CLASS_WORD, p.deny);
-  const never = checks(prefix + '--allow로도 묻기를 건너뛰지 않을 명령', CONFIRM_CLASSES, CLASS_WORD,
+  const deny = checks(prefix + '항상 거부할 명령', ALL_CLASSES, CLASS_WORD, p.deny);
+  const never = checks(prefix + '--allow를 지정해도 물어볼 명령', CONFIRM_CLASSES, CLASS_WORD,
                        p.neverSkipConfirm);
   const flags = POLICY_FLAGS.map(([key, word]) => [key, flag(word, p[key])]);
   return {
@@ -1379,17 +1380,17 @@ function policyFields(p, prefix) {
 
 function saveError(e, what, splits) {
   if (e && e.code === 'conflict') {
-    say('다른 곳에서 ' + what + '이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
+    say('저장하지 못했습니다. 다른 곳에서 ' + what + ' 변경했습니다. 새 값을 확인하고 다시 저장하세요.', true);
     settingsAgain();
   } else if (e && e.code === 'denied') {
-    say('바꾸지 않았습니다(확인 창에서 취소)');
+    say('확인 창에서 취소해 변경하지 않았습니다');
   } else if (splits && e && e.code === 'bad_params') {
     // The synced settings' dialog shows every change uncut: too many lines or too long a
     // value is refused before it (ui-protocol-5a.md settings.sync.set).
-    say('저장하지 못했습니다: ' + errorWithMessage(e) +
-        '. 바뀐 것이 너무 많거나 깁니다. 몇 칸씩 나눠 저장하세요(확인 창은 바뀐 것을 자르지 않고 모두 보입니다).', true);
+    say('저장하지 못했습니다. ' + errorWithMessage(e) +
+        ' 변경한 내용이 너무 많거나 깁니다. 여러 번 나눠 저장하세요.', true);
   } else {
-    say('저장하지 못했습니다: ' + errorWithMessage(e), true);
+    say('저장하지 못했습니다. ' + errorWithMessage(e), true);
   }
 }
 
@@ -1450,7 +1451,7 @@ function keepEdits(read) {
     else changed = true;
   }
   if (changed) {
-    say('다른 곳에서 설정이 바뀌었습니다. 고치던 것은 그대로 두었습니다. 저장하면 바뀐 값을 다시 읽어 보여 줍니다.', true);
+    say('다른 곳에서 설정을 변경했습니다. 수정하던 내용은 그대로 있습니다. 저장하면 새 값을 불러옵니다.', true);
   }
 }
 
@@ -1532,7 +1533,7 @@ function partOf(name, read, make) {
   const part = make();
   if (holds) {
     part.firstChild.after(el('p', 'error',
-        '이 부분은 다른 곳에서 바뀌어 새 값으로 다시 보입니다. 고치던 것은 저장되지 않았습니다.'));
+        '다른 곳에서 변경해 새 값을 표시합니다. 수정하던 내용은 저장하지 않았습니다.'));
   }
   return part;
 }
@@ -1542,13 +1543,13 @@ function localPolicySection(lp) {
   const box = el('section', 'local-policy');
   box.append(el('h3', null, '이 기기의 정책'));
   if (!lp || !lp.policy) {
-    box.append(el('p', 'muted', '이 기기의 정책을 읽지 못했습니다'));
+    box.append(el('p', 'muted', '이 기기의 정책을 불러오지 못했습니다'));
     return box;
   }
   const p = lp.policy;
   const fields = policyFields(p, '');
-  const extras = checks('녹화에 남기지 않을 것', EXTRAS, EXTRA_WORD, p.forbidRecordExtras);
-  const save = button('이 기기 정책 저장', () => {
+  const extras = checks('녹화에서 제외할 항목', EXTRAS, EXTRA_WORD, p.forbidRecordExtras);
+  const save = button('정책 저장', () => {
     if (!isSteady(box)) return;
     const sent = settingsRead.local.version;
     sending(box);
@@ -1564,12 +1565,12 @@ function localPolicySection(lp) {
       answered(box);
       hold(box, false);
       if (e && e.code === 'conflict') settle(box);
-      saveError(e, '정책');
+      saveError(e, '정책을');
     });
   });
   save.id = 'save-local-policy';
   box.append(...fields.nodes, extras.node, save,
-             el('p', 'muted', '조이는 바뀜은 열린 세션에 바로, 푸는 바뀜은 열린 세션이 모두 닫힌 뒤 적용됩니다.'));
+             el('p', 'muted', '제한을 강화하면 열린 세션에 바로 적용되고, 완화하면 열린 세션이 모두 닫힌 뒤 적용됩니다.'));
   steady(box, [save]);
   return tracksEdits(box);
 }
@@ -1580,27 +1581,27 @@ function syncSection(remote, sync) {
   const box = el('section', 'sync');
   box.dataset.scope = 'all';
   box.append(el('h2', null, '모든 기기'),
-             el('p', 'muted', '계정의 모든 기기와 릴레이에 적용됩니다. 각 머신의 로컬 설정보다 넓어지지 않습니다. ' +
-                                   '저장하면 Pegboard 확인 창이 뜹니다.'));
+             el('p', 'muted', '계정의 모든 기기와 릴레이에 적용됩니다. 각 기기에서 정한 제한은 풀리지 않습니다. ' +
+                                   '저장하면 Pegboard 확인 창이 열립니다.'));
   if (sync.error) {
-    box.append(el('p', 'error', '모든 기기 설정을 읽지 못했습니다: ' + errorWithMessage(sync.error)));
+    box.append(el('p', 'error', '모든 기기 설정을 불러오지 못했습니다. ' + errorWithMessage(sync.error)));
     return tracksEdits(box);
   }
   const got = sync.got;
   const current = got.settings || {};
   const version = got.version == null ? null : got.version;
-  box.append(el('p', 'muted', version == null ? '아직 동기화 설정이 없습니다' : '지금 ' + version + '판'));
+  box.append(el('p', 'muted', version == null ? '저장된 설정이 없습니다' : '현재 버전 ' + version));
   if (got.behind) {
     box.append(el('p', 'error',
-                  '이 기기가 새 판(' + plain(got.behind.version, 20) + ')을 받지 못해 ' +
-                      clock(got.behind.since) + '부터 알던 설정을 쓰고 있습니다'));
+                  '이 기기에서 새 설정(버전 ' + plain(got.behind.version, 20) + ')을 받지 못했습니다. ' +
+                      clock(got.behind.since) + '부터 이전 설정을 사용하고 있습니다.'));
   }
   const p = current.policy || {};
   const rec = current.recording || {};
   const fields = policyFields(p, '모든 기기: ');
-  const [daysField, days] = numberField('보존 일수(비우면 없음)', rec.maxAgeDays == null ? '' : rec.maxAgeDays, '1');
-  const domains = domainList(rec.screenOffDomains, '모든 기기: 더할 도메인', '도메인 더하기');
-  const extras = checks('모든 기기: 녹화에 남기지 않을 것', EXTRAS, EXTRA_WORD, rec.forbidRecordExtras);
+  const [daysField, days] = numberField('보존 기간(일, 비우면 제한 없음)', rec.maxAgeDays == null ? '' : rec.maxAgeDays, '1');
+  const domains = domainList(rec.screenOffDomains, '모든 기기: 추가할 도메인', '도메인 추가');
+  const extras = checks('모든 기기: 녹화에서 제외할 항목', EXTRAS, EXTRA_WORD, rec.forbidRecordExtras);
   // Each relay: the relays of the account and any the settings name.
   const relays = current.relays || {};
   const ids = [...new Set([...(remote.browsers || []).map((b) => String(b.browser)), ...Object.keys(relays)])]
@@ -1617,10 +1618,10 @@ function syncSection(remote, sync) {
     const profiles = el('input');
     profiles.type = 'text';
     profiles.value = Array.isArray(r.profiles) ? r.profiles.join(', ') : '';
-    profiles.setAttribute('aria-label', nameOf(id) + ': 쓸 수 있는 pegboard 프로필(쉼표, 비우면 상한 그대로)');
+    profiles.setAttribute('aria-label', nameOf(id) + ': 사용할 수 있는 pegboard 프로필(쉼표로 구분, 비우면 제한 없음)');
     const pw = el('label', 'field');
     pw.append(el('span', null, 'pegboard 프로필'), profiles);
-    const [maxField, max] = numberField('세션 수 상한(비우면 없음)', r.maxSessions == null ? '' : r.maxSessions, '1');
+    const [maxField, max] = numberField('최대 세션 수(비우면 제한 없음)', r.maxSessions == null ? '' : r.maxSessions, '1');
     const deny = checks(nameOf(id) + ': 거부할 명령', ALL_CLASSES, CLASS_WORD, r.deny);
     part.append(pw, maxField, deny.node);
     return {
@@ -1656,13 +1657,13 @@ function syncSection(remote, sync) {
     }).then((r) => {
       if (answered(box)) savedAll(r);
       settle(box);
-      say('저장했습니다' + (r && r.version != null ? ' (' + r.version + '판)' : ''));
+      say('저장했습니다');
       settingsAgain();
     }).catch((e) => {
       answered(box);
       hold(box, false);
       if (e && e.code === 'conflict') settle(box);
-      saveError(e, '모든 기기 설정', true);
+      saveError(e, '모든 기기 설정을', true);
     });
   });
   save.id = 'save-sync';
@@ -1692,17 +1693,17 @@ function recordingSection(s) {
   const form = tracksEdits(el('section', 'settings'));
   form.dataset.scope = 'device';
   form.append(el('h2', null, '이 기기'), el('h3', null, '녹화'));
-  const [daysField, days] = numberField('보존 일수', rec.maxAgeDays, '1');
-  const [totalField, total] = numberField('전체 GB', rec.maxTotalGb, '0.1');
-  const [eachField, each] = numberField('녹화 하나 GB', rec.maxPerRecordingGb, '0.1');
+  const [daysField, days] = numberField('보존 기간(일)', rec.maxAgeDays, '1');
+  const [totalField, total] = numberField('전체 용량 한도(GB)', rec.maxTotalGb, '0.1');
+  const [eachField, each] = numberField('녹화당 용량 한도(GB)', rec.maxPerRecordingGb, '0.1');
   form.append(daysField, totalField, eachField);
   form.append(el('h3', null, '화면을 기록하지 않는 도메인'));
-  const domains = domainList(rec.screenOffDomains, '더할 도메인', '더하기');
+  const domains = domainList(rec.screenOffDomains, '추가할 도메인', '추가');
   form.append(...domains.nodes);
-  form.append(el('p', 'muted', '도메인을 더하거나 보존 일수·용량을 줄이면 바로 적용됩니다. ' +
-                                 '도메인을 빼면 그 탭이 다음 페이지로 갈 때부터, 녹화 하나 GB는 다음 녹화부터 적용됩니다.'));
+  form.append(el('p', 'muted', '도메인을 추가하거나 보존 기간, 전체 용량 한도를 줄이면 바로 적용됩니다. ' +
+                                 '도메인을 제거하면 탭이 다음 페이지로 이동할 때부터, 녹화당 용량 한도는 다음 녹화부터 적용됩니다.'));
   if (s.fileMatches === false) {
-    form.append(el('p', 'muted', 'config.toml이 손으로 고쳐져 지금 적용된 값과 다릅니다. 저장하면 이 값이 적용됩니다.'));
+    form.append(el('p', 'muted', 'config.toml의 값이 현재 적용된 값과 다릅니다. 저장하면 아래 값이 적용됩니다.'));
   }
   const save = button('저장', () => {
     const sent = settingsRead.device.version;
@@ -1725,10 +1726,10 @@ function recordingSection(s) {
       hold(form, false);
       if (e && e.code === 'conflict') {
         settle(form);
-        say('다른 곳에서 설정이 바뀌었습니다. 다시 읽었으니 확인하고 다시 저장하세요.', true);
+        say('저장하지 못했습니다. 다른 곳에서 설정을 변경했습니다. 새 값을 확인하고 다시 저장하세요.', true);
         settingsAgain();
       } else {
-        say('저장하지 못했습니다: ' + errorText(e) + (e && e.message ? ' — ' + plain(e.message, 200) : ''), true);
+        say('저장하지 못했습니다. ' + errorText(e) + (e && e.message ? ' ' + plain(e.message, 200) : ''), true);
       }
     });
   });
@@ -1773,7 +1774,7 @@ async function renderSettings(main, unasked) {
     }
     settingsAsked = false;
     if (remote.noAccount && editedIn('section.sync')) {
-      say('이 기기가 계정에서 빠졌습니다. 「모든 기기」 에서 고치던 것은 저장되지 않았습니다.', true);
+      say('이 기기가 계정에서 제거되었습니다. 모든 기기 설정에서 수정하던 내용은 저장하지 않았습니다.', true);
     }
     if (pilot) {
       // (As partOf: a part whose save is on its way stays on what it was made of.)
@@ -1797,23 +1798,23 @@ async function renderSettings(main, unasked) {
     const storage = el('section', 'storage');
     const st = o.storage || {};
     storage.append(el('h3', null, '저장 공간'),
-                   el('p', null, '전체 ' + bytes(st.totalBytes) + ' · keep ' + bytes(st.keptBytes)),
-                   el('p', 'muted', '지금 정리하려면 터미널에서 pegboard recording prune'));
+                   el('p', null, '전체 ' + bytes(st.totalBytes) + ' · 보관 ' + bytes(st.keptBytes)),
+                   el('p', 'muted', '바로 정리하려면 터미널에서 pegboard recording prune을 실행하세요.'));
 
     const policy = el('section', 'policy');
-    policy.append(el('h3', null, '기본 정책 (읽기 전용)'));
+    policy.append(el('h3', null, '기본 정책'));
     const table = el('table');
     for (const [c, v] of Object.entries(s.classDefaults || {})) {
       const row = el('tr');
       row.append(el('td', null, classWord(c)), el('td', null, word(VERDICT_WORD, v, 20)));
       table.append(row);
     }
-    policy.append(table, el('p', 'muted', '세션마다의 정책은 세션을 만들 때(CLI, MCP 옵션) 정해집니다.'));
+    policy.append(table, el('p', 'muted', '세션마다 다르게 하려면 세션을 만들 때 CLI나 MCP 옵션으로 정하세요.'));
 
     const daemon = el('section', 'daemon');
     const status = s.status || {};
     daemon.append(el('h3', null, '데몬'),
-                  el('p', null, '판 ' + plain(status.version || '-', 40) + ' · 브라우저 ' +
+                  el('p', null, '버전 ' + plain(status.version || '-', 40) + ' · 브라우저 ' +
                                     plain(status.chromeVersion || '-', 60) + ' · 세션 ' + (status.sessions || 0)));
     const parts = [form, storage, policy, daemon];
     // "모든 기기" only with an account (ui-protocol-5a.md section 2).
@@ -1832,7 +1833,7 @@ async function renderSettings(main, unasked) {
       // The edits stay up, with the versions they were made on; read again later.
       state.held = true;
       for (const part of Object.values(settingsParts)) if (part && !saving.has(part)) hold(part, false);
-      say('설정을 다시 읽지 못했습니다: ' + errorText(e) + '. 고치던 것은 그대로 두었습니다.', true);
+      say('설정을 다시 불러오지 못했습니다. ' + errorText(e) + ' 수정하던 내용은 그대로 있습니다.', true);
       retryLater(e);
       return;
     }
@@ -1851,7 +1852,7 @@ function setConnected(connected) {
   }
   const banner = $('banner');
   banner.textContent = connected ? '' :
-      '데몬이 꺼져 있습니다. 브라우저가 다시 띄우는 중이거나 멈췄습니다.';
+      '데몬이 꺼져 있습니다. 잠시 후에도 연결되지 않으면 Pegboard를 종료했다가 다시 여세요.';
   banner.hidden = connected;
   $('status').textContent = connected ? '데몬 연결됨' : '데몬 연결 없음';
 }
@@ -1869,7 +1870,7 @@ function setCaptured(captured) {
   }
   const b = $('captured');
   b.textContent = captured ?
-      '화면 공유 중: 이 탭이 캡처되거나 공유되는 동안 Pegboard 화면은 내용을 보이지 않습니다.' : '';
+      '화면 공유 중입니다. 이 탭을 공유하거나 캡처하는 동안에는 내용을 표시하지 않습니다.' : '';
   b.hidden = !captured;
 }
 
@@ -1941,7 +1942,7 @@ const kit = {
   },
   change: (method, params, done) => change(page, method, params, () => state.view === 'devices' && done()),
   auditLine: (event) => auditLine(page, event),
-  ARMED_MS, LEVELS, MEMBER_ID, LEVEL_WORD, LEVEL_DANGER,
+  ARMED_MS, GIVABLE, MEMBER_ID, LEVEL_WORD, LEVEL_DANGER,
   send: sendWithPromise, RELAY_ID, SESSION_ID, RECORDING_ID, CLASS_WORD, VERDICT_WORD, OUTCOME_WORD, BY_WORD,
   SCREEN_WORD, ALL_CLASSES, CONFIRM_CLASSES, EXTRAS, EXTRA_WORD, POLICY_FLAGS,
 };

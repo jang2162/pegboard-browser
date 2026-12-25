@@ -5,7 +5,7 @@ import ReplayView from './replay_view.js';
 
 function fail() {
   const p = document.getElementById('error');
-  p.textContent = '녹화를 열 수 없습니다. 링크가 끝났거나(30분) 녹화가 지워졌을 수 있습니다. pegboard recording open으로 다시 여세요.';
+  p.textContent = '녹화를 열지 못했습니다. 링크가 만료되었거나(30분) 녹화가 삭제되었습니다. 터미널에서 pegboard recording open을 실행해 다시 여세요.';
   p.hidden = false;
   document.body.dataset.ready = 'error';
 }
