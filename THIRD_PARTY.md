@@ -53,7 +53,7 @@
 |---|---|---|
 | `react`, `react-dom`(HTML 문자열을 다루는 코드를 뺐다: `browser/webui/build.mjs`) | 19.3.1 | MIT |
 | `scheduler` | 0.28.0 | MIT |
-| `@develma/ui`(아이콘은 lucide, ISC) | 0.11.0 | MIT |
+| `@develma/ui`(아이콘은 lucide, ISC) | 0.12.0 | MIT |
 | `react-aria`, `react-aria-components`, `react-stately` | 3.54.0, 1.23.0, 3.52.0 | Apache-2.0 |
 | `@internationalized/number`, `@internationalized/string` | 3.6.10, 3.2.10 | Apache-2.0 |
 | `use-sync-external-store` | 1.7.0 | MIT |
