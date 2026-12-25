@@ -894,7 +894,6 @@ function Timeline({ model, actions, kinds, index, onMark }) {
 var Step = memo(function Step2({ a, i, kind, off, current, onSelect }) {
   const row = useRef5(null);
   useLayoutEffect3(() => {
-    if (current) row.current.querySelector("[data-list-row]")?.setAttribute("aria-current", "true");
     const pane = row.current.closest("#list-pane");
     if (!current || !pane) return;
     const [r, p] = [row.current, pane].map((e) => e.getBoundingClientRect());
@@ -908,7 +907,7 @@ var Step = memo(function Step2({ a, i, kind, off, current, onSelect }) {
       "data-seq": String(a.seq),
       "data-kind": kind,
       "data-screen": off ? "off" : void 0,
-      isCurrent: current,
+      isCurrent: current ? "true" : void 0,
       onClick: () => onSelect(i),
       icon: /* @__PURE__ */ jsx6("span", { className: "sign", "data-kind": kind, children: SIGN[kind] }),
       title: /* @__PURE__ */ jsxs5(Fragment4, { children: [

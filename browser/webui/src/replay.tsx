@@ -296,8 +296,6 @@ const Step = memo(function Step({a, i, kind, off, current, onSelect}: {
 }) {
   const row = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
-    // An action, not a page (ListItem says "page").
-    if (current) row.current!.querySelector('[data-list-row]')?.setAttribute('aria-current', 'true');
     // Within the list only: the page stays where the picture is.
     const pane = row.current!.closest('#list-pane');
     if (!current || !pane) return;
@@ -311,7 +309,8 @@ const Step = memo(function Step({a, i, kind, off, current, onSelect}: {
       data-seq={String(a.seq)}
       data-kind={kind}
       data-screen={off ? 'off' : undefined}
-      isCurrent={current}
+      // An action, not a page.
+      isCurrent={current ? 'true' : undefined}
       onClick={() => onSelect(i)}
       icon={
         <span className="sign" data-kind={kind}>
