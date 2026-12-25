@@ -1,6 +1,7 @@
 // The page's views in the states worth looking at, under the names the pictures are kept by.
 //   node test/scenes.mjs shoot <mode> <out> [engine] [repository root]
 //   node test/scenes.mjs same <root a> <mode a> <root b> <mode b>   (DOM, requests and pixels)
+// SCENES=<regular expression>: only the ones whose names match.
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import * as playwright from '@playwright/test';
@@ -15,6 +16,12 @@ const press = (sel) => async (p) => {
   await p.waitForTimeout(1300);
   await p.locator(sel).first().click();
   await p.waitForTimeout(300);
+};
+// The account's settings are a tab of their own when React draws them.
+const inSync = (act) => async (p) => {
+  const tab = p.getByRole('tab', {name: '모든 기기'});
+  if (await tab.count()) await tab.click();
+  await act(p);
 };
 // (The cards are unlocked about 1.3 s after the page opens.)
 const settled = 2500;
@@ -49,8 +56,8 @@ const SCENES = {
   settings: {path: '/settings', setup: none, dark: true, mobile: true},
   'settings-local-policy': {path: '/settings', setup: none, act: at('section.local-policy')},
   'settings-info': {path: '/settings', setup: none, act: at('section.storage')},
-  'settings-sync': {path: '/settings', setup: none, act: at('section.sync')},
-  'settings-sync-relays': {path: '/settings', setup: none, act: at('[data-relay]')},
+  'settings-sync': {path: '/settings', setup: none, act: inSync(at('section.sync'))},
+  'settings-sync-relays': {path: '/settings', setup: none, act: inSync(at('[data-relay]'))},
   'settings-no-account': {path: '/settings', setup: none + noAccount, act: at('section.daemon')},
   'settings-loading': {path: '/settings', setup: `${none} w.hold.add('settings.get');`},
   'settings-error': {path: '/settings', setup: `${none} w.answers['settings.get'] = ${err('timeout')};`},
@@ -59,11 +66,11 @@ const SCENES = {
   'settings-saved': {path: '/settings', setup: none, act: press('#save')},
   'settings-conflict': {path: '/settings', setup: `${none} w.answers['settings.set'] = ${err('conflict')};`, act: press('#save')},
   'settings-save-error': {path: '/settings', setup: `${none} w.answers['settings.set'] = ${err('bad_params', 'maxAgeDays must be 1 or more')};`, act: press('#save')},
-  'settings-sync-empty': {path: '/settings', setup: `${none} w.answers['settings.sync.get'] = {version: null};`, act: at('section.sync')},
-  'settings-sync-behind': {path: '/settings', setup: `${none} w.answers['settings.sync.get'] = {...fx.fixtures()['settings.sync.get'], behind: {version: 4, since: '2026-12-22T00:10:00Z'}};`, act: at('section.sync')},
-  'settings-sync-error': {path: '/settings', setup: `${none} w.answers['settings.sync.get'] = ${err('timeout')};`, act: at('section.sync')},
-  'settings-sync-waiting': {path: '/settings', setup: `${none} w.hold.add('settings.sync.set');`, act: press('#save-sync')},
-  'settings-sync-too-many': {path: '/settings', setup: `${none} w.answers['settings.sync.set'] = ${err('bad_params', 'too many changed lines')};`, act: press('#save-sync')},
+  'settings-sync-empty': {path: '/settings', setup: `${none} w.answers['settings.sync.get'] = {version: null};`, act: inSync(at('section.sync'))},
+  'settings-sync-behind': {path: '/settings', setup: `${none} w.answers['settings.sync.get'] = {...fx.fixtures()['settings.sync.get'], behind: {version: 4, since: '2026-12-22T00:10:00Z'}};`, act: inSync(at('section.sync'))},
+  'settings-sync-error': {path: '/settings', setup: `${none} w.answers['settings.sync.get'] = ${err('timeout')};`, act: inSync(at('section.sync'))},
+  'settings-sync-waiting': {path: '/settings', setup: `${none} w.hold.add('settings.sync.set');`, act: inSync(press('#save-sync'))},
+  'settings-sync-too-many': {path: '/settings', setup: `${none} w.answers['settings.sync.set'] = ${err('bad_params', 'too many changed lines')};`, act: inSync(press('#save-sync'))},
   'notice-success': {path: '/', setup: none, act: (p) => p.getByRole('button', {name: '세션 닫기'}).first().click()},
   'notice-error': {path: '/', setup: `${none} w.answers['sessions.close'] = ${err('timeout')};`, act: (p) => p.getByRole('button', {name: '세션 닫기'}).first().click()},
   'banner-disconnected': {path: '/', setup: 'w.connected = false;'},
@@ -73,7 +80,7 @@ const SCENES = {
   'recordings-error': {path: '/recordings', setup: `w.answers['recordings.list'] = ${err('timeout')};`},
   'recordings-loading': {path: '/recordings', setup: `w.hold.add('recordings.list');`},
   'recordings-filtered': {path: '/recordings', act: (p) => p.getByText('실패', {exact: true}).click()},
-  'recordings-kept': {path: '/recordings', act: (p) => p.getByText('보관', {exact: true}).click()},
+  'recordings-kept': {path: '/recordings', act: (p) => p.getByText('보관', {exact: true}).first().click()},
   'recordings-remote': {path: '/recordings', act: async (p) => {
     const b = p.locator(`button[data-browser="${OFFICE}"]`);
     if (await b.count()) await b.click();
@@ -136,7 +143,7 @@ const variants = () =>
     {name, ...s, width: 1440, height: 900, scheme: 'light'},
     ...(s.dark ? [{name: `${name}.dark`, ...s, width: 1440, height: 900, scheme: 'dark'}] : []),
     ...(s.mobile ? [{name: `${name}.mobile`, ...s, width: 390, height: 844, scheme: 'light'}] : []),
-  ]);
+  ]).filter((s) => new RegExp(process.env.SCENES || '').test(s.name));
 
 async function visit(browser, port, s) {
   const context = await browser.newContext({
