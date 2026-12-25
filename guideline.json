@@ -19,6 +19,7 @@
         "rules/ruler",
         "rules/rust",
         "rules/web",
+        "rules/wording",
         "skills/guideline-export",
         "skills/guideline-sync",
         "skills/orca-worker"
