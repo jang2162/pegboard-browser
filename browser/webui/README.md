@@ -1,13 +1,13 @@
-# `chrome://pegboard` 와 재생 화면의 React (기본 꺼짐)
+# `chrome://pegboard` 와 재생 화면의 React
 
-설계는 `docs/plans/2026-12-24-react-ui-design.md` 다. 내장 화면은 GN 인자 `pegboard_react_ui`, 루프백 재생 화면은 cargo feature `react-replay` 가 켠다. 둘 다 기본은 꺼짐이다.
+설계는 `docs/plans/2026-12-24-react-ui-design.md` 다. `browser/args.gn` 과 `args.release.gn` 의 `pegboard_react_ui = true` 가 내장 화면을 켜고, 앱에 넣는 `pegboard` 의 루프백 재생 화면(cargo feature `react-replay`)은 그 줄을 따른다(`browser/scripts/lib.sh` 의 `cli_features_for`). 옛 화면으로 돌아가려면 두 파일의 줄을 `false` 로 바꾸고 다시 빌드한다. 그냥 `cargo build` 한 것은 옛 재생 화면이다.
 
 ```bash
 pnpm install                                  # Node 24, pnpm 10
 pnpm build                                    # src/ → ../pegboard/webui/resources/react/ (결과도 커밋한다)
 pnpm check                                    # 타입, 그리고 커밋된 결과가 지금 소스의 것인지
 pnpm exec playwright install chromium webkit firefox   # 처음 한 번
-pnpm test                                     # 지금 화면(off)과 React 화면(on)에 같은 시험. 화면 없는 브라우저
+pnpm test                                     # 옛 화면(off)과 React 화면(on)에 같은 시험. 화면 없는 브라우저
 node test/server.mjs on 4172                  # 가짜 데이터로 http://127.0.0.1:4172 에 띄운다. 재생 화면은 /replay/ok/
 node test/scenes.mjs shoot on <폴더>          # 상태마다 그림
 python3 ../scripts/test_webui_react.py        # 빌드에 들어가는 것(Node 없이)

@@ -4,6 +4,14 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 
 ## Unreleased
 
+## 156.0.8078.159-pb.8 (canary) - 2026-12-26
+
+- Chromium 156.0.8078.159, as in pb.7.
+- `chrome://pegboard` and the replay page are drawn with new components. The views and what you can do in them are the same.
+- A request's 거부 button now comes before 허용.
+- Settings for this Mac and for all devices are two tabs.
+- Deleting a recording asks in a dialog.
+
 ## 156.0.8078.159-pb.7 (stable) - 2026-12-26
 
 - Chromium 156.0.8078.159, with [its security fixes](https://chromereleases.googleblog.com/2026/12/extended-stable-update-for-desktop_01884818848.html). Everything else is as in pb.6.

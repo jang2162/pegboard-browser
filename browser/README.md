@@ -31,7 +31,7 @@ browser/scripts/package-dev.sh <src> <out>/Pegboard.app   # pegboard, agent-brow
 
 ## 배포 빌드
 
-`browser/scripts/build.sh <src> release`는 `args.release.gn`으로 `<src>/out/Release/Pegboard.app`을 만든다(둘째 인자가 없거나 `dev`면 지금처럼 `args.gn` → `out/Pegboard`). 산출 디렉터리가 따로라 개발 빌드와 배포 빌드가 둘 다 증분으로 남는다. 빈 상태는 약 2시간 28분이었고(3c 작업 3: 2시간 2분에 컴파일 오류로 멈춘 뒤 이어서 25분 27초) 산출물이 약 7 GB 더 든다. 도구 시간 제한에 끊기지 않게 `nohup browser/scripts/build.sh <src> release > <로그> 2>&1 &`로 떼어 돌리고 로그 끝의 `== built in …`을 본다. `PEGBOARD_BUILD_JOBS`는 8보다 크면 거부한다. 배포 빌드는 브라우저 쪽 시험 훅이 빠져 있어 `PEGBOARD_TEST_HOOKS`를 줘도 확인 창이 자동으로 답하지 않는다. `is_official_build`는 켜지 않는다(3c 설계 R3). `bash browser/scripts/test_release_args.sh`가 두 인자 파일의 차이와 공통 설정을 확인한다.
+`browser/scripts/build.sh <src> release`는 `args.release.gn`으로 `<src>/out/Release/Pegboard.app`을 만든다(둘째 인자가 없거나 `dev`면 지금처럼 `args.gn` → `out/Pegboard`). 산출 디렉터리가 따로라 개발 빌드와 배포 빌드가 둘 다 증분으로 남는다. 빈 상태는 약 2시간 28분이었고(3c 작업 3: 2시간 2분에 컴파일 오류로 멈춘 뒤 이어서 25분 27초) 산출물이 약 7 GB 더 든다. 도구 시간 제한에 끊기지 않게 `nohup browser/scripts/build.sh <src> release > <로그> 2>&1 &`로 떼어 돌리고 로그 끝의 `== built in …`을 본다. `PEGBOARD_BUILD_JOBS`는 8보다 크면 거부한다. 배포 빌드는 브라우저 쪽 시험 훅이 빠져 있어 `PEGBOARD_TEST_HOOKS`를 줘도 확인 창이 자동으로 답하지 않는다. `is_official_build`는 켜지 않는다(3c 설계 R3). `bash browser/scripts/test_release_args.sh`가 두 인자 파일의 차이와 공통 설정(React 화면을 켜는 줄 포함), 재생 화면이 그 줄을 따르는지를 확인한다.
 
 ### 릴리스 (`release.sh`)
 
@@ -43,6 +43,7 @@ nohup browser/scripts/release.sh canary <N> > <로그> 2>&1 &   # preflight buil
 browser/scripts/release.sh stable <N>           # 이미 canary로 낸 N을 stable로 올린다(promote)
 ```
 
+- `preflight`는 `browser/webui`에서 `pnpm install --frozen-lockfile`과 `pnpm check`도 돌린다(커밋된 React 파일이 소스에서 나온 것인지). Node 24와 pnpm 10이 있어야 한다.
 - `N`은 빌드 번호다. 보이는 버전 `<Chromium>-pb.<N>`, `CFBundleVersion` `<BUILD>.<PATCH>.<N>`. `preflight`가 appcast와 깃허브 릴리스의 가장 큰 `N`보다 큰지 본다. 같은 Chromium으로 다시 내면 `build`는 할 일 없이 끝난다(8초).
 - 작업 디렉터리 `target/release-pegboard/<N>/`에 단계마다 `stages/<단계>.done`이 남는다. `PEGBOARD_RELEASE_FROM=<단계>`는 그 앞이 모두 끝났을 때 그 단계부터, `PEGBOARD_RELEASE_TO=<단계>`는 그 단계까지만 돈다. 같은 코드의 공증이 이미 `Accepted`면 다시 내지 않는다.
 - 게시 전에 `PEGBOARD_RELEASE_FROM=publish release.sh canary <N> --dry-run`(또는 `stable <N> --dry-run`)으로 만들 릴리스와 푸시할 appcast를 본다. 아무것도 바꾸지 않는다.
@@ -153,7 +154,7 @@ browser/scripts/remote-test.sh <앱> [묶음 ...]  # 시험 기기 GUI 세션에
 | `pegboard/webui/ui_broker` | 요청 번호, 크기(64 KiB / 32 MiB / 프레임 8 MiB)·개수(페이지 16, 전체 64)·시간(15초, `recordings.get` 30초) 한도, 주인이 떠나면 기다리던 요청 실패와 페이지의 연결 표시 |
 | `pegboard/webui/open_ui`, `menu_mac.mm` | `openUi`와 앱 메뉴 "Pegboard 열기": 사람 창(없으면 새로)에 열고 같은 경로의 탭을 다시 쓴다. 경로는 ``, `recordings`, `recordings/r_…`, `confirmations`, `settings`만 |
 | `pegboard/webui/resources/` | `index.html`, `app.js`, `app.css`, `replay_view.js`(재생 보기 ES 모듈)와 `tokens.css`(색). 순정 모드의 루프백 재생 페이지도 뒤의 두 파일을 그대로 쓴다 |
-| `pegboard/webui/react_ui.gni`, `resources/react/` | React 화면(기본 꺼짐). `pegboard_react_ui = true` 면 화면을 `resources/react/` 의 파일이 그린다. 순정 모드의 루프백 재생 화면은 cargo feature `react-replay` 가 켠다. 그 파일은 `browser/webui/` 에서 묶은 것이라 직접 고치지 않는다(`browser/webui/README.md`). 시험: `python3 browser/scripts/test_webui_react.py` |
+| `pegboard/webui/react_ui.gni`, `resources/react/` | React 화면. `args.gn` 과 `args.release.gn` 의 `pegboard_react_ui = true` 가 켠다(`react_ui.gni` 의 기본은 `false`). 그러면 화면을 `resources/react/` 의 파일이 그린다. 루프백 재생 화면은 cargo feature `react-replay` 가 켜는데, `package-dev.sh` 와 `release.sh` 가 앱의 인자를 읽어(`lib.sh` 의 `cli_features_for`) 앱과 같은 쪽으로 빌드한다. 옛 화면으로 돌아가려면 두 줄을 `false` 로 바꾸고 다시 빌드한다. `react/` 의 파일은 `browser/webui/` 에서 묶은 것이라 직접 고치지 않는다(`browser/webui/README.md`). 시험: `python3 browser/scripts/test_webui_react.py` |
 | `pegboard/webui/test_commands` | 시험 훅(시험 훅 빌드에만): `PEGBOARD_TEST_UI_COMMANDS=<파일>`의 명령(`open`, `eval`, `tabs`, `state`, `menu`)을 실행하고 `PEGBOARD_TEST_UI_LOG`에 쓴다 |
 | `patches/pegboard-ui.patch` | 확장 프로그램이 이 페이지를 열지(`ExtensionTabUtil::PrepareURLForNavigation`) 찍지(`ChromeExtensionsClient::IsCapturableURL`) 못하게, `chrome://feedback`과 같은 자리에 한 줄씩. 업스트림 2파일 6줄 |
 

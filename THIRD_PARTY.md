@@ -45,9 +45,9 @@
 
 계획은 "MIT/Apache-2.0만"이라 했지만 dalek 계열(`curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`)과 `subtle`은 BSD-3-Clause다. `snow`와 `spake2`가 이미 `curve25519-dalek`에 기대므로 피할 길이 없고, BSD-3-Clause는 고지만 남기면 되는 허용형이라 받아들였다.
 
-## `chrome://pegboard` 와 재생 화면의 React (기본 꺼짐)
+## `chrome://pegboard` 와 재생 화면의 React
 
-`browser/pegboard/webui/resources/react/` 의 `ui_vendor.js` 와 `pilot.css` 에 아래 패키지의 코드가 묶여 있다. 판은 `browser/webui/pnpm-lock.yaml` 이 고정하고, 라이선스 전문은 같은 폴더의 `NOTICES.txt` 에 있다(빌드가 만든다). GN 인자 `pegboard_react_ui` 와 cargo feature `react-replay` 를 켜지 않은 앱과 실행 파일에는 들어가지 않는다.
+`browser/pegboard/webui/resources/react/` 의 `ui_vendor.js` 와 `pilot.css` 에 아래 패키지의 코드가 묶여 있다. 판은 `browser/webui/pnpm-lock.yaml` 이 고정하고, 라이선스 전문은 같은 폴더의 `NOTICES.txt` 에 있다(빌드가 만든다). 앱에는 `Notices/Pegboard-webui.txt` 로 싣는다(`browser/release/notices.sh`). GN 인자 `pegboard_react_ui` 와 cargo feature `react-replay` 를 켜지 않은 앱과 실행 파일에는 이 코드가 들어가지 않는다.
 
 | 패키지 | 판 | 라이선스 |
 |---|---|---|
