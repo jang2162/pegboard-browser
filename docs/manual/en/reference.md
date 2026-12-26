@@ -13,7 +13,7 @@ Look up commands, MCP tools, exit codes and file locations. This page is for peo
 | `pegboard browser start` | Open Pegboard and wait until its daemon answers |
 | `pegboard browser stop [--yes]` | Quit Pegboard with all its windows. `--yes` skips the question |
 | `pegboard browser status` | Show whether it runs, its version and the number of sessions |
-| `pegboard browser list [--details]` | Show this Mac's browser and the account's relays (canary) |
+| `pegboard browser list [--details]` | Show this Mac's browser and the account's relays |
 
 ### Sessions and files
 
@@ -32,7 +32,7 @@ Options of `session create`:
 | `--name <name>` | A name to recognize the session by |
 | `--url <url>` | The first page |
 | `--profile <name>` | The agent profile. The default is `default` |
-| `--browser <browser>` | `local`, a relay, or `ssh://[user@]host[:port]` (canary) |
+| `--browser <browser>` | `local`, a relay, or `ssh://[user@]host[:port]` |
 
 Policy options, for `session create` and `mcp`:
 
@@ -69,7 +69,7 @@ Policy options, for `session create` and `mcp`:
 
 With `--json`, `recording list` prints `recordings`, `totalBytes` and `keptBytes`. The filters change `recordings` only.
 
-### Remote control (canary)
+### Remote control
 
 | Command | Description |
 | --- | --- |
@@ -82,7 +82,7 @@ With `--json`, `recording list` prints `recordings`, `totalBytes` and `keptBytes
 | `pegboard relay grant`, `ungrant <relay> <device> [--level <level>]` | Give or take access to a relay |
 | `pegboard relay rename <relay> <name>`, `remove <relay>` | Rename or remove a relay |
 
-Levels that do something today are `use`, `manage`, `recording-read` and `confirm`, and from canary `156.0.8078.157-pb.6` also `screen-view` and `screen-input`. `credential-provide` is reserved for a feature no release offers yet.
+Levels that do something today are `use`, `manage`, `recording-read`, `confirm`, `screen-view` and `screen-input`. `credential-provide` is reserved for a feature no release offers yet.
 
 ## Browser commands
 

@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/configuration.md @ v156.0.8078.157-pb.5 -->
+<!-- source: docs/manual/en/configuration.md @ v156.0.8078.159-pb.7 -->
 # 설정
 
 설정 파일과 환경 변수를 찾아봅니다. Pegboard의 기본값을 바꾸는 사람을 위한 문서입니다.
@@ -7,7 +7,7 @@
 
 ## config.toml
 
-데몬이 시작할 때 이 파일을 읽습니다. 카나리 `156.0.8078.157-pb.5`부터는 실행 중에 바뀐 `[recording]`과 `[policy]`도 반영합니다. 안정판에서는 파일을 고친 뒤 브라우저를 다시 시작하세요.
+데몬이 시작할 때 이 파일을 읽습니다. 실행 중에 바뀐 `[recording]`과 `[policy]`도 반영합니다. 그 밖의 것을 고쳤으면 브라우저를 다시 시작하세요.
 
 ```bash
 pegboard browser stop
@@ -17,7 +17,7 @@ pegboard browser start
 > [!NOTE]
 > `pegboard browser stop`은 내 창을 포함해 모든 Pegboard 창을 닫습니다. 닫기 전에 먼저 묻습니다.
 
-그 카나리 버전에서는 `chrome://pegboard`의 설정 화면에서도 두 표를 바꿀 수 있습니다.
+`chrome://pegboard`의 설정 화면에서도 두 표를 바꿀 수 있습니다.
 
 ### recording
 
@@ -40,7 +40,7 @@ screen_off_domains = ["bank.example", "mail.example"]
 
 ### policy
 
-카나리 `156.0.8078.157-pb.5`부터 씁니다. 그 전 버전은 이 표가 있으면 시작하지 않습니다. 이 규칙은 세션 자신의 정책과 상관없이 이 맥의 모든 세션에 걸립니다.
+`156.0.8078.157-pb.5` 이상에서 씁니다. 그 전 버전은 이 표가 있으면 시작하지 않습니다. 이 규칙은 세션 자신의 정책과 상관없이 이 맥의 모든 세션에 걸립니다.
 
 | 키 | 타입 | 기본값 | 설명 |
 | --- | --- | --- | --- |

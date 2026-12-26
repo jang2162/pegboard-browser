@@ -30,10 +30,7 @@ pegboard recording show <recording-id>
 pegboard recording open <recording-id>
 ```
 
-`show` prints the action log. `open` shows the replay:
-
-- In the stable release, a link opens in your default browser. It works for 30 minutes on this Mac only.
-- From canary `156.0.8078.157-pb.5`, the replay opens in `chrome://pegboard`.
+`show` prints the action log. `open` shows the replay in `chrome://pegboard`.
 
 The replay starts just before the first failure, refusal or possible action by a person. Use the marks on the timeline or the left and right arrow keys to move between actions.
 

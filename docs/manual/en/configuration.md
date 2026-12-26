@@ -6,7 +6,7 @@ Both files are in the Pegboard home, `~/Library/Application Support/Pegboard Age
 
 ## config.toml
 
-The daemon reads this file when it starts. Canary `156.0.8078.157-pb.5` and later also pick up changes to `[recording]` and `[policy]` while running. In the stable release, restart the browser after you edit the file:
+The daemon reads this file when it starts. It also picks up changes to `[recording]` and `[policy]` while running. After any other change, restart the browser:
 
 ```bash
 pegboard browser stop
@@ -16,7 +16,7 @@ pegboard browser start
 > [!NOTE]
 > `pegboard browser stop` closes every Pegboard window, yours too. It asks before it does.
 
-In those canary versions, you can also change both tables in the settings view of `chrome://pegboard`.
+You can also change both tables in the settings view of `chrome://pegboard`.
 
 ### recording
 
@@ -39,7 +39,7 @@ screen_off_domains = ["bank.example", "mail.example"]
 
 ### policy
 
-Canary `156.0.8078.157-pb.5` and later. Older versions refuse to start with this table. These rules apply to every session on this Mac, whatever its own policy says.
+Needs `156.0.8078.157-pb.5` or later. Older versions refuse to start with this table. These rules apply to every session on this Mac, whatever its own policy says.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

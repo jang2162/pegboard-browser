@@ -30,10 +30,8 @@ Browser automation tools usually attach to a whole browser. Pegboard puts a filt
 - **Connect any MCP client.** `pegboard mcp` offers page actions as tools. The same actions work from the `pegboard` CLI.
 - **Decide what runs.** Uploads and cookie or storage writes ask you first. You can limit a session to the domains you list.
 - **See what happened.** Every session records its actions and its screen, with typed passwords masked in the action log.
-- **Review in the browser.** `chrome://pegboard` shows sessions, requests and recordings in one page (canary).
-- **Use the browser of another Mac.** Remote control runs over a server you host, encrypted end to end (canary).
-
-Features marked "canary" are in `156.0.8078.157-pb.5` and later canary builds, not yet in the stable release.
+- **Review in the browser.** `chrome://pegboard` shows sessions, requests and recordings in one page.
+- **Use the browser of another Mac.** Remote control runs over a server you host, encrypted end to end.
 
 ## Installation
 

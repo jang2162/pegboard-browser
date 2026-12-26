@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/reference.md @ v156.0.8078.157-pb.5 -->
+<!-- source: docs/manual/en/reference.md @ v156.0.8078.159-pb.7 -->
 # 명령과 도구
 
 명령, MCP 도구, 종료 코드, 파일 위치를 찾아봅니다. Pegboard를 이미 쓰고 있는 사람을 위한 문서입니다.
@@ -14,7 +14,7 @@
 | `pegboard browser start` | Pegboard를 열고 데몬이 답할 때까지 기다립니다 |
 | `pegboard browser stop [--yes]` | 모든 창과 함께 Pegboard를 끕니다. `--yes`는 묻지 않습니다 |
 | `pegboard browser status` | 실행 중인지, 버전, 세션 수를 보여 줍니다 |
-| `pegboard browser list [--details]` | 이 맥의 브라우저와 계정의 릴레이를 보여 줍니다(카나리) |
+| `pegboard browser list [--details]` | 이 맥의 브라우저와 계정의 릴레이를 보여 줍니다 |
 
 ### 세션과 파일
 
@@ -33,7 +33,7 @@
 | `--name <name>` | 세션을 알아볼 이름 |
 | `--url <url>` | 첫 페이지 |
 | `--profile <name>` | 에이전트 프로필. 기본은 `default` |
-| `--browser <browser>` | `local`, 릴레이, `ssh://[user@]host[:port]`(카나리) |
+| `--browser <browser>` | `local`, 릴레이, `ssh://[user@]host[:port]` |
 
 `session create`와 `mcp`의 정책 옵션:
 
@@ -70,7 +70,7 @@
 
 `--json`을 주면 `recording list`는 `recordings`, `totalBytes`, `keptBytes`를 출력합니다. 거르는 옵션은 `recordings`만 바꿉니다.
 
-### 원격 제어(카나리)
+### 원격 제어
 
 | 명령 | 설명 |
 | --- | --- |
@@ -83,7 +83,7 @@
 | `pegboard relay grant`, `ungrant <relay> <device> [--level <level>]` | 릴레이를 쓸 권한을 주거나 뺍니다 |
 | `pegboard relay rename <relay> <name>`, `remove <relay>` | 릴레이의 이름을 바꾸거나 뺍니다 |
 
-지금 쓰이는 권한은 `use`, `manage`, `recording-read`, `confirm`이고, 카나리 `156.0.8078.157-pb.6`부터는 `screen-view`와 `screen-input`도 쓰입니다. `credential-provide`는 아직 어느 릴리스에도 없는 기능을 위한 자리입니다.
+지금 쓰이는 권한은 `use`, `manage`, `recording-read`, `confirm`, `screen-view`, `screen-input`입니다. `credential-provide`는 아직 어느 릴리스에도 없는 기능을 위한 자리입니다.
 
 ## 브라우저 명령
 

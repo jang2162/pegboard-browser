@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/review-recordings.md @ v156.0.8078.157-pb.5 -->
+<!-- source: docs/manual/en/how-to/review-recordings.md @ v156.0.8078.159-pb.7 -->
 # 녹화 살펴보기
 
 에이전트가 세션에서 무엇을 했는지 알아봅니다. 에이전트 세션을 쓰는 모든 사람을 위한 문서입니다.
@@ -31,10 +31,7 @@ pegboard recording show <recording-id>
 pegboard recording open <recording-id>
 ```
 
-`show`는 동작 기록을 출력합니다. `open`은 재생 화면을 엽니다.
-
-- 안정판에서는 기본 브라우저에 링크가 열립니다. 링크는 이 맥에서만 30분 동안 됩니다.
-- 카나리 `156.0.8078.157-pb.5`부터는 `chrome://pegboard`에서 재생합니다.
+`show`는 동작 기록을 출력합니다. `open`은 `chrome://pegboard`에서 재생 화면을 엽니다.
 
 재생은 첫 실패나 거부, 사람이 개입했을 수 있는 동작의 직전에서 시작합니다. 타임라인의 표시나 좌우 화살표 키로 동작 사이를 옮기세요.
 

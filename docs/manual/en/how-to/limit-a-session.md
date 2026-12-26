@@ -55,6 +55,6 @@ A session closes one hour after its last command. `--no-expire` keeps it open.
 
 ## Rules for every session on this Mac
 
-From canary `156.0.8078.157-pb.5`, the `[policy]` table in `config.toml` sets rules no session can exceed. See [Configuration](../configuration.md#policy).
+The `[policy]` table in `config.toml` sets rules no session can exceed. See [Configuration](../configuration.md#policy).
 
 Next: [Answer an agent's requests](answer-requests.md)

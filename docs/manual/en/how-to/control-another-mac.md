@@ -2,7 +2,7 @@
 
 Use the Pegboard browser of one Mac (the relay) from another (your device). This page is for people who own both Macs.
 
-Remote control needs canary `156.0.8078.157-pb.5` or later on both Macs.
+Remote control needs `156.0.8078.157-pb.5` or later on both Macs.
 
 There are two ways:
 
@@ -79,7 +79,7 @@ Recordings stay on the other Mac. If your device may read them, `chrome://pegboa
 
 ## Watch a remote session and take control
 
-From canary `156.0.8078.157-pb.6` on both Macs, `chrome://pegboard` shows the screen of a remote session live. Give your device the levels first, on a device that manages the relay:
+With `156.0.8078.157-pb.6` or later on both Macs, `chrome://pegboard` shows the screen of a remote session live. Give your device the levels first, on a device that manages the relay:
 
 ```bash
 pegboard relay grant <relay> <device> --level screen-view

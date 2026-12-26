@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/limit-a-session.md @ v156.0.8078.157-pb.5 -->
+<!-- source: docs/manual/en/how-to/limit-a-session.md @ v156.0.8078.159-pb.7 -->
 # 세션이 할 수 있는 일 제한하기
 
 세션을 만들 때 정책을 정합니다. 에이전트가 어디까지 닿을지 정하는 사람을 위한 문서입니다.
@@ -56,6 +56,6 @@ pegboard session create --name "Upload reports" --allow upload --upload-dir ~/Re
 
 ## 이 맥의 모든 세션에 거는 규칙
 
-카나리 `156.0.8078.157-pb.5`부터 `config.toml`의 `[policy]` 표로 어떤 세션도 넘을 수 없는 규칙을 정합니다. [설정](../configuration.md#policy)을 보세요.
+`config.toml`의 `[policy]` 표로 어떤 세션도 넘을 수 없는 규칙을 정합니다. [설정](../configuration.md#policy)을 보세요.
 
 다음: [에이전트의 요청에 답하기](answer-requests.md)
