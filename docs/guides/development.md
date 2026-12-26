@@ -98,6 +98,8 @@ PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p pe
 
 실제 브라우저를 띄우는 시험은 `#[ignore]`가 붙어 있고, 임시 `PEGBOARD_HOME`에서 돌며 끝나면 브라우저를 정리한다. 격리 시험 묶음 둘은 에이전트가 할 수 있는 일을 시도한다. CLI 묶음(`crates/pegboard-cli/tests/e2e_isolation.rs`)은 세션 핸들 하나로 agent-browser 명령만 쓰는 에이전트가 사람 프로필, 다른 세션, 세션 밖의 브라우저, 토큰에 닿지 못함을 확인한다(CLI 전체를 가진 에이전트는 사람의 권한이라 정책을 넓히는 시도는 다루지 않는다). MCP 묶음(`e2e_mcp_isolation.rs`)은 MCP 도구만으로 같은 것에 더해 더 넓은 정책과 세션 밖에 남는 탭에 닿지 못함을 확인한다. 시험마다 새 브라우저를 띄우며, 이후 모든 단계에서 유지한다.
 
+할 일: `e2e_bookmark_sets`의 `delete_dialog_moves_by_default`가 드물게 떨어진다(2026-12-26에 한 번, 이어서 세 번은 통과). 위험색 대신 회색(`154,160,166`)이 읽힌다. 시험은 단추에 지금 그려진 색(`GetCurrentTextColor`)을 읽고 macOS는 앞에 있지 않은 창의 단추를 회색으로 그리므로, 그 순간 다른 창이 앞에 있었다고 추정한다. 확인하지 못했다. 고칠 때는 창을 뒤로 보내고 떨어지는지부터 본다.
+
 구성이 맞지 않는 시험은 실패하지 않고 건너뛰며, `test result` 에는 passed 로 세어진다. 통과 수를 보고하기 전에 `--nocapture` 로 돌려 `skipped:` 줄을 센다. `e2e_webui`, `e2e_remote_ui`, `e2e_bookmark_sets`도 포크에서만 돈다. `e2e_updater`와 `e2e_outdated`는 `PEGBOARD_DEV_SPARKLE=1 browser/scripts/package-dev.sh`로 만든 앱을 `PEGBOARD_TEST_APP`에, `e2e_release`는 설치한 배포 앱을 `PEGBOARD_TEST_RELEASE_APP`에 줘야 돈다.
 
 ## 시험용 환경 변수
