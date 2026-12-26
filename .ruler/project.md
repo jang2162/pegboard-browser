@@ -11,7 +11,7 @@ AI 에이전트가 사람의 브라우저 데이터와 섞이지 않는 세션 �
 | `crates/pegboard-server`, `server/`, `compose.yaml` | 자체 호스팅 서버와 그 이미지·Caddy·compose |
 | `crates/pegboard-testkit` | 원격 제어 크레이트의 시험 도구 |
 | `browser/` | Chromium 포크: 판 고정, 패치, 새 소스(`pegboard/`), 빌드·릴리스 스크립트. Chromium 소스는 넣지 않는다 |
-| `browser/webui/` | `chrome://pegboard` 와 재생 화면의 React 소스(기본 꺼짐). 묶은 결과는 `browser/pegboard/webui/resources/react/` 에 커밋한다 |
+| `browser/webui/` | `chrome://pegboard` 와 재생 화면의 React 소스. 묶은 결과는 `browser/pegboard/webui/resources/react/` 에 커밋한다 |
 | `extension/bridge` | 순정 Chrome 구성에서 쓰는 브리지 확장 |
 | `spikes/` | 검증 실험. 제품 코드가 아니다 |
 

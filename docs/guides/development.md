@@ -115,6 +115,6 @@ PEGBOARD_TEST_HOOKS=1 PEGBOARD_TEST_BROWSER=fork:<Pegboard.app> cargo test -p pe
 
 ## 사용자 문서의 그림
 
-`docs/manual/images/pegboard-page.png` 는 `browser/pegboard/webui/resources/` 의 실제 화면 소스를 로컬 웹 서버로 띄우고, 브라우저가 주는 `chrome://resources/js/cr.js` 자리에 지어낸 세션과 확인을 돌려주는 모듈을 넣어 1280×660 으로 찍은 것이다. 화면을 바꾸면 같은 방법으로 다시 찍는다. 실제 세션, 계정, 경로가 보이는 화면은 쓰지 않는다.
+`docs/manual/images/pegboard-page.png` 는 `browser/pegboard/webui/resources/` 의 실제 화면 소스를 로컬 웹 서버로 띄우고, 브라우저가 주는 `chrome://resources/js/cr.js` 자리에 지어낸 세션과 확인을 돌려주는 모듈을 넣어 1280×780, 다크로 찍은 것이다(`browser/webui/test/server.mjs` 의 `on`). 화면을 바꾸면 같은 방법으로 다시 찍는다. 실제 세션, 계정, 경로가 보이는 화면은 쓰지 않는다.
 
 로고(`docs/manual/images/logo-*.svg`)는 `browser/branding/source/` 의 사본이다. 원본을 바꾸면 함께 복사한다.

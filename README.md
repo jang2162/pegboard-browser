@@ -12,7 +12,7 @@
 <p align="center">Chromium-based browser for AI agents: built-in agent-browser, CLI and MCP, recorded sessions in tab groups, and remote control via relay.</p>
 
 <p align="center">
-  <img src="docs/manual/images/pegboard-page.png" width="800" alt="The Pegboard page: an agent asks to upload a file, with Allow and Deny buttons, above the list of two open agent sessions">
+  <img src="docs/manual/images/pegboard-page.png" width="800" alt="The Pegboard page: an agent asks to upload a file, with Deny and Allow buttons, above the list of two open agent sessions">
 </p>
 
 ## Overview

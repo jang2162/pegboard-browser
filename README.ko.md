@@ -1,4 +1,4 @@
-<!-- source: README.md @ v156.0.8078.159-pb.7 -->
+<!-- source: README.md @ v156.0.8078.159-pb.8 -->
 <p align="center"><a href="README.md">English</a> | <b>한국어</b></p>
 
 <p align="center">
@@ -13,7 +13,7 @@
 <p align="center">AI 에이전트를 위한 Chromium 기반 브라우저: 내장 agent-browser, CLI와 MCP, 탭그룹 세션의 녹화, 릴레이를 통한 원격 제어.</p>
 
 <p align="center">
-  <img src="docs/manual/images/pegboard-page.png" width="800" alt="Pegboard 화면: 에이전트가 파일을 올리겠다고 물어 허용과 거부 버튼이 보이고, 아래에 열린 에이전트 세션 두 개가 있습니다">
+  <img src="docs/manual/images/pegboard-page.png" width="800" alt="Pegboard 화면: 에이전트가 파일을 올리겠다고 물어 거부와 허용 버튼이 보이고, 아래에 열린 에이전트 세션 두 개가 있습니다">
 </p>
 
 ## 소개

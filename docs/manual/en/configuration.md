@@ -16,7 +16,7 @@ pegboard browser start
 > [!NOTE]
 > `pegboard browser stop` closes every Pegboard window, yours too. It asks before it does.
 
-You can also change both tables in the settings view of `chrome://pegboard`.
+You can also change both tables in `chrome://pegboard`: open **설정** (Settings), then the tab **이 기기** (This device).
 
 ### recording
 

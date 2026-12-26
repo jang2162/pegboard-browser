@@ -22,7 +22,7 @@ The buttons work one second after the dialog opens, so that a stray click does n
 
 ## In the Pegboard page
 
-`chrome://pegboard` shows waiting requests too. Answer in either place. The other one closes. **요청** (Requests) also lists past requests.
+`chrome://pegboard` shows waiting requests too, with **거부** before **허용**. Answer in either place. The other one closes. **요청** (Requests) also lists past requests.
 
 ## What the agent sees
 

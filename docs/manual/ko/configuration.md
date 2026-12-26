@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/configuration.md @ v156.0.8078.159-pb.7 -->
+<!-- source: docs/manual/en/configuration.md @ v156.0.8078.159-pb.8 -->
 # 설정
 
 설정 파일과 환경 변수를 찾아봅니다. Pegboard의 기본값을 바꾸는 사람을 위한 문서입니다.
@@ -17,7 +17,7 @@ pegboard browser start
 > [!NOTE]
 > `pegboard browser stop`은 내 창을 포함해 모든 Pegboard 창을 닫습니다. 닫기 전에 먼저 묻습니다.
 
-`chrome://pegboard`의 설정 화면에서도 두 표를 바꿀 수 있습니다.
+`chrome://pegboard`에서도 두 표를 바꿀 수 있습니다. **설정**의 **이 기기** 탭을 여세요.
 
 ### recording
 

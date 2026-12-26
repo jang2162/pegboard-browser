@@ -4,7 +4,7 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 
 ## Unreleased
 
-## 156.0.8078.159-pb.8 (canary) - 2026-12-26
+## 156.0.8078.159-pb.8 (stable) - 2026-12-26
 
 - Chromium 156.0.8078.159, as in pb.7.
 - `chrome://pegboard` and the replay page are drawn with new components. The views and what you can do in them are the same.

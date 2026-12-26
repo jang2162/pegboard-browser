@@ -1,7 +1,7 @@
 # 웹 화면을 React 와 `@develma/ui` 로 옮기는 설계
 
 - 작성일: 2026-12-24
-- 상태: **주인 승인(2026-12-24, 「추천대로 옮기기」).** 10절의 다섯 질문은 모두 추천한 답으로 확정이다. npm 코드가 신뢰 화면에 들어오는 위험(9절)도 알고 승인했다. 켜기(2단계), C++ 창, 옛 코드 지우기(7단계)는 따로 정한다. **0단계, 1단계의 e2e 고침, 3~6단계의 화면(꺼 둔 채), 지금 화면의 고침은 모두 로컬 `main` 에 병합했다(`1b2d962`). 실제 앱과 시험 기기의 시험은 주인이 다음 릴리스 전까지 미뤘다가(2026-12-24) 2026-12-26 에 돌렸다(6절). 릴리스 전에 6절의 표를 끝낸다.** 문구와 화면의 시안을 확정해 두 화면에 넣었다(2026-12-25). **2026-12-26 에 주인이 켜서 카나리로 내기로 했다: 2~6단계를 pb.8 하나에서 함께 켠다. 정식은 써 본 뒤 따로 정한다.** 주인이 이 앱도 React 로 옮기기로 정했다(2026-12-23). 아래에서 "제안"은 작성자가 정한 것이고 주인이 고칠 수 있다.
+- 상태: **주인 승인(2026-12-24, 「추천대로 옮기기」).** 10절의 다섯 질문은 모두 추천한 답으로 확정이다. npm 코드가 신뢰 화면에 들어오는 위험(9절)도 알고 승인했다. 켜기(2단계), C++ 창, 옛 코드 지우기(7단계)는 따로 정한다. **0단계, 1단계의 e2e 고침, 3~6단계의 화면(꺼 둔 채), 지금 화면의 고침은 모두 로컬 `main` 에 병합했다(`1b2d962`). 실제 앱과 시험 기기의 시험은 주인이 다음 릴리스 전까지 미뤘다가(2026-12-24) 2026-12-26 에 돌렸다(6절). 릴리스 전에 6절의 표를 끝낸다.** 문구와 화면의 시안을 확정해 두 화면에 넣었다(2026-12-25). **2026-12-26 에 주인이 켜서 카나리로 내기로 했다: 2~6단계를 pb.8 하나에서 함께 켠다. 같은 날 주인이 써 보고 pb.8 을 정식으로 올렸다. 남은 것은 7단계(옛 코드 지우기)다.** 주인이 이 앱도 React 로 옮기기로 정했다(2026-12-23). 아래에서 "제안"은 작성자가 정한 것이고 주인이 고칠 수 있다.
 - 기반: [3-3 설계](./2026-12-04-phase3-3-builtin-ui-design.md)(U6, U8, U13, U17), [5단계 설계](./2026-12-04-phase5-sync-design.md)(원격 화면), `.ruler/60-ui.md`, `develma-ui` 스택
 - 옮길 것: `chrome://pegboard` 의 화면 일곱과 루프백 재생 화면. 옮기지 않는 것: C++ 창(8절), macOS 메뉴, Sparkle 창, Chromium 의 설정 화면.
 
@@ -26,7 +26,7 @@
 | --- | --- |
 | `browser/webui/` | 소스, 잠금 파일, 빌드(`build.mjs`), 시험. `browser/pegboard/` 밖에 둔다: `export.sh` 가 그 안을 Chromium 트리의 것으로 덮는다 |
 | `browser/pegboard/webui/resources/react/` | 빌드 결과(커밋). 내장 화면의 `pilot.js`, `index.html`, 루프백 재생의 `replay.js`, `replay.html`, 둘이 함께 쓰는 `ui_vendor.js`, `pilot.css`. 그리고 `NOTICES.txt`, `SOURCES` |
-| `browser/pegboard/webui/react_ui.gni` | `pegboard_react_ui = false` |
+| `browser/pegboard/webui/react_ui.gni` | 인자의 선언. 기본은 `false` 이고 두 인자 파일이 `true` 로 켠다 |
 | `browser/pegboard/webui/resources/pilot.js` | 꺼졌을 때 들어가는 한 줄: `export const pilot = null;` |
 | `resources/app.js`, `devices.js`, `remote.js` | 읽기와 요청, 그리고 화면마다 하나씩의 이음매. 넘겨줄 도구 묶음은 `kit` |
 | `crates/pegboard-core/.../replay/mod.rs` | feature 가 켜지면 React 페이지를 내준다. 옛 파일은 그대로 둔다 |
@@ -107,7 +107,7 @@
 
 `embed_resources.py` 에 들어가는 파일로 쟀다(2026-12-26).
 
-| | 꺼짐(지금) | 켬(3~6단계까지) |
+| | 끔(옛 화면) | 켬(지금) |
 | --- | --- | --- |
 | JS | 143KB (gzip 47KB) | 870KB (gzip 264KB) |
 | CSS | 12KB (gzip 4KB) | 105KB (gzip 20KB) |
@@ -128,11 +128,32 @@
 | 4 | 기기 | 같음. 이음매가 화면마다 따로라 한 화면만 `app.js` 로 되돌릴 수도 있다 |
 | 5 | 원격 화면(3.4) | 같음 |
 | 6 | 녹화 상세와 루프백 재생. 시간축은 앱에 두고 색만 `--ui-*` 로 쓴다 | 녹화 상세는 같음. 루프백은 `react-replay` 를 끄고 다시 빌드한다. 옛 파일은 한 릴리스 동안 둔다 |
-| 7 | 안정판이 한 번 나간 뒤 `app.js` 의 옛 화면, `app.css`, GN 인자를 지운다 | git 으로만 |
+| 7 | 안정판이 한 번 나간 뒤 `app.js` 의 옛 화면, 옛 재생 화면, GN 인자를 지운다(「7단계에서 할 일」) | git 으로만 |
 
 - 켜는 것은 한 단계가 한 canary 라고 정했었다. 화면이 모두 옮겨진 뒤에 켜게 되어 2~6단계를 pb.8 에서 함께 켰다(주인 결정, 2026-12-26).
 - 2단계의 인자는 `args.gn` 과 `args.release.gn` 에 함께 적는다. 둘의 차이는 한 줄뿐이어야 한다는 시험(`test_release_args.sh`)이 있다.
 - `notices.sh` 가 `react/NOTICES.txt` 를 앱에 싣고(`Notices/Pegboard-webui.txt`), `release.sh preflight` 가 `pnpm install --frozen-lockfile` 과 `pnpm check` 를 돌린다. `SOURCES` 는 결과와 함께 커밋되므로 낡은 것만 잡고, 결과와 해시를 함께 바꾼 것은 `pnpm check` 만 잡는다.
+
+### 7단계에서 할 일
+
+아직 하지 않는다. pb.8 이 정식으로 나간 2026-12-26 에 적은 목록이다. 지우면 `false` 로 되돌리는 길이 없어진다.
+
+**남기는 것이 있다. `app.js` 를 통째로 지우지 않는다.** 주소, 요청, 상태, 문구, 1초 잠금의 판정, 이음매(`kit`)를 React 화면이 쓴다. `remote_screen.js`(원격 화면과 입력)와 `tokens.css` 도 두 화면이 함께 쓴다.
+
+| 갈래 | 할 일 |
+| --- | --- |
+| 내장 화면의 파일 | `resources/index.html`, `pilot.js`(한 줄짜리), `replay_view.js` 를 지운다. `app.js`, `devices.js`, `remote.js` 에서 `pilot` 이 없을 때만 쓰는 그리기를 지우고, 상수와 요청은 남긴다 |
+| 모양 | `pilot.css` 가 `app.css` 를 `legacy` 층으로 읽는다. 쓰는 규칙(원격 화면, 시간축)을 `browser/webui/src/pilot.css` 로 옮긴 뒤 두 `app.css`(내장, 재생)를 지운다 |
+| 재생 화면 | `crates/pegboard-core/src/recording/replay/assets/` 의 `index.html`, `app.js`, `app.css`. `mod.rs` 의 `INDEX_HTML`, `APP_JS`, `APP_CSS`, `REPLAY_VIEW_JS` 와 그 `Route::Asset`, `cfg` 로 갈린 `PAGE` |
+| 스위치 | `react_ui.gni`, `BUILD.gn` 의 `if`, `args.gn` 과 `args.release.gn` 의 줄, 두 `Cargo.toml` 의 `react-replay`, `lib.sh` 의 `cli_features_for` 와 그것을 쓰는 `package-dev.sh`, `release.sh` |
+| 묶기 | `build.mjs` 는 옛 `index.html` 두 개를 읽어 새 것을 만든다. 먼저 새 `index.html` 과 `replay.html` 을 소스로 둔다 |
+| Rust 시험 | `e2e_webui`, `e2e_remote_ui` 의 `is_react`, `e2e_replay` 의 `cfg!`, `mod.rs` 의 `the_react_page_is_served_only_with_its_feature`. **`assets_never_parse_html` 의 금지 낱말 목록은 남긴다**: `test_webui_react.py` 가 읽는다. 대상을 React 파일로 바꾼다 |
+| 스크립트 시험 | `test_webui_react.py` 의 끈 빌드 시험, `test_webui_colors.py`(옛 `app.css` 두 개를 견준다), `test_webui_words.py`(`app.js` 의 문장과 권한 이름을 읽으니 문장을 옮기면 자리를 고친다), `test_release_args.sh` 와 `test_release.sh` 의 스위치 시험 |
+| 웹 시험 | `playwright.config.mjs` 의 `off`, `server.mjs` 와 시험마다의 `mode` 갈래, `scenes.mjs` 의 `mode` |
+| 시험 묶음 | `browser/rebase/suites` 의 `replay-off` 와 `--features=react-replay`, `test_remote_test.sh` 의 기대값 |
+| 문서 | `.ruler/60-ui.md` 의 「지금」 과 문구 표, `browser/README.md`, `browser/webui/README.md`, `THIRD_PARTY.md` |
+
+지운 뒤에는 앱을 다시 빌드해 `fork-core` 전체와 격리 묶음을 돌리고, `chrome://pegboard` 의 CSP 와 `connect-src 'none'` 이 그대로인지 본다.
 
 ## 6. 고친 시험
 
