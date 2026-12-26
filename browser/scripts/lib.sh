@@ -74,6 +74,17 @@ args_for() {
   esac
 }
 
+# cargo's feature argument for the pegboard packaged with a browser built with the GN arguments
+# <file>: its loopback replay page is the React one when chrome://pegboard is (pegboard_react_ui).
+cli_features_for() {
+  [ -f "$1" ] || die "$1 does not exist (run build.sh)"
+  if grep -Eq '^[[:space:]]*pegboard_react_ui[[:space:]]*=[[:space:]]*true[[:space:]]*(#.*)?$' "$1"; then
+    echo "--features=react-replay"
+  else
+    echo "--features="
+  fi
+}
+
 # Machine settings kept out of the repository (phase 3d D13): target/dev.env, one KEY=value per
 # line for the keys below ("#" comments and empty lines allowed; a value may start with ~/).
 # The file is read, never sourced, and a variable already in the environment wins.

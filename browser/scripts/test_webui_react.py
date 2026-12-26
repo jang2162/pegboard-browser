@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests what the React pilot of chrome://pegboard puts in a build (react_ui.gni), without Node:
-nothing of it when it is off, and when it is on, committed files that match their sources,
+"""Tests what the React page of chrome://pegboard puts in a build (react_ui.gni), without Node:
+both of our builds have it on, nothing of it is there when it is off, and it is committed files that match their sources,
 cannot parse HTML, reach nothing outside and can be read in both themes.
 
 Usage: python3 browser/scripts/test_webui_react.py
@@ -48,10 +48,12 @@ def embedded(on):
 
 
 class WebuiReactTest(unittest.TestCase):
-    def test_off_unless_a_build_asks(self):
+    def test_both_builds_ask_for_it(self):
+        # One line of the argument files, so `false` there is the way back; the daemon's replay page
+        # follows it (lib.sh's cli_features_for, test_release_args.sh).
         self.assertRegex(read(WEBUI, "react_ui.gni"), r"(?m)^  pegboard_react_ui = false$")
         for args in ("args.gn", "args.release.gn"):
-            self.assertNotIn("pegboard_react_ui", read(BROWSER, args))
+            self.assertEqual(re.findall(r"(?m)^pegboard_react_ui *= *(\w+)$", read(BROWSER, args)), ["true"], args)
 
     def test_the_tab_icon_has_no_plate(self):
         # Chromium keeps only the shape of a chrome:// page's icon: a plate would be a square.

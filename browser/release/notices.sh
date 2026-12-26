@@ -4,6 +4,8 @@
 #   Pegboard-LICENSE.txt   this repository's LICENSE (MIT)
 #   Pegboard-crates.txt    the Rust crates linked into pegboard (<crate-notices-dir>/pegboard-crates.txt,
 #                          from crate-notices.sh)
+#   Pegboard-webui.txt     the npm packages in chrome://pegboard and the replay page
+#                          (browser/pegboard/webui/resources/react/NOTICES.txt, from browser/webui)
 #   agent-browser/         every license file of the agent-browser package
 #                          (vendor/agent-browser/licenses/, from scripts/fetch-agent-browser.sh),
 #                          and agent-browser/rust-crates.txt, the Rust crates linked into it
@@ -28,11 +30,13 @@ crates="$2"
 license="$ROOT/LICENSE"
 ab_licenses="$ROOT/vendor/agent-browser/licenses"
 sparkle_license="$ROOT/vendor/sparkle/LICENSE"
+webui_notices="$ROOT/browser/pegboard/webui/resources/react/NOTICES.txt"
 [ -f "$license" ] || die "no $license"
 [ -d "$ab_licenses" ] && [ -n "$(find "$ab_licenses" -type f -print -quit)" ] ||
   die "no license files in $ab_licenses; run scripts/fetch-agent-browser.sh --locked"
 [ -f "$ab_licenses/LICENSE" ] || die "no $ab_licenses/LICENSE (agent-browser's Apache-2.0)"
 [ -f "$sparkle_license" ] || die "no $sparkle_license; run scripts/fetch-sparkle.sh"
+[ -s "$webui_notices" ] || die "no $webui_notices; run pnpm build in browser/webui"
 for f in pegboard-crates.txt agent-browser-crates.txt; do
   [ -s "$crates/$f" ] || die "no $crates/$f (the Rust crate notices); run browser/release/crate-notices.sh"
 done
@@ -42,6 +46,7 @@ rm -rf "$stage"
 mkdir -p "$stage/Sparkle"
 cp "$license" "$stage/Pegboard-LICENSE.txt"
 cp "$crates/pegboard-crates.txt" "$stage/Pegboard-crates.txt"
+cp "$webui_notices" "$stage/Pegboard-webui.txt"
 cp -R "$ab_licenses" "$stage/agent-browser"
 cp "$crates/agent-browser-crates.txt" "$stage/agent-browser/rust-crates.txt"
 cp "$sparkle_license" "$stage/Sparkle/LICENSE"

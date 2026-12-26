@@ -22,7 +22,9 @@ out_parent="$(mkdir -p "$(dirname "$out")" && cd "$(dirname "$out")" && pwd -P)"
 [ "$out_parent/$(basename "$out")" != "$(cd "$app" && pwd -P)" ] ||
   die "<out.app> is the build's own app; give another path"
 
-(cd "$REPO_ROOT" && cargo build --release -p pegboard-cli)
+# As the browser was built, whatever args.gn says now.
+features="$(cli_features_for "$src/$OUT_DIR/args.gn")" || exit 1
+(cd "$REPO_ROOT" && cargo build --release -p pegboard-cli "$features")
 agent_browser="$REPO_ROOT/vendor/agent-browser/agent-browser"
 [ -x "$agent_browser" ] || "$REPO_ROOT/scripts/fetch-agent-browser.sh"
 sparkle="${PEGBOARD_DEV_SPARKLE:-}"

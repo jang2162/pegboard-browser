@@ -329,6 +329,7 @@ fn notices_and_credits_are_in_the_app() {
     for entry in [
         "Pegboard-LICENSE.txt",
         "Pegboard-crates.txt",
+        "Pegboard-webui.txt",
         "agent-browser",
         "Sparkle/LICENSE",
         "README.txt",

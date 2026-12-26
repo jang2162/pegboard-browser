@@ -305,8 +305,10 @@ test_agent_browser_keeps_every_license_file() {
 
 # ---- browser/release/notices.sh ----
 
+WEBUI_NOTICES=browser/pegboard/webui/resources/react/NOTICES.txt
+
 test_notices_has_every_license() {
-  fake_repo browser/release/notices.sh LICENSE
+  fake_repo browser/release/notices.sh LICENSE "$WEBUI_NOTICES"
   mkdir -p "$T/repo/vendor/agent-browser/licenses/cli" "$T/repo/vendor/sparkle"
   echo apache > "$T/repo/vendor/agent-browser/licenses/LICENSE"
   echo axe > "$T/repo/vendor/agent-browser/licenses/cli/LICENSE-axe-core.txt"
@@ -317,9 +319,10 @@ test_notices_has_every_license() {
   "$T/repo/browser/release/notices.sh" "$T/out-dir" "$T/crates" > "$T/out" 2>&1 || fail "$(cat "$T/out")"
   local n="$T/out-dir/Notices"
   [ "$(cd "$n" && find . -mindepth 1 -maxdepth 1 | LC_ALL=C sort | tr '\n' ' ')" = \
-    "./Pegboard-LICENSE.txt ./Pegboard-crates.txt ./README.txt ./Sparkle ./agent-browser " ] ||
+    "./Pegboard-LICENSE.txt ./Pegboard-crates.txt ./Pegboard-webui.txt ./README.txt ./Sparkle ./agent-browser " ] ||
     fail "top level: $(cd "$n" && find . -mindepth 1 -maxdepth 1)"
   cmp -s "$n/Pegboard-LICENSE.txt" "$REPO_ROOT/LICENSE" || fail "Pegboard-LICENSE.txt"
+  cmp -s "$n/Pegboard-webui.txt" "$REPO_ROOT/$WEBUI_NOTICES" || fail "Pegboard-webui.txt"
   [ "$(cat "$n/agent-browser/LICENSE")" = apache ] || fail "agent-browser/LICENSE"
   [ "$(cat "$n/agent-browser/cli/LICENSE-axe-core.txt")" = axe ] || fail "agent-browser's other files"
   [ "$(cat "$n/Sparkle/LICENSE")" = sparkle ] || fail "Sparkle/LICENSE"
@@ -333,7 +336,7 @@ test_notices_has_every_license() {
 }
 
 test_notices_fail_without_a_license() {
-  fake_repo browser/release/notices.sh LICENSE
+  fake_repo browser/release/notices.sh LICENSE "$WEBUI_NOTICES"
   mkdir -p "$T/repo/vendor/agent-browser/licenses" "$T/out-dir" "$T/crates"
   echo apache > "$T/repo/vendor/agent-browser/licenses/LICENSE"
   echo pegboard-crates > "$T/crates/pegboard-crates.txt"
@@ -344,6 +347,16 @@ test_notices_fail_without_a_license() {
   fi
   grep -q "fetch-sparkle.sh" "$T/out" || fail "$(cat "$T/out")"
   [ ! -e "$T/out-dir/Notices" ] || fail "left a partial Notices/"
+  # Not the React page's packages.
+  mkdir -p "$T/repo/vendor/sparkle"
+  echo sparkle > "$T/repo/vendor/sparkle/LICENSE"
+  mv "$T/repo/$WEBUI_NOTICES" "$T/webui-notices"
+  if "$T/repo/browser/release/notices.sh" "$T/out-dir" "$T/crates" > "$T/out" 2>&1; then
+    fail "passed without the React page's notices"
+  fi
+  grep -q "pnpm build" "$T/out" || fail "$(cat "$T/out")"
+  [ ! -e "$T/out-dir/Notices" ] || fail "left a partial Notices/"
+  mv "$T/webui-notices" "$T/repo/$WEBUI_NOTICES"
   # No agent-browser license.
   mkdir -p "$T/repo/vendor/sparkle"
   echo sparkle > "$T/repo/vendor/sparkle/LICENSE"
@@ -556,6 +569,12 @@ case "$*" in
   *) exit 2 ;;
 esac
 SH
+  mkdir -p "$T/repo/browser/webui"
+  cat > "$T/bin/pnpm" << 'SH'
+#!/usr/bin/env bash
+echo "$(basename "$PWD") $*" >> "$T/pnpm.log"
+[ "$1" != "${FAKE_PNPM_FAIL:-}" ] || exit 1
+SH
   chmod +x "$T/bin/"* "$T/repo/vendor/sparkle/bin/"*
   export PATH="$T/bin:$PATH" FAKE_PUBKEY FAKE_REHEARSAL_PUBKEY
 
@@ -685,6 +704,18 @@ test_release_identity_name_is_never_printed() {
       fail "wrote '$secret' under target/"
     fi
   done
+}
+
+# The committed files of the React page are what its sources build, with the locked packages.
+test_release_preflight_builds_the_react_page_again() {
+  release_env
+  "$T/repo/browser/scripts/release.sh" preflight > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  [ "$(tr '\n' ',' < "$T/pnpm.log")" = "webui install --frozen-lockfile,webui check," ] || fail "$(cat "$T/pnpm.log")"
+  for bad in install check; do
+    FAKE_PNPM_FAIL="$bad" "$T/repo/browser/scripts/release.sh" preflight > "$T/out" 2>&1 && fail "passed: $bad"
+    grep -q "FAIL .*browser/webui.*pnpm check" "$T/out" || fail "$(cat "$T/out")"
+  done
+  return 0
 }
 
 test_release_preflight_says_what_to_do_for_each_problem() {
@@ -2066,6 +2097,22 @@ test_release_cargo_release_build_needs_a_release_version() {
     fi
     grep -q "PEGBOARD_RELEASE_VERSION" "$T/out" || fail "$(cat "$T/out")"
   done
+}
+
+# The pegboard in the app draws its replay page as the app draws chrome://pegboard.
+test_release_cargo_release_build_follows_the_page_of_the_app() {
+  release_env
+  printf '#!/bin/sh\necho "$*" >> "%s/cargo.log"\n' "$T" > "$T/bin/cargo"
+  chmod +x "$T/bin/cargo"
+  source_release_with_fake_stages
+  echo 'pegboard_react_ui = true' > "$T/repo/browser/args.release.gn"
+  cargo_release_build 156.0.8078.109-pb.3 > "$T/out" 2>&1 || fail "on: $(cat "$T/out")"
+  grep -q -- "-p pegboard-cli --features=react-replay " "$T/cargo.log" || fail "on: $(cat "$T/cargo.log")"
+  : > "$T/cargo.log"
+  echo 'pegboard_react_ui = false' > "$T/repo/browser/args.release.gn"
+  cargo_release_build 156.0.8078.109-pb.3 > "$T/out" 2>&1 || fail "off: $(cat "$T/out")"
+  grep -q -- "-p pegboard-cli" "$T/cargo.log" || fail "off: no build"
+  ! grep -q react-replay "$T/cargo.log" || fail "off: $(cat "$T/cargo.log")"
 }
 
 # ---- notarize and dmg ----

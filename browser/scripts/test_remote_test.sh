@@ -157,7 +157,7 @@ test_runs_through_the_gui_terminal() {
   [ "$RC" = 0 ] || fail "rc $RC: $(cat "$T/out")"
   [ "$(grep -c '^open -g -a Terminal .*/work/pegboard/target/remote-test/.*/fork-\(core\|cli\)\.command$' "$T/opened")" = 2 ] ||
     fail "$(cat "$T/opened")"
-  grep -q "PEGBOARD_TEST_APP=$T/rhome/work/pegboard/target/remote-test/[0-9-]*/Pegboard.app PEGBOARD_TEST_BROWSER=fork:$T/rhome/work/pegboard/target/remote-test/[0-9-]*/Pegboard.app PEGBOARD_TEST_HOOKS=1 | test -p pegboard-core --no-fail-fast -- --ignored --test-threads=1$" "$T/cargo.log" ||
+  grep -q "PEGBOARD_TEST_APP=$T/rhome/work/pegboard/target/remote-test/[0-9-]*/Pegboard.app PEGBOARD_TEST_BROWSER=fork:$T/rhome/work/pegboard/target/remote-test/[0-9-]*/Pegboard.app PEGBOARD_TEST_HOOKS=1 | test -p pegboard-core --features=react-replay --no-fail-fast -- --ignored --test-threads=1$" "$T/cargo.log" ||
     fail "$(cat "$T/cargo.log")"
   [ -d "$T/rhome/work/pegboard/browser/rebase" ] || fail "the repository was not copied"
   # The run's app copy is gone afterwards (the disk of the test machine), its logs stay.
@@ -189,7 +189,7 @@ test_parses_test_result_lines() {
   rt
   [ "$RC" = 0 ] || fail "rc $RC: $(cat "$T/out")"
   [ "$(summary '[(n, s["passed"], s["failed"], s["ignored"], s["timedOut"]) for n, s in d.items()]')" = \
-    "[('fork-core', 20, 0, 1, False), ('fork-cli', 20, 0, 0, False), ('webui', 20, 0, 1, False), ('remote-ui', 20, 0, 1, False), ('gates5', 20, 0, 1, False)]" ] ||
+    "[('fork-core', 20, 0, 1, False), ('fork-cli', 20, 0, 0, False), ('replay-off', 20, 0, 1, False), ('webui', 20, 0, 1, False), ('remote-ui', 20, 0, 1, False), ('gates5', 20, 0, 1, False)]" ] ||
     fail "$(summary 'd')"
   grep -q "fork-core: 20 passed, 0 failed, 1 ignored" "$T/repo/target/rebase/156.0.8078.129/test/summary.txt" || fail "txt"
   [ -s "$T/repo/target/rebase/156.0.8078.129/test/fork-core.log" ] || fail "no log"

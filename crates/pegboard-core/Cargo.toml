@@ -5,8 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# The loopback replay page drawn with React (browser/webui). Off until it is turned on together
-# with the built-in page's (browser/pegboard/webui/react_ui.gni).
+# The loopback replay page drawn with React (browser/webui). The pegboard packaged with a browser
+# has it when the browser's own page is React (browser/scripts/lib.sh's cli_features_for); a plain
+# cargo build has the older page.
 react-replay = []
 
 [dependencies]

@@ -212,13 +212,14 @@ release_rustflags() {
 # Builds pegboard for the app as release version $1 (the display version, e.g.
 # 156.0.8078.109-pb.3) in RELEASE_CARGO_TARGET_DIR; prints the binary's path.
 cargo_release_build() {
-  local version="$1" flags
+  local version="$1" flags features
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-pb\.[1-9][0-9]*$ ]] ||
     die "PEGBOARD_RELEASE_VERSION must be <Chromium version>-pb.<N>: '$version'"
   flags="$(release_rustflags | tr '\n' '\037')"
   flags="${flags%$'\037'}"
+  features="$(cli_features_for "$(args_for release)")" || exit 1
   (cd "$REPO_ROOT" && PEGBOARD_RELEASE_VERSION="$version" CARGO_ENCODED_RUSTFLAGS="$flags" \
-    cargo build --release --locked -p pegboard-cli --target-dir "$REPO_ROOT/$RELEASE_CARGO_TARGET_DIR" >&2)
+    cargo build --release --locked -p pegboard-cli "$features" --target-dir "$REPO_ROOT/$RELEASE_CARGO_TARGET_DIR" >&2)
   echo "$REPO_ROOT/$RELEASE_CARGO_TARGET_DIR/release/pegboard"
 }
 
@@ -253,6 +254,17 @@ preflight_bundles() {
     pf_ok "agent-browser in vendor/agent-browser matches vendor/agent-browser.lock"
   else
     pf_fail "vendor/agent-browser does not match vendor/agent-browser.lock: run scripts/fetch-agent-browser.sh --locked"
+  fi
+}
+
+# The React page's committed files are what browser/webui builds from its sources with the locked
+# packages: SOURCES holds only their hashes, so a file changed together with its hash shows here.
+preflight_webui() {
+  local dir="$BROWSER_DIR/webui" out="$1/webui"
+  if (cd "$dir" && pnpm install --frozen-lockfile && pnpm check) > "$out" 2>&1; then
+    pf_ok "the React page's files are what browser/webui builds (pnpm check)"
+  else
+    pf_fail "the React page's files are not what browser/webui builds: run pnpm install --frozen-lockfile and pnpm check there: $(tail -3 "$out" | tr '\n' ' ')"
   fi
 }
 
@@ -372,6 +384,7 @@ preflight() {
   fi
 
   preflight_bundles
+  preflight_webui "$tmp"
 
   if [ -z "$slug" ]; then
     pf_fail "N: the appcast was not read (needs gh)"

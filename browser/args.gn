@@ -17,3 +17,7 @@ dcheck_always_on = false
 # Development and test build: the browser's own test hooks (//pegboard/ui/test_hooks.gni) can be
 # turned on with PEGBOARD_TEST_HOOKS in its environment. A build for people leaves this false.
 pegboard_test_hooks = true
+# chrome://pegboard is drawn with React (//pegboard/webui/react_ui.gni). This line is the switch for
+# all of it: the pegboard packaged with the app draws its replay page the same way (lib.sh's
+# cli_features_for). false in both argument files brings the older page back.
+pegboard_react_ui = true
