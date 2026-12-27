@@ -7,3 +7,9 @@ enabled = true
 
 [agents.claude]
 output_path = "AGENTS.md"
+
+# package.json 이 browser/webui/ 에만 있다. 서버는 거기서 위로 올라가며 루트의 .capturebound.json 을 찾는다.
+[mcp_servers.capturebound]
+type = "stdio"
+command = "pnpm"
+args = ["-C", "browser/webui", "exec", "capturebound-mcp"]

@@ -4,6 +4,7 @@
 // SCENES=<regular expression>: only the ones whose names match.
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import * as playwright from '@playwright/test';
 import {serve} from './server.mjs';
 
@@ -35,7 +36,7 @@ const FULL = `${levels} b[0].levels.push('screen.input'); const t = fx.fixtures(
   t.sessions[0].targets = ['A'.repeat(32), 'B'.repeat(32)]; w.answers['remote.sessions'] = t;`;
 const control = (p) => p.getByRole('button', {name: '조작', exact: true}).click();
 
-const SCENES = {
+export const SCENES = {
   now: {path: '/', dark: true, mobile: true},
   'now-sessions': {path: '/', setup: none},
   'now-empty': {path: '/', setup: `w.answers.overview = () => ({...fx.overview(), sessions: []}); ${noAccount}`},
@@ -145,38 +146,54 @@ const variants = () =>
     ...(s.mobile ? [{name: `${name}.mobile`, ...s, width: 390, height: 844, scheme: 'light'}] : []),
   ]).filter((s) => new RegExp(process.env.SCENES || '').test(s.name));
 
-async function visit(browser, port, s) {
-  const context = await browser.newContext({
+/** Opens a scene and does what it does. `context`: more of the browser context's options. */
+export async function show(browser, port, s, context = {}) {
+  const page = await browser.newPage({
     viewport: {width: s.width, height: s.height}, colorScheme: s.scheme, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
+    ...context,
   });
-  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && !/^Unrecognized/.test(m.text()) && errors.push(m.text()));
-  await page.clock.setFixedTime(new Date('2026-12-22T02:00:00Z'));
+  // Only Date stands still. Playwright's clock takes over requestAnimationFrame too, and a dialog
+  // (React Aria's modal) can stay transparent in the picture while every check passes.
+  await page.addInitScript((now) => {
+    globalThis.Date = class extends Date {
+      constructor(...args) {
+        super(...(args.length ? args : [now]));
+      }
+      static now = () => now;
+    };
+  }, Date.parse('2026-12-22T02:00:00Z'));
   await page.addInitScript(`window.__setup = (w, fx) => { ${s.setup || ''} }`);
   await page.goto(`http://127.0.0.1:${port}${s.path}`, {waitUntil: 'domcontentloaded'});
   await page.waitForTimeout(s.wait ?? settled);
   if (s.act) await s.act(page);
   await page.waitForTimeout(s.act ? settled : 0);
+  return {page, errors};
+}
+
+async function visit(browser, port, s) {
+  const {page, errors} = await show(browser, port, s);
   const image = await page.screenshot({animations: 'disabled', caret: 'hide'});
   const seen = await page.evaluate(() => ({
     dom: document.documentElement.outerHTML,
     asked: JSON.stringify(window.__world?.asked),
     past: document.documentElement.scrollWidth - innerWidth,
   }));
-  await context.close();
+  await page.close();
   return {image, errors, ...seen};
 }
 
-async function each(list, n, f) {
+export async function each(list, n, f) {
   const queue = [...list];
   await Promise.all(Array.from({length: n}, async () => {
     while (queue.length) await f(queue.shift());
   }));
 }
 
-const [what, ...args] = process.argv.slice(2);
+const main = import.meta.url === pathToFileURL(process.argv[1] || '').href;
+const [what, ...args] = main ? process.argv.slice(2) : [];
 if (what === 'shoot') {
   const [mode, out, engine = 'chromium', root] = args;
   mkdirSync(out, {recursive: true});

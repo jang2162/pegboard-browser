@@ -1,2 +1,4 @@
 node_modules/
 test-results/
+# The pictures for Capturebound and the feedback read from it (docs/guides/captures.md).
+temp/

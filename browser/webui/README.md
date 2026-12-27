@@ -10,6 +10,7 @@ pnpm exec playwright install chromium webkit firefox   # 처음 한 번
 pnpm test                                     # 옛 화면(off)과 React 화면(on)에 같은 시험. 화면 없는 브라우저
 node test/server.mjs on 4172                  # 가짜 데이터로 http://127.0.0.1:4172 에 띄운다. 재생 화면은 /replay/ok/
 node test/scenes.mjs shoot on <폴더>          # 상태마다 그림
+pnpm captures                                 # Capturebound 에 올릴 그림(docs/guides/captures.md)
 python3 ../scripts/test_webui_react.py        # 빌드에 들어가는 것(Node 없이)
 ```
 

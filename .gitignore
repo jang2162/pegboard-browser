@@ -103,6 +103,8 @@ __pycache__/
 /.claude/skills
 /.codex/config.toml
 /.codex/config.toml.bak
+/.mcp.json
+/.mcp.json.bak
 /.opencode/skills
 /AGENTS.md
 /AGENTS.md.bak

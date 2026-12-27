@@ -1,0 +1,14 @@
+# 화면을 Capturebound 에 올릴 때의 크기와 이름이다. 찍는 것은 browser/webui/test/captures.mjs 다.
+profiles:
+  - { key: desktop-1440, viewport: { width: 1440, height: 900 }, scale: 2 }
+  - { key: narrow-390, viewport: { width: 390, height: 844 }, scale: 2 }
+screens:
+  - { key: sessions, name: 세션 }
+  - { key: requests, name: 요청 }
+  - { key: recordings, name: 녹화 목록 }
+  - { key: recording, name: 녹화 재생 }
+  - { key: settings, name: 설정 · 이 기기 }
+  - { key: settings/all-devices, name: 설정 · 모든 기기 }
+  - { key: devices, name: 기기 }
+  - { key: remote-session, name: 원격 세션 }
+  - { key: replay, name: 재생 링크(순정 Chrome 구성) }
