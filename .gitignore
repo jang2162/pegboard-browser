@@ -26,6 +26,7 @@ __pycache__/
 /.ruler/base/orca/99-reference.md
 /.ruler/base/override.md
 /.ruler/browser/99-reference.md
+/.ruler/capturebound/99-reference.md
 /.ruler/container-deploy/99-reference.md
 /.ruler/develma-ui/99-reference.md
 /.ruler/guideline.md
@@ -68,6 +69,8 @@ __pycache__/
 /docs/guideline/browser/03-cdp.md
 /docs/guideline/browser/04-shared-profile.md
 /docs/guideline/browser/05-page-scripts.md
+/docs/guideline/capturebound/00-captures-feedback.md
+/docs/guideline/capturebound/SETUP.md
 /docs/guideline/container-deploy/00-compose.md
 /docs/guideline/container-deploy/01-environment.md
 /docs/guideline/container-deploy/02-override.md

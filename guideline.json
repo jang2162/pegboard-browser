@@ -13,6 +13,7 @@
         "rules/base",
         "rules/base/orca",
         "rules/browser",
+        "rules/capturebound",
         "rules/container-deploy",
         "rules/develma-ui",
         "rules/public-docs",
