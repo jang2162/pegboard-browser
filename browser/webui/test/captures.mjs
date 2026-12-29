@@ -1,4 +1,5 @@
-// The page's pictures for Capturebound, in temp/captures/ (docs/guides/captures.md). The path in
+// The page's pictures for Capturebound, in temp/captures/ (docs/guides/captures.md), each with its
+// web capture beside it: the same screen as one HTML file without scripts. The path in
 // that folder is the screen's key there. Everything in them is made up (fixtures.js) and stays so:
 // a picture sent cannot be deleted.
 //   node test/captures.mjs [regular expression]   only the keys that match
@@ -6,6 +7,7 @@ import {mkdirSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from '@playwright/test';
+import {saveWebCapture} from 'capturebound/web';
 import {SCENES, each, show} from './scenes.mjs';
 import {serve} from './server.mjs';
 
@@ -111,11 +113,12 @@ async function take(browser, port, s) {
   });
   if (s.shows && !(await page.locator(s.shows).count())) throw new Error(`${name}: no ${s.shows}`);
   const past = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  await page.close();
   if (errors.length !== s.told || past > 0) throw new Error(`${name}: ${past} px too wide, ${errors.join(' | ')}`);
   const file = join(OUT, `${name}.png`);
   mkdirSync(dirname(file), {recursive: true});
   writeFileSync(file, image);
+  await saveWebCapture(page, file);
+  await page.close();
 }
 
 if (!list.length) throw new Error('no key matches');
