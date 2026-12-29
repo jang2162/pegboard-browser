@@ -60,4 +60,4 @@
 | `cva` | 1.0.0-beta.12 | Apache-2.0 |
 | `clsx`, `tailwind-merge` | 2.1.1, 3.7.3 | MIT |
 
-`pilot.css` 는 Tailwind CSS 4.3.5(MIT)가 만든 규칙을 담고 있다. 빌드와 시험에만 쓰는 것은 `esbuild`, `typescript`, `@playwright/test` 다. `capturebound` 와 `capturebound-mcp`(0.3.1, MIT)는 화면을 찍어 올릴 때만 쓰고 앱에 들어가지 않는다(`docs/guides/captures.md`).
+`pilot.css` 는 Tailwind CSS 4.3.5(MIT)가 만든 규칙을 담고 있다. 빌드와 시험에만 쓰는 것은 `esbuild`, `typescript`, `@playwright/test` 다. `capturebound` 와 `capturebound-mcp`(0.6.0, MIT)는 화면을 찍어 올릴 때만 쓰고 앱에 들어가지 않는다(`docs/guides/captures.md`).

@@ -34,11 +34,11 @@ importers:
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.4)
       capturebound:
-        specifier: 0.3.1
-        version: 0.3.1
+        specifier: 0.6.0
+        version: 0.6.0
       capturebound-mcp:
-        specifier: 0.3.1
-        version: 0.3.1
+        specifier: 0.6.0
+        version: 0.6.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -446,13 +446,13 @@ packages:
     resolution: {integrity: sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg==}
     engines: {node: '>= 0.4'}
 
-  capturebound-mcp@0.3.1:
-    resolution: {integrity: sha512-xEZD36puB5Zg/2O5DbdQee6NcB7c01WR6SDbHGL0l3L056e4QThJcbxCqd8ImO1IYwltuEST0vYDVebIvw+jEw==}
+  capturebound-mcp@0.6.0:
+    resolution: {integrity: sha512-5sPuyzKubzT/Q+dTuwpGRbqbg+7tEROgHMVSqyqs5QTsm2cGOUMIfeOYvtmI6LlLQN/bAW9gHz5jtPemYU8Ahg==}
     engines: {node: '>=22.16.0'}
     hasBin: true
 
-  capturebound@0.3.1:
-    resolution: {integrity: sha512-iwME8+OxhSa1Cca80DSLutTq82Btnoajlynp2CwFHZc0QPIQnCGA5sn+2Q1iMm/9r0XkALw2vbmHjJhJ1iBhbg==}
+  capturebound@0.6.0:
+    resolution: {integrity: sha512-3mnlfarM2ap1dhk8xxEiNuWcTbuXrUnjDLSWliGZkCl1Aq+AXEKIa+oVI5jzb+2XT9+DjWh4aEJWWJpgCMqzZw==}
     engines: {node: '>=22.16.0'}
     hasBin: true
 
@@ -865,6 +865,11 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
   zod-to-json-schema@3.25.2:
     resolution: {integrity: sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA==}
     peerDependencies:
@@ -1132,7 +1137,7 @@ snapshots:
       call-bind-apply-helpers: 1.0.2
       get-intrinsic: 1.3.0
 
-  capturebound-mcp@0.3.1:
+  capturebound-mcp@0.6.0:
     dependencies:
       '@modelcontextprotocol/sdk': 1.32.3(zod@4.6.7)
       zod: 4.6.7
@@ -1140,9 +1145,10 @@ snapshots:
       - '@cfworker/json-schema'
       - supports-color
 
-  capturebound@0.3.1:
+  capturebound@0.6.0:
     dependencies:
       commander: 15.1.0
+      yaml: 2.9.1
       zod: 4.6.7
 
   client-only@0.0.1: {}
@@ -1602,6 +1608,8 @@ snapshots:
       isexe: 2.0.0
 
   wrappy@1.0.2: {}
+
+  yaml@2.9.1: {}
 
   zod-to-json-schema@3.25.2(zod@4.6.7):
     dependencies:
