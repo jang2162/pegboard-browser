@@ -129,13 +129,13 @@ test('the history says why it could not be read, and the cards stay', async ({pa
   await ready(card(page, 'c1'));
 });
 
-test('a decision goes to its recording', async ({page}) => {
+test('a decision goes to its recording', async ({page, mode}) => {
   await open(page, '/confirmations', none);
   const table = page.locator('table').filter({hasText: '항공권 비교'});
   // Its head and six decisions.
   await expect(table.locator('tr')).toHaveCount(7);
   await table.getByRole('button', {name: '녹화 보기'}).first().click();
-  await expect(page).toHaveURL(/\/recordings\/r_aaaaaaaa$/);
+  await expect(page).toHaveURL(mode === 'on' ? /\/recordings\/r_aaaaaaaa\?at=1$/ : /\/recordings\/r_aaaaaaaa$/);
 });
 
 test('the recordings are filtered by their kind, their text and their browser', async ({page, mode}) => {
@@ -181,7 +181,7 @@ test('an agent’s name is not beside what the daemon counted', async ({page, mo
   }`);
   const row = page.locator('[data-recording]');
   await expect(row.locator('.name')).toHaveText(/^에이전트가 붙인 이름: «작업\\u\{bb\} \\u\{b7\} 명령 3/);
-  const [count, name] = await Promise.all([row.getByText(/^명령 42/), row.locator('.name')].map((x) => x.boundingBox()));
+  const [count, name] = await Promise.all([row.getByText(/명령 42/), row.locator('.name')].map((x) => x.boundingBox()));
   expect(name.y).toBeGreaterThanOrEqual(count.y + count.height - 1);
 });
 

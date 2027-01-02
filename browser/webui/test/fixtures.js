@@ -142,7 +142,7 @@ export const fixtures = () => ({
   'remote.screen.control': {}, 'remote.screen.release': {}, 'remote.screen.input': {},
   'remote.screen.state': {control: true, mayInput: true},
   'recordings.list': {recordings: [
-    {recordingId: 'r_aaaaaaaa', sessionId: 's_8fk2abcd', sessionName: '가격 조사', startedAt: '2026-12-22T01:12:00Z',
+    {recordingId: 'r_aaaaaaaa', sessionId: 's_8fk2abcd', sessionName: '가격 조사', startedAt: '2026-12-22T01:12:00Z', endedAt: '2026-12-22T01:49:30Z',
      commands: 42, failed: 1, denied: 0, human: 1, screen: 'recorded', totalBytes: 84e6, keep: true},
   ], totalBytes: 2.84e9, keptBytes: 410e6},
   'recordings.get': () => model(), 'remote.recordings.get': () => model(), 'recordings.keep': {}, 'recordings.delete': {},

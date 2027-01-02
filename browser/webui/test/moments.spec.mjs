@@ -111,3 +111,67 @@ for (const height of [760, 430]) {
     if (height > 500) expect(pane.y + pane.height).toBeLessThanOrEqual(height);
   });
 }
+
+test('a past request opens its recording at the request', async ({page}) => {
+  await open(page, '/confirmations', `(w, fx) => { const h = fx.fixtures()['confirmations.history']; h.decisions[3].seq = 5; w.answers['confirmations.history'] = h; w.answers.overview = () => fx.overview([]); }`);
+  await page.locator('.history').getByRole('button', {name: '녹화 보기'}).nth(3).click();
+  await expect(page).toHaveURL(new RegExp(`/recordings/${ID}\\?at=5$`));
+  await shown(page, 5);
+  await expect(step(page, 5)).toHaveAttribute('aria-current', 'true');
+  await expect(follow(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole('heading', {name: '지난 요청'})).toBeVisible();
+});
+
+for (const [name, seq] of [['none', undefined], ['a word', '"5 · 안전함"'], ['zero', 0], ['a part', 1.5]]) {
+  test(`a past request whose number is ${name} opens its recording as before`, async ({page}) => {
+    await open(page, '/confirmations', `(w, fx) => { const h = fx.fixtures()['confirmations.history']; h.decisions[0].seq = ${seq}; w.answers['confirmations.history'] = h; w.answers.overview = () => fx.overview([]); }`);
+    await page.locator('.history').getByRole('button', {name: '녹화 보기'}).first().click();
+    await expect(page).toHaveURL(new RegExp(`/recordings/${ID}$`));
+    await shown(page, 2);
+  });
+}
+
+for (const at of ['99', '0', '-1', '1.5', '1e1', '05', '5x', '5&x=1', '<b>', '%35', 'END', '', '9999999999']) {
+  test(`an address with at=${at} opens the recording as one without it`, async ({page}) => {
+    await open(page, `/recordings/${ID}?at=${at}`);
+    await shown(page, 2);
+  });
+}
+
+test('a recording that is gone says so at its moment too', async ({page}) => {
+  await open(page, `/recordings/${ID}?at=5`, `(w) => { w.answers['recordings.get'] = {__error: {code: 'not_found'}} }`);
+  await expect(page.getByText(/^녹화를 열지 못했습니다\./)).toBeVisible();
+});
+
+test('a recording says which it is: the session, when, and the name an agent gave', async ({page}) => {
+  await open(page, `/recordings/${ID}`);
+  await expect(page.getByRole('heading', {level: 1})).toHaveText('s_8fk2abcd · 2026-12-22 10:12');
+  await expect(page.locator('.replay-name')).toHaveText('에이전트가 붙인 이름: «가격 조사»');
+  // The page that the CLI opens keeps its title.
+  await page.goto('/replay/ok/');
+  await expect(page.getByRole('heading', {level: 1})).toHaveText('세션 ‘가격 조사’');
+});
+
+for (const [width, height] of [[390, 844], [667, 375], [390, 480]]) {
+  test(`in a window of ${width} by ${height} the picture stays over the list, and leaves it room`, async ({page}) => {
+    await page.setViewportSize({width, height});
+    await open(page, `/recordings/${ID}`);
+    await shown(page, 2);
+    const frame = page.locator('#screen');
+    await page.getByRole('heading', {name: '동작 목록'}).evaluate((e) => e.scrollIntoView({block: 'start'}));
+    await page.evaluate(() => scrollBy(0, -innerHeight * 0.42));
+    await step(page, 3).click();
+    await shown(page, 3);
+    const b = await frame.boundingBox();
+    // At the top, or still on its way there when the page ends before.
+    expect(b.y).toBeGreaterThanOrEqual(-0.5);
+    expect(b.y).toBeLessThan(height * 0.2);
+    expect(b.height).toBeLessThanOrEqual(height * 0.45);
+    // What was pressed can be seen beside what it showed.
+    const row = await step(page, 3).boundingBox();
+    expect(row.y).toBeGreaterThanOrEqual(b.y + b.height - 1);
+    expect(row.y + row.height).toBeLessThanOrEqual(height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  });
+}

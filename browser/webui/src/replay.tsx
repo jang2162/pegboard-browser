@@ -126,8 +126,10 @@ const listOf = <T,>(x: T[] | null | undefined): T[] => (Array.isArray(x) ? x : [
 
 // ---- the title ----
 
-/** The recording's title and what is in it; before it is read (`model` null), a title only. */
-export function ReplayHead({model}: {model: Model | null}) {
+/** The recording's title and what is in it; before it is read (`model` null), a title only. With
+ * `when` it is the session's ID and that time of its start, and the name an agent gave is under it;
+ * the page that the CLI opens has the name alone. */
+export function ReplayHead({model, when}: {model: Model | null; when?: (ts: unknown) => string}) {
   const m = model?.manifest || {};
   let summary = '';
   if (model) {
@@ -147,8 +149,22 @@ export function ReplayHead({model}: {model: Model | null}) {
   return (
     <div className="pilot-stack">
       <Heading level={1} size="sm" className="pilot-title">
-        {model ? `세션 ‘${nameText(m.sessionName || m.sessionId)}’` : '녹화'}
+        {!model ? (
+          '녹화'
+        ) : when ? (
+          <>
+            <span className="id">{nameText(m.sessionId)}</span>
+            {` · ${when(m.startedAt)}`}
+          </>
+        ) : (
+          `세션 ‘${nameText(m.sessionName || m.sessionId)}’`
+        )}
       </Heading>
+      {model && when && (
+        <Text as="p" color="muted" className="replay-name">
+          {`에이전트가 붙인 이름: «${nameText(m.sessionName)}»`}
+        </Text>
+      )}
       {summary && (
         <Text as="p" id="summary" color="muted">
           {summary}

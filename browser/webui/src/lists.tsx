@@ -2,7 +2,6 @@
 // recordings. Each text of an agent or a remote machine goes through the page's own escaping.
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardBody,
@@ -11,8 +10,6 @@ import {
   EmptyState,
   Field,
   Heading,
-  List,
-  ListItem,
   NativeSelect,
   Row,
   SearchInput,
@@ -30,6 +27,7 @@ import {Ago} from './ago.tsx';
 import type {Decision, Kit, RecordingLine, RemoteGroup, Session} from './kit.ts';
 import {showSession} from './confirms.tsx';
 import {Connect, type ConnectInfo} from './connect.tsx';
+import {Days} from './days.tsx';
 import {SETTLE_MS, SteadyButton, SteadyPart, cornersOf, lockPart, useSteady} from './steady.tsx';
 
 /** A key for each of `list`: its ID, told apart when a remote machine sent one twice. */
@@ -373,6 +371,9 @@ export function RemoteGroups({kit, groups, error}: {kit: Kit; groups: RemoteGrou
   ));
 }
 
+// The action of the recording that the request was about.
+const momentOf = (d: Decision) => (Number.isInteger(d.seq) && d.seq! > 0 ? d.seq : undefined);
+
 /** What was decided before: `error` when it could not be read; neither while it is read. */
 export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision[]; error?: string}) {
   return (
@@ -405,7 +406,11 @@ export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision
                 <Cell>{kit.word(kit.OUTCOME_WORD, d.outcome, 30)}</Cell>
                 <Cell>{d.by ? kit.word(kit.BY_WORD, d.by, 20) : '-'}</Cell>
                 <Cell label="">
-                  <Button size="sm" color="neutral" onClick={() => kit.go('recordings', d.recordingId)}>
+                  <Button
+                    size="sm"
+                    color="neutral"
+                    onClick={() => kit.go('recordings', d.recordingId, undefined, undefined, momentOf(d))}
+                  >
                     녹화 보기
                   </Button>
                 </Cell>
@@ -508,69 +513,20 @@ export function Recordings({
         <Loading />
       ) : error ? (
         <Failed text={error} again={() => void kit.again()} />
+      ) : shown.length ? (
+        <Days kit={kit} list={shown} browser={browser} />
       ) : (
         <Card>
-          <List
-            divider
-            wrap
-            className="recordings"
-            emptyState={
-              // A search reads the rest of the list (app.js): it is not over while some is missing.
-              q && data.total ? (
-                <div className="pilot-block">
-                  <Loading />
-                </div>
-              ) : (
-                <EmptyState size="sm" title="녹화가 없습니다">
-                  {q || filter !== 'all' ? '검색어나 필터를 변경하세요.' : undefined}
-                </EmptyState>
-              )
-            }
-          >
-            {shown.length
-              ? keyed(shown, (r) => r.recordingId).map(([key, r]) => {
-                  const id = String(r.recordingId);
-                  return (
-                    <ListItem
-                      key={key}
-                      data-recording={id}
-                      data-browser={browser}
-                      title={
-                        <>
-                          <span className="id">{kit.plain(r.sessionId, 64)}</span>
-                          {` · ${kit.clock(r.startedAt)}`}
-                        </>
-                      }
-                      onClick={() => {
-                        if (kit.RECORDING_ID.test(id)) kit.go('recordings', id, browser);
-                      }}
-                      action={
-                        <span className="pilot-badges">
-                          {r.running && <Badge color="info">진행 중</Badge>}
-                          {r.keep && <Badge color="primary">보관</Badge>}
-                        </span>
-                      }
-                    >
-                      {/* What the daemon counted, then the name an agent gave, on a line of its own: it
-                          may pose as the counts otherwise. */}
-                      <span className="pilot-line">
-                        {[
-                          `명령 ${kit.plain(r.commands, 12)}`,
-                          !!r.failed && `실패 ${kit.plain(r.failed, 12)}`,
-                          !!r.denied && `거부 ${kit.plain(r.denied, 12)}`,
-                          !!r.human && `사람 개입 ${kit.plain(r.human, 12)}`,
-                          r.screen !== 'recorded' && kit.word(kit.SCREEN_WORD, r.screen, 20),
-                          kit.bytes(r.totalBytes),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                      <span className="pilot-line name">{`에이전트가 붙인 이름: «${kit.nameText(r.sessionName, 40)}»`}</span>
-                    </ListItem>
-                  );
-                })
-              : null}
-          </List>
+          {/* A search reads the rest of the list (app.js): it is not over while some is missing. */}
+          {q && data.total ? (
+            <div className="pilot-block">
+              <Loading />
+            </div>
+          ) : (
+            <EmptyState size="sm" title="녹화가 없습니다">
+              {q || filter !== 'all' ? '검색어나 필터를 변경하세요.' : undefined}
+            </EmptyState>
+          )}
         </Card>
       )}
       {!reading && !error && !q && data.total && (

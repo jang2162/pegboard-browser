@@ -93,6 +93,8 @@ export type Decision = {
   recordingId: string;
   sessionId: string;
   sessionName: string;
+  /** The number of the command's action in the recording. */
+  seq?: number;
   command: string;
   outcome: string;
   by?: string | null;
@@ -105,6 +107,7 @@ export type RecordingLine = {
   sessionId: string;
   sessionName: string;
   startedAt: string;
+  endedAt?: string | null;
   commands: number;
   failed: number;
   denied: number;

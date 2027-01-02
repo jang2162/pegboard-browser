@@ -47,7 +47,7 @@
   .pilot-held { display: inline-flex; align-items: center; gap: 6px; }
   .pilot-mono { margin: 0; padding-inline-start: 2em; font-family: var(--ui-font-mono); overflow-wrap: anywhere; }
   .pilot-line { display: block; }
-  .pilot-badges { display: flex; gap: 6px; }
+  .pilot-badges { display: flex; flex-wrap: wrap; gap: 6px; }
   .remote-groups, .remote-group { display: flex; flex-direction: column; gap: 12px; }
   .remote-groups:empty { display: none; }
 
@@ -75,6 +75,16 @@
   #list-pane { display: flex; flex-direction: column; gap: 8px; border-radius: var(--ui-radius-lg); }
   /* In the built-in page the list ends where the window does: the action shown is in sight. */
   @media (min-width: 801px) { .replay-root #list-pane { max-height: max(240px, calc(100vh - 230px)); } }
+  /* In a narrow window the picture stays at the top while the actions under it are gone through: the
+     list ends with the window then. Both are parts of the window's height, so a low one (a phone on
+     its side) has room for the list too. */
+  @media (max-width: 800px) {
+    .replay-root #stage { display: contents; }
+    .replay-root #screen { position: sticky; top: 0; z-index: 3; min-height: 0; margin-inline: -16px; border-radius: 0; }
+    .replay-root #frame { max-height: 42vh; }
+    .replay-root #no-frame { padding: 8vh 16px; }
+    .replay-root #list-pane { max-height: 55vh; }
+  }
   .actions-list .time { color: var(--ui-muted); font-variant-numeric: tabular-nums; }
   .actions-list .detail { display: block; }
   .sign { width: 1.2em; text-align: center; }
@@ -93,6 +103,11 @@
   .pilot-head { min-height: 50px; }
   @media (max-width: 800px) { .pilot-head { min-height: 94px; } }
 
+  .pilot-view:has(> .pilot-day) { gap: 8px; }
+  .pilot-day { display: flex; flex-direction: column; gap: 4px; }
+  .pilot-day + .pilot-day { margin-top: 12px; }
+  .pilot-rec { display: inline-flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+  .pilot-rec .time { font-variant-numeric: tabular-nums; font-weight: 600; }
   .pilot-connect { max-width: 760px; }
   .pilot-connect p { margin: 0; }
   .pilot-code {

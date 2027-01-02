@@ -160,7 +160,7 @@ export function Recording({kit, id, browser, at}: {kit: Kit; id: string; browser
           </ToggleButton>
         )}
       </div>
-      <ReplayHead model={model} />
+      <ReplayHead model={model} when={kit.clock} />
       {!model && !error && <Loading />}
       {!!error && <Failed text={`녹화를 열지 못했습니다. ${kit.errorText(error)}`} again={() => void kit.again()} />}
       <div className="replay-root" ref={setRoot} data-running={model ? String(running) : undefined}>

@@ -18,6 +18,9 @@ const side = (page, name) => page.getByRole('button', {name});
 const frameNow = (page) => page.locator('#frame').getAttribute('data-name');
 const F = (tab, n) => `${tab}/${String(n).padStart(6, '0')}.jpg`;
 
+// (The page that the CLI opens, and the older page, have the name alone.)
+const titleOf = (where, mode) => (where === 'the built-in page' && mode === 'on' ? 's_8fk2abcd · 2026-12-22 10:12' : '세션 ‘가격 조사’');
+
 for (const [where, {show, root}] of Object.entries(hosts)) {
   test.describe(where, () => {
     test.beforeEach(async ({page}) => {
@@ -32,7 +35,7 @@ for (const [where, {show, root}] of Object.entries(hosts)) {
 
     test('it starts at the first incident and says what the recording holds', async ({page, mode}) => {
       await at(page, 2, 'before');
-      await expect(page.getByRole('heading', {level: 1})).toHaveText('세션 ‘가격 조사’');
+      await expect(page.getByRole('heading', {level: 1})).toHaveText(titleOf(where, mode));
       await expect(page.locator('#summary')).toHaveText(
         /^10:12:00–10:13:00 · 명령 10 · 실패 6 · 거부 1 · 사람 개입 1 · r_aaaaaaaa$/,
       );
@@ -383,9 +386,9 @@ test('a “+n” mark can be read, and is called what it shows', async ({page, m
 
 test('the replay has one main part, and its headings are in order', async ({page, mode}) => {
   test.skip(mode === 'off', 'known of the page as it is');
-  for (const go of [() => goTo(page), () => open(page, '/recordings/r_aaaaaaaa')]) {
-    await go();
-    await expect(page.getByRole('heading', {level: 1})).toHaveText('세션 ‘가격 조사’');
+  for (const where of Object.keys(hosts)) {
+    await hosts[where].show(page);
+    await expect(page.getByRole('heading', {level: 1})).toHaveText(titleOf(where, mode));
     await expect(page.getByRole('main')).toHaveCount(1);
     await expect(page.getByRole('main').getByRole('heading', {level: 1})).toBeVisible();
     const levels = await page.locator('h1, h2, h3, h4').evaluateAll((l) => l.filter((e) => e.checkVisibility()).map((e) => Number(e.tagName[1])));
