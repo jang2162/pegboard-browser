@@ -4,6 +4,12 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 
 ## Unreleased
 
+- `chrome://pegboard`: the menu counts the waiting requests on every view, and a screen reader is told when one comes.
+- `chrome://pegboard`: 세션 닫기 takes a press only once it has stood still for a second, like the answers to a request.
+- `chrome://pegboard`: recordings older than the newest 100 can be reached with 더 보기, and a search finds them too.
+- `chrome://pegboard`: while a recording runs, the action you chose stays chosen, and 삭제 is off.
+- `chrome://pegboard`: after an answer from the keyboard, the focus stays in the view.
+
 ## 156.0.8078.159-pb.8 (stable) - 2026-12-26
 
 - Chromium 156.0.8078.159, as in pb.7.
