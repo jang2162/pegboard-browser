@@ -63,7 +63,10 @@
 
   /* A recording. The screen and the timeline are the app's own (app.css); the rest is placed. */
   .replay-view #main { padding: 0; }
-  #stage > #frame-info { margin: 8px 0; }
+  /* (Two lines: a script an agent ran would move the timeline at every step. The list has it all.) */
+  #stage > #frame-info {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 8px 0;
+  }
   #stage > #timeline { margin-top: 20px; }
   #tabs, #sides { gap: 4px; }
   .pilot-tab, .pilot-cut { display: block; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

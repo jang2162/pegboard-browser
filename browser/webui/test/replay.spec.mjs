@@ -392,3 +392,22 @@ test('the replay has one main part, and its headings are in order', async ({page
     for (let i = 1; i < levels.length; i++) expect(levels[i] - levels[i - 1], levels.join(' ')).toBeLessThanOrEqual(1);
   }
 });
+
+test('a long command does not push the timeline away from the picture', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  const script = 'document.querySelectorAll("a[href]").forEach((x) => x.click());'.repeat(12);
+  await open(page, '/recordings/r_aaaaaaaa', `(w, fx) => {
+    const m = fx.model();
+    Object.assign(m.actions[2], {command: 'eval', args: ['eval', ${JSON.stringify(script)}]});
+    w.answers['recordings.get'] = () => m;
+  }`);
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-seq', '2');
+  const top = () => page.locator('#timeline').evaluate((e) => e.getBoundingClientRect().top + scrollY);
+  const before = await top();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-seq', '3');
+  expect((await top()) - before).toBeLessThanOrEqual(30);
+  // All of it is in the list, and said.
+  await expect(step(page, 3)).toContainText(script);
+  await expect(page.locator('#replay-live')).toContainText(script);
+});
