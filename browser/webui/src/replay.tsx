@@ -253,8 +253,8 @@ function Timeline({model, actions, kinds, index, onMark}: {
 }) {
   const line = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
-  // The "+n" mark whose actions are listed.
-  const [open, setOpen] = useState<MarkAt | null>(null);
+  // The first action of the "+n" mark whose actions are listed: another width makes other marks.
+  const [open, setOpen] = useState<number | null>(null);
   useLayoutEffect(() => {
     const measure = () => setWidth(line.current!.clientWidth || 800);
     measure();
@@ -268,11 +268,10 @@ function Timeline({model, actions, kinds, index, onMark}: {
     latest.current = onMark;
   });
   const click = useCallback((at: MarkAt) => {
-    if (at.more) setOpen(at);
+    if (at.more) setOpen(at.indexes[0]!);
     else latest.current(at.indexes[0]!);
   }, []);
-  // (Marks of another width are others.)
-  const listed = open && marks.includes(open) ? open.indexes : [];
+  const listed = (open !== null && marks.find((m) => m.more && m.indexes.includes(open))?.indexes) || [];
   return (
     <>
       <div id="timeline" ref={line} role="group" aria-label="타임라인" style={{height: `${34 + (rows - 1) * ROW_HEIGHT}px`}}>

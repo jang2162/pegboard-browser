@@ -349,3 +349,19 @@ test('a running recording is not offered to be deleted, and says why', async ({p
   await expect(page.locator('#delete')).toBeEnabled();
   await expect(page.getByTitle('진행 중인 녹화는 삭제할 수 없습니다')).toHaveCount(0);
 });
+
+test('the list of a “+n” mark stays when the window is another width', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await page.setViewportSize({width: 1100, height: 800});
+  await goTo(page);
+  await page.locator('#timeline .mark.more').click();
+  const listed = page.locator('#mark-list [data-seq]');
+  await expect(listed).toHaveCount(2);
+  // (A scroll bar that comes with the list makes the page narrower by as much.)
+  await page.setViewportSize({width: 1085, height: 800});
+  await page.waitForTimeout(300);
+  await expect(listed).toHaveCount(2);
+  await listed.last().click();
+  await expect(listed).toHaveCount(0);
+  await expect(page.locator('body')).toHaveAttribute('data-seq', '10');
+});

@@ -912,10 +912,10 @@ function Timeline({ model, actions, kinds, index, onMark }) {
     latest.current = onMark;
   });
   const click = useCallback((at2) => {
-    if (at2.more) setOpen(at2);
+    if (at2.more) setOpen(at2.indexes[0]);
     else latest.current(at2.indexes[0]);
   }, []);
-  const listed = open && marks.includes(open) ? open.indexes : [];
+  const listed = open !== null && marks.find((m) => m.more && m.indexes.includes(open))?.indexes || [];
   return /* @__PURE__ */ jsxs5(Fragment4, { children: [
     /* @__PURE__ */ jsx6("div", { id: "timeline", ref: line, role: "group", "aria-label": "타임라인", style: { height: `${34 + (rows - 1) * ROW_HEIGHT}px` }, children: marks.map((at2, n) => /* @__PURE__ */ jsx6(Mark, { at: at2, actions, kinds, current: at2.indexes.includes(index), onClick: click }, n)) }),
     /* @__PURE__ */ jsx6("div", { id: "mark-list", hidden: !listed.length, children: /* @__PURE__ */ jsx6(List3, { "aria-label": "겹친 동작", size: "sm", wrap: true, children: listed.map((i) => /* @__PURE__ */ jsx6(
