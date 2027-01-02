@@ -365,3 +365,30 @@ test('the list of a “+n” mark stays when the window is another width', async
   await expect(listed).toHaveCount(0);
   await expect(page.locator('body')).toHaveAttribute('data-seq', '10');
 });
+
+test('a “+n” mark can be read, and is called what it shows', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await goTo(page);
+  const more = page.locator('#timeline .mark.more');
+  await expect(more).toHaveText('+2');
+  await expect(more).toHaveAccessibleName(/^\+2 /);
+  const {size, box, text} = await more.evaluate((e) => {
+    const r = document.createRange();
+    r.selectNodeContents(e);
+    return {size: parseFloat(getComputedStyle(e).fontSize), box: e.getBoundingClientRect().width, text: r.getBoundingClientRect().width};
+  });
+  expect(size).toBeGreaterThanOrEqual(11);
+  expect(text).toBeLessThanOrEqual(box);
+});
+
+test('the replay has one main part, and its headings are in order', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  for (const go of [() => goTo(page), () => open(page, '/recordings/r_aaaaaaaa')]) {
+    await go();
+    await expect(page.getByRole('heading', {level: 1})).toHaveText('세션 ‘가격 조사’');
+    await expect(page.getByRole('main')).toHaveCount(1);
+    await expect(page.getByRole('main').getByRole('heading', {level: 1})).toBeVisible();
+    const levels = await page.locator('h1, h2, h3, h4').evaluateAll((l) => l.filter((e) => e.checkVisibility()).map((e) => Number(e.tagName[1])));
+    for (let i = 1; i < levels.length; i++) expect(levels[i] - levels[i - 1], levels.join(' ')).toBeLessThanOrEqual(1);
+  }
+});

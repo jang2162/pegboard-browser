@@ -73,6 +73,7 @@ var SIGN = {
 var KIND_WORD = { failed: "실패", denied: "거부" };
 var FRAME_NAME = /^[0-9A-F]{32}\/[0-9]{6,10}\.jpg$/;
 var MARK_WIDTH = 16;
+var MORE_WIDTH = 26;
 var ROWS = 3;
 var ROW_HEIGHT = 18;
 function clock(ts) {
@@ -158,7 +159,7 @@ function marksOf(where, kinds, width) {
       marks.push({ indexes: [i], more: false, kind: kinds[i], left: where[i], row });
       continue;
     }
-    if (!group || x - group.x >= MARK_WIDTH) {
+    if (!group || x - group.x >= MORE_WIDTH) {
       group = { x, mark: { indexes: [], more: true, kind: "more", left: where[i], row: ROWS } };
       marks.push(group.mark);
       rows = ROWS + 1;
@@ -185,7 +186,7 @@ var Mark = memo(function Mark2({
       "data-seq": at.more ? void 0 : seqs[0],
       "data-seqs": at.more ? seqs.join(" ") : void 0,
       title: titles.join("\n"),
-      "aria-label": at.more ? `동작 ${titles.length}개: ${titles.join(", ")}` : titles[0],
+      "aria-label": at.more ? `+${titles.length} 동작: ${titles.join(", ")}` : titles[0],
       "aria-current": current ? "true" : "false",
       style: { left: `${at.left}%`, top: `${-9 + at.row * ROW_HEIGHT}px` },
       onClick: () => onClick(at),
@@ -420,7 +421,7 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
         ] })
       ] }),
       /* @__PURE__ */ jsx3(Timeline, { model, actions, kinds, index: action ? at.index : -1, onMark: clickMark }),
-      /* @__PURE__ */ jsx3("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx3(Accordion, { children: /* @__PURE__ */ jsx3(AccordionItem, { title: "이 동작 전후의 네트워크와 콘솔", children: /* @__PURE__ */ jsx3("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx3("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
+      /* @__PURE__ */ jsx3("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx3(Accordion, { children: /* @__PURE__ */ jsx3(AccordionItem, { title: "이 동작 전후의 네트워크와 콘솔", headingLevel: 2, children: /* @__PURE__ */ jsx3("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx3("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
       /* @__PURE__ */ jsx3("p", { id: "replay-live", className: "pilot-said", "aria-live": "polite", children: info.join(", ") })
     ] }),
     /* @__PURE__ */ jsxs2("aside", { id: "list-pane", "aria-label": "동작 목록", children: [
@@ -450,7 +451,7 @@ function Page() {
       setModel(m);
     }).catch(fail);
   }, []);
-  return /* @__PURE__ */ jsxs3("div", { className: "pilot-content pilot-view", children: [
+  return /* @__PURE__ */ jsxs3("main", { className: "pilot-content pilot-view", children: [
     failed && /* @__PURE__ */ jsx4(Alert2, { id: "error", color: "danger", live: "assertive", children: "녹화를 열지 못했습니다. 링크가 만료되었거나(30분) 녹화가 삭제되었습니다. 터미널에서 pegboard recording open을 실행해 다시 여세요." }),
     /* @__PURE__ */ jsx4(ReplayHead, { model }),
     !model && !failed && /* @__PURE__ */ jsx4(Loading, {}),

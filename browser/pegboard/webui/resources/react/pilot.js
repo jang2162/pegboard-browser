@@ -775,6 +775,7 @@ var SIGN = {
 var KIND_WORD = { failed: "실패", denied: "거부" };
 var FRAME_NAME = /^[0-9A-F]{32}\/[0-9]{6,10}\.jpg$/;
 var MARK_WIDTH = 16;
+var MORE_WIDTH = 26;
 var ROWS = 3;
 var ROW_HEIGHT = 18;
 function clock(ts) {
@@ -860,7 +861,7 @@ function marksOf(where, kinds, width) {
       marks.push({ indexes: [i], more: false, kind: kinds[i], left: where[i], row });
       continue;
     }
-    if (!group || x - group.x >= MARK_WIDTH) {
+    if (!group || x - group.x >= MORE_WIDTH) {
       group = { x, mark: { indexes: [], more: true, kind: "more", left: where[i], row: ROWS } };
       marks.push(group.mark);
       rows = ROWS + 1;
@@ -887,7 +888,7 @@ var Mark = memo(function Mark2({
       "data-seq": at2.more ? void 0 : seqs[0],
       "data-seqs": at2.more ? seqs.join(" ") : void 0,
       title: titles.join("\n"),
-      "aria-label": at2.more ? `동작 ${titles.length}개: ${titles.join(", ")}` : titles[0],
+      "aria-label": at2.more ? `+${titles.length} 동작: ${titles.join(", ")}` : titles[0],
       "aria-current": current ? "true" : "false",
       style: { left: `${at2.left}%`, top: `${-9 + at2.row * ROW_HEIGHT}px` },
       onClick: () => onClick(at2),
@@ -1122,7 +1123,7 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
         ] })
       ] }),
       /* @__PURE__ */ jsx6(Timeline, { model, actions, kinds, index: action ? at2.index : -1, onMark: clickMark }),
-      /* @__PURE__ */ jsx6("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx6(Accordion, { children: /* @__PURE__ */ jsx6(AccordionItem, { title: "이 동작 전후의 네트워크와 콘솔", children: /* @__PURE__ */ jsx6("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx6("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
+      /* @__PURE__ */ jsx6("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx6(Accordion, { children: /* @__PURE__ */ jsx6(AccordionItem, { title: "이 동작 전후의 네트워크와 콘솔", headingLevel: 2, children: /* @__PURE__ */ jsx6("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx6("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
       /* @__PURE__ */ jsx6("p", { id: "replay-live", className: "pilot-said", "aria-live": "polite", children: info.join(", ") })
     ] }),
     /* @__PURE__ */ jsxs5("aside", { id: "list-pane", "aria-label": "동작 목록", children: [

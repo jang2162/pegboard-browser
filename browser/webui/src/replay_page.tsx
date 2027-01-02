@@ -26,7 +26,7 @@ function Page() {
       .catch(fail);
   }, []);
   return (
-    <div className="pilot-content pilot-view">
+    <main className="pilot-content pilot-view">
       {failed && (
         <Alert id="error" color="danger" live="assertive">
           녹화를 열지 못했습니다. 링크가 만료되었거나(30분) 녹화가 삭제되었습니다. 터미널에서 pegboard recording open을
@@ -44,7 +44,7 @@ function Page() {
           onGone={fail}
         />
       )}
-    </div>
+    </main>
   );
 }
 

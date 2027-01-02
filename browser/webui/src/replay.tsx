@@ -83,6 +83,8 @@ const FRAME_NAME = /^[0-9A-F]{32}\/[0-9]{6,10}\.jpg$/;
 // A timeline mark's width in px (app.css `.mark`); incident marks closer than this go on
 // another row, at most `ROWS`; more become one "+n" mark on a row of their own.
 const MARK_WIDTH = 16;
+// A "+n" mark's (pilot.css `.mark.more`): wider, for its number to be read.
+const MORE_WIDTH = 26;
 const ROWS = 3;
 const ROW_HEIGHT = 18;
 
@@ -201,7 +203,7 @@ function marksOf(where: number[], kinds: string[], width: number): {marks: MarkA
       continue;
     }
     // No row has room: into the "+n" mark at this place, on the row below the others.
-    if (!group || x - group.x >= MARK_WIDTH) {
+    if (!group || x - group.x >= MORE_WIDTH) {
       group = {x, mark: {indexes: [], more: true, kind: 'more', left: where[i]!, row: ROWS}};
       marks.push(group.mark);
       rows = ROWS + 1;
@@ -234,7 +236,7 @@ const Mark = memo(function Mark({
       data-seq={at.more ? undefined : seqs[0]}
       data-seqs={at.more ? seqs.join(' ') : undefined}
       title={titles.join('\n')}
-      aria-label={at.more ? `동작 ${titles.length}개: ${titles.join(', ')}` : titles[0]}
+      aria-label={at.more ? `+${titles.length} 동작: ${titles.join(', ')}` : titles[0]}
       aria-current={current ? 'true' : 'false'}
       style={{left: `${at.left}%`, top: `${-9 + at.row * ROW_HEIGHT}px`}}
       onClick={() => onClick(at)}
@@ -571,7 +573,7 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
           {/* It stays open from one action to the next. */}
           <div hidden={!lines.length}>
             <Accordion>
-              <AccordionItem title="이 동작 전후의 네트워크와 콘솔">
+              <AccordionItem title="이 동작 전후의 네트워크와 콘솔" headingLevel={2}>
                 <ol id="extra-lines">
                   {lines.map(([kind, text], i) => (
                     <li key={i} data-kind={kind}>
