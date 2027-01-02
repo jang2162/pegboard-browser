@@ -1682,6 +1682,48 @@ mod tests {
     /// A daemon the browser launched waits for the legacy daemon to go, then moves on; when
     /// it never goes the result is still `LegacyDaemonRunning` (exit 5, restarted), and a
     /// command (no wait) tries once.
+    /// The settings the built-in page copies for what was typed there (browser/webui/src/
+    /// connect.tsx; its tests copy each of these), read as an MCP client and this program read
+    /// them: they open what was typed and nothing else.
+    #[test]
+    fn a_setting_the_page_copies_opens_what_was_typed() {
+        use pegboard_core::address::{judge_url, Verdict};
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../browser/webui/test/mcp-settings.json"
+        ))
+        .unwrap();
+        assert!(cases.len() > 3);
+        for case in &cases {
+            let text = case["setting"].as_str().unwrap();
+            let setting: Value = serde_json::from_str(text).unwrap();
+            let server = &setting["mcpServers"]["pegboard"];
+            let args = server["args"].as_array().unwrap();
+            let line = std::iter::once(&server["command"]).chain(args);
+            let cli = Cli::try_parse_from(line.map(|a| a.as_str().unwrap()))
+                .unwrap_or_else(|e| panic!("{text}: {e}"));
+            let Cmd::Mcp { policy, .. } = cli.command else {
+                panic!("{text} is not mcp");
+            };
+            let policy = policy.checked();
+            // Nothing but the domains: no other option came of what was typed.
+            let only_domains = SessionPolicy {
+                allow_domains: policy.allow_domains.clone(),
+                ..SessionPolicy::default()
+            };
+            assert_eq!(policy, only_domains, "{text}");
+            let policy = policy::normalized(&policy);
+            let urls = |key: &str| case[key].as_array().unwrap().clone();
+            for url in urls("opens") {
+                let v = judge_url(url.as_str().unwrap(), &policy, &[]);
+                assert_eq!(v, Verdict::Allow, "{url} with {text}");
+            }
+            for url in urls("closed") {
+                let v = judge_url(url.as_str().unwrap(), &policy, &[]);
+                assert!(matches!(v, Verdict::Deny(_)), "{url} with {text}");
+            }
+        }
+    }
+
     #[test]
     fn a_hosted_daemon_waits_for_the_legacy_lock() {
         let mut calls = 0;

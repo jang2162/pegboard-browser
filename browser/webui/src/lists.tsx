@@ -29,6 +29,7 @@ import {type ReactNode, useEffect, useLayoutEffect, useRef, useState} from 'reac
 import {Ago} from './ago.tsx';
 import type {Decision, Kit, RecordingLine, RemoteGroup, Session} from './kit.ts';
 import {showSession} from './confirms.tsx';
+import {Connect, type ConnectInfo} from './connect.tsx';
 import {SETTLE_MS, SteadyButton, SteadyPart, cornersOf, lockPart, useSteady} from './steady.tsx';
 
 /** A key for each of `list`: its ID, told apart when a remote machine sent one twice. */
@@ -257,13 +258,33 @@ function SessionCard({
   );
 }
 
-export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
+/** `first`: nothing was ever recorded here, so no agent is connected yet; `connect`: how one is. */
+export function Sessions({kit, sessions, first, connect}: {kit: Kit; sessions: Session[]; first: boolean; connect?: ConnectInfo}) {
+  if (first && !sessions.length) {
+    return (
+      <>
+        <ViewTitle>에이전트를 연결하세요</ViewTitle>
+        <Connect kit={kit} info={connect} />
+        <Text as="p" color="muted">
+          에이전트가 세션을 만들면 이 화면에 표시됩니다.
+        </Text>
+      </>
+    );
+  }
   return (
     <>
       <ViewTitle>{sessions.length ? `열린 세션 ${sessions.length}` : '열린 세션'}</ViewTitle>
       {!sessions.length && (
         <Card>
-          <EmptyState size="sm" title="열린 세션이 없습니다">
+          <EmptyState
+            size="sm"
+            title="열린 세션이 없습니다"
+            action={
+              <Button color="neutral" size="sm" onClick={kit.goToConnect}>
+                에이전트 연결 방법
+              </Button>
+            }
+          >
             에이전트가 세션을 만들면 표시됩니다.
           </EmptyState>
         </Card>

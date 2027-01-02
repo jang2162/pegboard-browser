@@ -24,6 +24,7 @@ import {
 } from '@develma/ui';
 import {type ReactNode, type Ref, useContext, useEffect, useRef, useState} from 'react';
 import type {Kit, Policy, SettingsData, SyncSettings} from './kit.ts';
+import {Connect} from './connect.tsx';
 import {ViewTitle} from './lists.tsx';
 import {EditedContext, Part, SavingContext, Title} from './part.tsx';
 import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
@@ -376,6 +377,10 @@ function DeviceInfo({kit, data: {s, o}}: {kit: Kit; data: SettingsData}) {
   const status = s.status || {};
   return (
     <>
+      <section className="pilot-part" id="connect">
+        <Title level={3}>에이전트 연결</Title>
+        <Connect kit={kit} info={o.connect} />
+      </section>
       <section className="storage pilot-part">
         <Title level={3}>저장 공간</Title>
         <DescriptionList>

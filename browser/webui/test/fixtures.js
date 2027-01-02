@@ -87,6 +87,10 @@ export const overview = (pending = [], remotePending = [], sessions) => ({
   pending, remotePending,
   storage: {totalBytes: 2.84e9, keptBytes: 410e6},
   classDefaults: {upload: 'ask', state: 'ask'},
+  connect: {
+    command: '/Applications/Pegboard.app/Contents/Helpers/pegboard', moveFirst: false,
+    requireAllowDomain: false, forceNoLocalhost: false,
+  },
 });
 
 const decision = (min, sessionId, sessionName, command, outcome, by) => ({

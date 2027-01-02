@@ -93,6 +93,14 @@
   .pilot-head { min-height: 50px; }
   @media (max-width: 800px) { .pilot-head { min-height: 94px; } }
 
+  .pilot-connect { max-width: 760px; }
+  .pilot-connect p { margin: 0; }
+  .pilot-code {
+    display: block; padding: 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm);
+    background: var(--ui-bg); overflow-wrap: anywhere;
+  }
+  code.pilot-code { font-family: var(--ui-font-mono); font-size: 13px; line-height: 1.6; }
+
   .confirm { margin: 12px 0; }
   .session .pilot-actions { margin-top: 12px; }
   .session .warn { margin-top: 8px; }

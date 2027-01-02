@@ -693,6 +693,21 @@ mod tests {
         assert!(validate(&domains(&[&format!("{}.test", "a.".repeat(130))])).is_err());
     }
 
+    /// The page writes an agent's `--allow-domain` by the same rule (hosts.ts), on these.
+    #[test]
+    fn the_page_and_the_policy_take_the_same_hosts() {
+        let hosts: serde_json::Value =
+            serde_json::from_str(include_str!("../../../browser/webui/test/hosts.json")).unwrap();
+        for (list, takes) in [("ok", true), ("bad", false)] {
+            let all = hosts[list].as_array().unwrap();
+            assert!(all.len() > 15);
+            for h in all {
+                let h = h.as_str().unwrap();
+                assert_eq!(is_host(h), takes, "{h:?}");
+            }
+        }
+    }
+
     #[test]
     fn normalized_dedups_classes_in_order() {
         let p = normalized(&policy(

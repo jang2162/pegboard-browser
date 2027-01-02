@@ -149,6 +149,8 @@ pub struct Daemon {
     /// What `refresh_sync` last read and put in force (one lock around reading and setting).
     sync_memo: Mutex<crate::sync::RulesReader>,
     chrome_version: String,
+    /// This program, its links resolved (`connect` of the page's overview).
+    exe: Option<std::path::PathBuf>,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
     /// Set once shutdown begins; new sessions and commands are refused from then on.
     stopping: AtomicBool,
@@ -602,6 +604,7 @@ impl Daemon {
                 recording,
                 sync_memo: Mutex::new(crate::sync::RulesReader::default()),
                 chrome_version,
+                exe: crate::launcher::self_exe().ok(),
                 slots: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
                 idle,
@@ -1709,6 +1712,10 @@ impl Daemon {
                     "remotePending": self.remote_page.pending_cards(),
                     "storage": { "totalBytes": total, "keptBytes": kept },
                     "classDefaults": class_defaults(),
+                    "connect": crate::ui::connect::connect(
+                        self.exe.as_deref(),
+                        &self.sessions.rules().for_new(),
+                    ),
                 }))
             }
             "recordings.list" => {

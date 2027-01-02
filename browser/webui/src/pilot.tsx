@@ -5,6 +5,7 @@ import type {ReactNode} from 'react';
 import {flushSync} from 'react-dom';
 import {type Root, createRoot} from 'react-dom/client';
 import {Confirms} from './confirms.tsx';
+import type {ConnectInfo} from './connect.tsx';
 import {Devices} from './devices.tsx';
 import type {Account, Confirmation, History as HistoryData, Kit, RemoteGroup, RemoteShown, Session, SettingsData} from './kit.ts';
 import {Failed, History, Loading, Recordings, type RecordingsData, RemoteGroups, Sessions, ViewTitle} from './lists.tsx';
@@ -158,12 +159,12 @@ export const pilot = {
   },
 
   /** "지금": the cards of `box` first, so that a session that comes or goes does not move them. */
-  now(kit: Kit, main: HTMLElement, box: HTMLElement, remote: HTMLElement, d: {waiting: number; sessions: Session[]}) {
+  now(kit: Kit, main: HTMLElement, box: HTMLElement, remote: HTMLElement, d: {waiting: number; sessions: Session[]; first: boolean; connect?: ConnectInfo}) {
     place(
       main,
       part(main, 'waiting', d.waiting ? <Waiting n={d.waiting} /> : null),
       box,
-      part(main, 'sessions', <Sessions kit={kit} sessions={d.sessions} />),
+      part(main, 'sessions', <Sessions kit={kit} sessions={d.sessions} first={d.first} connect={d.connect} />),
       remote,
     );
   },

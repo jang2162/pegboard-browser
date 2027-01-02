@@ -361,6 +361,21 @@ function goToRequest(key) {
   });
 }
 
+// Goes to the part of the settings that says how an agent is connected.
+function goToConnect() {
+  if (location.pathname !== '/settings') history.pushState({}, '', '/settings');
+  route(() => {
+    const title = document.querySelector('#connect h3');
+    if (!title) {
+      focusView();
+      return;
+    }
+    title.tabIndex = -1;
+    title.focus({preventScroll: true});
+    title.scrollIntoView({block: 'start'});
+  });
+}
+
 // After the person went somewhere (a click, Enter, back), the focus goes to the new view's
 // heading: it is not lost on the body. (`still`: the page stays where it is scrolled.)
 function focusView(still) {
@@ -968,7 +983,9 @@ function showNow(main, o) {
   const inView = main.contains(had);
   const waiting = fillConfirms(o);
   const sessions = o.sessions || [];
-  pilot.now(kit, main, confirmBox, remoteSlot, {waiting, sessions});
+  pilot.now(kit, main, confirmBox, remoteSlot, {
+    waiting, sessions, first: !!o.storage && !o.storage.totalBytes, connect: o.connect,
+  });
   // What had the focus is gone with the last card, or with its session.
   if (inView && !had.isConnected) focusView(true);
   clearInterval(state.refresh);
@@ -2054,7 +2071,7 @@ const page = {
 // this page: the words, the escaping and the requests stay here, one copy for both.
 const kit = {
   plain, nameText, clock, bytes, word, classWord, request, say, errorText, errorWithMessage,
-  leavePart, saveError, secondsLeft, confirmSentence, detailText, takesPress, render, again, retryLater, go, policyLine,
+  leavePart, saveError, secondsLeft, confirmSentence, detailText, takesPress, render, again, retryLater, go, goToConnect, policyLine,
   presenceLine: (b) => presenceLine(page, b),
   settingsVersion: (part) => settingsRead[part].version,
   settingsAgain, savedFile, savedAll,

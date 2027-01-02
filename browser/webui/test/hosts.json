@@ -1,0 +1,15 @@
+{
+  "about": "What --allow-domain takes (ok) and refuses (bad). crates/pegboard-core/src/policy.rs is_host and browser/webui/src/hosts.ts are both tested with these.",
+  "ok": [
+    "example.com", "docs.example.com", "A.Test", "a-b.c-d.test", "xn--bcher-kva.example", "localhost", "com", "a.1a",
+    "10.0.0.1", "0.0.0.0", "255.255.255.255", "127.0.0.1",
+    "::", "::1", "1::", "0:0:0:0:0:0:0:1", "1:2:3:4:5:6:7::", "::2:3:4:5:6:7:8", "fe80::ABCD", "::ffff:1.2.3.4", "1:2:3:4:5:6:1.2.3.4"
+  ],
+  "bad": [
+    "", "1", "127.1", "2130706433", "0x7f.0.0.1", "a.0x1", "a.0X1F", "01.2.3.4", "1.2.3", "1.2.3.256", "1.2.3.4.5", "a.1",
+    "a.test.", ".a.test", "a..test", "-a.test", "a-.test", "--allow-private-network", "--", "a_b.test", "a b.test",
+    "*", "*.a.test", "a.*", "a.test:80", "localhost:3000", "https://a.test", "https://a.test/x?y=1", "//a.test", "a.test/x", "me@a.test",
+    "\"a.test\"", "'a.test'", "a.test\\", "a.test\"", "a.test,b.test", "bücher.example", "한글.한국", "ａ.test", "a\u200b.test", "a.test\n",
+    "[::1]", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7::8", "1::2::3", ":1", "1:", ":::", "12345::", "::g", "fe80::1%en0", "::1.2.3", "1.2.3.4::", "::1.2.3.04"
+  ]
+}

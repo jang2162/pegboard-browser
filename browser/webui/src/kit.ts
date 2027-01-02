@@ -1,3 +1,4 @@
+import type {ConnectInfo} from './connect.tsx';
 import type {Moment} from './replay.tsx';
 
 // What app.js gives the pilot (its `kit`): the words, the escaping and the requests have one
@@ -50,7 +51,7 @@ export type SettingsData = {
     classDefaults?: Record<string, string>;
     status?: {version?: string; chromeVersion?: string; sessions?: number};
   };
-  o: {storage?: {totalBytes?: number; keptBytes?: number}};
+  o: {storage?: {totalBytes?: number; keptBytes?: number}; connect?: ConnectInfo};
   lp: {policy?: Policy; version: string} | null;
   remote: {noAccount: boolean; browsers?: {browser: string; name: string}[]};
   sync: {got: SyncSettings} | {error: unknown} | null;
@@ -161,6 +162,8 @@ export type Kit = {
   retryLater(e: unknown): void;
   /** `at`: the moment a recording opens at (replay.tsx Moment). */
   go(view: string, recordingId?: string | null, browser?: string, sessionId?: string, at?: Moment): void;
+  /** Goes to where the settings say how an agent is connected. */
+  goToConnect(): void;
   policyLine(s: Session): string;
   presenceLine(b: Relay): string;
   send(message: string, ...args: unknown[]): Promise<unknown>;

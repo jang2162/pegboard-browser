@@ -1,0 +1,26 @@
+[
+  {
+    "typed": "",
+    "setting": "{\"mcpServers\":{\"pegboard\":{\"command\":\"/Applications/Pegboard.app/Contents/Helpers/pegboard\",\"args\":[\"mcp\"]}}}",
+    "opens": ["https://shop.example/", "http://any.test:8080/x", "http://localhost:3000/"],
+    "closed": ["http://10.0.0.1/", "http://192.168.0.2/"]
+  },
+  {
+    "typed": "shop.example",
+    "setting": "{\"mcpServers\":{\"pegboard\":{\"command\":\"/Applications/Pegboard.app/Contents/Helpers/pegboard\",\"args\":[\"mcp\",\"--allow-domain\",\"shop.example\"]}}}",
+    "opens": ["https://shop.example/", "http://shop.example:8080/x?y", "https://www.shop.example/"],
+    "closed": ["https://notshop.example/", "https://shop.example.evil.test/", "https://example/", "http://localhost/", "http://127.0.0.1/", "http://10.0.0.1/"]
+  },
+  {
+    "typed": "  Shop.Example ,docs.example.com,, shop.example  localhost ",
+    "setting": "{\"mcpServers\":{\"pegboard\":{\"command\":\"/Applications/Pegboard.app/Contents/Helpers/pegboard\",\"args\":[\"mcp\",\"--allow-domain\",\"shop.example,docs.example.com,localhost\"]}}}",
+    "opens": ["https://shop.example/", "https://docs.example.com/", "https://a.docs.example.com/", "http://localhost:3000/"],
+    "closed": ["https://example.com/", "https://other.example.com/", "http://127.0.0.1/"]
+  },
+  {
+    "typed": "xn--bj0bj06e.xn--3e0b707e",
+    "setting": "{\"mcpServers\":{\"pegboard\":{\"command\":\"/Applications/Pegboard.app/Contents/Helpers/pegboard\",\"args\":[\"mcp\",\"--allow-domain\",\"xn--bj0bj06e.xn--3e0b707e\"]}}}",
+    "opens": ["https://xn--bj0bj06e.xn--3e0b707e/", "https://한글.한국/"],
+    "closed": ["https://shop.example/", "http://localhost/"]
+  }
+]

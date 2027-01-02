@@ -10,6 +10,7 @@
 //! None of these methods is a method of the core API socket: they are answered here, by
 //! the daemon's own functions (`UiBackend`), never through the socket's dispatch.
 
+pub mod connect;
 pub mod history;
 pub mod last;
 pub mod live;
