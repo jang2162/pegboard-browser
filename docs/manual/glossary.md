@@ -18,4 +18,4 @@ The English word and its Korean translation in the README and the manual. Use th
 | relay | 릴레이 | A Mac whose browser other devices may use |
 | device | 기기 | A computer that uses relays |
 | pairing | 짝짓기 | Adding a device or relay to an account with a short code |
-| stable, canary | 안정, 카나리 | The two update channels |
+| stable, canary | 정식, 시험 | The two update channels |

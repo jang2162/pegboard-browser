@@ -379,9 +379,9 @@ fn user_defaults_feed_url_is_ignored() {
     app.quit();
 }
 
-/// The channel: none chosen is the default channel only; the menu's "카나리" sets the user
+/// The channel: none chosen is the default channel only; the menu's "시험" sets the user
 /// default and lets Sparkle take canary items; a launch with canary chosen starts with it;
-/// "안정" goes back.
+/// "정식" goes back.
 #[test]
 #[ignore]
 fn channel_menu_sets_the_default_and_the_channels() {
@@ -401,11 +401,11 @@ fn channel_menu_sets_the_default_and_the_channels() {
     assert_eq!(strings(&start["channels"]), Vec::<String>::new(), "{start}");
     assert_eq!(start["channelDefault"], Value::Null, "{start}");
     assert_eq!(strings(&start["menu"]), MENU, "{start}");
-    assert_eq!(checked(&start), ["안정"], "{start}");
+    assert_eq!(checked(&start), ["정식"], "{start}");
     let chosen = app.stage("channel");
     assert_eq!(strings(&chosen["channels"]), ["canary"], "{chosen}");
     assert_eq!(chosen["channelDefault"], "canary", "{chosen}");
-    assert_eq!(checked(&chosen), ["카나리"], "{chosen}");
+    assert_eq!(checked(&chosen), ["시험"], "{chosen}");
     app.quit();
     assert_eq!(
         Defaults::read("PegboardUpdateChannel").as_deref(),
@@ -422,7 +422,7 @@ fn channel_menu_sets_the_default_and_the_channels() {
     );
     let start = app.stage("start");
     assert_eq!(strings(&start["channels"]), ["canary"], "{start}");
-    assert_eq!(checked(&start), ["카나리"], "{start}");
+    assert_eq!(checked(&start), ["시험"], "{start}");
     let chosen = app.stage("channel");
     assert_eq!(
         strings(&chosen["channels"]),
@@ -430,7 +430,7 @@ fn channel_menu_sets_the_default_and_the_channels() {
         "{chosen}"
     );
     assert_eq!(chosen["channelDefault"], "stable", "{chosen}");
-    assert_eq!(checked(&chosen), ["안정"], "{chosen}");
+    assert_eq!(checked(&chosen), ["정식"], "{chosen}");
     app.quit();
     assert_eq!(
         Defaults::read("PegboardUpdateChannel").as_deref(),
@@ -491,6 +491,6 @@ fn channel_from_the_command_line_is_ignored() {
     assert_eq!(start["started"], true, "{start}");
     assert_eq!(strings(&start["channels"]), Vec::<String>::new(), "{start}");
     assert_eq!(start["channelDefault"], Value::Null, "{start}");
-    assert_eq!(checked(&start), ["안정"], "{start}");
+    assert_eq!(checked(&start), ["정식"], "{start}");
     app.quit();
 }

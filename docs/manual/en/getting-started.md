@@ -95,8 +95,8 @@ To update at once, choose **Pegboard → 업데이트 확인…** (Check for upd
 
 Choose a channel in **Pegboard → 업데이트 채널** (Update channel):
 
-- **안정** (stable) is the default.
-- **카나리** (canary) also gets test builds, which come first.
+- **정식** (stable) is the default.
+- **시험** (canary) also gets test builds, which come first.
 
 If you switch from canary to stable, the app keeps its current version until a higher stable version appears.
 

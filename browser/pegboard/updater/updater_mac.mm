@@ -39,8 +39,8 @@ NSString* const kStable = @"stable";
 
 NSString* const kCheckTitle = @"업데이트 확인…";
 NSString* const kChannelTitle = @"업데이트 채널";
-NSString* const kStableTitle = @"안정";
-NSString* const kCanaryTitle = @"카나리";
+NSString* const kStableTitle = @"정식";
+NSString* const kCanaryTitle = @"시험";
 
 // Test hooks builds: when the menu is logged again (after the first windows
 // opened).
