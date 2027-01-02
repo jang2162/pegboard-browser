@@ -274,11 +274,34 @@ Chromium 을 빌드하고 시험 기기를 쓰는 일이라 주인이 때를 정
 | 3 | 원격 화면을 조작하는 동안 「조작 종료」 의 강조가 보이고, 조작과 한글 입력이 전과 같다 |
 | 4 | VoiceOver 로 탭, 삭제 창, 녹화의 동작 목록(정상인 동작에는 표시가 없다)을 읽는다 |
 
+#### 화면 점검의 제안을 넣은 뒤 볼 것 (2027-01-02)
+
+화면의 구성을 바꾸고(연결 방법, 요청, 세션, 녹화, 다듬기) 업데이트 채널의 이름을 바꿨다. 웹 화면은 가짜 데이터로 띄운 브라우저에서만, 데몬은 `cargo test` 로만 확인했다. **C++ 의 채널 이름(`updater_mac.mm`)은 빌드한 적이 없다.** 이 표를 끝내기 전에는 릴리스하지 않는다.
+
+| 순서 | 할 일 |
+| --- | --- |
+| 1 | `apply.sh <src>` → `build.sh <src>` → `PEGBOARD_DEV_SPARKLE=1 package-dev.sh <src> target/ui-on/Pegboard.app`. C++ 에서 다시 컴파일되는 것은 `updater_mac.mm` 과, `app.js`, `remote.js`, `react/*` 를 담은 자원이다 |
+| 2 | `remote-test.sh target/ui-on/Pegboard.app webui remote-ui` |
+| 3 | `remote-test.sh target/ui-on/Pegboard.app fork-core fork-cli replay-off`. `fork-core` 에 `e2e_updater`(채널 이름), `e2e_confirm`, `e2e_replay` 가 들어 있다 |
+| 4 | 아래를 손으로 본다 |
+
+`e2e_webui` 에 새로 더한 것은 다섯이다: `a_session_closes_at_the_second_press`, `the_agents_window_comes_from_a_card_and_is_no_answer`, `the_setting_that_connects_an_agent_is_copied`, `a_past_request_opens_its_recording_at_that_moment`, `settings_that_are_not_saved_ask_before_the_tab_closes`. 컴파일과 린트만 했다.
+
+| 손으로 볼 것 | 어떻게 |
+| --- | --- |
+| 에이전트 창이 정말 앞으로 나오고, 돌아오면 답하는 버튼이 1초 동안 흐리다 | 요청이 온 카드에서 「에이전트 창 보기」, 그다음 Pegboard 창을 누른다. 두 창이 다른 데스크톱(Space)에 있을 때도 본다 |
+| 에이전트가 일하는 동안 세션 카드의 명령이 바뀌고 카드는 움직이지 않는다. 비밀번호 칸에 친 글은 `[redacted]` 로 나온다 | 시험 기기의 세션에서 `fill` |
+| 첫 화면의 설정을 복사해 MCP 클라이언트에 붙여 넣으면 연결되고, 입력한 도메인만 열린다 | 시험 기기에서. 앱이 `/Applications` 에 있을 때와 DMG 안에서 연 때(옮기라는 말이 나온다) |
+| 저장하지 않은 설정을 두고 탭과 창을 닫거나 앱을 종료하면 묻는다 | `chrome://pegboard/settings` |
+| 업데이트 직후 옛 데몬과 새 화면이 섞인 동안 요청에 답할 수 있다 | 앞 버전에서 업데이트한 뒤 바로 |
+| 메뉴의 「업데이트 채널」 이 「정식」 과 「시험」 이고, 고른 채널이 업데이트 전과 같다 | 앱 메뉴 |
+| VoiceOver: 요청이 오면 한 번만 말하고, 남은 시간을 초마다 말하지 않는다 | 다른 화면을 보는 동안 |
+
 ## 7. 모양
 
 - 크기 `regular`, 강조색 `#3e63dd`(다크 `#6b8bff`), 다크는 OS 를 따른다. 색 파일은 `browser/webui/src/brand.css` 다.
 - **허용과 거부는 같은 모양이고 거부가 앞이다.** 초점을 카드로 옮기지는 않는다. 사람이 다른 일을 하는 중에 카드가 오기 때문이다. Tab 으로 카드에 들어가면 거부가 먼저다.
-- 설정은 「이 기기」 와 「모든 기기」 를 탭으로 나눈다. 두 탭을 모두 그려 두므로 옮겨도 고치던 값이 남는다. 가려진 탭에 저장하지 않은 값이 있다는 표시는 없다.
+- 설정은 「이 기기」 와 「모든 기기」 를 탭으로 나눈다. 두 탭을 모두 그려 두므로 옮겨도 고치던 값이 남는다. 저장하지 않은 값이 있는 탭에는 점이 있고, 그대로 나가려 하면 묻는다.
 - 저장 단추는 묶음마다 하나씩 채운 강조색이다. 설정의 한 부분을 읽지 못하면 상자와 「다시 시도」가 나오고 그 부분만 다시 읽는다. 화면 전체를 못 읽으면 까닭과 「다시 시도」가 나온다.
 - 메뉴는 폭 800px 까지 위의 한 줄, 그보다 넓으면 왼쪽 막대다. 이력 표는 좁으면 줄마다 접힌다. 기기의 권한은 표(릴레이 × 기기) 대신 릴레이마다 기기 목록이다. 390px 에서 옆으로 넘치지 않는다.
 - 숫자 칸은 `NumberInput` 이 아니라 숫자용 `TextInput` 이다. `NumberInput` 은 칸을 떠날 때 값을 단위에 맞춰 바꾼다. 정책 값은 친 그대로 보내야 한다.

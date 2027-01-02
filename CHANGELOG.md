@@ -4,6 +4,17 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 
 ## Unreleased
 
+- `chrome://pegboard`: how an agent is connected is on the first page and in the settings. The MCP setting is copied with the domains its sessions may open.
+- `chrome://pegboard`: a request's facts stand beside the question in a wide window, so more requests are in sight at once. 에이전트 창 보기 on a request brings the agent's window forward.
+- `chrome://pegboard`: on other views, the top of the page and the tab's title say how many requests wait. The top also says how long the first of them still has, and goes to it.
+- `chrome://pegboard`: a session's card says its agent's last command and page, as the recording keeps them.
+- `chrome://pegboard`: 세션 닫기 takes two presses and says what is deleted.
+- `chrome://pegboard`: the recording of an open session opens at its last action and follows new ones.
+- `chrome://pegboard`: recordings are listed by day. A past request opens its recording at that command.
+- `chrome://pegboard`: settings that are not saved have a dot on their tab, and leaving them asks first.
+- `chrome://pegboard`: times say how long ago they were. A relay's state is in its own row.
+- `chrome://pegboard`: names given by agents have their « » ( ) and · escaped, as in the confirmation window.
+- The update channels are called 정식 (stable) and 시험 (canary) in the menu. They were 안정 and 카나리.
 - `chrome://pegboard`: the menu counts the waiting requests on every view, and a screen reader is told when one comes.
 - `chrome://pegboard`: 세션 닫기 takes a press only once it has stood still for a second, like the answers to a request.
 - `chrome://pegboard`: recordings older than the newest 100 can be reached with 더 보기, and a search finds them too.

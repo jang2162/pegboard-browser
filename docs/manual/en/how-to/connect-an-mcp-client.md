@@ -24,6 +24,8 @@ The options after `mcp` are the policy of every session this server creates. The
 
 If the browser is not running, `pegboard mcp` starts it.
 
+From canary `156.0.8078.159-pb.9`, Pegboard writes this setting for you. Open `chrome://pegboard`, type the domains the agent may open, and choose **설정 복사** (Copy setting). The form is on the first page until something is recorded, and always in **설정** (Settings) under **에이전트 연결** (Connect an agent). It copies nothing while a domain is not valid.
+
 ## Choose the tools
 
 `--tools` selects which browser actions the agent gets. The default is `core,tabs`.

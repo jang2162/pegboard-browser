@@ -24,6 +24,12 @@ The buttons work one second after the dialog opens, so that a stray click does n
 
 `chrome://pegboard` shows waiting requests too, with **거부** before **허용**. Answer in either place. The other one closes. **요청** (Requests) also lists past requests.
 
+From canary `156.0.8078.159-pb.9`:
+
+- **에이전트 창 보기** (Show agent window) on a request brings the agent's window forward. It does not answer. When you come back, the answer buttons wait one second again.
+- While you look at another view, the top of the page shows how many requests wait and how long the first of them still has. Choose it to go to that request.
+- **녹화 보기** (Show recording) next to a past request opens the recording at that command.
+
 ## What the agent sees
 
 A refused command fails with `policy_denied` and a reason:

@@ -98,6 +98,8 @@ Choose a channel in **Pegboard → 업데이트 채널** (Update channel):
 - **정식** (stable) is the default.
 - **시험** (canary) also gets test builds, which come first.
 
+Up to `156.0.8078.159-pb.8`, the menu calls them **안정** and **카나리**.
+
 If you switch from canary to stable, the app keeps its current version until a higher stable version appears.
 
 ## Uninstall

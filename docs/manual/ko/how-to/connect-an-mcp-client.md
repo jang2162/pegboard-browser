@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/connect-an-mcp-client.md @ v156.0.8078.157-pb.5 -->
+<!-- source: docs/manual/en/how-to/connect-an-mcp-client.md @ v156.0.8078.159-pb.9 -->
 # MCP 클라이언트 연결하기
 
 Model Context Protocol(MCP)로 에이전트에게 브라우저 도구를 줍니다. 코딩 에이전트 같은 MCP 클라이언트를 쓰는 사람을 위한 문서입니다.
@@ -24,6 +24,8 @@ Model Context Protocol(MCP)로 에이전트에게 브라우저 도구를 줍니�
 `mcp` 뒤의 옵션은 이 서버가 만드는 모든 세션의 정책입니다. 에이전트는 바꿀 수 없습니다. [세션이 할 수 있는 일 제한하기](limit-a-session.md)를 보세요.
 
 브라우저가 떠 있지 않으면 `pegboard mcp`가 띄웁니다.
+
+시험 채널의 `156.0.8078.159-pb.9`부터는 Pegboard가 이 설정을 만들어 줍니다. `chrome://pegboard`를 열고, 에이전트가 열 수 있는 도메인을 입력하고, **설정 복사**를 누르세요. 아직 아무것도 녹화하지 않았으면 첫 화면에 있고, **설정**의 「에이전트 연결」에는 늘 있습니다. 도메인을 잘못 적으면 복사되지 않습니다.
 
 ## 도구 고르기
 

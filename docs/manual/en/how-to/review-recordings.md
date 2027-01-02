@@ -34,6 +34,8 @@ pegboard recording open <recording-id>
 
 The replay starts just before the first failure, refusal or possible action by a person. Use the marks on the timeline or the left and right arrow keys to move between actions.
 
+From canary `156.0.8078.159-pb.9`, **녹화 보기** (Show recording) on an open session in `chrome://pegboard` opens its recording at the last action. New actions are shown as they come, until you choose another action or turn off **마지막 동작 따라가기** (Follow the last action).
+
 ## Keep, delete and clean up
 
 Pegboard deletes a recording 14 days after it ends. When all recordings exceed 5 GB, it deletes the oldest pictures first. Change the limits in [Configuration](../configuration.md#recording).
@@ -56,5 +58,7 @@ pegboard files list
 ```
 
 They are in `~/Library/Application Support/Pegboard Agent/sessions/<session-id>/files`.
+
+From canary `156.0.8078.159-pb.9`, **세션 닫기** (Close session) in `chrome://pegboard` says that files are deleted, and closes the session when you press it again.
 
 Next: [Separate logins with profiles](separate-logins.md)
