@@ -149,6 +149,8 @@ pub struct Daemon {
     /// What `refresh_sync` last read and put in force (one lock around reading and setting).
     sync_memo: Mutex<crate::sync::RulesReader>,
     chrome_version: String,
+    /// What the recordings take, as the page's overview says it.
+    usage: Arc<crate::ui::usage::UsageMemo>,
     /// This program, its links resolved (`connect` of the page's overview).
     exe: Option<std::path::PathBuf>,
     slots: Mutex<HashMap<SessionId, Arc<Slot>>>,
@@ -604,6 +606,7 @@ impl Daemon {
                 recording,
                 sync_memo: Mutex::new(crate::sync::RulesReader::default()),
                 chrome_version,
+                usage: Arc::default(),
                 exe: crate::launcher::self_exe().ok(),
                 slots: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -1435,8 +1438,10 @@ impl Daemon {
         }
         let store = self.store.clone();
         let notifier = self.ui_notifier.clone();
+        let usage = self.usage.clone();
         tokio::task::spawn_blocking(move || {
             if prune_now(&store) {
+                usage.forget();
                 if let Some(n) = notifier {
                     n.notify(Topic::Recordings);
                 }
@@ -1681,6 +1686,9 @@ async fn ui_blocking<T: Send + 'static>(
 impl Daemon {
     /// Tells the built-in page's open tabs to read these again (fork only).
     fn changed(&self, topics: &[Topic]) {
+        if topics.contains(&Topic::Recordings) {
+            self.usage.forget();
+        }
         if let Some(n) = &self.ui_notifier {
             for t in topics {
                 n.notify(*t);
@@ -1693,8 +1701,11 @@ impl Daemon {
             "overview" => {
                 let _: UiNoParams = ui_params(p)?;
                 let store = self.store.clone();
+                let usage = self.usage.clone();
                 let (total, kept) = ui_blocking(move || {
-                    store.usage().map_err(|e| UiError::internal(e.to_string()))
+                    usage
+                        .get(Instant::now, || store.usage())
+                        .map_err(|e| UiError::internal(e.to_string()))
                 })
                 .await?;
                 let open = self.sessions.list().into_iter();

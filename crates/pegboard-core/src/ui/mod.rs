@@ -19,6 +19,7 @@ pub mod policy;
 pub mod remote;
 pub mod remote_model;
 pub mod settings;
+pub mod usage;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
