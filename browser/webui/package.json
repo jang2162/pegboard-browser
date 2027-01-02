@@ -10,7 +10,7 @@
     "captures": "node test/captures.mjs"
   },
   "dependencies": {
-    "@develma/ui": "0.13.0",
+    "@develma/ui": "0.14.0",
     "react": "19.3.1",
     "react-aria": "3.54.0",
     "react-aria-components": "1.23.0",
