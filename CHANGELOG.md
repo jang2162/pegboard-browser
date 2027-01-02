@@ -2,8 +2,9 @@
 
 Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable channel only when it is promoted.
 
-## Unreleased
+## 156.0.8078.159-pb.9 (canary) - 2027-01-02
 
+- Chromium 156.0.8078.159, as in pb.8.
 - `chrome://pegboard`: how an agent is connected is on the first page and in the settings. The MCP setting is copied with the domains its sessions may open.
 - `chrome://pegboard`: a request's facts stand beside the question in a wide window, so more requests are in sight at once. 에이전트 창 보기 on a request brings the agent's window forward.
 - `chrome://pegboard`: on other views, the top of the page and the tab's title say how many requests wait. The top also says how long the first of them still has, and goes to it.

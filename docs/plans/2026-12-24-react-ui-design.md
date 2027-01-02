@@ -276,7 +276,15 @@ Chromium 을 빌드하고 시험 기기를 쓰는 일이라 주인이 때를 정
 
 #### 화면 점검의 제안을 넣은 뒤 볼 것 (2027-01-02)
 
-화면의 구성을 바꾸고(연결 방법, 요청, 세션, 녹화, 다듬기) 업데이트 채널의 이름을 바꿨다. 웹 화면은 가짜 데이터로 띄운 브라우저에서만, 데몬은 `cargo test` 로만 확인했다. **C++ 의 채널 이름(`updater_mac.mm`)은 빌드한 적이 없다.** 이 표를 끝내기 전에는 릴리스하지 않는다.
+화면의 구성을 바꾸고(연결 방법, 요청, 세션, 녹화, 다듬기) 업데이트 채널의 이름을 바꿨다. 2027-01-02 에 지어 시험 기기에서 돌렸다.
+
+| 묶음 | 통과 | 실패 |
+| --- | --- | --- |
+| `webui`, `remote-ui` | 54, 29 | 0 |
+| `fork-core`, `fork-cli`, `replay-off` | 407, 16, 10 | 0 |
+| `requests_are_answered_from_the_page`(새로 더함). 새 앱과, 데몬만 pb.8 로 바꾼 앱 | 1, 1 | 0 |
+
+`fork-core` 의 통과에는 조건이 없어 바로 끝난 것이 들어 있다(배포 앱이 있어야 하는 `e2e_release`, 순정 전용).
 
 | 순서 | 할 일 |
 | --- | --- |
@@ -285,7 +293,7 @@ Chromium 을 빌드하고 시험 기기를 쓰는 일이라 주인이 때를 정
 | 3 | `remote-test.sh target/ui-on/Pegboard.app fork-core fork-cli replay-off`. `fork-core` 에 `e2e_updater`(채널 이름), `e2e_confirm`, `e2e_replay` 가 들어 있다 |
 | 4 | 아래를 손으로 본다 |
 
-`e2e_webui` 에 새로 더한 것은 다섯이다: `a_session_closes_at_the_second_press`, `the_agents_window_comes_from_a_card_and_is_no_answer`, `the_setting_that_connects_an_agent_is_copied`, `a_past_request_opens_its_recording_at_that_moment`, `settings_that_are_not_saved_ask_before_the_tab_closes`. 컴파일과 린트만 했다.
+`e2e_webui` 에 새로 더한 것은 다섯이다: `a_session_closes_at_the_second_press`, `the_agents_window_comes_from_a_card_and_is_no_answer`, `the_setting_that_connects_an_agent_is_copied`, `a_past_request_opens_its_recording_at_that_moment`, `settings_that_are_not_saved_ask_before_the_tab_closes`. 모두 통과했다. 아래 표에서 카드의 `[redacted]`, 탭을 닫을 때 묻는 것, 옛 데몬과 섞인 때의 답, 채널의 이름은 시험이 봤다. 나머지는 사람이 본다.
 
 | 손으로 볼 것 | 어떻게 |
 | --- | --- |
