@@ -43,7 +43,8 @@ export function hostIn(text: string): string | null {
   const bare = text.replace(/^(?:\*\.)+/, '');
   let host: string;
   try {
-    host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(bare) ? bare : `http://${bare}`).hostname;
+    // (A scheme without its slashes is read the same, and the bundle names no address: it asks none.)
+    host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(bare) ? bare : `http:${bare}`).hostname;
   } catch {
     return null;
   }

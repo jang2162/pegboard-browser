@@ -286,7 +286,7 @@ function hostIn(text) {
   const bare = text.replace(/^(?:\*\.)+/, "");
   let host;
   try {
-    host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(bare) ? bare : `http://${bare}`).hostname;
+    host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(bare) ? bare : `http:${bare}`).hostname;
   } catch {
     return null;
   }
