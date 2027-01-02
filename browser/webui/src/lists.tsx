@@ -400,7 +400,9 @@ export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision
           <TableBody>
             {decisions.map((d, i) => (
               <Row key={i} id={i}>
-                <Cell nowrap>{kit.clock(d.ts)}</Cell>
+                <Cell nowrap>
+                  <Ago kit={kit} ts={d.ts} />
+                </Cell>
                 <Cell>{`${kit.plain(d.sessionId, 64)} «${kit.nameText(d.sessionName, 30)}»`}</Cell>
                 <Cell>{kit.plain(d.command, 30)}</Cell>
                 <Cell>{kit.word(kit.OUTCOME_WORD, d.outcome, 30)}</Cell>

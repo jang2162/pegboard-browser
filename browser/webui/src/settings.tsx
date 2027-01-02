@@ -15,6 +15,7 @@ import {
   ListItem,
   SettingsGroup,
   SettingsRow,
+  StatusDot,
   Tab,
   TabList,
   TabPanel,
@@ -22,11 +23,11 @@ import {
   Text,
   TextInput,
 } from '@develma/ui';
-import {type ReactNode, type Ref, useContext, useEffect, useRef, useState} from 'react';
+import {type ReactNode, type Ref, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import type {Kit, Policy, SettingsData, SyncSettings} from './kit.ts';
 import {Connect} from './connect.tsx';
 import {ViewTitle} from './lists.tsx';
-import {EditedContext, Part, SavingContext, Title} from './part.tsx';
+import {ChangedContext, EditedContext, Part, SavingContext, Title} from './part.tsx';
 import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
 
 // An edit not saved yet: app.js does not read the view again over a part with data-dirty. The
@@ -43,6 +44,11 @@ function useDirty(part: 'device' | 'local' | 'all') {
     };
   }, []);
   const [dirty, setDirty] = useState(false);
+  const tell = useContext(ChangedContext);
+  useEffect(() => {
+    tell(part, dirty);
+    return () => tell(part, false);
+  }, [tell, part, dirty]);
   // Shut from its save until it is drawn again; the save itself is on its way until it is answered.
   const [saving, setSaving] = useState(false);
   const [sent, setSent] = useState(false);
@@ -381,19 +387,9 @@ function DeviceInfo({kit, data: {s, o}}: {kit: Kit; data: SettingsData}) {
         <Title level={3}>에이전트 연결</Title>
         <Connect kit={kit} info={o.connect} />
       </section>
-      <section className="storage pilot-part">
-        <Title level={3}>저장 공간</Title>
-        <DescriptionList>
-          <DescriptionItem term="전체">{kit.bytes(st.totalBytes)}</DescriptionItem>
-          <DescriptionItem term="보관">{kit.bytes(st.keptBytes)}</DescriptionItem>
-        </DescriptionList>
-        <Text as="p" color="muted">
-          바로 정리하려면 터미널에서 pegboard recording prune을 실행하세요.
-        </Text>
-      </section>
       <section className="policy pilot-part">
         <Title level={3}>기본 정책</Title>
-        <DescriptionList>
+        <DescriptionList size="sm">
           {[...new Set(Object.values(s.classDefaults || {}))].map((v) => (
             <DescriptionItem key={v} term={kit.word(kit.VERDICT_WORD, v, 20)}>
               {Object.entries(s.classDefaults || {})
@@ -407,12 +403,17 @@ function DeviceInfo({kit, data: {s, o}}: {kit: Kit; data: SettingsData}) {
           세션마다 다르게 하려면 세션을 만들 때 CLI나 MCP 옵션으로 정하세요.
         </Text>
       </section>
-      <section className="daemon pilot-part">
-        <Title level={3}>데몬</Title>
-        <DescriptionList>
-          <DescriptionItem term="버전">{kit.plain(status.version || '-', 40)}</DescriptionItem>
-          <DescriptionItem term="브라우저">{kit.plain(status.chromeVersion || '-', 60)}</DescriptionItem>
-          <DescriptionItem term="세션">{kit.plain(status.sessions || 0, 20)}</DescriptionItem>
+      <section className="about pilot-part">
+        <Title level={3}>정보</Title>
+        <DescriptionList size="sm">
+          <DescriptionItem term="저장 공간">
+            {`${kit.bytes(st.totalBytes)} / 한도 ${kit.plain(s.recording?.maxTotalGb ?? '-', 12)} GB · 보관 ${kit.bytes(st.keptBytes)}`}
+          </DescriptionItem>
+          <DescriptionItem term="바로 정리">터미널에서 pegboard recording prune을 실행하세요.</DescriptionItem>
+          <DescriptionItem term="버전">
+            {`${kit.plain(status.version || '-', 40)} · 브라우저 ${kit.plain(status.chromeVersion || '-', 60)}`}
+          </DescriptionItem>
+          <DescriptionItem term="업데이트 채널">메뉴 막대의 Pegboard › 업데이트 채널에서 변경하세요.</DescriptionItem>
         </DescriptionList>
       </section>
     </>
@@ -669,6 +670,14 @@ function LocalPolicySection({kit, lp}: {kit: Kit; lp: SettingsData['lp']}) {
 export function Settings({kit, data, nth}: {kit: Kit; data: SettingsData; nth: number}) {
   const {s, lp, sync, remote, shown} = data;
   const [scope, setScope] = useState('device');
+  const [changed, setChanged] = useState<Record<string, boolean>>({});
+  const tell = useCallback((part: string, is: boolean) => setChanged((c) => (!!c[part] === is ? c : {...c, [part]: is})), []);
+  const dot = (is: boolean | undefined) =>
+    is && (
+      <span className="pilot-dot">
+        <StatusDot color="primary" aria-label="저장하지 않은 변경 사항" />
+      </span>
+    );
   const device = (
     <div className="pilot-settings">
       <section className="settings pilot-part" data-scope="device">
@@ -683,29 +692,31 @@ export function Settings({kit, data, nth}: {kit: Kit; data: SettingsData; nth: n
     </div>
   );
   return (
-    <div className="pilot-stack">
-      <ViewTitle>설정</ViewTitle>
-      {sync ? (
-        // Both are kept: what is being edited in the one not shown stays.
-        <Tabs selectedKey={scope} onSelectionChange={(k) => setScope(String(k))}>
-          <TabList aria-label="적용할 범위" className="pilot-tabs">
-            <Tab id="device">이 기기</Tab>
-            <Tab id="all">모든 기기</Tab>
-          </TabList>
-          <TabPanel id="device" shouldForceMount className="pilot-panel">
-            {device}
-          </TabPanel>
-          <TabPanel id="all" shouldForceMount className="pilot-panel">
-            <div className="pilot-settings">
-              <Part read={shown.all} nth={nth}>
-                <SyncSection kit={kit} remote={remote} sync={sync} />
-              </Part>
-            </div>
-          </TabPanel>
-        </Tabs>
-      ) : (
-        device
-      )}
-    </div>
+    <ChangedContext value={tell}>
+      <div className="pilot-stack">
+        <ViewTitle>설정</ViewTitle>
+        {sync ? (
+          // Both are kept: what is being edited in the one not shown stays.
+          <Tabs selectedKey={scope} onSelectionChange={(k) => setScope(String(k))}>
+            <TabList aria-label="적용할 범위" className="pilot-tabs">
+              <Tab id="device">이 기기{dot(changed.device || changed.local)}</Tab>
+              <Tab id="all">모든 기기{dot(changed.all)}</Tab>
+            </TabList>
+            <TabPanel id="device" shouldForceMount className="pilot-panel">
+              {device}
+            </TabPanel>
+            <TabPanel id="all" shouldForceMount className="pilot-panel">
+              <div className="pilot-settings">
+                <Part read={shown.all} nth={nth}>
+                  <SyncSection kit={kit} remote={remote} sync={sync} />
+                </Part>
+              </div>
+            </TabPanel>
+          </Tabs>
+        ) : (
+          device
+        )}
+      </div>
+    </ChangedContext>
   );
 }

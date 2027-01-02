@@ -6,5 +6,5 @@ import type {Kit} from './kit.ts';
  * every text (pilot.css), so that a minute that passes does not move what is around it. */
 export function Ago({kit, ts}: {kit: Kit; ts: unknown}) {
   const isTime = typeof ts === 'string' && !Number.isNaN(Date.parse(ts));
-  return isTime ? <RelativeTime value={ts} className="ago" /> : <span>{kit.plain(ts, 40)}</span>;
+  return isTime ? <RelativeTime value={ts} className="ago" /> : <span>{kit.nameText(ts, 40)}</span>;
 }

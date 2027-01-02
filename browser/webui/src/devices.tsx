@@ -8,17 +8,17 @@ import {
   Button,
   Card,
   CardBody,
-  DescriptionItem,
-  DescriptionList,
   EmptyState,
   Field,
   List,
   ListItem,
   NativeSelect,
+  StatusDot,
   Text,
   TextInput,
 } from '@develma/ui';
 import {type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {Ago} from './ago.tsx';
 import type {Account, Kit, Member} from './kit.ts';
 import {ViewTitle, keyed} from './lists.tsx';
 import {EditedContext, Part, Title} from './part.tsx';
@@ -171,8 +171,36 @@ function MemberRow({kit, m, account}: {kit: Kit; m: Member; account: Account}) {
         <span className="id">{plain(m.id, 18)}</span>
         {/* The member's own word last: it cannot pose as what the log says. */}
         {` · ${added ? `추가한 기기: ${added}` : '계정을 만든 기기'} · ${plain(m.os, 20)}`}
+        {account.relays.some((r) => r.id === m.id) && <RelayState kit={kit} presence={account.presence} id={m.id} />}
       </ListItem>
     </SteadyPart>
+  );
+}
+
+// What the server says of a relay, and that it is the server who says it: what is above was checked
+// by this machine.
+function RelayState({kit, presence, id}: {kit: Kit; presence: Account['presence']; id: string}) {
+  const p = Array.isArray(presence) ? presence.find((x) => x.relay === id) : null;
+  return (
+    <span className="pilot-line pilot-state">
+      {p ? (
+        <>
+          {'서버가 알려 준 상태: '}
+          <StatusDot color={p.online === true ? 'success' : undefined}>{p.online === true ? '연결됨' : '연결 끊김'}</StatusDot>
+          {` · 버전 ${kit.nameText(p.version, 40)}`}
+          {p.lastSeen && (
+            <>
+              {' · 마지막 연결 '}
+              <Ago kit={kit} ts={p.lastSeen} />
+            </>
+          )}
+        </>
+      ) : p === undefined ? (
+        '연결 상태 정보 없음'
+      ) : (
+        '연결 상태를 불러오지 못했습니다'
+      )}
+    </span>
   );
 }
 
@@ -258,38 +286,6 @@ function GrantRow({kit, relay, device, held, account}: {
   );
 }
 
-function Presence({kit, account}: {kit: Kit; account: Account}) {
-  const {presence} = account;
-  return (
-    <section className="presence pilot-stack">
-      <Title level={3}>릴레이 연결 상태</Title>
-      {Array.isArray(presence) ? (
-        <>
-          <DescriptionList>
-            {account.relays.map((r) => {
-              const p = presence.find((x) => x.relay === r.id);
-              return (
-                <DescriptionItem key={r.id} term={<span className="pilot-term">{kit.plain(r.name, 64)}</span>}>
-                  {p
-                    ? `${p.online ? '연결됨' : '연결 끊김'} · 마지막 ${kit.clock(p.lastSeen)} · 버전 ${kit.plain(p.version, 40)}`
-                    : '정보 없음'}
-                </DescriptionItem>
-              );
-            })}
-          </DescriptionList>
-          <Text as="p" color="muted">
-            서버가 알려 준 상태입니다. 위의 기기와 권한은 이 기기가 검증한 값입니다.
-          </Text>
-        </>
-      ) : (
-        <Text as="p" color="muted">
-          서버에서 상태를 불러오지 못했습니다.
-        </Text>
-      )}
-    </section>
-  );
-}
-
 // The relay's audit, each event as one line of text.
 function Audit({kit, relay}: {kit: Kit; relay: Member}) {
   const [lines, setLines] = useState<string[] | null>(null);
@@ -358,6 +354,10 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
             ))}
           </List>
         </Card>
+        <Text as="p" color="muted">
+          {'새 기기를 추가하려면 그 기기에서 pegboard login을 실행하고, 나온 코드를 이 기기의 터미널에서 ' +
+            'pegboard approve <코드>로 승인하세요.'}
+        </Text>
       </section>
       <section className="pilot-part">
         <Title level={3}>권한</Title>
@@ -383,7 +383,6 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
           </div>
         ))}
       </section>
-      <Presence kit={kit} account={account} />
       {audits.length > 0 && (
         <section className="pilot-part">
           <Title level={3}>릴레이 감사 기록</Title>
@@ -392,13 +391,6 @@ export function Devices({kit, account, nth}: {kit: Kit; account: Account | null;
           ))}
         </section>
       )}
-      <section className="pilot-part">
-        <Title level={3}>새 기기</Title>
-        <Text as="p">
-          {'새 기기에서 pegboard login을 실행하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 ' +
-            'pegboard approve <코드>를 실행해 승인하세요.'}
-        </Text>
-      </section>
     </div>
   );
 }

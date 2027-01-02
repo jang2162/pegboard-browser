@@ -53,6 +53,7 @@ export {
   SidebarItem,
   SidebarNav,
   Spinner,
+  StatusDot,
   SystemIcon,
   Tab,
   TabList,

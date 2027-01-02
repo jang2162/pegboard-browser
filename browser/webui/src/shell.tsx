@@ -1,6 +1,6 @@
 // The page around the views: the name and the daemon's state, the views' links, the two banners
 // and the line that says what came of a click. app.js holds what they say (kit.shell's caller).
-import {AppHeader, Alert, Badge, Banner, Button, NavBar, NavBarItem, Sidebar, SidebarItem, SidebarNav, UIProvider} from '@develma/ui';
+import {AppHeader, Alert, Badge, Banner, Button, ConfirmDialog, NavBar, NavBarItem, Sidebar, SidebarItem, SidebarNav, UIProvider} from '@develma/ui';
 import {useEffect, useLayoutEffect, useState, useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
 
@@ -15,6 +15,8 @@ export type ShellState = {
   /** The one of them that ends first, and when (not a number: it is not known). */
   soonest: {key: string; at: number} | null;
   notice: {text: string; isError: boolean} | null;
+  /** The person goes from settings that are not saved: whether they do is asked. */
+  leaving: boolean;
 };
 
 const at = (id: string) => document.getElementById(id)!;
@@ -45,6 +47,15 @@ const secondsTo = (at: number) => Math.max(0, Math.round((at - Date.now()) / 100
 // The way to the requests from a view that does not show them. The header keeps its height without
 // it (pilot.css), so nothing under it moves. Nothing of it is said each second: WaitingSaid tells.
 function Waits({s, goToRequest}: {s: ShellState; goToRequest: (key: string) => void}) {
+  return (
+    <Button size="sm" color="primary" onClick={() => s.soonest && goToRequest(s.soonest.key)}>
+      <WaitingLeft s={s} word="요청" />
+    </Button>
+  );
+}
+
+// How many wait, and how long the first of them still does.
+function WaitingLeft({s, word}: {s: ShellState; word: string}) {
   const at = s.soonest?.at ?? NaN;
   const [, tick] = useState(0);
   useEffect(() => {
@@ -52,17 +63,14 @@ function Waits({s, goToRequest}: {s: ShellState; goToRequest: (key: string) => v
     return () => clearInterval(t);
   }, []);
   const left = secondsTo(at);
-  return (
-    <Button size="sm" color="primary" onClick={() => s.soonest && goToRequest(s.soonest.key)}>
-      {`요청 ${s.waiting}${Number.isNaN(at) ? '' : left ? ` · ${left}초 남음` : ' · 시간 초과'}`}
-    </Button>
-  );
+  return `${word} ${s.waiting}${Number.isNaN(at) ? '' : left ? ` · ${left}초 남음` : ' · 시간 초과'}`;
 }
 
-export function Shell({s, go, goToRequest}: {
+export function Shell({s, go, goToRequest, answerLeaving}: {
   s: ShellState;
   go: (view: string) => void;
   goToRequest: (key: string) => void;
+  answerLeaving: (leaves: boolean) => void;
 }) {
   const isNarrow = useSyncExternalStore(onNarrow, () => narrow.matches);
   const href = (view: string) => `/${view === 'now' ? '' : view}`;
@@ -94,6 +102,26 @@ export function Shell({s, go, goToRequest}: {
           </NavBar>
         )}
       </AppHeader>
+      <ConfirmDialog
+        isOpen={s.leaving}
+        onOpenChange={(isOpen) => !isOpen && answerLeaving(false)}
+        tone="danger"
+        title="저장하지 않고 나갈까요?"
+        description={
+          <>
+            수정한 설정이 저장되지 않았습니다. 나가면 사라집니다.
+            {/* A request goes on waiting behind the question, a minute at most. */}
+            {waiting > 0 && (
+              <span className="pilot-line">
+                <WaitingLeft s={s} word="대기 중인 요청" />
+              </span>
+            )}
+          </>
+        }
+        confirmLabel="나가기"
+        cancelLabel="계속 수정"
+        onConfirm={() => answerLeaving(true)}
+      />
       <WaitingSaid waiting={waiting} />
       {s.connected === false && (
         <Banner id="banner" color="warn" live="assertive">

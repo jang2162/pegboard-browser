@@ -11,14 +11,14 @@ const change = (row, what) => row.locator(`button[data-change="${what}"]`);
 const again = (page) => page.evaluate(() => window.__world.fire('pegboard-changed', ['devices']));
 const reads = async (page) => (await asked(page, 'account.members')).length;
 
-test('the members and their levels, and buttons only where this machine may ask', async ({page}) => {
+test('the members and their levels, and buttons only where this machine may ask', async ({page, mode}) => {
   await open(page, '/devices');
   await expect(member(page, ME).locator('.name')).toHaveText('this-mac (이 기기)');
   await expect(page.locator('[data-member] .name')).toHaveCount(3);
   await expect(change(member(page, ME), 'remove')).toHaveCount(0);
   await expect(change(member(page, LAPTOP), 'remove')).toHaveCount(1);
   await expect(change(grant(page, ME), 'ungrant')).toHaveCount(2);
-  await expect(page.locator('section.presence')).toContainText('서버가 알려 준 상태');
+  await expect(mode === 'on' ? member(page, OFFICE) : page.locator('section.presence')).toContainText('서버가 알려 준 상태');
   await expect(page.locator('#app')).toContainText('pegboard approve <코드>');
 });
 

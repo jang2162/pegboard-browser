@@ -47,6 +47,8 @@
   .pilot-held { display: inline-flex; align-items: center; gap: 6px; }
   .pilot-mono { margin: 0; padding-inline-start: 2em; font-family: var(--ui-font-mono); overflow-wrap: anywhere; }
   .pilot-line { display: block; }
+  .pilot-state { margin-top: 2px; }
+  .pilot-dot { display: inline-flex; margin-inline-start: 6px; }
   .pilot-badges { display: flex; flex-wrap: wrap; gap: 6px; }
   .remote-groups, .remote-group { display: flex; flex-direction: column; gap: 12px; }
   .remote-groups:empty { display: none; }
@@ -167,6 +169,12 @@
   .mark { display: grid; place-items: center; padding: 0; }
   .live-bar button[aria-pressed="true"] { border-color: var(--ui-accent); color: var(--ui-accent-text); }
   .mark > * { width: 10px; height: 10px; }
+  /* In the built-in page a plain action is a tick, so that what went otherwise is seen among many.
+     It is pressed 4 px beside it too. */
+  .replay-root .mark.ok { width: 4px; height: 12px; margin-top: 2px; border: 0; border-radius: 2px; background: var(--ui-control); }
+  .replay-root .mark.ok::before { content: ""; position: absolute; inset: -6px -4px; }
+  .replay-root .mark.ok[aria-current="true"] { height: 18px; margin-top: -1px; background: var(--ui-accent); }
+  @media (forced-colors: active) { .replay-root .mark.ok { border: 2px solid; } }
   .mark.more { width: 26px; font-size: 11px; font-variant-numeric: tabular-nums; }
   .mark svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; }
   .sign svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }

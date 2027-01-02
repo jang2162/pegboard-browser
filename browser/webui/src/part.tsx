@@ -8,6 +8,9 @@ export const SavingContext = createContext<RefObject<boolean>>({current: false})
 /** Whether what is in a `Part` was changed and not saved yet. */
 export const EditedContext = createContext<RefObject<boolean>>({current: false});
 
+/** Told whether the part of the settings of that name has a change that is not saved. */
+export const ChangedContext = createContext<(part: string, changed: boolean) => void>(() => {});
+
 // A part of the view. The view was read again: the part starts anew from what was read, unless
 // it is being edited and the read brought it nothing new (another part was saved). `read` is what
 // it shows, without the version, which its save then takes from the last read.

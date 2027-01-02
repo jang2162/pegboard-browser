@@ -281,11 +281,11 @@ const $ = (id) => document.getElementById(id);
 
 // What the pilot's shell shows around the views; index.html has the shell itself without it.
 const shell = {views: VIEWS, view: 'now', connected: null, captured: false, version: '', waiting: 0,
-               soonest: null, notice: null};
+               soonest: null, notice: null, leaving: false};
 
 function drawShell(change) {
   Object.assign(shell, change);
-  pilot.shell({...shell}, go, goToRequest);
+  pilot.shell({...shell}, go, goToRequest, answerLeaving);
 }
 
 function say(text, isError) {
@@ -335,6 +335,67 @@ function parsePath(pathname) {
   return {...none, view: 'now'};
 }
 
+// ---- leaving settings that were not saved ----
+//
+// Every way out of the settings (a link, the way to a request, back and forward, the window's
+// closing) asks first while a part of them was changed and is not saved nor on its way. What was
+// asked for waits in `leaveTo` until the person answers. (The view's own link drops nothing: a part
+// that is being edited stays.)
+let leaveTo = null;
+
+const unsaved = () => !!pilot && state.view === 'settings' &&
+    !!$('app').querySelector('[data-dirty="true"]:not([data-saving])');
+
+function leaving(then) {
+  if (!unsaved()) {
+    then();
+    return;
+  }
+  leaveTo = then;
+  drawShell({leaving: true});
+}
+
+function answerLeaving(leaves) {
+  const then = leaveTo;
+  leaveTo = null;
+  drawShell({leaving: false});
+  if (leaves && then) then();
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (unsaved()) e.preventDefault();
+});
+
+// Each entry of the tab's history has its place in it, so that one that was gone to before the
+// person said so can be gone back from, without losing those after it.
+let step = (history.state && history.state.step) || 0;
+// The entry left by the person's answer, not to be asked about again.
+let allowed = false;
+
+function visit(path) {
+  if (location.pathname + location.search === path) return;
+  history.pushState({step: ++step}, '', path);
+}
+
+function wentTo(event) {
+  const to = event.state && event.state.step;
+  const by = typeof to === 'number' ? to - step : null;
+  // Back at the view that stays.
+  if (by === 0 && leaveTo) return;
+  if (!allowed && unsaved()) {
+    if (by) history.go(-by);
+    else visit(routedPath);
+    leaving(() => {
+      allowed = true;
+      history.go(by || -1);
+    });
+    return;
+  }
+  allowed = false;
+  step = to || 0;
+  route(true);
+}
+
 // Goes to `view`; a recording of `browser` (a relay's id for a remote one), at the moment `at` of
 // it (momentOf); a remote session with view 'remote'.
 function go(view, recordingId, browser, sessionId, at) {
@@ -342,28 +403,34 @@ function go(view, recordingId, browser, sessionId, at) {
   if (view === 'remote') path += '/' + browser + '/' + sessionId;
   else if (recordingId) path += (browser && browser !== 'local' ? '/' + browser : '') + '/' + recordingId;
   if (at) path += '?at=' + at;
-  if (location.pathname + location.search !== path) history.pushState({}, '', path);
-  route(true);
+  const then = () => {
+    visit(path);
+    route(true);
+  };
+  if (view === state.view) then();
+  else leaving(then);
 }
 
 // Goes to the waiting confirmation `key` (keyOf), or to where it was when it is gone by then.
 function goToRequest(key) {
-  if (location.pathname !== '/confirmations') history.pushState({}, '', '/confirmations');
-  route(() => {
-    const card = [...confirmBox.querySelectorAll('[data-confirm]')].find((c) => c.dataset.key === key);
-    if (!card) {
-      focusView();
-      return;
-    }
-    card.tabIndex = -1;
-    card.focus({preventScroll: true});
-    card.scrollIntoView({block: 'nearest'});
+  leaving(() => {
+    visit('/confirmations');
+    route(() => {
+      const card = [...confirmBox.querySelectorAll('[data-confirm]')].find((c) => c.dataset.key === key);
+      if (!card) {
+        focusView();
+        return;
+      }
+      card.tabIndex = -1;
+      card.focus({preventScroll: true});
+      card.scrollIntoView({block: 'nearest'});
+    });
   });
 }
 
 // Goes to the part of the settings that says how an agent is connected.
 function goToConnect() {
-  if (location.pathname !== '/settings') history.pushState({}, '', '/settings');
+  visit('/settings');
   route(() => {
     const title = document.querySelector('#connect h3');
     if (!title) {
@@ -1989,7 +2056,8 @@ function setConnected(connected) {
   if (connected) retryDelay = RETRY_FIRST;
   if (pilot) {
     // (What waited before says nothing of now: the next overview does.)
-    drawShell({connected, version: '', waiting: 0, soonest: null});
+    leaveTo = null;
+    drawShell({connected, version: '', waiting: 0, soonest: null, leaving: false});
     return;
   }
   const banner = $('banner');
@@ -2007,7 +2075,8 @@ function setCaptured(captured) {
   // An answer that was on its way draws its view when it comes: not where a capture sees it.
   $('app').hidden = captured;
   if (pilot) {
-    drawShell({captured, waiting: 0, soonest: null});
+    leaveTo = null;
+    drawShell({captured, waiting: 0, soonest: null, leaving: false});
     return;
   }
   const b = $('captured');
@@ -2090,7 +2159,8 @@ const kit = {
 };
 
 build();
-window.addEventListener('popstate', () => route(true));
+if (!history.state || history.state.step === undefined) history.replaceState({step: 0}, '');
+window.addEventListener('popstate', wentTo);
 addWebUiListener('pegboard-connection', (connected) => {
   setConnected(connected);
   // What was asked before is not drawn any more.
