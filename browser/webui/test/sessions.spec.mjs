@@ -90,6 +90,22 @@ test('the cards follow the agents, and nothing else of the page moves or is aske
   expect((await asked(page, 'remote.sessions')).length).toBe(remote);
 });
 
+test('a daemon slow to answer is asked once at a time, and again after it did', async ({page}) => {
+  await open(page, '/', quiet);
+  await page.evaluate(() => {
+    const w = window.__world;
+    const o = w.answers.overview;
+    w.answers.overview = () => new Promise((ok) => (w.letGo = () => ok(o())));
+  });
+  const count = async () => (await asked(page, 'overview')).length;
+  const before = await count();
+  await expect.poll(count).toBe(before + 1);
+  await page.waitForTimeout(4500);
+  expect(await count()).toBe(before + 1);
+  await page.evaluate(() => window.__world.letGo());
+  await expect.poll(count).toBe(before + 2);
+});
+
 test('nothing of a session is shown where a capture sees it', async ({page}) => {
   await open(page, '/', quiet);
   await expect(of(page, FIRST).locator('.doing')).toBeVisible();

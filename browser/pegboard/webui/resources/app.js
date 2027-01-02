@@ -1059,9 +1059,13 @@ function showNow(main, o) {
   state.refresh = sessions.length ? setInterval(() => watchNow(main), WATCH_MS) : null;
 }
 
+// Whether the last of these reads is still to be answered: a slow daemon is not asked again meanwhile.
+let watching = false;
+
 // Reads this machine's sessions only: the remote ones are asked of other machines.
 async function watchNow(main) {
-  if (document.visibilityState !== 'visible') return;
+  if (watching || document.visibilityState !== 'visible') return;
+  watching = true;
   const seq = routeSeq;
   const reading = loadOverview();
   const nth = overviewReads;
@@ -1071,6 +1075,8 @@ async function watchNow(main) {
     if (stillShown(seq) && nth === overviewReads) showNow(main, o);
   } catch {
     // The view stays as it is: the daemon's leaving is told by itself.
+  } finally {
+    watching = false;
   }
 }
 
