@@ -47,6 +47,23 @@ export const remoteUpload = (id = 'c3', relayName = 'office-mac', name = '재고
   offerAllowForSession: false, expiresAt: in_(69), remote: {relay: OFFICE, relayName},
 });
 
+/** Four that came together, one of them from another machine: [this machine's, the remote ones]. */
+export const four = () => [
+  [
+    upload('c1', '가격 조사', {expiresAt: in_(55)}),
+    {...cookies('c2'), expiresAt: in_(48)},
+    upload('c4', '항공권 비교', {
+      sessionId: 's_h4n6pqrs', offerAllowForSession: false, expiresAt: in_(41),
+      details: [
+        {label: '호스트', value: 'air.example'},
+        {label: '대상 페이지', value: 'https://air.example'},
+        {label: '파일', value: '/tmp/upload/여권-사본.pdf (640 KB)'},
+      ],
+    }),
+  ],
+  [remoteUpload('c3')],
+];
+
 const session = (id, name, extra = {}) => ({
   id, name, profile: 'default', targets: ['a', 'b', 'c'], lastActivityAt: '2026-12-22T01:42:00Z',
   recordingId: 'r_aaaaaaaa', policy: {}, allowedForSession: [], ...extra,

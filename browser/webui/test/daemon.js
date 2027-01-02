@@ -34,7 +34,7 @@ export async function sendWithPromise(message, ...args) {
   if (message === 'ready') return {connected: world.connected, captured: world.captured};
   if (message !== 'request') {
     world.asked.push({method: message, params: args});
-    return {shown: true};
+    return {shown: world.shown !== false};
   }
   const [method, json] = args;
   const params = JSON.parse(json);

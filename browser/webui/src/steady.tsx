@@ -59,6 +59,25 @@ function measure(part: HTMLElement, e: Entry) {
   }
 }
 
+// The person was sent to another window from here: back from it, every part waits its second again.
+// (The browser refuses a press then as well, but the buttons would look as if they worked. Not at
+// every focus: one that comes from the address bar is the very press.)
+let sentAway = false;
+
+export function sendsAway() {
+  sentAway = true;
+}
+
+window.addEventListener('focus', () => {
+  if (!sentAway) return;
+  sentAway = false;
+  for (const e of entries.values()) {
+    e.since = performance.now();
+    e.readyAt = Infinity;
+    e.show(false);
+  }
+});
+
 function watch(part: HTMLElement, show: (ready: boolean) => void) {
   entries.set(part, {where: '', scrolled: 0, tall: 0, size: '', since: 0, readyAt: Infinity, show});
   timer ??= setInterval(() => {

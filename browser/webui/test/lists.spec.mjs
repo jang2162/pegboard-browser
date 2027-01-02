@@ -1,6 +1,6 @@
 // The shell and the views that show lists. What both draw has one test for both; what looks
 // different is found by its role and name.
-import {asked, card, expect, open, pending, ready, test} from './page.mjs';
+import {asked, card, expect, open, pending, ready, requestsLink, test} from './page.mjs';
 
 const none = '(w, fx) => { w.answers.overview = () => fx.overview([]) }';
 const nav = (page) => page.getByRole('navigation', {name: 'Pegboard'});
@@ -40,7 +40,7 @@ test('the shell says the daemon, the waiting ones and what a click did', async (
   await open(page, '/');
   if (mode === 'off') await expect(page.locator('#status')).toHaveText('데몬 연결됨 · 0.5.0');
   else await expect(page.locator('body')).toHaveAttribute('data-connected', 'true');
-  await expect(nav(page).getByRole('link', {name: /^요청/})).toHaveText('요청 (2)');
+  await expect(requestsLink(page, mode, 2)).toBeVisible();
   await page.getByRole('button', {name: '세션 닫기'}).first().click();
   expect(await asked(page, 'sessions.close')).toEqual([{sessionId: 's_8fk2abcd'}]);
   await expect(page.getByRole('status')).toHaveText(mode === 'off' ? '세션을 닫았습니다' : '');

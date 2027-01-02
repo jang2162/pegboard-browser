@@ -13,6 +13,8 @@ export type Confirmation = {
   offerAllowForSession?: boolean;
   expiresAt: string;
   remote?: {relay: string; relayName: string} | null;
+  /** app.js says whether its session has a window on this machine. */
+  inWindow?: boolean;
 };
 
 export type Policy = {

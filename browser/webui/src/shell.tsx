@@ -1,7 +1,7 @@
 // The page around the views: the name and the daemon's state, the views' links, the two banners
 // and the line that says what came of a click. app.js holds what they say (kit.shell's caller).
-import {AppHeader, Alert, Banner, NavBar, NavBarItem, Sidebar, SidebarItem, SidebarNav, UIProvider} from '@develma/ui';
-import {useState, useSyncExternalStore} from 'react';
+import {AppHeader, Alert, Badge, Banner, Button, NavBar, NavBarItem, Sidebar, SidebarItem, SidebarNav, UIProvider} from '@develma/ui';
+import {useEffect, useLayoutEffect, useState, useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
 
 export type ShellState = {
@@ -12,6 +12,8 @@ export type ShellState = {
   version: string;
   /** Confirmations that wait. */
   waiting: number;
+  /** The one of them that ends first, and when (not a number: it is not known). */
+  soonest: {key: string; at: number} | null;
   notice: {text: string; isError: boolean} | null;
 };
 
@@ -38,10 +40,38 @@ function WaitingSaid({waiting}: {waiting: number}) {
   );
 }
 
-export function Shell({s, go}: {s: ShellState; go: (view: string) => void}) {
+const secondsTo = (at: number) => Math.max(0, Math.round((at - Date.now()) / 1000));
+
+// The way to the requests from a view that does not show them. The header keeps its height without
+// it (pilot.css), so nothing under it moves. Nothing of it is said each second: WaitingSaid tells.
+function Waits({s, goToRequest}: {s: ShellState; goToRequest: (key: string) => void}) {
+  const at = s.soonest?.at ?? NaN;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 250);
+    return () => clearInterval(t);
+  }, []);
+  const left = secondsTo(at);
+  return (
+    <Button size="sm" color="primary" onClick={() => s.soonest && goToRequest(s.soonest.key)}>
+      {`요청 ${s.waiting}${Number.isNaN(at) ? '' : left ? ` · ${left}초 남음` : ' · 시간 초과'}`}
+    </Button>
+  );
+}
+
+export function Shell({s, go, goToRequest}: {
+  s: ShellState;
+  go: (view: string) => void;
+  goToRequest: (key: string) => void;
+}) {
   const isNarrow = useSyncExternalStore(onNarrow, () => narrow.matches);
   const href = (view: string) => `/${view === 'now' ? '' : view}`;
-  const word = (view: string, w: string) => (view === 'confirmations' && s.waiting && !s.captured ? `${w} (${s.waiting})` : w);
+  // Nothing is known of the requests while the daemon is away, and nothing is told where a capture
+  // sees it.
+  const waiting = s.captured || s.connected === false ? 0 : s.waiting;
+  useLayoutEffect(() => {
+    document.title = waiting ? `(${waiting}) Pegboard` : 'Pegboard';
+  }, [waiting]);
   // Links, not buttons: a click with a modifier opens the view in a new tab as a link does.
   const navigate = (path: string) => {
     const v = s.views.find(([view]) => href(view) === path);
@@ -49,18 +79,22 @@ export function Shell({s, go}: {s: ShellState; go: (view: string) => void}) {
   };
   return (
     <UIProvider navigate={navigate} toastRegion={false}>
-      <AppHeader brand="Pegboard">
+      <AppHeader
+        brand="Pegboard"
+        className="pilot-head"
+        end={waiting > 0 && !['now', 'confirmations'].includes(s.view) && <Waits s={s} goToRequest={goToRequest} />}
+      >
         {isNarrow && (
           <NavBar aria-label="Pegboard">
             {s.views.map(([view, w]) => (
               <NavBarItem key={view} href={href(view)} data-view={view} isCurrent={view === s.view}>
-                {word(view, w)}
+                {view === 'confirmations' && waiting ? `${w} (${waiting})` : w}
               </NavBarItem>
             ))}
           </NavBar>
         )}
       </AppHeader>
-      <WaitingSaid waiting={s.captured || s.connected === false ? 0 : s.waiting} />
+      <WaitingSaid waiting={waiting} />
       {s.connected === false && (
         <Banner id="banner" color="warn" live="assertive">
           데몬이 꺼져 있습니다. 잠시 후에도 연결되지 않으면 Pegboard를 종료했다가 다시 여세요.
@@ -76,8 +110,17 @@ export function Shell({s, go}: {s: ShellState; go: (view: string) => void}) {
           <Sidebar className="pilot-side">
             <SidebarNav aria-label="Pegboard">
               {s.views.map(([view, w]) => (
-                <SidebarItem key={view} href={href(view)} data-view={view} isActive={view === s.view}>
-                  {word(view, w)}
+                <SidebarItem
+                  key={view}
+                  href={href(view)}
+                  data-view={view}
+                  isActive={view === s.view}
+                  end={
+                    view === 'confirmations' &&
+                    waiting > 0 && <Badge count={waiting} color="danger" variant="solid" label={`${waiting}개 대기 중`} />
+                  }
+                >
+                  {w}
                 </SidebarItem>
               ))}
             </SidebarNav>

@@ -87,6 +87,10 @@
   .pilot-beside { align-self: center; }
   .pilot-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+  /* As tall with the way to the requests in it (shell.tsx Waits) as without. */
+  .pilot-head { min-height: 50px; }
+  @media (max-width: 800px) { .pilot-head { min-height: 94px; } }
+
   .confirm { margin: 12px 0; }
   .session .pilot-actions { margin-top: 12px; }
   .id { font-family: var(--ui-font-mono); }
@@ -100,6 +104,14 @@
   .confirm .relay-id { font-family: var(--ui-font-mono); }
   .confirm .left { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .confirm .pilot-actions { margin-top: 12px; }
+  .confirm-look { margin-inline-start: auto; }
+  /* What is asked for beside who asks, so that more of the cards are seen at once. */
+  @media (min-width: 1000px) {
+    .confirm { margin: 8px 0; }
+    .confirm-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-items: start; }
+    .confirm-body > .pilot-actions { grid-column: 1 / -1; }
+    .confirm .sentence { margin: 6px 0 0; }
+  }
   .pilot-term { display: block; max-width: 10em; overflow-wrap: anywhere; }
   .pilot-value { overflow-wrap: anywhere; word-break: normal; }
 

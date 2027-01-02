@@ -131,9 +131,9 @@ export const pilot = {
   leave,
 
   /** Draws what is around the views, in #shell and the places of index.html. */
-  shell(s: ShellState, go: (view: string) => void) {
+  shell(s: ShellState, go: (view: string) => void, goToRequest: (key: string) => void) {
     blank = s.captured || s.connected === false;
-    inside(document.getElementById('shell')!).show(<Shell s={s} go={go} />);
+    inside(document.getElementById('shell')!).show(<Shell s={s} go={go} goToRequest={goToRequest} />);
   },
 
   /** Another view is being read. */

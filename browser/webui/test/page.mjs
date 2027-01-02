@@ -46,6 +46,14 @@ export async function pending(page, setup) {
   await expect.poll(async () => (await asked(page, 'overview')).length).toBeGreaterThan(before);
 }
 
+/** What the menu's link to the requests is called with `n` waiting: a badge tells it beside the
+ * views, the older page and a narrow window have it in the words. */
+export const requestsLink = (page, mode, n) =>
+  page.getByRole('navigation', {name: 'Pegboard'}).getByRole('link', {
+    name: !n ? '요청' : mode === 'on' ? `요청 ${n}개 대기 중` : `요청 (${n})`,
+    exact: true,
+  });
+
 export const card = (page, id) => page.locator(`[data-confirm="${id}"]`);
 export const answer = (card, name) => card.getByRole('button', {name, exact: true});
 export const ready = (part) => expect(part).toHaveAttribute('data-ready', 'true');

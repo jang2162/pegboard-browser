@@ -27,6 +27,7 @@ import {
 } from '@develma/ui';
 import {type ReactNode, useRef, useState} from 'react';
 import type {Decision, Kit, RecordingLine, RemoteGroup, Session} from './kit.ts';
+import {showSession} from './confirms.tsx';
 import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
 
 /** A key for each of `list`: its ID, told apart when a remote machine sent one twice. */
@@ -172,15 +173,7 @@ export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
               .catch((e) => kit.say(kit.errorText(e), true))
           }
         >
-          <Button
-            color="neutral"
-            onClick={() =>
-              kit
-                .send('showSession', String(s.id))
-                .then((r) => kit.say((r as {shown?: boolean} | null)?.shown ? '' : '에이전트 창을 찾지 못했습니다'))
-                .catch((e) => kit.say(kit.errorText(e), true))
-            }
-          >
+          <Button color="neutral" onClick={() => void showSession(kit, String(s.id))}>
             에이전트 창 보기
           </Button>
           <Button color="neutral" onClick={() => kit.go('recordings', s.recordingId)}>

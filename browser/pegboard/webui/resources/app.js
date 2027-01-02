@@ -281,11 +281,11 @@ const $ = (id) => document.getElementById(id);
 
 // What the pilot's shell shows around the views; index.html has the shell itself without it.
 const shell = {views: VIEWS, view: 'now', connected: null, captured: false, version: '', waiting: 0,
-               notice: null};
+               soonest: null, notice: null};
 
 function drawShell(change) {
   Object.assign(shell, change);
-  pilot.shell({...shell}, go);
+  pilot.shell({...shell}, go, goToRequest);
 }
 
 function say(text, isError) {
@@ -338,6 +338,21 @@ function go(view, recordingId, browser, sessionId) {
   route(true);
 }
 
+// Goes to the waiting confirmation `key` (keyOf), or to where it was when it is gone by then.
+function goToRequest(key) {
+  if (location.pathname !== '/confirmations') history.pushState({}, '', '/confirmations');
+  route(() => {
+    const card = [...confirmBox.querySelectorAll('[data-confirm]')].find((c) => c.dataset.key === key);
+    if (!card) {
+      focusView();
+      return;
+    }
+    card.tabIndex = -1;
+    card.focus({preventScroll: true});
+    card.scrollIntoView({block: 'nearest'});
+  });
+}
+
 // After the person went somewhere (a click, Enter, back), the focus goes to the new view's
 // heading: it is not lost on the body. (`still`: the page stays where it is scrolled.)
 function focusView(still) {
@@ -365,6 +380,7 @@ function again() {
 let routeSeq = 0;
 let routedPath = null;
 
+// (`moveFocus`: where the focus goes once the view is drawn; true: to its heading.)
 function route(moveFocus) {
   routeSeq++;
   if (location.pathname !== routedPath) {
@@ -404,7 +420,7 @@ function route(moveFocus) {
   const shown = render();
   // (The settings read the overview for themselves.)
   if (state.view !== 'settings') countWaiting();
-  if (moveFocus) shown.then(() => focusView());
+  if (moveFocus) shown.then(() => (moveFocus === true ? focusView() : moveFocus()));
 }
 
 // ---- views ----
@@ -694,13 +710,18 @@ function confirmCard(c) {
   return entry;
 }
 
-// Puts the waiting confirmations in the box: cards that still wait stay where they are,
-// gone ones go, new ones are added last. How many there are.
-function fillConfirms(pending, remotePending) {
-  const all = [...pending, ...(state.remote && state.remote.noAccount ? [] : remotePending || [])];
-  const keyOf = (c) => (c.remote ? 'r:' : 'l:') + String(c.confirmId);
+const keyOf = (c) => (c.remote ? 'r:' : 'l:') + String(c.confirmId);
+
+// Puts the waiting confirmations of the overview `o` in the box: cards that still wait stay where
+// they are, gone ones go, new ones are added last. How many there are.
+function fillConfirms(o) {
+  const all = [...(o.pending || []),
+               ...(state.remote && state.remote.noAccount ? [] : o.remotePending || [])];
   if (pilot) {
-    pilot.confirms(kit, confirmBox, all.map((c) => [keyOf(c), c]));
+    // A session of this machine with a tab has a window to look at.
+    const inWindow = new Set((o.sessions || []).filter((s) => (s.targets || []).length).map((s) => s.id));
+    pilot.confirms(kit, confirmBox,
+                   all.map((c) => [keyOf(c), {...c, inWindow: !c.remote && inWindow.has(c.sessionId)}]));
     return all.length;
   }
   const ids = new Set(all.map(keyOf));
@@ -868,11 +889,16 @@ async function loadOverview() {
   state.overview = o;
   state.classDefaults = o.classDefaults || {};
   const status = o.status || {};
-  if (!state.connected || nth < overviewShown) return o;
+  if (!state.connected || (pilot && state.captured) || nth < overviewShown) return o;
   overviewShown = nth;
   const pending = (o.pending || []).length + (o.remotePending || []).length;
   if (pilot) {
-    drawShell({version: status.version ? plain(status.version, 40) : '', waiting: pending});
+    // The one that ends first (a remote machine may say any time, or none).
+    const ends = [...(o.pending || []), ...(o.remotePending || [])]
+        .map((c) => ({key: keyOf(c), at: Date.parse(c.expiresAt)}));
+    const first = ends.filter((c) => !Number.isNaN(c.at)).sort((a, b) => a.at - b.at)[0];
+    drawShell({version: status.version ? plain(status.version, 40) : '', waiting: pending,
+               soonest: first || ends[0] || null});
     return o;
   }
   $('status').textContent = '데몬 연결됨' + (status.version ? ' · ' + plain(status.version, 40) : '');
@@ -934,7 +960,7 @@ async function renderNow(main) {
     const inView = main.contains(had);
     // Confirmations first: a session that comes or goes does not move them. The remote cards
     // come with the overview (the daemon keeps them), so they are here at once as well.
-    const waiting = fillConfirms(o.pending || [], o.remotePending || []);
+    const waiting = fillConfirms(o);
     if (pilot) {
       pilot.now(kit, main, confirmBox, remoteSlot, {waiting, sessions});
       // What had the focus is gone with the last card, or with its session.
@@ -1269,7 +1295,7 @@ async function showConfirmations(main) {
   try {
     const o = await loadOverview();
     if (!stillShown(seq) || read !== confirmationsRead) return;
-    waiting = fillConfirms(o.pending || [], o.remotePending || []);
+    waiting = fillConfirms(o);
     pilot.confirmations(kit, main, confirmBox, {waiting});
   } catch (e) {
     failed(main, e, seq);
@@ -1296,7 +1322,7 @@ async function renderConfirmations(main) {
     // slow history does not hold the cards back.
     const o = await loadOverview();
     if (!stillShown(seq)) return;
-    const waiting = fillConfirms(o.pending || [], o.remotePending || []);
+    const waiting = fillConfirms(o);
     table = el('table', 'history');
     const head = el('tr');
     for (const t of ['시간', '세션', '명령', '결과', '답한 곳', '']) head.append(el('th', null, t));
@@ -1909,7 +1935,8 @@ function setConnected(connected) {
   document.body.dataset.connected = connected ? 'true' : 'false';
   if (connected) retryDelay = RETRY_FIRST;
   if (pilot) {
-    drawShell({connected, version: ''});
+    // (What waited before says nothing of now: the next overview does.)
+    drawShell({connected, version: '', waiting: 0, soonest: null});
     return;
   }
   const banner = $('banner');
@@ -1927,7 +1954,7 @@ function setCaptured(captured) {
   // An answer that was on its way draws its view when it comes: not where a capture sees it.
   $('app').hidden = captured;
   if (pilot) {
-    drawShell({captured});
+    drawShell({captured, waiting: 0, soonest: null});
     return;
   }
   const b = $('captured');
