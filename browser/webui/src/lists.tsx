@@ -25,10 +25,11 @@ import {
   TableHeader,
   Text,
 } from '@develma/ui';
-import {type ReactNode, useRef, useState} from 'react';
+import {type ReactNode, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {Ago} from './ago.tsx';
 import type {Decision, Kit, RecordingLine, RemoteGroup, Session} from './kit.ts';
 import {showSession} from './confirms.tsx';
-import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
+import {SETTLE_MS, SteadyButton, SteadyPart, cornersOf, lockPart, useSteady} from './steady.tsx';
 
 /** A key for each of `list`: its ID, told apart when a remote machine sent one twice. */
 export function keyed<T>(list: T[], id: (item: T) => unknown): [key: string, item: T][] {
@@ -88,9 +89,85 @@ export function Failed({text, again}: {text: string; again?: () => void}) {
   );
 }
 
+/** What the daemon says of a session's last command, when it says it (kit.ts `last`). */
+function lastOf(s: Session): {command: string; url?: string; ts?: string} | null {
+  const last = s.last as {command?: unknown; url?: unknown; ts?: unknown} | null | undefined;
+  if (!last || typeof last !== 'object' || typeof last.command !== 'string') return null;
+  const text = (x: unknown) => (typeof x === 'string' && x ? x : undefined);
+  return {command: last.command, url: text(last.url), ts: text(last.ts)};
+}
+
+// Words of an agent between « »: the marks are the page's own, so that nothing in the words can
+// close them and go on as the page.
+const marked = (kit: Kit, text: string, max: number) => kit.plain(text, max).replace(/[«»]/g, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+
+// What the agent does now. As many lines whatever it is (pilot.css cuts them; the whole is the
+// tooltip): an agent at work would otherwise move the cards below, and lock their buttons, every
+// second. The address is the browser's own writing (no spaces, no other script), so it ends the line.
+function Doing({kit, last}: {kit: Kit; last: NonNullable<ReturnType<typeof lastOf>>}) {
+  const command = marked(kit, last.command, 210);
+  const url = last.url && kit.plain(last.url, 310);
+  return (
+    <Text as="p" className="doing">
+      <span className="doing-what" title={command}>
+        <span className="doing-mark">명령: «</span>
+        <span className="said">{command}</span>
+        <span className="doing-mark">»</span>
+      </span>
+      {url && (
+        <span className="doing-page" title={url}>
+          <span className="doing-dot"> · </span>
+          <span className="doing-mark">페이지: </span>
+          <span className="said">{url}</span>
+        </span>
+      )}
+    </Text>
+  );
+}
+
+// The first of two presses, until the second one: forgotten after a while, and as soon as the card
+// or a button of it is somewhere else (what comes under the pointer then is not what was pressed).
+function useTwice(kit: Kit, part: React.RefObject<HTMLElement | null>, ready: boolean) {
+  const [armed, setArmed] = useState<{at: number; card: string; focused: boolean} | null>(null);
+  // Where everything is once the press has changed the button's words.
+  const where = useRef('');
+  useLayoutEffect(() => {
+    if (!armed) return;
+    where.current = cornersOf(part.current!);
+    const t = setInterval(() => {
+      const now = part.current ? cornersOf(part.current) : '';
+      if (now !== where.current || !now.startsWith(armed.card) || performance.now() - armed.at >= kit.ARMED_MS) setArmed(null);
+    }, 100);
+    return () => clearInterval(t);
+  }, [armed, kit, part]);
+  // A button that is locked loses the focus: it has it again for the second press.
+  const focused = !!armed?.focused;
+  useEffect(() => {
+    if (!focused || !ready || document.activeElement !== document.body) return;
+    part.current?.querySelector<HTMLElement>('[data-armed="true"]')?.focus({preventScroll: true});
+  }, [focused, ready, part]);
+  return {
+    armed: !!armed,
+    /** Whether this press is the second. */
+    takes(): boolean {
+      const now = cornersOf(part.current!);
+      if (armed && now === where.current) {
+        if (performance.now() - armed.at < SETTLE_MS) return false;
+        setArmed(null);
+        return true;
+      }
+      setArmed({at: performance.now(), card: now.split('|')[0]!, focused: part.current!.contains(document.activeElement)});
+      // (Its buttons move with the new words, but that is noticed a little later.)
+      lockPart(part.current!);
+      return false;
+    },
+  };
+}
+
 // A session: the daemon's ID first, the name an agent gave on a dim line of its own (it may pose
-// as a header otherwise). Its closing holds still as an answer does: a request that comes moves the
-// cards down, and what a session had received is gone with it.
+// as a header otherwise). Its closing holds still as an answer does and takes two presses: a request
+// that comes moves the cards down, and what a session had received is gone with it. (No dialog: one
+// would stand over a request that waits.)
 function SessionCard({
   kit,
   s,
@@ -109,6 +186,18 @@ function SessionCard({
   children: ReactNode;
 }) {
   const {ref, ready, steady} = useSteady(kit);
+  const {armed, takes} = useTwice(kit, ref, ready);
+  // Beside the words, which get another line as the button gets wider: it stays as high as it was
+  // pressed.
+  const actions = useRef<HTMLDivElement>(null);
+  const [held, setHeld] = useState<number | null>(null);
+  const press = () => {
+    const a = actions.current!;
+    const what = a.previousElementSibling as HTMLElement;
+    setHeld(a.offsetLeft > what.offsetLeft ? a.offsetTop - what.offsetTop : null);
+    return takes();
+  };
+  const last = lastOf(s);
   return (
     <article
       ref={ref}
@@ -120,28 +209,48 @@ function SessionCard({
     >
       <Card>
         <CardBody>
-          <Heading level={3} size="title" className="card-head">
-            <span className="id">{kit.plain(s.id, 64)}</span>
-            <span className="meta">
-              {` · ${where} · 탭 ${Array.isArray(s.targets) ? s.targets.length : 0} · 마지막 명령 ${kit.clock(s.lastActivityAt)}`}
-            </span>
-          </Heading>
-          <Text as="p" color="muted" className="name">
-            {`에이전트가 붙인 이름: «${kit.plain(s.name)}»`}
-          </Text>
-          <Text as="p" className="policy">
-            {kit.policyLine(s)}
-          </Text>
-          <SteadyPart value={steady}>
-            <div className="pilot-actions">
-              {children}
-              {close && (
-                <SteadyButton danger onPress={() => void close().finally(() => kit.leavePart(ref.current))}>
-                  세션 닫기
-                </SteadyButton>
-              )}
+          <div className="session-body">
+            <div className="session-what">
+              <Heading level={3} size="title" className="card-head">
+                <span className="id">{kit.plain(s.id, 64)}</span>
+                <span className="meta">
+                  {` · ${where} · 탭 ${Array.isArray(s.targets) ? s.targets.length : 0} · 마지막 명령 `}
+                  <Ago kit={kit} ts={last?.ts ?? s.lastActivityAt} />
+                </span>
+              </Heading>
+              <Text as="p" color="muted" className="name">
+                {`에이전트가 붙인 이름: «${kit.plain(s.name)}»`}
+              </Text>
+              {last && <Doing kit={kit} last={last} />}
+              <Text as="p" className="policy">
+                {kit.policyLine(s)}
+              </Text>
             </div>
-          </SteadyPart>
+            <SteadyPart value={steady}>
+              <div
+                ref={actions}
+                className="pilot-actions"
+                style={armed && held !== null ? {alignSelf: 'start', marginTop: `${held}px`} : undefined}
+              >
+                {children}
+                {close && (
+                  <SteadyButton
+                    danger
+                    armed={armed}
+                    onPress={() => press() && void close().finally(() => kit.leavePart(ref.current))}
+                  >
+                    {armed ? '한 번 더 눌러 닫기' : '세션 닫기'}
+                  </SteadyButton>
+                )}
+              </div>
+            </SteadyPart>
+            {/* Below the buttons: the one to press again stays under the pointer. */}
+            {armed && (
+              <Text as="p" color="danger" weight="semibold" className="warn">
+                이 세션의 탭을 모두 닫고, 받은 파일이 있으면 삭제합니다. 되돌릴 수 없습니다. 녹화는 남습니다.
+              </Text>
+            )}
+          </div>
         </CardBody>
       </Card>
     </article>
@@ -176,7 +285,7 @@ export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
           <Button color="neutral" onClick={() => void showSession(kit, String(s.id))}>
             에이전트 창 보기
           </Button>
-          <Button color="neutral" onClick={() => kit.go('recordings', s.recordingId)}>
+          <Button color="neutral" onClick={() => kit.go('recordings', s.recordingId, undefined, undefined, 'end')}>
             녹화 보기
           </Button>
         </SessionCard>

@@ -1,6 +1,6 @@
 // The shell and the views that show lists. What both draw has one test for both; what looks
 // different is found by its role and name.
-import {asked, card, expect, open, pending, ready, requestsLink, test} from './page.mjs';
+import {asked, card, closes, expect, open, pending, ready, requestsLink, test} from './page.mjs';
 
 const none = '(w, fx) => { w.answers.overview = () => fx.overview([]) }';
 const nav = (page) => page.getByRole('navigation', {name: 'Pegboard'});
@@ -41,7 +41,7 @@ test('the shell says the daemon, the waiting ones and what a click did', async (
   if (mode === 'off') await expect(page.locator('#status')).toHaveText('데몬 연결됨 · 0.5.0');
   else await expect(page.locator('body')).toHaveAttribute('data-connected', 'true');
   await expect(requestsLink(page, mode, 2)).toBeVisible();
-  await page.getByRole('button', {name: '세션 닫기'}).first().click();
+  await closes(page.locator('[data-session="s_8fk2abcd"]'), mode);
   expect(await asked(page, 'sessions.close')).toEqual([{sessionId: 's_8fk2abcd'}]);
   await expect(page.getByRole('status')).toHaveText(mode === 'off' ? '세션을 닫았습니다' : '');
   await nav(page).getByRole('link', {name: '녹화'}).click();
@@ -69,10 +69,10 @@ test('nothing is shown while the daemon is away or the tab is captured', async (
   }
 });
 
-test('a line that comes above the cards locks them again', async ({page}) => {
+test('a line that comes above the cards locks them again', async ({page, mode}) => {
   await open(page, '/', `(w) => { w.answers['sessions.close'] = {__error: {code: 'timeout'}} }`);
   await ready(card(page, 'c1'));
-  await page.getByRole('button', {name: '세션 닫기'}).first().click();
+  await closes(page.locator('[data-session="s_8fk2abcd"]'), mode);
   await expect(card(page, 'c1')).toHaveAttribute('data-ready', 'false');
   await ready(card(page, 'c1'));
 });

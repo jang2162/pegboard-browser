@@ -1,6 +1,6 @@
 // What the page tells a person who looks elsewhere in it, and what it leaves alone while the
 // agents go on: the waiting requests on every view, the focus, a running recording.
-import {answer, asked, card, clickNow, expect, open, pending, ready, requestsLink, test} from './page.mjs';
+import {answer, asked, card, clickNow, closes, expect, open, pending, ready, requestsLink, test} from './page.mjs';
 
 const none = '(w, fx) => { w.answers.overview = () => fx.overview([]) }';
 const comes = (page, setup) =>
@@ -113,9 +113,14 @@ test('closing a session from the keyboard does not lose the focus', async ({page
     w.answers['sessions.close'] = () => { w.gone++; setTimeout(() => w.fire('pegboard-changed', ['sessions']), 50); };
   }`);
   for (const left of [1, 0]) {
-    const close = page.locator('[data-session]:not([data-remote])').first().getByRole('button', {name: '세션 닫기'});
+    const first = page.locator('[data-session]:not([data-remote])').first();
+    const close = first.getByRole('button', {name: '세션 닫기'});
     await expect(close).toBeEnabled();
     await close.focus();
+    await page.keyboard.press('Enter');
+    // The same button asks for the second press, and has the focus for it once it takes one.
+    await expect(first.getByRole('button', {name: '한 번 더 눌러 닫기'})).toBeFocused();
+    await expect(first.getByRole('button', {name: '한 번 더 눌러 닫기'})).toBeEnabled();
     await page.keyboard.press('Enter');
     await expect(page.locator('[data-session]:not([data-remote])')).toHaveCount(left);
     await page.waitForTimeout(400);
@@ -135,6 +140,6 @@ test('a session’s close button that a request moved takes no press for a secon
   await clickNow(page, close);
   expect(await asked(page, 'sessions.close')).toEqual([]);
   await expect(close).toBeEnabled();
-  await close.click();
+  await closes(page.locator('[data-session="s_8fk2abcd"]'), mode);
   expect(await asked(page, 'sessions.close')).toEqual([{sessionId: 's_8fk2abcd'}]);
 });

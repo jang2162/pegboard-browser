@@ -20,6 +20,14 @@ type Entry = {
   show: (ready: boolean) => void;
 };
 
+/** The corners of the part and of each of its buttons on the page: they stay when something is added
+ * below them. */
+export const cornersOf = (part: HTMLElement) =>
+  [part, ...part.querySelectorAll('[data-steady-slot]')]
+    .map((e) => e.getBoundingClientRect())
+    .map((r) => `${Math.round(r.left + scrollX)},${Math.round(r.top + scrollY)}`)
+    .join('|');
+
 const entries = new Map<HTMLElement, Entry>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -59,6 +67,18 @@ function measure(part: HTMLElement, e: Entry) {
   }
 }
 
+function lock(e: Entry) {
+  e.since = performance.now();
+  e.readyAt = Infinity;
+  e.show(false);
+}
+
+/** The part's buttons wait their second again, from now. */
+export function lockPart(part: HTMLElement) {
+  const e = entries.get(part);
+  if (e) lock(e);
+}
+
 // The person was sent to another window from here: back from it, every part waits its second again.
 // (The browser refuses a press then as well, but the buttons would look as if they worked. Not at
 // every focus: one that comes from the address bar is the very press.)
@@ -71,11 +91,7 @@ export function sendsAway() {
 window.addEventListener('focus', () => {
   if (!sentAway) return;
   sentAway = false;
-  for (const e of entries.values()) {
-    e.since = performance.now();
-    e.readyAt = Infinity;
-    e.show(false);
-  }
+  for (const e of entries.values()) lock(e);
 });
 
 function watch(part: HTMLElement, show: (ready: boolean) => void) {

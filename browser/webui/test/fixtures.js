@@ -72,9 +72,12 @@ const session = (id, name, extra = {}) => ({
 export const overview = (pending = [], remotePending = [], sessions) => ({
   status: {running: true, version: '0.5.0', sessions: 2},
   sessions: sessions || [
-    session('s_8fk2abcd', '가격 조사'),
+    session('s_8fk2abcd', '가격 조사', {
+      last: {seq: 42, ts: '2026-12-22T01:42:00Z', command: 'click #buy', url: 'https://shop.example/list'},
+    }),
     session('s_q7m3wxyz', '사내 위키 정리', {
       profile: 'work', targets: ['a'], allowedForSession: ['state'],
+      last: {seq: 9, ts: '2026-12-22T01:40:00Z', command: 'fill #title 회의록 정리', url: 'https://wiki.example/pages/edit'},
       policy: {
         allow: ['upload'], deny: ['eval'], allowDomains: ['wiki.example', 'docs.example'],
         uploadDir: '/x', noExpire: true,

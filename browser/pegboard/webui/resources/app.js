@@ -306,6 +306,13 @@ function say(text, isError) {
 
 const RECORDING_ID = /^r_[a-z2-7]{8}$/;
 
+// The moment of a recording that its address names, `?at=`: its last action (end) or the one of
+// that number. Anything else names none.
+function momentOf(search) {
+  const at = /^\?at=(end|[1-9][0-9]{0,8})$/.exec(search);
+  return at && (at[1] === 'end' ? 'end' : Number(at[1]));
+}
+
 function parsePath(pathname) {
   const parts = pathname.split('/').filter(Boolean);
   const none = {browser: 'local', recordingId: null, sessionId: null};
@@ -328,13 +335,14 @@ function parsePath(pathname) {
   return {...none, view: 'now'};
 }
 
-// Goes to `view`; a recording of `browser` (a relay's id for a remote one); a remote
-// session with view 'remote'.
-function go(view, recordingId, browser, sessionId) {
+// Goes to `view`; a recording of `browser` (a relay's id for a remote one), at the moment `at` of
+// it (momentOf); a remote session with view 'remote'.
+function go(view, recordingId, browser, sessionId, at) {
   let path = '/' + (view === 'now' ? '' : view);
   if (view === 'remote') path += '/' + browser + '/' + sessionId;
   else if (recordingId) path += (browser && browser !== 'local' ? '/' + browser : '') + '/' + recordingId;
-  if (location.pathname !== path) history.pushState({}, '', path);
+  if (at) path += '?at=' + at;
+  if (location.pathname + location.search !== path) history.pushState({}, '', path);
   route(true);
 }
 
@@ -383,8 +391,9 @@ let routedPath = null;
 // (`moveFocus`: where the focus goes once the view is drawn; true: to its heading.)
 function route(moveFocus) {
   routeSeq++;
-  if (location.pathname !== routedPath) {
-    routedPath = location.pathname;
+  const path = location.pathname + location.search;
+  if (path !== routedPath) {
+    routedPath = path;
     if (pilot) pilot.loading($('app'));
     else $('app').replaceChildren(el('p', 'muted', '불러오는 중…'));
     steadies.clear();
@@ -448,7 +457,7 @@ function render(unasked) {
   if (state.view === 'now') return renderNow(main);
   if (state.view === 'recordings') {
     if (pilot && state.recordingId) {
-      pilot.recording(kit, main, state.recordingId, state.browser);
+      pilot.recording(kit, main, state.recordingId, state.browser, momentOf(location.search));
       return Promise.resolve();
     }
     return state.recordingId ? renderRecording(main, state.recordingId, state.browser) :
@@ -950,22 +959,49 @@ function fillRemoteSlot() {
   });
 }
 
+// How often the sessions are read again while an agent works and the now view is in sight: no
+// notice comes for a command.
+const WATCH_MS = 2000;
+
+function showNow(main, o) {
+  const had = document.activeElement;
+  const inView = main.contains(had);
+  const waiting = fillConfirms(o);
+  const sessions = o.sessions || [];
+  pilot.now(kit, main, confirmBox, remoteSlot, {waiting, sessions});
+  // What had the focus is gone with the last card, or with its session.
+  if (inView && !had.isConnected) focusView(true);
+  clearInterval(state.refresh);
+  state.refresh = sessions.length ? setInterval(() => watchNow(main), WATCH_MS) : null;
+}
+
+// Reads this machine's sessions only: the remote ones are asked of other machines.
+async function watchNow(main) {
+  if (document.visibilityState !== 'visible') return;
+  const seq = routeSeq;
+  const reading = loadOverview();
+  const nth = overviewReads;
+  try {
+    const o = await reading;
+    // (One asked for since tells more.)
+    if (stillShown(seq) && nth === overviewReads) showNow(main, o);
+  } catch {
+    // The view stays as it is: the daemon's leaving is told by itself.
+  }
+}
+
 async function renderNow(main) {
   const seq = routeSeq;
   try {
     const o = await loadOverview();
     if (!stillShown(seq)) return;
-    const sessions = o.sessions || [];
-    const had = document.activeElement;
-    const inView = main.contains(had);
     // Confirmations first: a session that comes or goes does not move them. The remote cards
     // come with the overview (the daemon keeps them), so they are here at once as well.
-    const waiting = fillConfirms(o);
     if (pilot) {
-      pilot.now(kit, main, confirmBox, remoteSlot, {waiting, sessions});
-      // What had the focus is gone with the last card, or with its session.
-      if (inView && !had.isConnected) focusView(true);
+      showNow(main, o);
     } else {
+      const sessions = o.sessions || [];
+      const waiting = fillConfirms(o);
       const after = [el('h2', null, '열린 세션 ' + sessions.length)];
       for (const s of sessions) after.push(sessionCard(s));
       after.push(remoteSlot);

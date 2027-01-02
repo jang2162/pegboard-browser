@@ -1,3 +1,5 @@
+import type {Moment} from './replay.tsx';
+
 // What app.js gives the pilot (its `kit`): the words, the escaping and the requests have one
 // copy, in app.js, whichever of the two draws the view.
 
@@ -66,6 +68,9 @@ export type Session = {
   recordingId?: string;
   policy?: unknown;
   allowedForSession?: string[];
+  /** Its last command as the recording keeps it, and the page it was on. None before the first, from
+   * a daemon that does not say it, and of a remote machine's session. */
+  last?: unknown;
 };
 
 /** A relay as `remote.browsers` says it. */
@@ -154,7 +159,8 @@ export type Kit = {
   again(): Promise<void>;
   /** Reads the view again later, when the error may pass. */
   retryLater(e: unknown): void;
-  go(view: string, recordingId?: string | null, browser?: string, sessionId?: string): void;
+  /** `at`: the moment a recording opens at (replay.tsx Moment). */
+  go(view: string, recordingId?: string | null, browser?: string, sessionId?: string, at?: Moment): void;
   policyLine(s: Session): string;
   presenceLine(b: Relay): string;
   send(message: string, ...args: unknown[]): Promise<unknown>;

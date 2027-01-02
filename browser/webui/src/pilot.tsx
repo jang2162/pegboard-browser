@@ -9,6 +9,7 @@ import {Devices} from './devices.tsx';
 import type {Account, Confirmation, History as HistoryData, Kit, RemoteGroup, RemoteShown, Session, SettingsData} from './kit.ts';
 import {Failed, History, Loading, Recordings, type RecordingsData, RemoteGroups, Sessions, ViewTitle} from './lists.tsx';
 import {Recording} from './recording.tsx';
+import type {Moment} from './replay.tsx';
 import {RemoteHead, RemoteRest} from './remote.tsx';
 import {Settings} from './settings.tsx';
 import {Shell, type ShellState} from './shell.tsx';
@@ -188,8 +189,8 @@ export const pilot = {
   },
 
   /** One recording: it reads itself, anew each time it is drawn. */
-  recording(kit: Kit, main: HTMLElement, id: string, browser: string) {
-    place(main, part(main, 'recording', <Recording key={++recordingsShown} kit={kit} id={id} browser={browser} />));
+  recording(kit: Kit, main: HTMLElement, id: string, browser: string, at: Moment) {
+    place(main, part(main, 'recording', <Recording key={++recordingsShown} kit={kit} id={id} browser={browser} at={at} />));
   },
 
   /** One remote session. `live` is the screen of remote_screen.js: its elements, its input and

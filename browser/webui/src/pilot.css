@@ -73,6 +73,8 @@
   .pilot-cut { max-width: min(420px, 70vw); }
   #mark-list { padding: 0; }
   #list-pane { display: flex; flex-direction: column; gap: 8px; border-radius: var(--ui-radius-lg); }
+  /* In the built-in page the list ends where the window does: the action shown is in sight. */
+  @media (min-width: 801px) { .replay-root #list-pane { max-height: max(240px, calc(100vh - 230px)); } }
   .actions-list .time { color: var(--ui-muted); font-variant-numeric: tabular-nums; }
   .actions-list .detail { display: block; }
   .sign { width: 1.2em; text-align: center; }
@@ -93,6 +95,25 @@
 
   .confirm { margin: 12px 0; }
   .session .pilot-actions { margin-top: 12px; }
+  .session .warn { margin-top: 8px; }
+  .ago { display: inline-block; min-width: 5em; }
+  .doing, .doing > span { display: flex; min-width: 0; white-space: pre; }
+  .doing .said { overflow: hidden; text-overflow: ellipsis; }
+  .doing-mark, .doing-dot { flex: none; }
+  /* The address gives way first, down to a good part of the line. */
+  .doing > .doing-what { max-width: 60%; }
+  .doing > .doing-page { flex-shrink: 999; }
+  @media (max-width: 999px) {
+    .doing { flex-direction: column; }
+    .doing > .doing-what { max-width: 100%; }
+    .doing-dot { display: none; }
+  }
+  @media (min-width: 1000px) {
+    .session-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; align-items: center; }
+    .session-what { align-self: start; }
+    .session .pilot-actions { margin-top: 0; flex-wrap: nowrap; }
+    .session .warn { grid-column: 1; margin-top: 4px; }
+  }
   .id { font-family: var(--ui-font-mono); }
   /* What another machine asks or has open stands apart. */
   .confirm[data-remote], .session[data-remote] { position: relative; overflow: hidden; border-radius: var(--ui-radius-lg); }

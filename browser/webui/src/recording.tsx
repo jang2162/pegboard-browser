@@ -1,10 +1,10 @@
 // One recording of the built-in page: its replay (replay.tsx), keep and delete, and the pages
 // visited. A remote browser's is read only: it stays there.
-import {Badge, Button, Card, ConfirmDialog, EmptyState, Heading, List, ListItem, Text} from '@develma/ui';
+import {Badge, Button, Card, ConfirmDialog, EmptyState, Heading, List, ListItem, Text, ToggleButton} from '@develma/ui';
 import {useEffect, useRef, useState} from 'react';
 import type {Kit} from './kit.ts';
 import {Back, Failed, Loading} from './lists.tsx';
-import {type Model, type ReplayHandle, ReplayHead, ReplayView} from './replay.tsx';
+import {type Model, type Moment, type ReplayHandle, ReplayHead, ReplayView} from './replay.tsx';
 
 const BY: Record<string, string> = {command: '명령', human: '사람 개입', other: '기타'};
 
@@ -101,7 +101,7 @@ function Changes({kit, id, model, running}: {kit: Kit; id: string; model: Model 
   );
 }
 
-export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: string}) {
+export function Recording({kit, id, browser, at}: {kit: Kit; id: string; browser: string; at: Moment}) {
   const local = browser === 'local';
   const [model, setModel] = useState<Model | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -136,6 +136,8 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
   }, [kit, id, browser, local]);
 
   const running = !!model && !model.manifest?.endedAt;
+  // Whether each new action of a running one is shown as it comes, until the person picks another.
+  const [follow, setFollow] = useState(at === 'end');
   return (
     <>
       <div className="pilot-actions detail-head">
@@ -152,6 +154,11 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
             진행 중
           </Badge>
         )}
+        {running && (
+          <ToggleButton size="sm" className="pilot-beside" isSelected={follow} onChange={setFollow}>
+            마지막 동작 따라가기
+          </ToggleButton>
+        )}
       </div>
       <ReplayHead model={model} />
       {!model && !error && <Loading />}
@@ -162,6 +169,9 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
             ref={view}
             root={root}
             model={model}
+            at={at}
+            follow={running && follow}
+            onPick={() => setFollow(false)}
             frameUrl={(name) => `/frame/${local ? '' : `${browser}/`}${id}/${name}`}
           />
         )}

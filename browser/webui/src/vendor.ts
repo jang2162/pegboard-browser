@@ -42,6 +42,7 @@ export {
   NativeSelect,
   NavBar,
   NavBarItem,
+  RelativeTime,
   Row,
   SearchInput,
   Segment,

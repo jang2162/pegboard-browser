@@ -14,6 +14,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState } from "./
 import { jsx } from "./ui_vendor.js";
 var SETTLE_MS = 1e3;
 var TICK_MS = 100;
+var cornersOf = (part2) => [part2, ...part2.querySelectorAll("[data-steady-slot]")].map((e) => e.getBoundingClientRect()).map((r) => `${Math.round(r.left + scrollX)},${Math.round(r.top + scrollY)}`).join("|");
 var entries = /* @__PURE__ */ new Map();
 var timer;
 function placeOf(part2) {
@@ -40,6 +41,15 @@ function measure(part2, e) {
     e.show(ready);
   }
 }
+function lock(e) {
+  e.since = performance.now();
+  e.readyAt = Infinity;
+  e.show(false);
+}
+function lockPart(part2) {
+  const e = entries.get(part2);
+  if (e) lock(e);
+}
 var sentAway = false;
 function sendsAway() {
   sentAway = true;
@@ -47,11 +57,7 @@ function sendsAway() {
 window.addEventListener("focus", () => {
   if (!sentAway) return;
   sentAway = false;
-  for (const e of entries.values()) {
-    e.since = performance.now();
-    e.readyAt = Infinity;
-    e.show(false);
-  }
+  for (const e of entries.values()) lock(e);
 });
 function watch(part2, show) {
   entries.set(part2, { where: "", scrolled: 0, tall: 0, size: "", since: 0, readyAt: Infinity, show });
@@ -213,7 +219,7 @@ import {
   Text as Text3,
   TextInput
 } from "./ui_vendor.js";
-import { useContext as useContext2, useEffect as useEffect2, useLayoutEffect as useLayoutEffect2, useRef as useRef4, useState as useState5 } from "./ui_vendor.js";
+import { useContext as useContext2, useEffect as useEffect3, useLayoutEffect as useLayoutEffect3, useRef as useRef4, useState as useState5 } from "./ui_vendor.js";
 
 // src/lists.tsx
 import {
@@ -241,8 +247,18 @@ import {
   TableHeader,
   Text as Text2
 } from "./ui_vendor.js";
-import { useRef as useRef2, useState as useState3 } from "./ui_vendor.js";
-import { Fragment, jsx as jsx3, jsxs as jsxs2 } from "./ui_vendor.js";
+import { useEffect as useEffect2, useLayoutEffect as useLayoutEffect2, useRef as useRef2, useState as useState3 } from "./ui_vendor.js";
+
+// src/ago.tsx
+import { RelativeTime } from "./ui_vendor.js";
+import { jsx as jsx3 } from "./ui_vendor.js";
+function Ago({ kit, ts }) {
+  const isTime = typeof ts === "string" && !Number.isNaN(Date.parse(ts));
+  return isTime ? /* @__PURE__ */ jsx3(RelativeTime, { value: ts, className: "ago" }) : /* @__PURE__ */ jsx3("span", { children: kit.plain(ts, 40) });
+}
+
+// src/lists.tsx
+import { Fragment, jsx as jsx4, jsxs as jsxs2 } from "./ui_vendor.js";
 function keyed(list, id) {
   const seen = /* @__PURE__ */ new Map();
   return list.map((item) => {
@@ -253,30 +269,86 @@ function keyed(list, id) {
   });
 }
 function ViewTitle({ children }) {
-  return /* @__PURE__ */ jsx3(Heading2, { level: 2, size: "sm", className: "pilot-title", children });
+  return /* @__PURE__ */ jsx4(Heading2, { level: 2, size: "sm", className: "pilot-title", children });
 }
 function Back({ to, onClick }) {
   return /* @__PURE__ */ jsxs2(Button3, { color: "neutral", onClick, children: [
-    /* @__PURE__ */ jsx3(SystemIcon, { name: "chevronLeft" }),
+    /* @__PURE__ */ jsx4(SystemIcon, { name: "chevronLeft" }),
     to
   ] });
 }
 function Loading() {
   return /* @__PURE__ */ jsxs2("div", { className: "pilot-loading", children: [
-    /* @__PURE__ */ jsx3(Spinner, { size: "sm" }),
-    /* @__PURE__ */ jsx3(Text2, { color: "muted", children: "불러오는 중…" })
+    /* @__PURE__ */ jsx4(Spinner, { size: "sm" }),
+    /* @__PURE__ */ jsx4(Text2, { color: "muted", children: "불러오는 중…" })
   ] });
 }
 function Failed({ text, again }) {
-  return /* @__PURE__ */ jsx3(
+  return /* @__PURE__ */ jsx4(
     Alert,
     {
       color: "danger",
       className: "error",
-      action: again && /* @__PURE__ */ jsx3(Button3, { size: "sm", color: "neutral", onClick: again, children: "다시 시도" }),
+      action: again && /* @__PURE__ */ jsx4(Button3, { size: "sm", color: "neutral", onClick: again, children: "다시 시도" }),
       children: text
     }
   );
+}
+function lastOf(s) {
+  const last = s.last;
+  if (!last || typeof last !== "object" || typeof last.command !== "string") return null;
+  const text = (x) => typeof x === "string" && x ? x : void 0;
+  return { command: last.command, url: text(last.url), ts: text(last.ts) };
+}
+var marked = (kit, text, max) => kit.plain(text, max).replace(/[«»]/g, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+function Doing({ kit, last }) {
+  const command = marked(kit, last.command, 210);
+  const url = last.url && kit.plain(last.url, 310);
+  return /* @__PURE__ */ jsxs2(Text2, { as: "p", className: "doing", children: [
+    /* @__PURE__ */ jsxs2("span", { className: "doing-what", title: command, children: [
+      /* @__PURE__ */ jsx4("span", { className: "doing-mark", children: "명령: «" }),
+      /* @__PURE__ */ jsx4("span", { className: "said", children: command }),
+      /* @__PURE__ */ jsx4("span", { className: "doing-mark", children: "»" })
+    ] }),
+    url && /* @__PURE__ */ jsxs2("span", { className: "doing-page", title: url, children: [
+      /* @__PURE__ */ jsx4("span", { className: "doing-dot", children: " · " }),
+      /* @__PURE__ */ jsx4("span", { className: "doing-mark", children: "페이지: " }),
+      /* @__PURE__ */ jsx4("span", { className: "said", children: url })
+    ] })
+  ] });
+}
+function useTwice(kit, part2, ready) {
+  const [armed, setArmed] = useState3(null);
+  const where = useRef2("");
+  useLayoutEffect2(() => {
+    if (!armed) return;
+    where.current = cornersOf(part2.current);
+    const t = setInterval(() => {
+      const now = part2.current ? cornersOf(part2.current) : "";
+      if (now !== where.current || !now.startsWith(armed.card) || performance.now() - armed.at >= kit.ARMED_MS) setArmed(null);
+    }, 100);
+    return () => clearInterval(t);
+  }, [armed, kit, part2]);
+  const focused = !!armed?.focused;
+  useEffect2(() => {
+    if (!focused || !ready || document.activeElement !== document.body) return;
+    part2.current?.querySelector('[data-armed="true"]')?.focus({ preventScroll: true });
+  }, [focused, ready, part2]);
+  return {
+    armed: !!armed,
+    /** Whether this press is the second. */
+    takes() {
+      const now = cornersOf(part2.current);
+      if (armed && now === where.current) {
+        if (performance.now() - armed.at < SETTLE_MS) return false;
+        setArmed(null);
+        return true;
+      }
+      setArmed({ at: performance.now(), card: now.split("|")[0], focused: part2.current.contains(document.activeElement) });
+      lockPart(part2.current);
+      return false;
+    }
+  };
 }
 function SessionCard({
   kit,
@@ -288,7 +360,17 @@ function SessionCard({
   children
 }) {
   const { ref, ready, steady } = useSteady(kit);
-  return /* @__PURE__ */ jsx3(
+  const { armed, takes } = useTwice(kit, ref, ready);
+  const actions = useRef2(null);
+  const [held, setHeld] = useState3(null);
+  const press = () => {
+    const a = actions.current;
+    const what = a.previousElementSibling;
+    setHeld(a.offsetLeft > what.offsetLeft ? a.offsetTop - what.offsetTop : null);
+    return takes();
+  };
+  const last = lastOf(s);
+  return /* @__PURE__ */ jsx4(
     "article",
     {
       ref,
@@ -297,25 +379,48 @@ function SessionCard({
       "data-remote": relay,
       "data-ready": ready ? "true" : "false",
       "aria-label": label,
-      children: /* @__PURE__ */ jsx3(Card2, { children: /* @__PURE__ */ jsxs2(CardBody2, { children: [
-        /* @__PURE__ */ jsxs2(Heading2, { level: 3, size: "title", className: "card-head", children: [
-          /* @__PURE__ */ jsx3("span", { className: "id", children: kit.plain(s.id, 64) }),
-          /* @__PURE__ */ jsx3("span", { className: "meta", children: ` · ${where} · 탭 ${Array.isArray(s.targets) ? s.targets.length : 0} · 마지막 명령 ${kit.clock(s.lastActivityAt)}` })
+      children: /* @__PURE__ */ jsx4(Card2, { children: /* @__PURE__ */ jsx4(CardBody2, { children: /* @__PURE__ */ jsxs2("div", { className: "session-body", children: [
+        /* @__PURE__ */ jsxs2("div", { className: "session-what", children: [
+          /* @__PURE__ */ jsxs2(Heading2, { level: 3, size: "title", className: "card-head", children: [
+            /* @__PURE__ */ jsx4("span", { className: "id", children: kit.plain(s.id, 64) }),
+            /* @__PURE__ */ jsxs2("span", { className: "meta", children: [
+              ` · ${where} · 탭 ${Array.isArray(s.targets) ? s.targets.length : 0} · 마지막 명령 `,
+              /* @__PURE__ */ jsx4(Ago, { kit, ts: last?.ts ?? s.lastActivityAt })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsx4(Text2, { as: "p", color: "muted", className: "name", children: `에이전트가 붙인 이름: «${kit.plain(s.name)}»` }),
+          last && /* @__PURE__ */ jsx4(Doing, { kit, last }),
+          /* @__PURE__ */ jsx4(Text2, { as: "p", className: "policy", children: kit.policyLine(s) })
         ] }),
-        /* @__PURE__ */ jsx3(Text2, { as: "p", color: "muted", className: "name", children: `에이전트가 붙인 이름: «${kit.plain(s.name)}»` }),
-        /* @__PURE__ */ jsx3(Text2, { as: "p", className: "policy", children: kit.policyLine(s) }),
-        /* @__PURE__ */ jsx3(SteadyPart, { value: steady, children: /* @__PURE__ */ jsxs2("div", { className: "pilot-actions", children: [
-          children,
-          close && /* @__PURE__ */ jsx3(SteadyButton, { danger: true, onPress: () => void close().finally(() => kit.leavePart(ref.current)), children: "세션 닫기" })
-        ] }) })
-      ] }) })
+        /* @__PURE__ */ jsx4(SteadyPart, { value: steady, children: /* @__PURE__ */ jsxs2(
+          "div",
+          {
+            ref: actions,
+            className: "pilot-actions",
+            style: armed && held !== null ? { alignSelf: "start", marginTop: `${held}px` } : void 0,
+            children: [
+              children,
+              close && /* @__PURE__ */ jsx4(
+                SteadyButton,
+                {
+                  danger: true,
+                  armed,
+                  onPress: () => press() && void close().finally(() => kit.leavePart(ref.current)),
+                  children: armed ? "한 번 더 눌러 닫기" : "세션 닫기"
+                }
+              )
+            ]
+          }
+        ) }),
+        armed && /* @__PURE__ */ jsx4(Text2, { as: "p", color: "danger", weight: "semibold", className: "warn", children: "이 세션의 탭을 모두 닫고, 받은 파일이 있으면 삭제합니다. 되돌릴 수 없습니다. 녹화는 남습니다." })
+      ] }) }) })
     }
   );
 }
 function Sessions({ kit, sessions }) {
   return /* @__PURE__ */ jsxs2(Fragment, { children: [
-    /* @__PURE__ */ jsx3(ViewTitle, { children: sessions.length ? `열린 세션 ${sessions.length}` : "열린 세션" }),
-    !sessions.length && /* @__PURE__ */ jsx3(Card2, { children: /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "열린 세션이 없습니다", children: "에이전트가 세션을 만들면 표시됩니다." }) }),
+    /* @__PURE__ */ jsx4(ViewTitle, { children: sessions.length ? `열린 세션 ${sessions.length}` : "열린 세션" }),
+    !sessions.length && /* @__PURE__ */ jsx4(Card2, { children: /* @__PURE__ */ jsx4(EmptyState, { size: "sm", title: "열린 세션이 없습니다", children: "에이전트가 세션을 만들면 표시됩니다." }) }),
     keyed(sessions, (s) => s.id).map(([key, s]) => /* @__PURE__ */ jsxs2(
       SessionCard,
       {
@@ -325,8 +430,8 @@ function Sessions({ kit, sessions }) {
         label: `세션 ${s.id}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`,
         close: () => kit.request("sessions.close", { sessionId: s.id }).then(() => kit.say("")).catch((e) => kit.say(kit.errorText(e), true)),
         children: [
-          /* @__PURE__ */ jsx3(Button3, { color: "neutral", onClick: () => void showSession(kit, String(s.id)), children: "에이전트 창 보기" }),
-          /* @__PURE__ */ jsx3(Button3, { color: "neutral", onClick: () => kit.go("recordings", s.recordingId), children: "녹화 보기" })
+          /* @__PURE__ */ jsx4(Button3, { color: "neutral", onClick: () => void showSession(kit, String(s.id)), children: "에이전트 창 보기" }),
+          /* @__PURE__ */ jsx4(Button3, { color: "neutral", onClick: () => kit.go("recordings", s.recordingId, void 0, void 0, "end"), children: "녹화 보기" })
         ]
       },
       key
@@ -346,42 +451,42 @@ function RemoteSession({ kit, b, s, here }) {
       where: `원격 ${kit.plain(b.name, 61)} · 프로필 ${kit.plain(s.profile, 60)}`,
       label: `원격 ${kit.plain(b.name, 61)}의 세션 ${kit.plain(s.id, 64)}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`,
       children: [
-        kit.RECORDING_ID.test(recording) && levels.includes("recording.read") && /* @__PURE__ */ jsx3(Button3, { color: "neutral", onClick: () => kit.go("recordings", recording, relay), children: "녹화 보기" }),
-        !here && kit.SESSION_ID.test(String(s.id)) && /* @__PURE__ */ jsx3(Button3, { color: "neutral", onClick: () => kit.go("remote", null, relay, String(s.id)), children: levels.includes("screen.view") ? "화면 보기" : "상세 보기" })
+        kit.RECORDING_ID.test(recording) && levels.includes("recording.read") && /* @__PURE__ */ jsx4(Button3, { color: "neutral", onClick: () => kit.go("recordings", recording, relay), children: "녹화 보기" }),
+        !here && kit.SESSION_ID.test(String(s.id)) && /* @__PURE__ */ jsx4(Button3, { color: "neutral", onClick: () => kit.go("remote", null, relay, String(s.id)), children: levels.includes("screen.view") ? "화면 보기" : "상세 보기" })
       ]
     }
   );
 }
 function RemoteGroups({ kit, groups, error }) {
   if (error) {
-    return /* @__PURE__ */ jsx3(Alert, { color: "danger", className: "error", children: error });
+    return /* @__PURE__ */ jsx4(Alert, { color: "danger", className: "error", children: error });
   }
   return keyed(groups, (g) => g.b.browser).map(([key, { b, got }]) => /* @__PURE__ */ jsxs2("section", { className: "remote-group", "data-remote": String(b.browser), children: [
-    /* @__PURE__ */ jsx3(ViewTitle, { children: `원격 · ${kit.plain(b.name, 61)}${got.sessions?.length ? ` ${got.sessions.length}` : ""}` }),
-    /* @__PURE__ */ jsx3(Text2, { as: "p", color: "muted", children: kit.presenceLine(b) }),
-    got.error ? /* @__PURE__ */ jsx3(Alert, { color: "danger", className: "error", children: `불러오지 못했습니다. ${kit.errorWithMessage(got.error)}` }) : keyed(got.sessions, (s) => s.id).map(([key2, s]) => /* @__PURE__ */ jsx3(RemoteSession, { kit, b, s }, key2)),
-    got.sessions && !got.sessions.length && /* @__PURE__ */ jsx3(Text2, { as: "p", color: "muted", children: "이 기기에서 연 원격 세션이 없습니다" })
+    /* @__PURE__ */ jsx4(ViewTitle, { children: `원격 · ${kit.plain(b.name, 61)}${got.sessions?.length ? ` ${got.sessions.length}` : ""}` }),
+    /* @__PURE__ */ jsx4(Text2, { as: "p", color: "muted", children: kit.presenceLine(b) }),
+    got.error ? /* @__PURE__ */ jsx4(Alert, { color: "danger", className: "error", children: `불러오지 못했습니다. ${kit.errorWithMessage(got.error)}` }) : keyed(got.sessions, (s) => s.id).map(([key2, s]) => /* @__PURE__ */ jsx4(RemoteSession, { kit, b, s }, key2)),
+    got.sessions && !got.sessions.length && /* @__PURE__ */ jsx4(Text2, { as: "p", color: "muted", children: "이 기기에서 연 원격 세션이 없습니다" })
   ] }, key));
 }
 function History({ kit, decisions, error }) {
   return /* @__PURE__ */ jsxs2(Fragment, { children: [
-    /* @__PURE__ */ jsx3(ViewTitle, { children: "지난 요청" }),
-    error ? /* @__PURE__ */ jsx3(Failed, { text: error, again: () => void kit.again() }) : !decisions ? /* @__PURE__ */ jsx3(Loading, {}) : !decisions.length ? /* @__PURE__ */ jsx3(Card2, { className: "history", children: /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "지난 요청이 없습니다" }) }) : /* @__PURE__ */ jsxs2(Table, { "aria-label": "지난 요청", narrow: "stack", className: "history", children: [
+    /* @__PURE__ */ jsx4(ViewTitle, { children: "지난 요청" }),
+    error ? /* @__PURE__ */ jsx4(Failed, { text: error, again: () => void kit.again() }) : !decisions ? /* @__PURE__ */ jsx4(Loading, {}) : !decisions.length ? /* @__PURE__ */ jsx4(Card2, { className: "history", children: /* @__PURE__ */ jsx4(EmptyState, { size: "sm", title: "지난 요청이 없습니다" }) }) : /* @__PURE__ */ jsxs2(Table, { "aria-label": "지난 요청", narrow: "stack", className: "history", children: [
       /* @__PURE__ */ jsxs2(TableHeader, { children: [
-        /* @__PURE__ */ jsx3(Column, { isRowHeader: true, children: "시간" }),
-        /* @__PURE__ */ jsx3(Column, { children: "세션" }),
-        /* @__PURE__ */ jsx3(Column, { children: "명령" }),
-        /* @__PURE__ */ jsx3(Column, { children: "결과" }),
-        /* @__PURE__ */ jsx3(Column, { children: "답한 곳" }),
-        /* @__PURE__ */ jsx3(Column, { children: "녹화" })
+        /* @__PURE__ */ jsx4(Column, { isRowHeader: true, children: "시간" }),
+        /* @__PURE__ */ jsx4(Column, { children: "세션" }),
+        /* @__PURE__ */ jsx4(Column, { children: "명령" }),
+        /* @__PURE__ */ jsx4(Column, { children: "결과" }),
+        /* @__PURE__ */ jsx4(Column, { children: "답한 곳" }),
+        /* @__PURE__ */ jsx4(Column, { children: "녹화" })
       ] }),
-      /* @__PURE__ */ jsx3(TableBody, { children: decisions.map((d, i) => /* @__PURE__ */ jsxs2(Row, { id: i, children: [
-        /* @__PURE__ */ jsx3(Cell, { nowrap: true, children: kit.clock(d.ts) }),
-        /* @__PURE__ */ jsx3(Cell, { children: `${kit.plain(d.sessionId, 64)} «${kit.plain(d.sessionName, 30)}»` }),
-        /* @__PURE__ */ jsx3(Cell, { children: kit.plain(d.command, 30) }),
-        /* @__PURE__ */ jsx3(Cell, { children: kit.word(kit.OUTCOME_WORD, d.outcome, 30) }),
-        /* @__PURE__ */ jsx3(Cell, { children: d.by ? kit.word(kit.BY_WORD, d.by, 20) : "-" }),
-        /* @__PURE__ */ jsx3(Cell, { label: "", children: /* @__PURE__ */ jsx3(Button3, { size: "sm", color: "neutral", onClick: () => kit.go("recordings", d.recordingId), children: "녹화 보기" }) })
+      /* @__PURE__ */ jsx4(TableBody, { children: decisions.map((d, i) => /* @__PURE__ */ jsxs2(Row, { id: i, children: [
+        /* @__PURE__ */ jsx4(Cell, { nowrap: true, children: kit.clock(d.ts) }),
+        /* @__PURE__ */ jsx4(Cell, { children: `${kit.plain(d.sessionId, 64)} «${kit.plain(d.sessionName, 30)}»` }),
+        /* @__PURE__ */ jsx4(Cell, { children: kit.plain(d.command, 30) }),
+        /* @__PURE__ */ jsx4(Cell, { children: kit.word(kit.OUTCOME_WORD, d.outcome, 30) }),
+        /* @__PURE__ */ jsx4(Cell, { children: d.by ? kit.word(kit.BY_WORD, d.by, 20) : "-" }),
+        /* @__PURE__ */ jsx4(Cell, { label: "", children: /* @__PURE__ */ jsx4(Button3, { size: "sm", color: "neutral", onClick: () => kit.go("recordings", d.recordingId), children: "녹화 보기" }) })
       ] }, i)) })
     ] })
   ] });
@@ -418,11 +523,11 @@ function Recordings({
   );
   const where = browser === "local" ? "" : ` · ${browsers.find(([b]) => b === browser)?.[1]}에 저장됨`;
   return /* @__PURE__ */ jsxs2(Fragment, { children: [
-    /* @__PURE__ */ jsx3(ViewTitle, { children: "녹화" }),
+    /* @__PURE__ */ jsx4(ViewTitle, { children: "녹화" }),
     /* @__PURE__ */ jsxs2("div", { className: "pilot-tools", children: [
-      browsers.length > 1 && /* @__PURE__ */ jsx3(Field, { label: "브라우저", children: /* @__PURE__ */ jsx3(NativeSelect, { "data-at-once": "true", value: browser, onChange: (e) => choose({ browser: e.target.value }), children: browsers.map(([b, name]) => /* @__PURE__ */ jsx3("option", { value: b, children: name }, b)) }) }),
-      /* @__PURE__ */ jsx3(SegmentedControl, { "aria-label": "필터", value: filter, onChange: (f) => choose({ filter: String(f) }), children: FILTERS.map(([f, w]) => /* @__PURE__ */ jsx3(Segment, { value: f, children: w }, f)) }),
-      /* @__PURE__ */ jsx3(
+      browsers.length > 1 && /* @__PURE__ */ jsx4(Field, { label: "브라우저", children: /* @__PURE__ */ jsx4(NativeSelect, { "data-at-once": "true", value: browser, onChange: (e) => choose({ browser: e.target.value }), children: browsers.map(([b, name]) => /* @__PURE__ */ jsx4("option", { value: b, children: name }, b)) }) }),
+      /* @__PURE__ */ jsx4(SegmentedControl, { "aria-label": "필터", value: filter, onChange: (f) => choose({ filter: String(f) }), children: FILTERS.map(([f, w]) => /* @__PURE__ */ jsx4(Segment, { value: f, children: w }, f)) }),
+      /* @__PURE__ */ jsx4(
         SearchInput,
         {
           ref: field,
@@ -438,7 +543,7 @@ function Recordings({
         }
       )
     ] }),
-    reading ? /* @__PURE__ */ jsx3(Loading, {}) : error ? /* @__PURE__ */ jsx3(Failed, { text: error, again: () => void kit.again() }) : /* @__PURE__ */ jsx3(Card2, { children: /* @__PURE__ */ jsx3(
+    reading ? /* @__PURE__ */ jsx4(Loading, {}) : error ? /* @__PURE__ */ jsx4(Failed, { text: error, again: () => void kit.again() }) : /* @__PURE__ */ jsx4(Card2, { children: /* @__PURE__ */ jsx4(
       List,
       {
         divider: true,
@@ -446,7 +551,7 @@ function Recordings({
         className: "recordings",
         emptyState: (
           // A search reads the rest of the list (app.js): it is not over while some is missing.
-          q && data.total ? /* @__PURE__ */ jsx3("div", { className: "pilot-block", children: /* @__PURE__ */ jsx3(Loading, {}) }) : /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "녹화가 없습니다", children: q || filter !== "all" ? "검색어나 필터를 변경하세요." : void 0 })
+          q && data.total ? /* @__PURE__ */ jsx4("div", { className: "pilot-block", children: /* @__PURE__ */ jsx4(Loading, {}) }) : /* @__PURE__ */ jsx4(EmptyState, { size: "sm", title: "녹화가 없습니다", children: q || filter !== "all" ? "검색어나 필터를 변경하세요." : void 0 })
         ),
         children: shown.length ? keyed(shown, (r) => r.recordingId).map(([key, r]) => {
           const id = String(r.recordingId);
@@ -456,18 +561,18 @@ function Recordings({
               "data-recording": id,
               "data-browser": browser,
               title: /* @__PURE__ */ jsxs2(Fragment, { children: [
-                /* @__PURE__ */ jsx3("span", { className: "id", children: kit.plain(r.sessionId, 64) }),
+                /* @__PURE__ */ jsx4("span", { className: "id", children: kit.plain(r.sessionId, 64) }),
                 ` · ${kit.clock(r.startedAt)}`
               ] }),
               onClick: () => {
                 if (kit.RECORDING_ID.test(id)) kit.go("recordings", id, browser);
               },
               action: /* @__PURE__ */ jsxs2("span", { className: "pilot-badges", children: [
-                r.running && /* @__PURE__ */ jsx3(Badge, { color: "info", children: "진행 중" }),
-                r.keep && /* @__PURE__ */ jsx3(Badge, { color: "primary", children: "보관" })
+                r.running && /* @__PURE__ */ jsx4(Badge, { color: "info", children: "진행 중" }),
+                r.keep && /* @__PURE__ */ jsx4(Badge, { color: "primary", children: "보관" })
               ] }),
               children: [
-                /* @__PURE__ */ jsx3("span", { className: "pilot-line", children: [
+                /* @__PURE__ */ jsx4("span", { className: "pilot-line", children: [
                   `명령 ${kit.plain(r.commands, 12)}`,
                   !!r.failed && `실패 ${kit.plain(r.failed, 12)}`,
                   !!r.denied && `거부 ${kit.plain(r.denied, 12)}`,
@@ -475,7 +580,7 @@ function Recordings({
                   r.screen !== "recorded" && kit.word(kit.SCREEN_WORD, r.screen, 20),
                   kit.bytes(r.totalBytes)
                 ].filter(Boolean).join(" · ") }),
-                /* @__PURE__ */ jsx3("span", { className: "pilot-line name", children: `에이전트가 붙인 이름: «${kit.plain(r.sessionName, 40)}»` })
+                /* @__PURE__ */ jsx4("span", { className: "pilot-line name", children: `에이전트가 붙인 이름: «${kit.plain(r.sessionName, 40)}»` })
               ]
             },
             key
@@ -484,17 +589,17 @@ function Recordings({
       }
     ) }),
     !reading && !error && !q && data.total && /* @__PURE__ */ jsxs2("div", { className: "pilot-loading", children: [
-      /* @__PURE__ */ jsx3(Button3, { color: "neutral", loading: !!next.more, onClick: () => choose({ more: true }), children: "더 보기" }),
-      /* @__PURE__ */ jsx3(Text2, { color: "muted", children: `전체 ${data.total}개 중 ${recordings.length}개` })
+      /* @__PURE__ */ jsx4(Button3, { color: "neutral", loading: !!next.more, onClick: () => choose({ more: true }), children: "더 보기" }),
+      /* @__PURE__ */ jsx4(Text2, { color: "muted", children: `전체 ${data.total}개 중 ${recordings.length}개` })
     ] }),
-    !reading && !error && /* @__PURE__ */ jsx3(Text2, { as: "p", color: "muted", children: `저장 공간 ${kit.bytes(data.totalBytes)}${data.keptBytes ? ` (보관 ${kit.bytes(data.keptBytes)})` : ""}${where}` })
+    !reading && !error && /* @__PURE__ */ jsx4(Text2, { as: "p", color: "muted", children: `저장 공간 ${kit.bytes(data.totalBytes)}${data.keptBytes ? ` (보관 ${kit.bytes(data.keptBytes)})` : ""}${where}` })
   ] });
 }
 
 // src/part.tsx
 import { Alert as Alert2, Heading as Heading3 } from "./ui_vendor.js";
 import { createContext as createContext2, useRef as useRef3, useState as useState4 } from "./ui_vendor.js";
-import { Fragment as Fragment2, jsx as jsx4, jsxs as jsxs3 } from "./ui_vendor.js";
+import { Fragment as Fragment2, jsx as jsx5, jsxs as jsxs3 } from "./ui_vendor.js";
 var SavingContext = createContext2({ current: false });
 var EditedContext = createContext2({ current: false });
 function Part({
@@ -515,23 +620,23 @@ function Part({
   }
   return /* @__PURE__ */ jsxs3(Fragment2, { children: [
     shown.lost && wrap(
-      /* @__PURE__ */ jsx4(Alert2, { color: "warn", live: "polite", children: "다른 곳에서 변경해 새 값을 표시합니다. 수정하던 내용은 저장하지 않았습니다." })
+      /* @__PURE__ */ jsx5(Alert2, { color: "warn", live: "polite", children: "다른 곳에서 변경해 새 값을 표시합니다. 수정하던 내용은 저장하지 않았습니다." })
     ),
-    /* @__PURE__ */ jsx4(EditedContext, { value: edited, children: /* @__PURE__ */ jsx4(SavingContext, { value: saving, children }) }, shown.key)
+    /* @__PURE__ */ jsx5(EditedContext, { value: edited, children: /* @__PURE__ */ jsx5(SavingContext, { value: saving, children }) }, shown.key)
   ] });
 }
 function Title({ level, children }) {
-  return /* @__PURE__ */ jsx4(Heading3, { level, size: level === 2 ? "sm" : "title", children });
+  return /* @__PURE__ */ jsx5(Heading3, { level, size: level === 2 ? "sm" : "title", children });
 }
 
 // src/devices.tsx
-import { Fragment as Fragment3, jsx as jsx5, jsxs as jsxs4 } from "./ui_vendor.js";
-var inList = (line) => /* @__PURE__ */ jsx5(ListItem2, { title: line });
+import { Fragment as Fragment3, jsx as jsx6, jsxs as jsxs4 } from "./ui_vendor.js";
+var inList = (line) => /* @__PURE__ */ jsx6(ListItem2, { title: line });
 function useRow(kit, data, editing) {
   const { ref, ready, steady } = useSteady(kit);
   const edited = useContext2(EditedContext);
   const made = useRef4(false);
-  useLayoutEffect2(() => {
+  useLayoutEffect3(() => {
     const holds = editing && !made.current;
     edited.current = holds;
     const set = ref.current.dataset;
@@ -560,13 +665,13 @@ function MemberRow({ kit, m, account }) {
   const armedAt = useRef4(0);
   const field = useRef4(null);
   const { steady, rootRef, done, touch } = useRow(kit, { member: plain(m.id, 18) }, naming);
-  useEffect2(() => {
+  useEffect3(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), kit.ARMED_MS);
     return () => clearTimeout(t);
   }, [armed, kit]);
   const named = useRef4(false);
-  useEffect2(() => {
+  useEffect3(() => {
     if (naming) field.current?.focus();
     else if (named.current) {
       rootRef.current.tabIndex = -1;
@@ -599,20 +704,20 @@ function MemberRow({ kit, m, account }) {
       kit.change("account.remove", { member: m.id }, done);
     }
   };
-  return /* @__PURE__ */ jsx5(SteadyPart, { value: steady, children: /* @__PURE__ */ jsxs4(
+  return /* @__PURE__ */ jsx6(SteadyPart, { value: steady, children: /* @__PURE__ */ jsxs4(
     ListItem2,
     {
       rootRef,
       title: /* @__PURE__ */ jsxs4("span", { className: "pilot-held", children: [
-        /* @__PURE__ */ jsx5("span", { className: "name", children: plain(m.name, 64) + (me ? " (이 기기)" : "") }),
-        !m.alive && /* @__PURE__ */ jsx5(Badge2, { color: "danger", children: "폐기됨" })
+        /* @__PURE__ */ jsx6("span", { className: "name", children: plain(m.name, 64) + (me ? " (이 기기)" : "") }),
+        !m.alive && /* @__PURE__ */ jsx6(Badge2, { color: "danger", children: "폐기됨" })
       ] }),
       action: mayChange && !naming ? /* @__PURE__ */ jsxs4(Fragment3, { children: [
-        /* @__PURE__ */ jsx5(SteadyButton, { size: "sm", change: "rename-open", onPress: () => setNaming(true), children: "이름 바꾸기" }),
-        !me && /* @__PURE__ */ jsx5(SteadyButton, { size: "sm", danger: true, change: "remove", armed, onPress: remove, children: armed ? "한 번 더 눌러 폐기" : "폐기" })
+        /* @__PURE__ */ jsx6(SteadyButton, { size: "sm", change: "rename-open", onPress: () => setNaming(true), children: "이름 바꾸기" }),
+        !me && /* @__PURE__ */ jsx6(SteadyButton, { size: "sm", danger: true, change: "remove", armed, onPress: remove, children: armed ? "한 번 더 눌러 폐기" : "폐기" })
       ] }) : void 0,
       footer: naming ? /* @__PURE__ */ jsxs4("div", { className: "pilot-row-actions", children: [
-        /* @__PURE__ */ jsx5(Field2, { label: `${plain(m.name, 64)}의 새 이름`, children: /* @__PURE__ */ jsx5(
+        /* @__PURE__ */ jsx6(Field2, { label: `${plain(m.name, 64)}의 새 이름`, children: /* @__PURE__ */ jsx6(
           TextInput,
           {
             ref: field,
@@ -622,12 +727,12 @@ function MemberRow({ kit, m, account }) {
             placeholder: asLogged ? void 0 : `새 이름 (현재: ${plain(shown, 64)})`
           }
         ) }),
-        /* @__PURE__ */ jsx5(SteadyButton, { primary: true, change: "rename", onPress: rename, children: "이름 저장" }),
-        /* @__PURE__ */ jsx5(Button4, { color: "neutral", onClick: () => setNaming(false), children: "취소" })
-      ] }) : armed ? /* @__PURE__ */ jsx5(Text3, { as: "p", color: "danger", weight: "semibold", className: "warn", children: `폐기하면 ${plain(m.name, 64)} ${kind}가 계정에서 제거되고 계정 키가 교체됩니다. 되돌릴 수 없습니다. 다시 사용하려면 새로 짝짓기하세요.` }) : void 0,
+        /* @__PURE__ */ jsx6(SteadyButton, { primary: true, change: "rename", onPress: rename, children: "이름 저장" }),
+        /* @__PURE__ */ jsx6(Button4, { color: "neutral", onClick: () => setNaming(false), children: "취소" })
+      ] }) : armed ? /* @__PURE__ */ jsx6(Text3, { as: "p", color: "danger", weight: "semibold", className: "warn", children: `폐기하면 ${plain(m.name, 64)} ${kind}가 계정에서 제거되고 계정 키가 교체됩니다. 되돌릴 수 없습니다. 다시 사용하려면 새로 짝짓기하세요.` }) : void 0,
       children: [
         `${kind} · `,
-        /* @__PURE__ */ jsx5("span", { className: "id", children: plain(m.id, 18) }),
+        /* @__PURE__ */ jsx6("span", { className: "id", children: plain(m.id, 18) }),
         ` · ${added ? `추가한 기기: ${added}` : "계정을 만든 기기"} · ${plain(m.os, 20)}`
       ]
     }
@@ -644,7 +749,7 @@ function GrantRow({ kit, relay, device, held, account }) {
   const danger = kit.LEVEL_DANGER[picked ?? missing[0] ?? ""];
   const params = (level) => ({ relay: relay.id, device: device.id, levels: [level] });
   const wordOf = (l) => kit.word(LEVEL_WORD, l, 30);
-  return /* @__PURE__ */ jsx5(SteadyPart, { value: steady, children: /* @__PURE__ */ jsx5(
+  return /* @__PURE__ */ jsx6(SteadyPart, { value: steady, children: /* @__PURE__ */ jsx6(
     ListItem2,
     {
       rootRef,
@@ -652,8 +757,8 @@ function GrantRow({ kit, relay, device, held, account }) {
       footer: /* @__PURE__ */ jsxs4("div", { className: "pilot-stack", children: [
         /* @__PURE__ */ jsxs4("div", { className: "pilot-row-actions held", children: [
           held.map((l) => /* @__PURE__ */ jsxs4("span", { className: "pilot-held", "data-level": l, children: [
-            /* @__PURE__ */ jsx5(Badge2, { children: wordOf(l) }),
-            (manages || mine) && /* @__PURE__ */ jsx5(
+            /* @__PURE__ */ jsx6(Badge2, { children: wordOf(l) }),
+            (manages || mine) && /* @__PURE__ */ jsx6(
               SteadyButton,
               {
                 size: "sm",
@@ -665,11 +770,11 @@ function GrantRow({ kit, relay, device, held, account }) {
               }
             )
           ] }, l)),
-          !held.length && /* @__PURE__ */ jsx5(Text3, { color: "muted", children: "권한 없음" })
+          !held.length && /* @__PURE__ */ jsx6(Text3, { color: "muted", children: "권한 없음" })
         ] }),
         missing.length > 0 && /* @__PURE__ */ jsxs4(Fragment3, { children: [
           /* @__PURE__ */ jsxs4("div", { className: "pilot-row-actions", children: [
-            /* @__PURE__ */ jsx5(
+            /* @__PURE__ */ jsx6(
               NativeSelect2,
               {
                 ref: select,
@@ -678,10 +783,10 @@ function GrantRow({ kit, relay, device, held, account }) {
                   touch();
                   setPicked(e.target.value);
                 },
-                children: missing.map((l) => /* @__PURE__ */ jsx5("option", { value: l, children: wordOf(l) }, l))
+                children: missing.map((l) => /* @__PURE__ */ jsx6("option", { value: l, children: wordOf(l) }, l))
               }
             ),
-            /* @__PURE__ */ jsx5(
+            /* @__PURE__ */ jsx6(
               SteadyButton,
               {
                 danger: !!danger,
@@ -691,7 +796,7 @@ function GrantRow({ kit, relay, device, held, account }) {
               }
             )
           ] }),
-          /* @__PURE__ */ jsx5(Text3, { as: "p", color: "danger", weight: "semibold", className: "warn", hidden: !danger, children: danger || "" })
+          /* @__PURE__ */ jsx6(Text3, { as: "p", color: "danger", weight: "semibold", className: "warn", hidden: !danger, children: danger || "" })
         ] })
       ] })
     }
@@ -700,14 +805,14 @@ function GrantRow({ kit, relay, device, held, account }) {
 function Presence({ kit, account }) {
   const { presence } = account;
   return /* @__PURE__ */ jsxs4("section", { className: "presence pilot-stack", children: [
-    /* @__PURE__ */ jsx5(Title, { level: 3, children: "릴레이 연결 상태" }),
+    /* @__PURE__ */ jsx6(Title, { level: 3, children: "릴레이 연결 상태" }),
     Array.isArray(presence) ? /* @__PURE__ */ jsxs4(Fragment3, { children: [
-      /* @__PURE__ */ jsx5(DescriptionList2, { children: account.relays.map((r) => {
+      /* @__PURE__ */ jsx6(DescriptionList2, { children: account.relays.map((r) => {
         const p = presence.find((x) => x.relay === r.id);
-        return /* @__PURE__ */ jsx5(DescriptionItem2, { term: /* @__PURE__ */ jsx5("span", { className: "pilot-term", children: kit.plain(r.name, 64) }), children: p ? `${p.online ? "연결됨" : "연결 끊김"} · 마지막 ${kit.clock(p.lastSeen)} · 버전 ${kit.plain(p.version, 40)}` : "정보 없음" }, r.id);
+        return /* @__PURE__ */ jsx6(DescriptionItem2, { term: /* @__PURE__ */ jsx6("span", { className: "pilot-term", children: kit.plain(r.name, 64) }), children: p ? `${p.online ? "연결됨" : "연결 끊김"} · 마지막 ${kit.clock(p.lastSeen)} · 버전 ${kit.plain(p.version, 40)}` : "정보 없음" }, r.id);
       }) }),
-      /* @__PURE__ */ jsx5(Text3, { as: "p", color: "muted", children: "서버가 알려 준 상태입니다. 위의 기기와 권한은 이 기기가 검증한 값입니다." })
-    ] }) : /* @__PURE__ */ jsx5(Text3, { as: "p", color: "muted", children: "서버에서 상태를 불러오지 못했습니다." })
+      /* @__PURE__ */ jsx6(Text3, { as: "p", color: "muted", children: "서버가 알려 준 상태입니다. 위의 기기와 권한은 이 기기가 검증한 값입니다." })
+    ] }) : /* @__PURE__ */ jsx6(Text3, { as: "p", color: "muted", children: "서버에서 상태를 불러오지 못했습니다." })
   ] });
 }
 function Audit({ kit, relay }) {
@@ -720,59 +825,59 @@ function Audit({ kit, relay }) {
   };
   return /* @__PURE__ */ jsxs4("div", { className: "audit pilot-stack", "data-relay": relay.id, children: [
     /* @__PURE__ */ jsxs4("div", { className: "pilot-row-actions", children: [
-      /* @__PURE__ */ jsx5(Button4, { color: "neutral", "data-audit": relay.id, onClick: show, title: kit.plain(relay.name, 64), children: /* @__PURE__ */ jsx5("span", { className: "pilot-cut", children: `감사 기록 보기: ${kit.plain(relay.name, 64)}` }) }),
-      /* @__PURE__ */ jsx5(Text3, { color: "muted", className: "id pilot-beside", children: kit.plain(relay.id, 18) })
+      /* @__PURE__ */ jsx6(Button4, { color: "neutral", "data-audit": relay.id, onClick: show, title: kit.plain(relay.name, 64), children: /* @__PURE__ */ jsx6("span", { className: "pilot-cut", children: `감사 기록 보기: ${kit.plain(relay.name, 64)}` }) }),
+      /* @__PURE__ */ jsx6(Text3, { color: "muted", className: "id pilot-beside", children: kit.plain(relay.id, 18) })
     ] }),
-    lines && !lines.length && /* @__PURE__ */ jsx5(Text3, { color: "muted", children: "감사 기록이 없습니다" }),
-    !!lines?.length && /* @__PURE__ */ jsx5(Card3, { children: /* @__PURE__ */ jsx5(CardBody3, { children: /* @__PURE__ */ jsx5("ol", { className: "audit-lines pilot-mono", children: lines.map((line, i) => /* @__PURE__ */ jsx5("li", { children: /* @__PURE__ */ jsx5(Text3, { children: line }) }, i)) }) }) })
+    lines && !lines.length && /* @__PURE__ */ jsx6(Text3, { color: "muted", children: "감사 기록이 없습니다" }),
+    !!lines?.length && /* @__PURE__ */ jsx6(Card3, { children: /* @__PURE__ */ jsx6(CardBody3, { children: /* @__PURE__ */ jsx6("ol", { className: "audit-lines pilot-mono", children: lines.map((line, i) => /* @__PURE__ */ jsx6("li", { children: /* @__PURE__ */ jsx6(Text3, { children: line }) }, i)) }) }) })
   ] });
 }
 function Devices({ kit, account, nth }) {
   if (!account) {
     return /* @__PURE__ */ jsxs4(Fragment3, { children: [
-      /* @__PURE__ */ jsx5(ViewTitle, { children: "기기" }),
-      /* @__PURE__ */ jsx5(Card3, { children: /* @__PURE__ */ jsx5(EmptyState2, { title: "이 기기는 Pegboard 계정에 연결되어 있지 않습니다", children: "터미널에서 pegboard login을 실행한 뒤 Pegboard를 다시 시작하세요." }) })
+      /* @__PURE__ */ jsx6(ViewTitle, { children: "기기" }),
+      /* @__PURE__ */ jsx6(Card3, { children: /* @__PURE__ */ jsx6(EmptyState2, { title: "이 기기는 Pegboard 계정에 연결되어 있지 않습니다", children: "터미널에서 pegboard login을 실행한 뒤 Pegboard를 다시 시작하세요." }) })
     ] });
   }
   const { me, manages, members, relays, devices } = account;
   const audits = relays.filter((r) => manages.includes(r.id));
   return /* @__PURE__ */ jsxs4("div", { className: "pilot-settings", children: [
     /* @__PURE__ */ jsxs4("section", { className: "pilot-part", children: [
-      /* @__PURE__ */ jsx5(ViewTitle, { children: "기기" }),
-      /* @__PURE__ */ jsx5(Card3, { children: /* @__PURE__ */ jsx5(List2, { divider: true, wrap: true, className: "members", "aria-label": "기기와 릴레이", children: keyed(members, (m) => m.id).map(([key, m]) => /* @__PURE__ */ jsx5(Part, { read: [m, me, manages], nth, wrap: inList, children: /* @__PURE__ */ jsx5(MemberRow, { kit, m, account }) }, key)) }) })
+      /* @__PURE__ */ jsx6(ViewTitle, { children: "기기" }),
+      /* @__PURE__ */ jsx6(Card3, { children: /* @__PURE__ */ jsx6(List2, { divider: true, wrap: true, className: "members", "aria-label": "기기와 릴레이", children: keyed(members, (m) => m.id).map(([key, m]) => /* @__PURE__ */ jsx6(Part, { read: [m, me, manages], nth, wrap: inList, children: /* @__PURE__ */ jsx6(MemberRow, { kit, m, account }) }, key)) }) })
     ] }),
     /* @__PURE__ */ jsxs4("section", { className: "pilot-part", children: [
-      /* @__PURE__ */ jsx5(Title, { level: 3, children: "권한" }),
-      !manages.length && /* @__PURE__ */ jsx5(Alert3, { color: "info", children: "권한을 변경하려면 릴레이의 관리(manage) 권한이 필요합니다." }),
+      /* @__PURE__ */ jsx6(Title, { level: 3, children: "권한" }),
+      !manages.length && /* @__PURE__ */ jsx6(Alert3, { color: "info", children: "권한을 변경하려면 릴레이의 관리(manage) 권한이 필요합니다." }),
       keyed(relays, (r) => r.id).map(([key, r]) => /* @__PURE__ */ jsxs4("div", { className: "pilot-stack", children: [
-        /* @__PURE__ */ jsx5(Text3, { as: "p", weight: "semibold", children: `릴레이 ${kit.plain(r.name, 64)}` }),
-        /* @__PURE__ */ jsx5(Card3, { children: /* @__PURE__ */ jsx5(List2, { divider: true, wrap: true, "aria-label": `릴레이 ${kit.plain(r.name, 64)}의 권한`, children: keyed(devices, (d) => d.id).map(([dkey, d]) => {
+        /* @__PURE__ */ jsx6(Text3, { as: "p", weight: "semibold", children: `릴레이 ${kit.plain(r.name, 64)}` }),
+        /* @__PURE__ */ jsx6(Card3, { children: /* @__PURE__ */ jsx6(List2, { divider: true, wrap: true, "aria-label": `릴레이 ${kit.plain(r.name, 64)}의 권한`, children: keyed(devices, (d) => d.id).map(([dkey, d]) => {
           const g = account.grants.find((x) => x.relay === r.id && x.device === d.id);
           const held = Array.isArray(g?.levels) ? g.levels.map(String) : [];
-          return /* @__PURE__ */ jsx5(Part, { read: [held, r.name, d.name, me, manages], nth, wrap: inList, children: /* @__PURE__ */ jsx5(GrantRow, { kit, relay: r, device: d, held, account }) }, dkey);
+          return /* @__PURE__ */ jsx6(Part, { read: [held, r.name, d.name, me, manages], nth, wrap: inList, children: /* @__PURE__ */ jsx6(GrantRow, { kit, relay: r, device: d, held, account }) }, dkey);
         }) }) })
       ] }, key))
     ] }),
-    /* @__PURE__ */ jsx5(Presence, { kit, account }),
+    /* @__PURE__ */ jsx6(Presence, { kit, account }),
     audits.length > 0 && /* @__PURE__ */ jsxs4("section", { className: "pilot-part", children: [
-      /* @__PURE__ */ jsx5(Title, { level: 3, children: "릴레이 감사 기록" }),
-      audits.map((r) => /* @__PURE__ */ jsx5(Audit, { kit, relay: r }, r.id))
+      /* @__PURE__ */ jsx6(Title, { level: 3, children: "릴레이 감사 기록" }),
+      audits.map((r) => /* @__PURE__ */ jsx6(Audit, { kit, relay: r }, r.id))
     ] }),
     /* @__PURE__ */ jsxs4("section", { className: "pilot-part", children: [
-      /* @__PURE__ */ jsx5(Title, { level: 3, children: "새 기기" }),
-      /* @__PURE__ */ jsx5(Text3, { as: "p", children: "새 기기에서 pegboard login을 실행하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 pegboard approve <코드>를 실행해 승인하세요." })
+      /* @__PURE__ */ jsx6(Title, { level: 3, children: "새 기기" }),
+      /* @__PURE__ */ jsx6(Text3, { as: "p", children: "새 기기에서 pegboard login을 실행하면 짝짓기 코드가 나옵니다. 이 기기의 터미널에서 pegboard approve <코드>를 실행해 승인하세요." })
     ] })
   ] });
 }
 
 // src/recording.tsx
-import { Badge as Badge3, Button as Button5, Card as Card4, ConfirmDialog, EmptyState as EmptyState3, Heading as Heading5, List as List4, ListItem as ListItem4, Text as Text5 } from "./ui_vendor.js";
-import { useEffect as useEffect4, useRef as useRef6, useState as useState7 } from "./ui_vendor.js";
+import { Badge as Badge3, Button as Button5, Card as Card4, ConfirmDialog, EmptyState as EmptyState3, Heading as Heading5, List as List4, ListItem as ListItem4, Text as Text5, ToggleButton as ToggleButton2 } from "./ui_vendor.js";
+import { useEffect as useEffect5, useRef as useRef6, useState as useState7 } from "./ui_vendor.js";
 
 // src/replay.tsx
 import { Accordion, AccordionItem, Heading as Heading4, List as List3, ListItem as ListItem3, SystemIcon as SystemIcon2, Text as Text4, ToggleButton } from "./ui_vendor.js";
-import { memo, useCallback, useEffect as useEffect3, useImperativeHandle, useLayoutEffect as useLayoutEffect3, useMemo, useRef as useRef5, useState as useState6 } from "./ui_vendor.js";
-import { Fragment as Fragment4, jsx as jsx6, jsxs as jsxs5 } from "./ui_vendor.js";
+import { memo, useCallback, useEffect as useEffect4, useImperativeHandle, useLayoutEffect as useLayoutEffect4, useMemo, useRef as useRef5, useState as useState6 } from "./ui_vendor.js";
+import { Fragment as Fragment4, jsx as jsx7, jsxs as jsxs5 } from "./ui_vendor.js";
 var NO_SCREEN = {
   pruned: "화면 삭제됨",
   capped: "화면 기록 중지(용량 한도)",
@@ -780,15 +885,15 @@ var NO_SCREEN = {
   missing: "화면 없음"
 };
 var SIGN = {
-  failed: /* @__PURE__ */ jsx6(SystemIcon2, { name: "close" }),
+  failed: /* @__PURE__ */ jsx7(SystemIcon2, { name: "close" }),
   // (Not in @develma/ui: lucide's "ban" and "user-round".)
   denied: /* @__PURE__ */ jsxs5("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
-    /* @__PURE__ */ jsx6("circle", { cx: "12", cy: "12", r: "10" }),
-    /* @__PURE__ */ jsx6("path", { d: "M4.9 4.9l14.2 14.2" })
+    /* @__PURE__ */ jsx7("circle", { cx: "12", cy: "12", r: "10" }),
+    /* @__PURE__ */ jsx7("path", { d: "M4.9 4.9l14.2 14.2" })
   ] }),
   human: /* @__PURE__ */ jsxs5("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", children: [
-    /* @__PURE__ */ jsx6("circle", { cx: "12", cy: "8", r: "5" }),
-    /* @__PURE__ */ jsx6("path", { d: "M20 21a8 8 0 0 0-16 0" })
+    /* @__PURE__ */ jsx7("circle", { cx: "12", cy: "8", r: "5" }),
+    /* @__PURE__ */ jsx7("path", { d: "M20 21a8 8 0 0 0-16 0" })
   ] })
 };
 var KIND_WORD = { failed: "실패", denied: "거부" };
@@ -837,8 +942,8 @@ function ReplayHead({ model }) {
     summary = parts2.join(" · ");
   }
   return /* @__PURE__ */ jsxs5("div", { className: "pilot-stack", children: [
-    /* @__PURE__ */ jsx6(Heading4, { level: 1, size: "sm", className: "pilot-title", children: model ? `세션 ‘${m.sessionName || m.sessionId || ""}’` : "녹화" }),
-    summary && /* @__PURE__ */ jsx6(Text4, { as: "p", id: "summary", color: "muted", children: summary })
+    /* @__PURE__ */ jsx7(Heading4, { level: 1, size: "sm", className: "pilot-title", children: model ? `세션 ‘${m.sessionName || m.sessionId || ""}’` : "녹화" }),
+    summary && /* @__PURE__ */ jsx7(Text4, { as: "p", id: "summary", color: "muted", children: summary })
   ] });
 }
 var markTitle = (a, kind) => (
@@ -898,7 +1003,7 @@ var Mark = memo(function Mark2({
 }) {
   const titles = at2.indexes.map((i) => markTitle(actions[i], kinds[i]));
   const seqs = at2.indexes.map((i) => String(actions[i].seq));
-  return /* @__PURE__ */ jsx6(
+  return /* @__PURE__ */ jsx7(
     "button",
     {
       type: "button",
@@ -919,7 +1024,7 @@ function Timeline({ model, actions, kinds, index, onMark }) {
   const line = useRef5(null);
   const [width, setWidth] = useState6(800);
   const [open, setOpen] = useState6(null);
-  useLayoutEffect3(() => {
+  useLayoutEffect4(() => {
     const measure2 = () => setWidth(line.current.clientWidth || 800);
     measure2();
     const seen = new ResizeObserver(measure2);
@@ -928,7 +1033,7 @@ function Timeline({ model, actions, kinds, index, onMark }) {
   }, []);
   const { marks, rows } = useMemo(() => marksOf(positions(model, actions), kinds, width), [model, actions, kinds, width]);
   const latest = useRef5(onMark);
-  useLayoutEffect3(() => {
+  useLayoutEffect4(() => {
     latest.current = onMark;
   });
   const click = useCallback((at2) => {
@@ -937,8 +1042,8 @@ function Timeline({ model, actions, kinds, index, onMark }) {
   }, []);
   const listed = open !== null && marks.find((m) => m.more && m.indexes.includes(open))?.indexes || [];
   return /* @__PURE__ */ jsxs5(Fragment4, { children: [
-    /* @__PURE__ */ jsx6("div", { id: "timeline", ref: line, role: "group", "aria-label": "타임라인", style: { height: `${34 + (rows - 1) * ROW_HEIGHT}px` }, children: marks.map((at2, n) => /* @__PURE__ */ jsx6(Mark, { at: at2, actions, kinds, current: at2.indexes.includes(index), onClick: click }, n)) }),
-    /* @__PURE__ */ jsx6("div", { id: "mark-list", hidden: !listed.length, children: /* @__PURE__ */ jsx6(List3, { "aria-label": "겹친 동작", size: "sm", wrap: true, children: listed.map((i) => /* @__PURE__ */ jsx6(
+    /* @__PURE__ */ jsx7("div", { id: "timeline", ref: line, role: "group", "aria-label": "타임라인", style: { height: `${34 + (rows - 1) * ROW_HEIGHT}px` }, children: marks.map((at2, n) => /* @__PURE__ */ jsx7(Mark, { at: at2, actions, kinds, current: at2.indexes.includes(index), onClick: click }, n)) }),
+    /* @__PURE__ */ jsx7("div", { id: "mark-list", hidden: !listed.length, children: /* @__PURE__ */ jsx7(List3, { "aria-label": "겹친 동작", size: "sm", wrap: true, children: listed.map((i) => /* @__PURE__ */ jsx7(
       ListItem3,
       {
         "data-seq": String(actions[i].seq),
@@ -954,14 +1059,14 @@ function Timeline({ model, actions, kinds, index, onMark }) {
 }
 var Step = memo(function Step2({ a, i, kind, off, current, onSelect }) {
   const row = useRef5(null);
-  useLayoutEffect3(() => {
+  useLayoutEffect4(() => {
     const pane = row.current.closest("#list-pane");
     if (!current || !pane) return;
     const [r, p] = [row.current, pane].map((e) => e.getBoundingClientRect());
     if (r.top < p.top) pane.scrollTop += r.top - p.top;
-    else if (r.bottom > p.bottom) pane.scrollTop += r.bottom - p.bottom;
+    else if (r.bottom > p.bottom) pane.scrollTop += r.top < p.bottom + r.height ? r.bottom - p.bottom : r.top - p.top - p.height / 3;
   }, [current]);
-  return /* @__PURE__ */ jsx6(
+  return /* @__PURE__ */ jsx7(
     ListItem3,
     {
       rootRef: row,
@@ -970,26 +1075,26 @@ var Step = memo(function Step2({ a, i, kind, off, current, onSelect }) {
       "data-screen": off ? "off" : void 0,
       isCurrent: current ? "true" : void 0,
       onClick: () => onSelect(i),
-      icon: /* @__PURE__ */ jsx6("span", { className: "sign", "data-kind": kind, children: SIGN[kind] }),
+      icon: /* @__PURE__ */ jsx7("span", { className: "sign", "data-kind": kind, children: SIGN[kind] }),
       title: /* @__PURE__ */ jsxs5(Fragment4, { children: [
-        /* @__PURE__ */ jsx6("span", { className: "time", children: clock(a.ts) }),
+        /* @__PURE__ */ jsx7("span", { className: "time", children: clock(a.ts) }),
         " ",
         /* @__PURE__ */ jsxs5("span", { className: "what", children: [
           describe(a),
           off && /* @__PURE__ */ jsxs5(Fragment4, { children: [
             " ",
-            /* @__PURE__ */ jsx6("span", { className: "off-sign", title: NO_SCREEN.off, role: "img", "aria-label": NO_SCREEN.off, children: /* @__PURE__ */ jsx6(SystemIcon2, { name: "eyeOff" }) })
+            /* @__PURE__ */ jsx7("span", { className: "off-sign", title: NO_SCREEN.off, role: "img", "aria-label": NO_SCREEN.off, children: /* @__PURE__ */ jsx7(SystemIcon2, { name: "eyeOff" }) })
           ] })
         ] })
       ] }),
       children: (a.error || a.url) && /* @__PURE__ */ jsxs5(Fragment4, { children: [
-        a.error && /* @__PURE__ */ jsx6("span", { className: "detail", children: a.error }),
-        a.url && /* @__PURE__ */ jsx6("span", { className: "detail", children: a.url })
+        a.error && /* @__PURE__ */ jsx7("span", { className: "detail", children: a.error }),
+        a.url && /* @__PURE__ */ jsx7("span", { className: "detail", children: a.url })
       ] })
     }
   );
 });
-function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
+function ReplayView({ model, at: opensAt, follow = false, onPick, frameUrl, checkAlive, onGone, root, ref }) {
   const actions = useMemo(() => listOf(model.actions), [model]);
   const views = listOf(model.views);
   const tabs = listOf(model.tabs);
@@ -997,8 +1102,9 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
     const of = new Map(listOf(model.incidents).map((i) => [i.seq, i.kind]));
     return actions.map((a) => of.get(a.seq) || "ok");
   }, [model, actions]);
+  const indexOf = (seq) => actions.findIndex((a) => a.seq === seq);
   const start = () => ({
-    index: Math.max(0, actions.findIndex((a) => a.seq === model.startSeq)),
+    index: opensAt === "end" ? Math.max(0, actions.length - 1) : Math.max(0, [opensAt, model.startSeq].map(indexOf).find((i) => i >= 0) ?? 0),
     side: "before",
     // The tab shown; null: the selected action's.
     tab: null,
@@ -1006,14 +1112,19 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
     mark: null
   });
   const [at2, setAt] = useState6(start);
-  const [had, setHad] = useState6(actions.length);
-  if (had !== actions.length) {
-    setHad(actions.length);
-    if (!had) setAt(start());
-  }
+  const [had, setHad] = useState6({ length: actions.length, follow });
   const [gone, setGone] = useState6(null);
+  if (had.length !== actions.length || had.follow !== follow) {
+    setHad({ length: actions.length, follow });
+    if (!had.length && actions.length) setAt(start());
+    else if (follow) {
+      setAt({ ...at2, mark: null, index: Math.max(0, actions.length - 1) });
+      setGone(null);
+    }
+  }
   const change = (to) => {
     setGone(null);
+    if (to.index !== void 0 && to.index !== at2.index) onPick?.();
     setAt({ ...at2, mark: null, ...to });
   };
   const select = (i, side = "before", mark = null) => {
@@ -1021,11 +1132,11 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
   };
   const clickMark = (i) => select(i, at2.mark === i && at2.side === "before" && at2.tab === null ? "after" : "before", i);
   const now = useRef5({ at: at2, select });
-  useLayoutEffect3(() => {
+  useLayoutEffect4(() => {
     now.current = { at: at2, select };
   });
   const choose = useCallback((i) => now.current.select(i), []);
-  useEffect3(() => {
+  useEffect4(() => {
     const onKey = (e) => {
       if (e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
       const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
@@ -1085,7 +1196,7 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
     ]),
     ...slice(model.console, view?.console).map((c) => ["console", `${clock(c.ts)} console.${c.level}: ${c.text}`])
   ];
-  useLayoutEffect3(() => {
+  useLayoutEffect4(() => {
     const d = root.dataset;
     if (action) Object.assign(d, { seq: String(action.seq), side: at2.side, tab: target || "" });
     d.ready = "true";
@@ -1106,10 +1217,10 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
       () => still() && onGone?.()
     );
   };
-  return /* @__PURE__ */ jsx6("div", { className: "replay-view", children: /* @__PURE__ */ jsxs5("div", { id: "main", children: [
+  return /* @__PURE__ */ jsx7("div", { className: "replay-view", children: /* @__PURE__ */ jsxs5("div", { id: "main", children: [
     /* @__PURE__ */ jsxs5("section", { id: "stage", "aria-label": "화면", children: [
       /* @__PURE__ */ jsxs5("div", { id: "screen", children: [
-        /* @__PURE__ */ jsx6(
+        /* @__PURE__ */ jsx7(
           "img",
           {
             id: "frame",
@@ -1120,65 +1231,65 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
             onError: () => frame && lost(frame)
           }
         ),
-        /* @__PURE__ */ jsx6("p", { id: "no-frame", hidden: !!frame, "data-reason": frame ? void 0 : reason, children: frame ? "" : NO_SCREEN[reason] })
+        /* @__PURE__ */ jsx7("p", { id: "no-frame", hidden: !!frame, "data-reason": frame ? void 0 : reason, children: frame ? "" : NO_SCREEN[reason] })
       ] }),
-      /* @__PURE__ */ jsx6(Text4, { as: "p", id: "frame-info", color: "muted", "data-late": screen.late ? "true" : "false", children: info.join(" · ") }),
+      /* @__PURE__ */ jsx7(Text4, { as: "p", id: "frame-info", color: "muted", "data-late": screen.late ? "true" : "false", children: info.join(" · ") }),
       /* @__PURE__ */ jsxs5("div", { id: "controls", children: [
-        /* @__PURE__ */ jsx6("div", { id: "tabs", role: "group", "aria-label": "탭", children: tabs.map((t, n) => {
+        /* @__PURE__ */ jsx7("div", { id: "tabs", role: "group", "aria-label": "탭", children: tabs.map((t, n) => {
           const name = tabName(t);
-          return /* @__PURE__ */ jsx6("span", { "data-target": t, title: name.title, children: /* @__PURE__ */ jsx6(
+          return /* @__PURE__ */ jsx7("span", { "data-target": t, title: name.title, children: /* @__PURE__ */ jsx7(
             ToggleButton,
             {
               size: "sm",
               isSelected: t === target,
               onChange: () => change({ tab: action?.targetId === t ? null : t }),
-              children: /* @__PURE__ */ jsx6("span", { className: "pilot-tab", children: `${n + 1}: ${name.text}` })
+              children: /* @__PURE__ */ jsx7("span", { className: "pilot-tab", children: `${n + 1}: ${name.text}` })
             }
           ) }, t);
         }) }),
         /* @__PURE__ */ jsxs5("div", { id: "sides", role: "group", "aria-label": "동작 전후", children: [
-          /* @__PURE__ */ jsx6("span", { id: "before", children: /* @__PURE__ */ jsx6(ToggleButton, { size: "sm", isSelected: at2.side === "before", onChange: () => change({ side: "before" }), children: "동작 전" }) }),
-          /* @__PURE__ */ jsx6("span", { id: "after", children: /* @__PURE__ */ jsx6(ToggleButton, { size: "sm", isSelected: at2.side === "after", onChange: () => change({ side: "after" }), children: "동작 후" }) })
+          /* @__PURE__ */ jsx7("span", { id: "before", children: /* @__PURE__ */ jsx7(ToggleButton, { size: "sm", isSelected: at2.side === "before", onChange: () => change({ side: "before" }), children: "동작 전" }) }),
+          /* @__PURE__ */ jsx7("span", { id: "after", children: /* @__PURE__ */ jsx7(ToggleButton, { size: "sm", isSelected: at2.side === "after", onChange: () => change({ side: "after" }), children: "동작 후" }) })
         ] })
       ] }),
-      /* @__PURE__ */ jsx6(Timeline, { model, actions, kinds, index: action ? at2.index : -1, onMark: clickMark }),
-      /* @__PURE__ */ jsx6("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx6(Accordion, { children: /* @__PURE__ */ jsx6(AccordionItem, { title: "이 동작 전후의 네트워크와 콘솔", headingLevel: 2, children: /* @__PURE__ */ jsx6("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx6("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
-      /* @__PURE__ */ jsx6("p", { id: "replay-live", className: "pilot-said", "aria-live": "polite", children: info.join(", ") })
+      /* @__PURE__ */ jsx7(Timeline, { model, actions, kinds, index: action ? at2.index : -1, onMark: clickMark }),
+      /* @__PURE__ */ jsx7("div", { hidden: !lines.length, children: /* @__PURE__ */ jsx7(Accordion, { children: /* @__PURE__ */ jsx7(AccordionItem, { title: "이 동작 전후의 네트워크와 콘솔", headingLevel: 2, children: /* @__PURE__ */ jsx7("ol", { id: "extra-lines", children: lines.map(([kind, text], i) => /* @__PURE__ */ jsx7("li", { "data-kind": kind, children: text }, i)) }) }) }) }),
+      /* @__PURE__ */ jsx7("p", { id: "replay-live", className: "pilot-said", "aria-live": "polite", children: info.join(", ") })
     ] }),
     /* @__PURE__ */ jsxs5("aside", { id: "list-pane", "aria-label": "동작 목록", children: [
-      /* @__PURE__ */ jsx6(Heading4, { level: 2, size: "title", children: "동작 목록" }),
-      /* @__PURE__ */ jsx6(List3, { className: "actions-list", size: "sm", wrap: true, emptyState: "동작이 없습니다", children: actions.length ? actions.map((a, i) => {
+      /* @__PURE__ */ jsx7(Heading4, { level: 2, size: "title", children: "동작 목록" }),
+      /* @__PURE__ */ jsx7(List3, { className: "actions-list", size: "sm", wrap: true, emptyState: "동작이 없습니다", children: actions.length ? actions.map((a, i) => {
         const tv = a.targetId ? views[i]?.tabs?.[a.targetId] : void 0;
         const off = tv?.before?.kind === "off" && (tv.after || tv.before).kind === "off";
-        return /* @__PURE__ */ jsx6(Step, { a, i, kind: kinds[i], off, current: i === at2.index, onSelect: choose }, i);
+        return /* @__PURE__ */ jsx7(Step, { a, i, kind: kinds[i], off, current: i === at2.index, onSelect: choose }, i);
       }) : null })
     ] })
   ] }) });
 }
 
 // src/recording.tsx
-import { Fragment as Fragment5, jsx as jsx7, jsxs as jsxs6 } from "./ui_vendor.js";
+import { Fragment as Fragment5, jsx as jsx8, jsxs as jsxs6 } from "./ui_vendor.js";
 var BY = { command: "명령", human: "사람 개입", other: "기타" };
 function Visits({ kit, model, near }) {
   const label = new Map((model.tabInfo || []).map((t) => [t.targetId, t.label]));
   return /* @__PURE__ */ jsxs6("section", { className: "visits pilot-stack", children: [
-    /* @__PURE__ */ jsx7(Heading5, { level: 2, size: "title", children: "방문한 페이지" }),
-    /* @__PURE__ */ jsx7(Card4, { children: /* @__PURE__ */ jsx7(List4, { divider: true, wrap: true, emptyState: /* @__PURE__ */ jsx7(EmptyState3, { size: "sm", title: "방문한 페이지가 없습니다" }), children: model.visits?.length ? model.visits.map((v, i) => {
+    /* @__PURE__ */ jsx8(Heading5, { level: 2, size: "title", children: "방문한 페이지" }),
+    /* @__PURE__ */ jsx8(Card4, { children: /* @__PURE__ */ jsx8(List4, { divider: true, wrap: true, emptyState: /* @__PURE__ */ jsx8(EmptyState3, { size: "sm", title: "방문한 페이지가 없습니다" }), children: model.visits?.length ? model.visits.map((v, i) => {
       const shown = kit.plain(v.url, 2e3);
       const same = shown === String(v.url);
-      return /* @__PURE__ */ jsx7(
+      return /* @__PURE__ */ jsx8(
         ListItem4,
         {
           className: "visit",
           "data-by": String(v.by),
-          title: /* @__PURE__ */ jsx7("span", { className: "url", children: shown }),
+          title: /* @__PURE__ */ jsx8("span", { className: "url", children: shown }),
           onClick: () => near(v.ts),
-          action: /* @__PURE__ */ jsx7(
+          action: /* @__PURE__ */ jsx8(
             "span",
             {
               className: "copy",
               title: same ? void 0 : "보이지 않는 문자가 있거나 너무 길어 복사할 수 없습니다",
-              children: /* @__PURE__ */ jsx7(
+              children: /* @__PURE__ */ jsx8(
                 Button5,
                 {
                   size: "sm",
@@ -1202,7 +1313,7 @@ function Changes({ kit, id, model, running }) {
   const [asking, setAsking] = useState7(false);
   const keep = kept2?.of === model && kept2 ? kept2.keep : !!model?.manifest?.keep;
   return /* @__PURE__ */ jsxs6(Fragment5, { children: [
-    /* @__PURE__ */ jsx7(
+    /* @__PURE__ */ jsx8(
       Button5,
       {
         id: "keep",
@@ -1212,8 +1323,8 @@ function Changes({ kit, id, model, running }) {
         children: keep ? "보관 해제" : "보관"
       }
     ),
-    /* @__PURE__ */ jsx7("span", { className: "pilot-slot", title: running ? "진행 중인 녹화는 삭제할 수 없습니다" : void 0, children: /* @__PURE__ */ jsx7(Button5, { id: "delete", color: "danger", disabled: running, onClick: () => setAsking(true), children: "삭제" }) }),
-    /* @__PURE__ */ jsx7(
+    /* @__PURE__ */ jsx8("span", { className: "pilot-slot", title: running ? "진행 중인 녹화는 삭제할 수 없습니다" : void 0, children: /* @__PURE__ */ jsx8(Button5, { id: "delete", color: "danger", disabled: running, onClick: () => setAsking(true), children: "삭제" }) }),
+    /* @__PURE__ */ jsx8(
       ConfirmDialog,
       {
         isOpen: asking,
@@ -1228,13 +1339,13 @@ function Changes({ kit, id, model, running }) {
     )
   ] });
 }
-function Recording({ kit, id, browser }) {
+function Recording({ kit, id, browser, at: at2 }) {
   const local = browser === "local";
   const [model, setModel] = useState7(null);
   const [error, setError] = useState7(null);
   const [root, setRoot] = useState7(null);
   const view = useRef6(null);
-  useEffect4(() => {
+  useEffect5(() => {
     let alive = true;
     let shape = "";
     const read = async () => {
@@ -1259,55 +1370,60 @@ function Recording({ kit, id, browser }) {
     };
   }, [kit, id, browser, local]);
   const running = !!model && !model.manifest?.endedAt;
+  const [follow, setFollow] = useState7(at2 === "end");
   return /* @__PURE__ */ jsxs6(Fragment5, { children: [
     /* @__PURE__ */ jsxs6("div", { className: "pilot-actions detail-head", children: [
-      /* @__PURE__ */ jsx7(Back, { to: "녹화", onClick: () => kit.go("recordings") }),
-      local ? /* @__PURE__ */ jsx7(Changes, { kit, id, model, running }) : /* @__PURE__ */ jsx7(Text5, { color: "muted", className: "pilot-beside", children: `원격 녹화 (${kit.plain(browser, 18)}) · 이 기기에는 저장하지 않습니다` }),
-      running && /* @__PURE__ */ jsx7(Badge3, { color: "info", className: "pilot-beside", children: "진행 중" })
+      /* @__PURE__ */ jsx8(Back, { to: "녹화", onClick: () => kit.go("recordings") }),
+      local ? /* @__PURE__ */ jsx8(Changes, { kit, id, model, running }) : /* @__PURE__ */ jsx8(Text5, { color: "muted", className: "pilot-beside", children: `원격 녹화 (${kit.plain(browser, 18)}) · 이 기기에는 저장하지 않습니다` }),
+      running && /* @__PURE__ */ jsx8(Badge3, { color: "info", className: "pilot-beside", children: "진행 중" }),
+      running && /* @__PURE__ */ jsx8(ToggleButton2, { size: "sm", className: "pilot-beside", isSelected: follow, onChange: setFollow, children: "마지막 동작 따라가기" })
     ] }),
-    /* @__PURE__ */ jsx7(ReplayHead, { model }),
-    !model && !error && /* @__PURE__ */ jsx7(Loading, {}),
-    !!error && /* @__PURE__ */ jsx7(Failed, { text: `녹화를 열지 못했습니다. ${kit.errorText(error)}`, again: () => void kit.again() }),
-    /* @__PURE__ */ jsx7("div", { className: "replay-root", ref: setRoot, "data-running": model ? String(running) : void 0, children: model && root && /* @__PURE__ */ jsx7(
+    /* @__PURE__ */ jsx8(ReplayHead, { model }),
+    !model && !error && /* @__PURE__ */ jsx8(Loading, {}),
+    !!error && /* @__PURE__ */ jsx8(Failed, { text: `녹화를 열지 못했습니다. ${kit.errorText(error)}`, again: () => void kit.again() }),
+    /* @__PURE__ */ jsx8("div", { className: "replay-root", ref: setRoot, "data-running": model ? String(running) : void 0, children: model && root && /* @__PURE__ */ jsx8(
       ReplayView,
       {
         ref: view,
         root,
         model,
+        at: at2,
+        follow: running && follow,
+        onPick: () => setFollow(false),
         frameUrl: (name) => `/frame/${local ? "" : `${browser}/`}${id}/${name}`
       }
     ) }),
-    model && /* @__PURE__ */ jsx7(Visits, { kit, model, near: (ts) => view.current?.selectNear(ts) })
+    model && /* @__PURE__ */ jsx8(Visits, { kit, model, near: (ts) => view.current?.selectNear(ts) })
   ] });
 }
 
 // src/remote.tsx
 import { Alert as Alert4, Button as Button6, Text as Text6 } from "./ui_vendor.js";
-import { Fragment as Fragment6, jsx as jsx8, jsxs as jsxs7 } from "./ui_vendor.js";
+import { Fragment as Fragment6, jsx as jsx9, jsxs as jsxs7 } from "./ui_vendor.js";
 function RemoteHead({ kit, shown }) {
   const { b, sessionId } = shown;
   return /* @__PURE__ */ jsxs7(Fragment6, { children: [
-    /* @__PURE__ */ jsx8("div", { children: /* @__PURE__ */ jsx8(Back, { to: "세션", onClick: () => kit.go("now") }) }),
-    /* @__PURE__ */ jsx8(ViewTitle, { children: b ? `원격 · ${kit.plain(b.name, 61)} · ${kit.plain(sessionId, 64)}` : "원격" }),
-    b && !shown.error && /* @__PURE__ */ jsx8(Text6, { as: "p", color: "muted", children: kit.presenceLine(b) })
+    /* @__PURE__ */ jsx9("div", { children: /* @__PURE__ */ jsx9(Back, { to: "세션", onClick: () => kit.go("now") }) }),
+    /* @__PURE__ */ jsx9(ViewTitle, { children: b ? `원격 · ${kit.plain(b.name, 61)} · ${kit.plain(sessionId, 64)}` : "원격" }),
+    b && !shown.error && /* @__PURE__ */ jsx9(Text6, { as: "p", color: "muted", children: kit.presenceLine(b) })
   ] });
 }
 function RemoteRest({ kit, shown }) {
   const { b, session, error } = shown;
-  if (!b) return /* @__PURE__ */ jsx8(Alert4, { color: "info", children: "이 계정에 없는 릴레이입니다" });
+  if (!b) return /* @__PURE__ */ jsx9(Alert4, { color: "info", children: "이 계정에 없는 릴레이입니다" });
   if (error) {
-    return /* @__PURE__ */ jsx8(
+    return /* @__PURE__ */ jsx9(
       Alert4,
       {
         color: "danger",
         className: "error",
-        action: /* @__PURE__ */ jsx8(Button6, { size: "sm", color: "neutral", onClick: () => void kit.again(), children: "다시 시도" }),
+        action: /* @__PURE__ */ jsx9(Button6, { size: "sm", color: "neutral", onClick: () => void kit.again(), children: "다시 시도" }),
         children: `불러오지 못했습니다. ${kit.errorWithMessage(error)}`
       }
     );
   }
-  if (!session) return /* @__PURE__ */ jsx8(Alert4, { color: "info", children: "이미 종료된 세션입니다" });
-  return /* @__PURE__ */ jsx8(RemoteSession, { kit, b, s: session, here: true });
+  if (!session) return /* @__PURE__ */ jsx9(Alert4, { color: "info", children: "이미 종료된 세션입니다" });
+  return /* @__PURE__ */ jsx9(RemoteSession, { kit, b, s: session, here: true });
 }
 
 // src/settings.tsx
@@ -1332,13 +1448,13 @@ import {
   Text as Text7,
   TextInput as TextInput2
 } from "./ui_vendor.js";
-import { useContext as useContext3, useEffect as useEffect5, useRef as useRef7, useState as useState8 } from "./ui_vendor.js";
-import { Fragment as Fragment7, jsx as jsx9, jsxs as jsxs8 } from "./ui_vendor.js";
+import { useContext as useContext3, useEffect as useEffect6, useRef as useRef7, useState as useState8 } from "./ui_vendor.js";
+import { Fragment as Fragment7, jsx as jsx10, jsxs as jsxs8 } from "./ui_vendor.js";
 function useDirty(part2) {
   const edited = useContext3(EditedContext);
   const waits = useContext3(SavingContext);
   const mounted = useRef7(true);
-  useEffect5(() => {
+  useEffect6(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -1382,7 +1498,7 @@ function NumberRow({
   step,
   ref
 }) {
-  return /* @__PURE__ */ jsx9(SettingsRow, { label, description, children: /* @__PURE__ */ jsx9(TextInput2, { type: "number", step, defaultValue: value ?? "", ref }) });
+  return /* @__PURE__ */ jsx10(SettingsRow, { label, description, children: /* @__PURE__ */ jsx10(TextInput2, { type: "number", step, defaultValue: value ?? "", ref }) });
 }
 function Checks({
   of,
@@ -1392,20 +1508,20 @@ function Checks({
   value,
   onChange
 }) {
-  return /* @__PURE__ */ jsx9(
+  return /* @__PURE__ */ jsx10(
     Field3,
     {
       label: /* @__PURE__ */ jsxs8(Fragment7, { children: [
-        of && /* @__PURE__ */ jsx9("span", { className: "pilot-said", children: `${of}: ` }),
+        of && /* @__PURE__ */ jsx10("span", { className: "pilot-said", children: `${of}: ` }),
         label
       ] }),
-      children: /* @__PURE__ */ jsx9(
+      children: /* @__PURE__ */ jsx10(
         CheckboxGroup,
         {
           orientation: "horizontal",
           value,
           onChange: (v) => onChange(all.filter((x) => v.includes(x))),
-          children: all.map((name) => /* @__PURE__ */ jsx9(Checkbox, { value: name, children: words[name] || name }, name))
+          children: all.map((name) => /* @__PURE__ */ jsx10(Checkbox, { value: name, children: words[name] || name }, name))
         }
       )
     }
@@ -1424,12 +1540,12 @@ function Domains({
     if (d && !domains.includes(d)) onChange([...domains, d]);
     field.current.value = "";
   };
-  return /* @__PURE__ */ jsxs8(SettingsGroup, { title: /* @__PURE__ */ jsx9(Title, { level: 3, children: "화면을 기록하지 않는 도메인" }), children: [
-    domains.length > 0 && /* @__PURE__ */ jsx9(List5, { divider: true, wrap: true, children: domains.map((d, i) => /* @__PURE__ */ jsx9(
+  return /* @__PURE__ */ jsxs8(SettingsGroup, { title: /* @__PURE__ */ jsx10(Title, { level: 3, children: "화면을 기록하지 않는 도메인" }), children: [
+    domains.length > 0 && /* @__PURE__ */ jsx10(List5, { divider: true, wrap: true, children: domains.map((d, i) => /* @__PURE__ */ jsx10(
       ListItem5,
       {
         title: kit.plain(d, 253),
-        action: /* @__PURE__ */ jsx9(
+        action: /* @__PURE__ */ jsx10(
           Button7,
           {
             size: "sm",
@@ -1446,8 +1562,8 @@ function Domains({
       `${i} ${d}`
     )) }),
     /* @__PURE__ */ jsxs8("div", { className: "pilot-add", children: [
-      /* @__PURE__ */ jsx9(TextInput2, { ref: field, placeholder: "bank.example", "aria-label": label }),
-      /* @__PURE__ */ jsx9(Button7, { color: "neutral", onClick: put, children: add })
+      /* @__PURE__ */ jsx10(TextInput2, { ref: field, placeholder: "bank.example", "aria-label": label }),
+      /* @__PURE__ */ jsx10(Button7, { color: "neutral", onClick: put, children: add })
     ] })
   ] });
 }
@@ -1462,7 +1578,7 @@ function usePolicy(kit, p, of, touch) {
   const [flags, setFlags] = useState8(() => kit.POLICY_FLAGS.map(([k]) => k).filter((k) => p[k]));
   return {
     fields: /* @__PURE__ */ jsxs8(Fragment7, { children: [
-      /* @__PURE__ */ jsx9(
+      /* @__PURE__ */ jsx10(
         Checks,
         {
           of,
@@ -1473,7 +1589,7 @@ function usePolicy(kit, p, of, touch) {
           onChange: both(setDeny, touch)
         }
       ),
-      /* @__PURE__ */ jsx9(
+      /* @__PURE__ */ jsx10(
         Checks,
         {
           of,
@@ -1484,7 +1600,7 @@ function usePolicy(kit, p, of, touch) {
           onChange: both(setNever, touch)
         }
       ),
-      /* @__PURE__ */ jsx9(
+      /* @__PURE__ */ jsx10(
         Checks,
         {
           of,
@@ -1541,12 +1657,12 @@ function DeviceRecording({ kit, s }) {
     });
   };
   return /* @__PURE__ */ jsxs8("div", { className: "pilot-part", ...marks, children: [
-    /* @__PURE__ */ jsxs8(SettingsGroup, { title: /* @__PURE__ */ jsx9(Title, { level: 3, children: "녹화" }), children: [
-      /* @__PURE__ */ jsx9(NumberRow, { label: "보존 기간(일)", value: rec.maxAgeDays, step: "1", ref: days }),
-      /* @__PURE__ */ jsx9(NumberRow, { label: "전체 용량 한도(GB)", value: rec.maxTotalGb, step: "0.1", ref: total }),
-      /* @__PURE__ */ jsx9(NumberRow, { label: "녹화당 용량 한도(GB)", value: rec.maxPerRecordingGb, step: "0.1", ref: each })
+    /* @__PURE__ */ jsxs8(SettingsGroup, { title: /* @__PURE__ */ jsx10(Title, { level: 3, children: "녹화" }), children: [
+      /* @__PURE__ */ jsx10(NumberRow, { label: "보존 기간(일)", value: rec.maxAgeDays, step: "1", ref: days }),
+      /* @__PURE__ */ jsx10(NumberRow, { label: "전체 용량 한도(GB)", value: rec.maxTotalGb, step: "0.1", ref: total }),
+      /* @__PURE__ */ jsx10(NumberRow, { label: "녹화당 용량 한도(GB)", value: rec.maxPerRecordingGb, step: "0.1", ref: each })
     ] }),
-    /* @__PURE__ */ jsx9(
+    /* @__PURE__ */ jsx10(
       Domains,
       {
         kit,
@@ -1556,9 +1672,9 @@ function DeviceRecording({ kit, s }) {
         onChange: both(setDomains, touch)
       }
     ),
-    /* @__PURE__ */ jsx9(Text7, { as: "p", color: "muted", children: "도메인을 추가하거나 보존 기간, 전체 용량 한도를 줄이면 바로 적용됩니다. 도메인을 제거하면 탭이 다음 페이지로 이동할 때부터, 녹화당 용량 한도는 다음 녹화부터 적용됩니다." }),
-    s.fileMatches === false && /* @__PURE__ */ jsx9(Alert5, { color: "warn", children: "config.toml의 값이 현재 적용된 값과 다릅니다. 저장하면 아래 값이 적용됩니다." }),
-    /* @__PURE__ */ jsx9("div", { className: "pilot-actions", children: /* @__PURE__ */ jsx9(Button7, { id: "save", onClick: save, children: "녹화 설정 저장" }) })
+    /* @__PURE__ */ jsx10(Text7, { as: "p", color: "muted", children: "도메인을 추가하거나 보존 기간, 전체 용량 한도를 줄이면 바로 적용됩니다. 도메인을 제거하면 탭이 다음 페이지로 이동할 때부터, 녹화당 용량 한도는 다음 녹화부터 적용됩니다." }),
+    s.fileMatches === false && /* @__PURE__ */ jsx10(Alert5, { color: "warn", children: "config.toml의 값이 현재 적용된 값과 다릅니다. 저장하면 아래 값이 적용됩니다." }),
+    /* @__PURE__ */ jsx10("div", { className: "pilot-actions", children: /* @__PURE__ */ jsx10(Button7, { id: "save", onClick: save, children: "녹화 설정 저장" }) })
   ] });
 }
 function LocalPolicy({ kit, lp }) {
@@ -1585,10 +1701,10 @@ function LocalPolicy({ kit, lp }) {
     });
   };
   return /* @__PURE__ */ jsxs8("section", { ref, className: "local-policy pilot-part", "data-ready": ready ? "true" : "false", ...marks, children: [
-    /* @__PURE__ */ jsx9(Title, { level: 3, children: "이 기기의 정책" }),
-    /* @__PURE__ */ jsx9(Card5, { children: /* @__PURE__ */ jsxs8(CardBody4, { className: "pilot-fields", children: [
+    /* @__PURE__ */ jsx10(Title, { level: 3, children: "이 기기의 정책" }),
+    /* @__PURE__ */ jsx10(Card5, { children: /* @__PURE__ */ jsxs8(CardBody4, { className: "pilot-fields", children: [
       policy.fields,
-      /* @__PURE__ */ jsx9(
+      /* @__PURE__ */ jsx10(
         Checks,
         {
           label: "녹화에서 제외할 항목",
@@ -1599,8 +1715,8 @@ function LocalPolicy({ kit, lp }) {
         }
       )
     ] }) }),
-    /* @__PURE__ */ jsx9(Text7, { as: "p", color: "muted", children: "제한을 강화하면 열린 세션에 바로 적용되고, 완화하면 열린 세션이 모두 닫힌 뒤 적용됩니다." }),
-    /* @__PURE__ */ jsx9(SteadyPart, { value: steady, children: /* @__PURE__ */ jsx9("div", { className: "pilot-actions", children: /* @__PURE__ */ jsx9(SteadyButton, { id: "save-local-policy", primary: true, onPress: save, children: "정책 저장" }) }) })
+    /* @__PURE__ */ jsx10(Text7, { as: "p", color: "muted", children: "제한을 강화하면 열린 세션에 바로 적용되고, 완화하면 열린 세션이 모두 닫힌 뒤 적용됩니다." }),
+    /* @__PURE__ */ jsx10(SteadyPart, { value: steady, children: /* @__PURE__ */ jsx10("div", { className: "pilot-actions", children: /* @__PURE__ */ jsx10(SteadyButton, { id: "save-local-policy", primary: true, onPress: save, children: "정책 저장" }) }) })
   ] });
 }
 function DeviceInfo({ kit, data: { s, o } }) {
@@ -1608,24 +1724,24 @@ function DeviceInfo({ kit, data: { s, o } }) {
   const status = s.status || {};
   return /* @__PURE__ */ jsxs8(Fragment7, { children: [
     /* @__PURE__ */ jsxs8("section", { className: "storage pilot-part", children: [
-      /* @__PURE__ */ jsx9(Title, { level: 3, children: "저장 공간" }),
+      /* @__PURE__ */ jsx10(Title, { level: 3, children: "저장 공간" }),
       /* @__PURE__ */ jsxs8(DescriptionList3, { children: [
-        /* @__PURE__ */ jsx9(DescriptionItem3, { term: "전체", children: kit.bytes(st.totalBytes) }),
-        /* @__PURE__ */ jsx9(DescriptionItem3, { term: "보관", children: kit.bytes(st.keptBytes) })
+        /* @__PURE__ */ jsx10(DescriptionItem3, { term: "전체", children: kit.bytes(st.totalBytes) }),
+        /* @__PURE__ */ jsx10(DescriptionItem3, { term: "보관", children: kit.bytes(st.keptBytes) })
       ] }),
-      /* @__PURE__ */ jsx9(Text7, { as: "p", color: "muted", children: "바로 정리하려면 터미널에서 pegboard recording prune을 실행하세요." })
+      /* @__PURE__ */ jsx10(Text7, { as: "p", color: "muted", children: "바로 정리하려면 터미널에서 pegboard recording prune을 실행하세요." })
     ] }),
     /* @__PURE__ */ jsxs8("section", { className: "policy pilot-part", children: [
-      /* @__PURE__ */ jsx9(Title, { level: 3, children: "기본 정책" }),
-      /* @__PURE__ */ jsx9(DescriptionList3, { children: [...new Set(Object.values(s.classDefaults || {}))].map((v) => /* @__PURE__ */ jsx9(DescriptionItem3, { term: kit.word(kit.VERDICT_WORD, v, 20), children: Object.entries(s.classDefaults || {}).filter(([, x]) => x === v).map(([c]) => kit.classWord(c)).join(", ") }, v)) }),
-      /* @__PURE__ */ jsx9(Text7, { as: "p", color: "muted", children: "세션마다 다르게 하려면 세션을 만들 때 CLI나 MCP 옵션으로 정하세요." })
+      /* @__PURE__ */ jsx10(Title, { level: 3, children: "기본 정책" }),
+      /* @__PURE__ */ jsx10(DescriptionList3, { children: [...new Set(Object.values(s.classDefaults || {}))].map((v) => /* @__PURE__ */ jsx10(DescriptionItem3, { term: kit.word(kit.VERDICT_WORD, v, 20), children: Object.entries(s.classDefaults || {}).filter(([, x]) => x === v).map(([c]) => kit.classWord(c)).join(", ") }, v)) }),
+      /* @__PURE__ */ jsx10(Text7, { as: "p", color: "muted", children: "세션마다 다르게 하려면 세션을 만들 때 CLI나 MCP 옵션으로 정하세요." })
     ] }),
     /* @__PURE__ */ jsxs8("section", { className: "daemon pilot-part", children: [
-      /* @__PURE__ */ jsx9(Title, { level: 3, children: "데몬" }),
+      /* @__PURE__ */ jsx10(Title, { level: 3, children: "데몬" }),
       /* @__PURE__ */ jsxs8(DescriptionList3, { children: [
-        /* @__PURE__ */ jsx9(DescriptionItem3, { term: "버전", children: kit.plain(status.version || "-", 40) }),
-        /* @__PURE__ */ jsx9(DescriptionItem3, { term: "브라우저", children: kit.plain(status.chromeVersion || "-", 60) }),
-        /* @__PURE__ */ jsx9(DescriptionItem3, { term: "세션", children: kit.plain(status.sessions || 0, 20) })
+        /* @__PURE__ */ jsx10(DescriptionItem3, { term: "버전", children: kit.plain(status.version || "-", 40) }),
+        /* @__PURE__ */ jsx10(DescriptionItem3, { term: "브라우저", children: kit.plain(status.chromeVersion || "-", 60) }),
+        /* @__PURE__ */ jsx10(DescriptionItem3, { term: "세션", children: kit.plain(status.sessions || 0, 20) })
       ] })
     ] })
   ] });
@@ -1715,13 +1831,13 @@ function SyncForm({ kit, remote, got }) {
       "data-ready": ready ? "true" : "false",
       ...marks,
       children: [
-        /* @__PURE__ */ jsx9(Text7, { as: "p", color: "muted", children: `${SYNC_ABOUT} ${version === null ? "저장된 설정이 없습니다." : `현재 버전 ${version}`}` }),
-        got.behind && /* @__PURE__ */ jsx9(Alert5, { color: "danger", children: `이 기기에서 새 설정(버전 ${kit.plain(got.behind.version, 20)})을 받지 못했습니다. ${kit.clock(got.behind.since)}부터 이전 설정을 사용하고 있습니다.` }),
-        /* @__PURE__ */ jsx9(Title, { level: 3, children: "정책" }),
-        /* @__PURE__ */ jsx9(Card5, { children: /* @__PURE__ */ jsx9(CardBody4, { className: "pilot-fields", children: policy.fields }) }),
-        /* @__PURE__ */ jsxs8(SettingsGroup, { title: /* @__PURE__ */ jsx9(Title, { level: 3, children: "녹화" }), children: [
-          /* @__PURE__ */ jsx9(NumberRow, { label: "보존 기간(일)", description: "비우면 제한 없음", value: rec.maxAgeDays, step: "1", ref: days }),
-          /* @__PURE__ */ jsx9("div", { className: "pilot-block", children: /* @__PURE__ */ jsx9(
+        /* @__PURE__ */ jsx10(Text7, { as: "p", color: "muted", children: `${SYNC_ABOUT} ${version === null ? "저장된 설정이 없습니다." : `현재 버전 ${version}`}` }),
+        got.behind && /* @__PURE__ */ jsx10(Alert5, { color: "danger", children: `이 기기에서 새 설정(버전 ${kit.plain(got.behind.version, 20)})을 받지 못했습니다. ${kit.clock(got.behind.since)}부터 이전 설정을 사용하고 있습니다.` }),
+        /* @__PURE__ */ jsx10(Title, { level: 3, children: "정책" }),
+        /* @__PURE__ */ jsx10(Card5, { children: /* @__PURE__ */ jsx10(CardBody4, { className: "pilot-fields", children: policy.fields }) }),
+        /* @__PURE__ */ jsxs8(SettingsGroup, { title: /* @__PURE__ */ jsx10(Title, { level: 3, children: "녹화" }), children: [
+          /* @__PURE__ */ jsx10(NumberRow, { label: "보존 기간(일)", description: "비우면 제한 없음", value: rec.maxAgeDays, step: "1", ref: days }),
+          /* @__PURE__ */ jsx10("div", { className: "pilot-block", children: /* @__PURE__ */ jsx10(
             Checks,
             {
               of: "모든 기기",
@@ -1733,7 +1849,7 @@ function SyncForm({ kit, remote, got }) {
             }
           ) })
         ] }),
-        /* @__PURE__ */ jsx9(
+        /* @__PURE__ */ jsx10(
           Domains,
           {
             kit,
@@ -1743,9 +1859,9 @@ function SyncForm({ kit, remote, got }) {
             onChange: both(setDomains, touch)
           }
         ),
-        ids.map((id) => /* @__PURE__ */ jsxs8(SettingsGroup, { "data-relay": id, title: /* @__PURE__ */ jsx9(Title, { level: 3, children: `릴레이 ${nameOf(id)}` }), children: [
-          /* @__PURE__ */ jsx9(SettingsRow, { label: "pegboard 프로필", description: "쉼표로 구분합니다. 비우면 제한하지 않습니다.", children: /* @__PURE__ */ jsx9(TextInput2, { value: relays[id].profiles, onChange: (e) => put(id, { profiles: e.target.value }) }) }),
-          /* @__PURE__ */ jsx9(SettingsRow, { label: "최대 세션 수", description: "비우면 제한 없음", children: /* @__PURE__ */ jsx9(
+        ids.map((id) => /* @__PURE__ */ jsxs8(SettingsGroup, { "data-relay": id, title: /* @__PURE__ */ jsx10(Title, { level: 3, children: `릴레이 ${nameOf(id)}` }), children: [
+          /* @__PURE__ */ jsx10(SettingsRow, { label: "pegboard 프로필", description: "쉼표로 구분합니다. 비우면 제한하지 않습니다.", children: /* @__PURE__ */ jsx10(TextInput2, { value: relays[id].profiles, onChange: (e) => put(id, { profiles: e.target.value }) }) }),
+          /* @__PURE__ */ jsx10(SettingsRow, { label: "최대 세션 수", description: "비우면 제한 없음", children: /* @__PURE__ */ jsx10(
             TextInput2,
             {
               type: "number",
@@ -1754,7 +1870,7 @@ function SyncForm({ kit, remote, got }) {
               onChange: (e) => put(id, { max: e.target.value })
             }
           ) }),
-          /* @__PURE__ */ jsx9("div", { className: "pilot-block", children: /* @__PURE__ */ jsx9(
+          /* @__PURE__ */ jsx10("div", { className: "pilot-block", children: /* @__PURE__ */ jsx10(
             Checks,
             {
               of: nameOf(id),
@@ -1766,7 +1882,7 @@ function SyncForm({ kit, remote, got }) {
             }
           ) })
         ] }, id)),
-        /* @__PURE__ */ jsx9(SteadyPart, { value: steady, children: /* @__PURE__ */ jsx9("div", { className: "pilot-actions", children: /* @__PURE__ */ jsx9(SteadyButton, { id: "save-sync", primary: true, onPress: save, children: "모든 기기에 저장" }) }) })
+        /* @__PURE__ */ jsx10(SteadyPart, { value: steady, children: /* @__PURE__ */ jsx10("div", { className: "pilot-actions", children: /* @__PURE__ */ jsx10(SteadyButton, { id: "save-sync", primary: true, onPress: save, children: "모든 기기에 저장" }) }) })
       ]
     }
   );
@@ -1778,12 +1894,12 @@ function Unread({ kit, children, again }) {
     setReading(true);
     again(() => !!place2.current).catch((e) => kit.say(kit.errorWithMessage(e), true)).finally(() => setReading(false));
   };
-  return /* @__PURE__ */ jsx9(
+  return /* @__PURE__ */ jsx10(
     Alert5,
     {
       ref: place2,
       color: "danger",
-      action: /* @__PURE__ */ jsx9(Button7, { size: "sm", color: "neutral", loading: reading, onClick: read, children: "다시 시도" }),
+      action: /* @__PURE__ */ jsx10(Button7, { size: "sm", color: "neutral", loading: reading, onClick: read, children: "다시 시도" }),
       children
     }
   );
@@ -1795,10 +1911,10 @@ function useLatest(read) {
 function SyncSection({ kit, remote, sync }) {
   const [now, setNow] = useLatest(sync);
   if (!now) return null;
-  if ("got" in now) return /* @__PURE__ */ jsx9(SyncForm, { kit, remote, got: now.got });
+  if ("got" in now) return /* @__PURE__ */ jsx10(SyncForm, { kit, remote, got: now.got });
   return /* @__PURE__ */ jsxs8("section", { className: "sync pilot-part", "data-scope": "all", children: [
-    /* @__PURE__ */ jsx9(Text7, { as: "p", color: "muted", children: SYNC_ABOUT }),
-    /* @__PURE__ */ jsx9(
+    /* @__PURE__ */ jsx10(Text7, { as: "p", color: "muted", children: SYNC_ABOUT }),
+    /* @__PURE__ */ jsx10(
       Unread,
       {
         kit,
@@ -1815,10 +1931,10 @@ function SyncSection({ kit, remote, sync }) {
 }
 function LocalPolicySection({ kit, lp }) {
   const [now, setNow] = useLatest(lp);
-  if (now?.policy) return /* @__PURE__ */ jsx9(LocalPolicy, { kit, lp: now });
+  if (now?.policy) return /* @__PURE__ */ jsx10(LocalPolicy, { kit, lp: now });
   return /* @__PURE__ */ jsxs8("section", { className: "local-policy pilot-part", children: [
-    /* @__PURE__ */ jsx9(Title, { level: 3, children: "이 기기의 정책" }),
-    /* @__PURE__ */ jsx9(
+    /* @__PURE__ */ jsx10(Title, { level: 3, children: "이 기기의 정책" }),
+    /* @__PURE__ */ jsx10(
       Unread,
       {
         kit,
@@ -1838,22 +1954,22 @@ function Settings({ kit, data, nth }) {
   const [scope, setScope] = useState8("device");
   const device = /* @__PURE__ */ jsxs8("div", { className: "pilot-settings", children: [
     /* @__PURE__ */ jsxs8("section", { className: "settings pilot-part", "data-scope": "device", children: [
-      /* @__PURE__ */ jsx9(Part, { read: shown.device, nth, children: /* @__PURE__ */ jsx9(DeviceRecording, { kit, s }) }),
-      /* @__PURE__ */ jsx9(Part, { read: shown.local, nth, children: /* @__PURE__ */ jsx9(LocalPolicySection, { kit, lp }) })
+      /* @__PURE__ */ jsx10(Part, { read: shown.device, nth, children: /* @__PURE__ */ jsx10(DeviceRecording, { kit, s }) }),
+      /* @__PURE__ */ jsx10(Part, { read: shown.local, nth, children: /* @__PURE__ */ jsx10(LocalPolicySection, { kit, lp }) })
     ] }),
-    /* @__PURE__ */ jsx9(DeviceInfo, { kit, data })
+    /* @__PURE__ */ jsx10(DeviceInfo, { kit, data })
   ] });
   return /* @__PURE__ */ jsxs8("div", { className: "pilot-stack", children: [
-    /* @__PURE__ */ jsx9(ViewTitle, { children: "설정" }),
+    /* @__PURE__ */ jsx10(ViewTitle, { children: "설정" }),
     sync ? (
       // Both are kept: what is being edited in the one not shown stays.
       /* @__PURE__ */ jsxs8(Tabs, { selectedKey: scope, onSelectionChange: (k) => setScope(String(k)), children: [
         /* @__PURE__ */ jsxs8(TabList, { "aria-label": "적용할 범위", className: "pilot-tabs", children: [
-          /* @__PURE__ */ jsx9(Tab, { id: "device", children: "이 기기" }),
-          /* @__PURE__ */ jsx9(Tab, { id: "all", children: "모든 기기" })
+          /* @__PURE__ */ jsx10(Tab, { id: "device", children: "이 기기" }),
+          /* @__PURE__ */ jsx10(Tab, { id: "all", children: "모든 기기" })
         ] }),
-        /* @__PURE__ */ jsx9(TabPanel, { id: "device", shouldForceMount: true, className: "pilot-panel", children: device }),
-        /* @__PURE__ */ jsx9(TabPanel, { id: "all", shouldForceMount: true, className: "pilot-panel", children: /* @__PURE__ */ jsx9("div", { className: "pilot-settings", children: /* @__PURE__ */ jsx9(Part, { read: shown.all, nth, children: /* @__PURE__ */ jsx9(SyncSection, { kit, remote, sync }) }) }) })
+        /* @__PURE__ */ jsx10(TabPanel, { id: "device", shouldForceMount: true, className: "pilot-panel", children: device }),
+        /* @__PURE__ */ jsx10(TabPanel, { id: "all", shouldForceMount: true, className: "pilot-panel", children: /* @__PURE__ */ jsx10("div", { className: "pilot-settings", children: /* @__PURE__ */ jsx10(Part, { read: shown.all, nth, children: /* @__PURE__ */ jsx10(SyncSection, { kit, remote, sync }) }) }) })
       ] })
     ) : device
   ] });
@@ -1861,9 +1977,9 @@ function Settings({ kit, data, nth }) {
 
 // src/shell.tsx
 import { AppHeader, Alert as Alert6, Badge as Badge4, Banner, Button as Button8, NavBar, NavBarItem, Sidebar, SidebarItem, SidebarNav, UIProvider } from "./ui_vendor.js";
-import { useEffect as useEffect6, useLayoutEffect as useLayoutEffect4, useState as useState9, useSyncExternalStore } from "./ui_vendor.js";
+import { useEffect as useEffect7, useLayoutEffect as useLayoutEffect5, useState as useState9, useSyncExternalStore } from "./ui_vendor.js";
 import { createPortal } from "./ui_vendor.js";
-import { jsx as jsx10, jsxs as jsxs9 } from "./ui_vendor.js";
+import { jsx as jsx11, jsxs as jsxs9 } from "./ui_vendor.js";
 var at = (id) => document.getElementById(id);
 var narrow = matchMedia("(max-width: 800px)");
 var onNarrow = (f) => {
@@ -1875,24 +1991,24 @@ function WaitingSaid({ waiting: waiting2 }) {
   if (said.waiting !== waiting2) {
     setSaid({ waiting: waiting2, text: waiting2 > said.waiting ? `새 요청이 있습니다. 대기 중인 요청 ${waiting2}` : "" });
   }
-  return /* @__PURE__ */ jsx10("div", { id: "waiting-said", "aria-live": "polite", className: "pilot-said", children: said.text });
+  return /* @__PURE__ */ jsx11("div", { id: "waiting-said", "aria-live": "polite", className: "pilot-said", children: said.text });
 }
 var secondsTo = (at2) => Math.max(0, Math.round((at2 - Date.now()) / 1e3));
 function Waits({ s, goToRequest }) {
   const at2 = s.soonest?.at ?? NaN;
   const [, tick] = useState9(0);
-  useEffect6(() => {
+  useEffect7(() => {
     const t = setInterval(() => tick((n) => n + 1), 250);
     return () => clearInterval(t);
   }, []);
   const left = secondsTo(at2);
-  return /* @__PURE__ */ jsx10(Button8, { size: "sm", color: "primary", onClick: () => s.soonest && goToRequest(s.soonest.key), children: `요청 ${s.waiting}${Number.isNaN(at2) ? "" : left ? ` · ${left}초 남음` : " · 시간 초과"}` });
+  return /* @__PURE__ */ jsx11(Button8, { size: "sm", color: "primary", onClick: () => s.soonest && goToRequest(s.soonest.key), children: `요청 ${s.waiting}${Number.isNaN(at2) ? "" : left ? ` · ${left}초 남음` : " · 시간 초과"}` });
 }
 function Shell({ s, go, goToRequest }) {
   const isNarrow = useSyncExternalStore(onNarrow, () => narrow.matches);
   const href = (view) => `/${view === "now" ? "" : view}`;
   const waiting2 = s.captured || s.connected === false ? 0 : s.waiting;
-  useLayoutEffect4(() => {
+  useLayoutEffect5(() => {
     document.title = waiting2 ? `(${waiting2}) Pegboard` : "Pegboard";
   }, [waiting2]);
   const navigate = (path) => {
@@ -1900,26 +2016,26 @@ function Shell({ s, go, goToRequest }) {
     if (v) go(v[0]);
   };
   return /* @__PURE__ */ jsxs9(UIProvider, { navigate, toastRegion: false, children: [
-    /* @__PURE__ */ jsx10(
+    /* @__PURE__ */ jsx11(
       AppHeader,
       {
         brand: "Pegboard",
         className: "pilot-head",
-        end: waiting2 > 0 && !["now", "confirmations"].includes(s.view) && /* @__PURE__ */ jsx10(Waits, { s, goToRequest }),
-        children: isNarrow && /* @__PURE__ */ jsx10(NavBar, { "aria-label": "Pegboard", children: s.views.map(([view, w]) => /* @__PURE__ */ jsx10(NavBarItem, { href: href(view), "data-view": view, isCurrent: view === s.view, children: view === "confirmations" && waiting2 ? `${w} (${waiting2})` : w }, view)) })
+        end: waiting2 > 0 && !["now", "confirmations"].includes(s.view) && /* @__PURE__ */ jsx11(Waits, { s, goToRequest }),
+        children: isNarrow && /* @__PURE__ */ jsx11(NavBar, { "aria-label": "Pegboard", children: s.views.map(([view, w]) => /* @__PURE__ */ jsx11(NavBarItem, { href: href(view), "data-view": view, isCurrent: view === s.view, children: view === "confirmations" && waiting2 ? `${w} (${waiting2})` : w }, view)) })
       }
     ),
-    /* @__PURE__ */ jsx10(WaitingSaid, { waiting: waiting2 }),
-    s.connected === false && /* @__PURE__ */ jsx10(Banner, { id: "banner", color: "warn", live: "assertive", children: "데몬이 꺼져 있습니다. 잠시 후에도 연결되지 않으면 Pegboard를 종료했다가 다시 여세요." }),
-    s.captured && /* @__PURE__ */ jsx10(Banner, { id: "captured", color: "warn", live: "assertive", children: "화면 공유 중입니다. 이 탭을 공유하거나 캡처하는 동안에는 내용을 표시하지 않습니다." }),
+    /* @__PURE__ */ jsx11(WaitingSaid, { waiting: waiting2 }),
+    s.connected === false && /* @__PURE__ */ jsx11(Banner, { id: "banner", color: "warn", live: "assertive", children: "데몬이 꺼져 있습니다. 잠시 후에도 연결되지 않으면 Pegboard를 종료했다가 다시 여세요." }),
+    s.captured && /* @__PURE__ */ jsx11(Banner, { id: "captured", color: "warn", live: "assertive", children: "화면 공유 중입니다. 이 탭을 공유하거나 캡처하는 동안에는 내용을 표시하지 않습니다." }),
     !isNarrow && createPortal(
-      /* @__PURE__ */ jsx10(Sidebar, { className: "pilot-side", children: /* @__PURE__ */ jsx10(SidebarNav, { "aria-label": "Pegboard", children: s.views.map(([view, w]) => /* @__PURE__ */ jsx10(
+      /* @__PURE__ */ jsx11(Sidebar, { className: "pilot-side", children: /* @__PURE__ */ jsx11(SidebarNav, { "aria-label": "Pegboard", children: s.views.map(([view, w]) => /* @__PURE__ */ jsx11(
         SidebarItem,
         {
           href: href(view),
           "data-view": view,
           isActive: view === s.view,
-          end: view === "confirmations" && waiting2 > 0 && /* @__PURE__ */ jsx10(Badge4, { count: waiting2, color: "danger", variant: "solid", label: `${waiting2}개 대기 중` }),
+          end: view === "confirmations" && waiting2 > 0 && /* @__PURE__ */ jsx11(Badge4, { count: waiting2, color: "danger", variant: "solid", label: `${waiting2}개 대기 중` }),
           children: w
         },
         view
@@ -1928,14 +2044,14 @@ function Shell({ s, go, goToRequest }) {
     ),
     createPortal(
       // It takes its place above the view (never over it), so what it moves locks again.
-      /* @__PURE__ */ jsx10("div", { role: "status", className: "pilot-notice", children: s.notice && !s.captured && /* @__PURE__ */ jsx10(Alert6, { id: "notice", color: s.notice.isError ? "danger" : "info", "data-error": s.notice.isError ? "true" : "false", children: s.notice.text }) }),
+      /* @__PURE__ */ jsx11("div", { role: "status", className: "pilot-notice", children: s.notice && !s.captured && /* @__PURE__ */ jsx11(Alert6, { id: "notice", color: s.notice.isError ? "danger" : "info", "data-error": s.notice.isError ? "true" : "false", children: s.notice.text }) }),
       at("said")
     )
   ] });
 }
 
 // src/pilot.tsx
-import { Fragment as Fragment8, jsx as jsx11, jsxs as jsxs10 } from "./ui_vendor.js";
+import { Fragment as Fragment8, jsx as jsx12, jsxs as jsxs10 } from "./ui_vendor.js";
 var Mount = class {
   // `broke`: what it draws by itself later (what it read itself came) failed.
   constructor(node, broke) {
@@ -1973,7 +2089,7 @@ var kept = /* @__PURE__ */ new WeakMap();
 function inside(node) {
   let m = kept.get(node);
   if (!m) {
-    const made = new Mount(node, () => made.show(/* @__PURE__ */ jsx11(Failed, { text: "이 부분을 표시하지 못했습니다" })));
+    const made = new Mount(node, () => made.show(/* @__PURE__ */ jsx12(Failed, { text: "이 부분을 표시하지 못했습니다" })));
     kept.set(node, m = made);
   }
   return m;
@@ -1985,7 +2101,7 @@ function part(main, name, content) {
     m?.close();
     m = new Mount(document.createElement("div"), () => {
       leave();
-      place(main, part(main, "failed", /* @__PURE__ */ jsx11(Failed, { text: "화면을 표시하지 못했습니다" })));
+      place(main, part(main, "failed", /* @__PURE__ */ jsx12(Failed, { text: "화면을 표시하지 못했습니다" })));
     });
     m.node.className = "pilot-view";
     parts.set(name, m);
@@ -2015,8 +2131,8 @@ var devicesShown = 0;
 var recordingsShown = 0;
 var history = {};
 var Waiting = ({ n }) => /* @__PURE__ */ jsxs10(Fragment8, { children: [
-  /* @__PURE__ */ jsx11(ViewTitle, { children: n ? `대기 중인 요청 ${n}` : "대기 중인 요청" }),
-  !n && /* @__PURE__ */ jsx11(Card6, { children: /* @__PURE__ */ jsx11(EmptyState4, { size: "sm", title: "대기 중인 요청이 없습니다" }) })
+  /* @__PURE__ */ jsx12(ViewTitle, { children: n ? `대기 중인 요청 ${n}` : "대기 중인 요청" }),
+  !n && /* @__PURE__ */ jsx12(Card6, { children: /* @__PURE__ */ jsx12(EmptyState4, { size: "sm", title: "대기 중인 요청이 없습니다" }) })
 ] });
 var pilot = {
   /** Nothing of the view stays: another one comes, or none may be shown. */
@@ -2024,73 +2140,73 @@ var pilot = {
   /** Draws what is around the views, in #shell and the places of index.html. */
   shell(s, go, goToRequest) {
     blank = s.captured || s.connected === false;
-    inside(document.getElementById("shell")).show(/* @__PURE__ */ jsx11(Shell, { s, go, goToRequest }));
+    inside(document.getElementById("shell")).show(/* @__PURE__ */ jsx12(Shell, { s, go, goToRequest }));
   },
   /** Another view is being read. */
   loading(main) {
     leave();
-    place(main, part(main, "loading", /* @__PURE__ */ jsx11(Loading, {})));
+    place(main, part(main, "loading", /* @__PURE__ */ jsx12(Loading, {})));
   },
   /** The view could not be read. */
   failed(kit, main, text) {
     leave();
-    place(main, part(main, "failed", /* @__PURE__ */ jsx11(Failed, { text, again: () => void kit.again() })));
+    place(main, part(main, "failed", /* @__PURE__ */ jsx12(Failed, { text, again: () => void kit.again() })));
   },
   /** Draws the waiting confirmations in `box`, which app.js keeps. */
   confirms(kit, box, all) {
     const now = new Set(all.map(([key]) => key));
     for (const key of waiting.keys()) if (!now.has(key)) waiting.delete(key);
     for (const [key, c] of all) if (!waiting.has(key)) waiting.set(key, c);
-    inside(box).show(/* @__PURE__ */ jsx11(Confirms, { kit, list: [...waiting] }));
+    inside(box).show(/* @__PURE__ */ jsx12(Confirms, { kit, list: [...waiting] }));
   },
   /** "지금": the cards of `box` first, so that a session that comes or goes does not move them. */
   now(kit, main, box, remote, d) {
     place(
       main,
-      part(main, "waiting", d.waiting ? /* @__PURE__ */ jsx11(Waiting, { n: d.waiting }) : null),
+      part(main, "waiting", d.waiting ? /* @__PURE__ */ jsx12(Waiting, { n: d.waiting }) : null),
       box,
-      part(main, "sessions", /* @__PURE__ */ jsx11(Sessions, { kit, sessions: d.sessions })),
+      part(main, "sessions", /* @__PURE__ */ jsx12(Sessions, { kit, sessions: d.sessions })),
       remote
     );
   },
   /** Fills `slot`, the remote part of "지금", which app.js keeps. */
   remoteGroups(kit, slot, groups, error) {
-    inside(slot).show(/* @__PURE__ */ jsx11(RemoteGroups, { kit, groups, error }));
+    inside(slot).show(/* @__PURE__ */ jsx12(RemoteGroups, { kit, groups, error }));
   },
   /** "확인": the cards, then what was decided (being read when there is no `history`). */
   confirmations(kit, main, box, d) {
     history = d.history || history;
     place(
       main,
-      part(main, "waiting", /* @__PURE__ */ jsx11(Waiting, { n: d.waiting })),
+      part(main, "waiting", /* @__PURE__ */ jsx12(Waiting, { n: d.waiting })),
       box,
-      part(main, "history", /* @__PURE__ */ jsx11(History, { kit, ...history }))
+      part(main, "history", /* @__PURE__ */ jsx12(History, { kit, ...history }))
     );
   },
   recordings(kit, main, data, pick) {
-    place(main, part(main, "recordings", /* @__PURE__ */ jsx11(Recordings, { kit, data, pick })));
+    place(main, part(main, "recordings", /* @__PURE__ */ jsx12(Recordings, { kit, data, pick })));
   },
   /** One recording: it reads itself, anew each time it is drawn. */
-  recording(kit, main, id, browser) {
-    place(main, part(main, "recording", /* @__PURE__ */ jsx11(Recording, { kit, id, browser }, ++recordingsShown)));
+  recording(kit, main, id, browser, at2) {
+    place(main, part(main, "recording", /* @__PURE__ */ jsx12(Recording, { kit, id, browser, at: at2 }, ++recordingsShown)));
   },
   /** One remote session. `live` is the screen of remote_screen.js: its elements, its input and
    * its focus are its own, and it is never moved while it is the same session's. */
   remote(kit, main, live, shown) {
     place(
       main,
-      part(main, "head", /* @__PURE__ */ jsx11(RemoteHead, { kit, shown })),
+      part(main, "head", /* @__PURE__ */ jsx12(RemoteHead, { kit, shown })),
       ...live ? [live] : [],
-      part(main, "rest", /* @__PURE__ */ jsx11(RemoteRest, { kit, shown }))
+      part(main, "rest", /* @__PURE__ */ jsx12(RemoteRest, { kit, shown }))
     );
   },
   /** "기기"; `account` is null when this machine is in none. */
   devices(kit, main, account) {
-    place(main, part(main, "devices", /* @__PURE__ */ jsx11(Devices, { kit, account, nth: ++devicesShown })));
+    place(main, part(main, "devices", /* @__PURE__ */ jsx12(Devices, { kit, account, nth: ++devicesShown })));
   },
   /** Draws the settings view in `main` from what was just read: every field starts from it. */
   settings(kit, main, data) {
-    place(main, part(main, "settings", /* @__PURE__ */ jsx11(Settings, { kit, data, nth: ++settingsShown })));
+    place(main, part(main, "settings", /* @__PURE__ */ jsx12(Settings, { kit, data, nth: ++settingsShown })));
   }
 };
 export {

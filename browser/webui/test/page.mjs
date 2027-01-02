@@ -55,6 +55,12 @@ export const requestsLink = (page, mode, n) =>
   });
 
 export const card = (page, id) => page.locator(`[data-confirm="${id}"]`);
+/** Closes the session of `part` with the mouse: two presses, a second apart, where React draws it. */
+export async function closes(part, mode) {
+  await part.getByRole('button', {name: '세션 닫기', exact: true}).click();
+  if (mode === 'on') await part.getByRole('button', {name: '한 번 더 눌러 닫기', exact: true}).click();
+}
+
 export const answer = (card, name) => card.getByRole('button', {name, exact: true});
 export const ready = (part) => expect(part).toHaveAttribute('data-ready', 'true');
 

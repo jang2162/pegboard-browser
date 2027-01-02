@@ -49,6 +49,9 @@ export type Model = {
   visits?: {ts: string; targetId: string; url: string; by: string}[];
 };
 type Side = 'before' | 'after';
+/** Where a recording opens: at its last action, at the one of this number, or (null, or when it has
+ * no such action) where the daemon says: its first incident. */
+export type Moment = 'end' | number | null | undefined;
 
 // ---- words ----
 
@@ -318,7 +321,8 @@ const Step = memo(function Step({a, i, kind, off, current, onSelect}: {
     if (!current || !pane) return;
     const [r, p] = [row.current!, pane].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
     if (r.top < p.top) pane.scrollTop += r.top - p.top;
-    else if (r.bottom > p.bottom) pane.scrollTop += r.bottom - p.bottom;
+    // The next one: as little as shows it. One further down: with what came before and after it.
+    else if (r.bottom > p.bottom) pane.scrollTop += r.top < p.bottom + r.height ? r.bottom - p.bottom : r.top - p.top - p.height / 3;
   }, [current]);
   return (
     <ListItem
@@ -373,9 +377,14 @@ export type ReplayHandle = {
  * - `checkAlive()`: when a frame does not load, whether the recording can still be read
  *   (false or an error: `onGone`; true, or no `checkAlive`: "화면 없음").
  * - `root`'s dataset tells the state: `ready`, `seq`, `side`, `tab`.
+ * - `at`: where it opens. `follow`: an action that comes is shown; `onPick`: the person chose
+ *   another action than the one shown.
  */
-export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
+export function ReplayView({model, at: opensAt, follow = false, onPick, frameUrl, checkAlive, onGone, root, ref}: {
   model: Model;
+  at?: Moment;
+  follow?: boolean;
+  onPick?: () => void;
   frameUrl: (name: string) => string;
   checkAlive?: () => Promise<boolean>;
   onGone?: () => void;
@@ -389,8 +398,9 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
     const of = new Map(listOf(model.incidents).map((i) => [i.seq, i.kind]));
     return actions.map((a) => of.get(a.seq) || 'ok');
   }, [model, actions]);
+  const indexOf = (seq: unknown) => actions.findIndex((a) => a.seq === seq);
   const start = () => ({
-    index: Math.max(0, actions.findIndex((a) => a.seq === model.startSeq)),
+    index: opensAt === 'end' ? Math.max(0, actions.length - 1) : Math.max(0, [opensAt, model.startSeq].map(indexOf).find((i) => i >= 0) ?? 0),
     side: 'before' as Side,
     // The tab shown; null: the selected action's.
     tab: null as string | null,
@@ -399,16 +409,22 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
   });
   const [at, setAt] = useState(start);
   // A running recording grows: what was chosen stays. One that had nothing starts with its first.
-  const [had, setHad] = useState(actions.length);
-  if (had !== actions.length) {
-    setHad(actions.length);
-    if (!had) setAt(start());
-  }
+  const [had, setHad] = useState({length: actions.length, follow});
   // A frame that did not come (until something else is chosen).
   const [gone, setGone] = useState<string | null>(null);
+  if (had.length !== actions.length || had.follow !== follow) {
+    setHad({length: actions.length, follow});
+    if (!had.length && actions.length) setAt(start());
+    else if (follow) {
+      // (The side and the tab looked at stay.)
+      setAt({...at, mark: null, index: Math.max(0, actions.length - 1)});
+      setGone(null);
+    }
+  }
 
   const change = (to: Partial<typeof at>) => {
     setGone(null);
+    if (to.index !== undefined && to.index !== at.index) onPick?.();
     setAt({...at, mark: null, ...to});
   };
   const select = (i: number, side: Side = 'before', mark: number | null = null) => {
