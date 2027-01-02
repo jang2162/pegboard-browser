@@ -27,6 +27,7 @@ import {
 } from '@develma/ui';
 import {type ReactNode, useRef, useState} from 'react';
 import type {Decision, Kit, RecordingLine, RemoteGroup, Session} from './kit.ts';
+import {SteadyButton, SteadyPart, useSteady} from './steady.tsx';
 
 /** A key for each of `list`: its ID, told apart when a remote machine sent one twice. */
 export function keyed<T>(list: T[], id: (item: T) => unknown): [key: string, item: T][] {
@@ -87,13 +88,15 @@ export function Failed({text, again}: {text: string; again?: () => void}) {
 }
 
 // A session: the daemon's ID first, the name an agent gave on a dim line of its own (it may pose
-// as a header otherwise).
+// as a header otherwise). Its closing holds still as an answer does: a request that comes moves the
+// cards down, and what a session had received is gone with it.
 function SessionCard({
   kit,
   s,
   where,
   label,
   relay,
+  close,
   children,
 }: {
   kit: Kit;
@@ -101,10 +104,19 @@ function SessionCard({
   where: string;
   label: string;
   relay?: string;
+  close?: () => Promise<void>;
   children: ReactNode;
 }) {
+  const {ref, ready, steady} = useSteady(kit);
   return (
-    <article className="session" data-session={kit.plain(s.id, 64)} data-remote={relay} aria-label={label}>
+    <article
+      ref={ref}
+      className="session"
+      data-session={kit.plain(s.id, 64)}
+      data-remote={relay}
+      data-ready={ready ? 'true' : 'false'}
+      aria-label={label}
+    >
       <Card>
         <CardBody>
           <Heading level={3} size="title" className="card-head">
@@ -119,7 +131,16 @@ function SessionCard({
           <Text as="p" className="policy">
             {kit.policyLine(s)}
           </Text>
-          <div className="pilot-actions">{children}</div>
+          <SteadyPart value={steady}>
+            <div className="pilot-actions">
+              {children}
+              {close && (
+                <SteadyButton danger onPress={() => void close().finally(() => kit.leavePart(ref.current))}>
+                  세션 닫기
+                </SteadyButton>
+              )}
+            </div>
+          </SteadyPart>
         </CardBody>
       </Card>
     </article>
@@ -144,6 +165,12 @@ export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
           s={s}
           where={kit.plain(s.profile, 40)}
           label={`세션 ${s.id}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`}
+          close={() =>
+            kit
+              .request('sessions.close', {sessionId: s.id})
+              .then(() => kit.say(''))
+              .catch((e) => kit.say(kit.errorText(e), true))
+          }
         >
           <Button
             color="neutral"
@@ -158,17 +185,6 @@ export function Sessions({kit, sessions}: {kit: Kit; sessions: Session[]}) {
           </Button>
           <Button color="neutral" onClick={() => kit.go('recordings', s.recordingId)}>
             녹화 보기
-          </Button>
-          <Button
-            color="danger"
-            onClick={() =>
-              kit
-                .request('sessions.close', {sessionId: s.id})
-                .then(() => kit.say(''))
-                .catch((e) => kit.say(kit.errorText(e), true))
-            }
-          >
-            세션 닫기
           </Button>
         </SessionCard>
       ))}

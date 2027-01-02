@@ -258,17 +258,33 @@ function SessionCard({
   where,
   label,
   relay,
+  close,
   children
 }) {
-  return /* @__PURE__ */ jsx3("article", { className: "session", "data-session": kit.plain(s.id, 64), "data-remote": relay, "aria-label": label, children: /* @__PURE__ */ jsx3(Card2, { children: /* @__PURE__ */ jsxs2(CardBody2, { children: [
-    /* @__PURE__ */ jsxs2(Heading2, { level: 3, size: "title", className: "card-head", children: [
-      /* @__PURE__ */ jsx3("span", { className: "id", children: kit.plain(s.id, 64) }),
-      /* @__PURE__ */ jsx3("span", { className: "meta", children: ` · ${where} · 탭 ${Array.isArray(s.targets) ? s.targets.length : 0} · 마지막 명령 ${kit.clock(s.lastActivityAt)}` })
-    ] }),
-    /* @__PURE__ */ jsx3(Text2, { as: "p", color: "muted", className: "name", children: `에이전트가 붙인 이름: «${kit.plain(s.name)}»` }),
-    /* @__PURE__ */ jsx3(Text2, { as: "p", className: "policy", children: kit.policyLine(s) }),
-    /* @__PURE__ */ jsx3("div", { className: "pilot-actions", children })
-  ] }) }) });
+  const { ref, ready, steady } = useSteady(kit);
+  return /* @__PURE__ */ jsx3(
+    "article",
+    {
+      ref,
+      className: "session",
+      "data-session": kit.plain(s.id, 64),
+      "data-remote": relay,
+      "data-ready": ready ? "true" : "false",
+      "aria-label": label,
+      children: /* @__PURE__ */ jsx3(Card2, { children: /* @__PURE__ */ jsxs2(CardBody2, { children: [
+        /* @__PURE__ */ jsxs2(Heading2, { level: 3, size: "title", className: "card-head", children: [
+          /* @__PURE__ */ jsx3("span", { className: "id", children: kit.plain(s.id, 64) }),
+          /* @__PURE__ */ jsx3("span", { className: "meta", children: ` · ${where} · 탭 ${Array.isArray(s.targets) ? s.targets.length : 0} · 마지막 명령 ${kit.clock(s.lastActivityAt)}` })
+        ] }),
+        /* @__PURE__ */ jsx3(Text2, { as: "p", color: "muted", className: "name", children: `에이전트가 붙인 이름: «${kit.plain(s.name)}»` }),
+        /* @__PURE__ */ jsx3(Text2, { as: "p", className: "policy", children: kit.policyLine(s) }),
+        /* @__PURE__ */ jsx3(SteadyPart, { value: steady, children: /* @__PURE__ */ jsxs2("div", { className: "pilot-actions", children: [
+          children,
+          close && /* @__PURE__ */ jsx3(SteadyButton, { danger: true, onPress: () => void close().finally(() => kit.leavePart(ref.current)), children: "세션 닫기" })
+        ] }) })
+      ] }) })
+    }
+  );
 }
 function Sessions({ kit, sessions }) {
   return /* @__PURE__ */ jsxs2(Fragment, { children: [
@@ -281,6 +297,7 @@ function Sessions({ kit, sessions }) {
         s,
         where: kit.plain(s.profile, 40),
         label: `세션 ${s.id}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`,
+        close: () => kit.request("sessions.close", { sessionId: s.id }).then(() => kit.say("")).catch((e) => kit.say(kit.errorText(e), true)),
         children: [
           /* @__PURE__ */ jsx3(
             Button2,
@@ -290,15 +307,7 @@ function Sessions({ kit, sessions }) {
               children: "에이전트 창 보기"
             }
           ),
-          /* @__PURE__ */ jsx3(Button2, { color: "neutral", onClick: () => kit.go("recordings", s.recordingId), children: "녹화 보기" }),
-          /* @__PURE__ */ jsx3(
-            Button2,
-            {
-              color: "danger",
-              onClick: () => kit.request("sessions.close", { sessionId: s.id }).then(() => kit.say("")).catch((e) => kit.say(kit.errorText(e), true)),
-              children: "세션 닫기"
-            }
-          )
+          /* @__PURE__ */ jsx3(Button2, { color: "neutral", onClick: () => kit.go("recordings", s.recordingId), children: "녹화 보기" })
         ]
       },
       key

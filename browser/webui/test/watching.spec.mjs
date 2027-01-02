@@ -105,3 +105,37 @@ test('an answer from the mouse low on the page does not scroll it away', async (
   await page.waitForTimeout(300);
   expect(Math.abs((await page.evaluate(() => scrollY)) - before)).toBeLessThan(80);
 });
+
+test('closing a session from the keyboard does not lose the focus', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/', `(w, fx) => {
+    w.gone = 0;
+    w.answers.overview = () => { const o = fx.overview([]); return {...o, sessions: o.sessions.slice(w.gone)}; };
+    w.answers['sessions.close'] = () => { w.gone++; setTimeout(() => w.fire('pegboard-changed', ['sessions']), 50); };
+  }`);
+  for (const left of [1, 0]) {
+    const close = page.locator('[data-session]:not([data-remote])').first().getByRole('button', {name: '세션 닫기'});
+    await expect(close).toBeEnabled();
+    await close.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-session]:not([data-remote])')).toHaveCount(left);
+    await page.waitForTimeout(400);
+    expect(await focused(page)).toBe('H2');
+  }
+});
+
+test('a session’s close button that a request moved takes no press for a second', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/', none);
+  const close = page.locator('[data-session="s_8fk2abcd"]').getByRole('button', {name: '세션 닫기'});
+  await expect(close).toBeEnabled();
+  const before = await close.boundingBox();
+  await comes(page, '(w, fx) => { w.answers.overview = () => fx.overview([fx.cookies("c2")]) }');
+  await expect(card(page, 'c2')).toBeVisible();
+  expect((await close.boundingBox()).y).toBeGreaterThan(before.y + 100);
+  await clickNow(page, close);
+  expect(await asked(page, 'sessions.close')).toEqual([]);
+  await expect(close).toBeEnabled();
+  await close.click();
+  expect(await asked(page, 'sessions.close')).toEqual([{sessionId: 's_8fk2abcd'}]);
+});
