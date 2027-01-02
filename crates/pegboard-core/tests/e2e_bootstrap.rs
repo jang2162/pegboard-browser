@@ -1133,3 +1133,70 @@ fn the_page_reads_again_when_its_daemon_comes_back() {
         back.elapsed()
     );
 }
+
+/// The app, its daemon and its page together: a request is answered from the page, 거부 and 허용,
+/// and a session's card never shows what was typed into a password field. It passes too with the
+/// daemon of another version in the app, as for a moment after an update (the card then has no
+/// last command).
+#[test]
+#[ignore]
+fn requests_are_answered_from_the_page() {
+    let Some(app) = app_under_test() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let commands = dir.path().join("ui-commands.jsonl");
+    let log = dir.path().join("ui-log.jsonl");
+    std::fs::write(&commands, "").unwrap();
+    let mut a = App::new(app).with_env(&[
+        ("PEGBOARD_TEST_UI_COMMANDS", &commands.display().to_string()),
+        ("PEGBOARD_TEST_UI_LOG", &log.display().to_string()),
+    ]);
+    a.open(&[&a.server.url("/mark/person")]);
+    a.wait_for_daemon(None, DAEMON_START);
+    let s = a.create_session("/page");
+    let form = "document.body.innerHTML = '<input type=password id=pw>'; 1";
+    let (code, _, err) = a.cli(&["eval", form], Some(&s));
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = a.cli(&["fill", "#pw", "hunter2"], Some(&s));
+    assert_eq!(code, 0, "{err}");
+    let opened = ui_command(&commands, &log, json!({ "cmd": "open", "path": "" }));
+    assert_eq!(opened["ok"], true, "{opened}");
+    let page = |expr: &str| {
+        ui_command(
+            &commands,
+            &log,
+            json!({ "cmd": "eval", "expr": expr, "gesture": true }),
+        )["result"]
+            .clone()
+    };
+    let mut card = Value::Null;
+    assert!(
+        eventually(SETTLE, || {
+            card = page("document.querySelector('[data-session]')?.textContent ?? null");
+            card.is_string()
+        }),
+        "no session on the page"
+    );
+    let card = card.as_str().unwrap();
+    eprintln!("OBSERVED the session's card: {card}");
+    assert!(!card.contains("hunter2"), "{card}");
+    for (name, key, passes) in [("거부", "denied", false), ("허용", "allowed", true)] {
+        let asking = std::thread::scope(|scope| {
+            let run = scope.spawn(|| a.cli(&["storage", "local", "set", key, "1"], Some(&s)));
+            let press = format!(
+                "(() => {{ const b = [...document.querySelectorAll(\
+                   '[data-confirm][data-ready=\"true\"] button')].find(b => b.textContent === '{name}'); \
+                   if (!b) return null; b.click(); return 'pressed'; }})()"
+            );
+            let pressed = eventually(SETTLE, || page(&press) == "pressed");
+            (pressed, run.join().unwrap())
+        });
+        let (pressed, (code, out, err)) = asking;
+        assert!(pressed, "no {name} to press: {out} {err}");
+        assert_eq!(code == 0, passes, "{name}: {code} {out} {err}");
+        let (_, got, _) = a.cli(
+            &["eval", &format!("String(localStorage.getItem('{key}'))")],
+            Some(&s),
+        );
+        assert_eq!(got.contains('1'), passes, "{name}: {got}");
+    }
+}
