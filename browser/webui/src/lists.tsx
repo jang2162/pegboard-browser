@@ -307,6 +307,8 @@ export type RecordingsData = {
   filter: string;
   text: string;
   recordings: RecordingLine[];
+  /** How many there are, when not all of them are here; more come with `pick({more: true})`. */
+  total?: number;
   totalBytes?: number;
   keptBytes?: number;
   /** Why the list could not be read. */
@@ -320,16 +322,16 @@ export function Recordings({
 }: {
   kit: Kit;
   data: RecordingsData;
-  pick: (change: {browser?: string; filter?: string; text?: string}) => void;
+  pick: (change: {browser?: string; filter?: string; text?: string; more?: boolean}) => void;
 }) {
   const {browsers, recordings, error} = data;
   // What was picked shows at once; its list comes with the next `data`.
-  const [picked, setPicked] = useState<{of: RecordingsData; browser?: string; filter?: string}>({of: data});
-  const next: {browser?: string; filter?: string} = picked.of === data ? picked : {};
+  const [picked, setPicked] = useState<{of: RecordingsData; browser?: string; filter?: string; more?: boolean}>({of: data});
+  const next: {browser?: string; filter?: string; more?: boolean} = picked.of === data ? picked : {};
   const reading = !!(next.browser || next.filter);
   const browser = next.browser ?? data.browser;
   const filter = next.filter ?? data.filter;
-  const choose = (change: {browser?: string; filter?: string}) => {
+  const choose = (change: {browser?: string; filter?: string; more?: boolean}) => {
     setPicked({...next, of: data, ...change});
     pick(change);
   };
@@ -390,9 +392,16 @@ export function Recordings({
             wrap
             className="recordings"
             emptyState={
-              <EmptyState size="sm" title="녹화가 없습니다">
-                {q || filter !== 'all' ? '검색어나 필터를 변경하세요.' : undefined}
-              </EmptyState>
+              // A search reads the rest of the list (app.js): it is not over while some is missing.
+              q && data.total ? (
+                <div className="pilot-block">
+                  <Loading />
+                </div>
+              ) : (
+                <EmptyState size="sm" title="녹화가 없습니다">
+                  {q || filter !== 'all' ? '검색어나 필터를 변경하세요.' : undefined}
+                </EmptyState>
+              )
             }
           >
             {shown.length
@@ -440,6 +449,14 @@ export function Recordings({
               : null}
           </List>
         </Card>
+      )}
+      {!reading && !error && !q && data.total && (
+        <div className="pilot-loading">
+          <Button color="neutral" loading={!!next.more} onClick={() => choose({more: true})}>
+            더 보기
+          </Button>
+          <Text color="muted">{`전체 ${data.total}개 중 ${recordings.length}개`}</Text>
+        </div>
       )}
       {!reading && !error && (
         <Text as="p" color="muted">

@@ -425,7 +425,10 @@ function Recordings({
         divider: true,
         wrap: true,
         className: "recordings",
-        emptyState: /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "녹화가 없습니다", children: q || filter !== "all" ? "검색어나 필터를 변경하세요." : void 0 }),
+        emptyState: (
+          // A search reads the rest of the list (app.js): it is not over while some is missing.
+          q && data.total ? /* @__PURE__ */ jsx3("div", { className: "pilot-block", children: /* @__PURE__ */ jsx3(Loading, {}) }) : /* @__PURE__ */ jsx3(EmptyState, { size: "sm", title: "녹화가 없습니다", children: q || filter !== "all" ? "검색어나 필터를 변경하세요." : void 0 })
+        ),
         children: shown.length ? keyed(shown, (r) => r.recordingId).map(([key, r]) => {
           const id = String(r.recordingId);
           return /* @__PURE__ */ jsxs2(
@@ -461,6 +464,10 @@ function Recordings({
         }) : null
       }
     ) }),
+    !reading && !error && !q && data.total && /* @__PURE__ */ jsxs2("div", { className: "pilot-loading", children: [
+      /* @__PURE__ */ jsx3(Button2, { color: "neutral", loading: !!next.more, onClick: () => choose({ more: true }), children: "더 보기" }),
+      /* @__PURE__ */ jsx3(Text2, { color: "muted", children: `전체 ${data.total}개 중 ${recordings.length}개` })
+    ] }),
     !reading && !error && /* @__PURE__ */ jsx3(Text2, { as: "p", color: "muted", children: `저장 공간 ${kit.bytes(data.totalBytes)}${data.keptBytes ? ` (보관 ${kit.bytes(data.keptBytes)})` : ""}${where}` })
   ] });
 }

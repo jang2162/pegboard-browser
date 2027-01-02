@@ -271,3 +271,77 @@ test('long names of relays do not widen the page', async ({page, mode}) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), link).toBeLessThanOrEqual(0);
   }
 });
+
+// A list longer than the daemon gives at once (100).
+const many = (n) => `(w, fx) => {
+  const r = fx.fixtures()['recordings.list'].recordings[0];
+  const id = (i) => 'r_' + [...String(i).padStart(8, '0')].map((d) => 'abcdefghij'[d]).join('');
+  w.all = Array.from({length: ${n}}, (_, i) => ({...r, recordingId: id(i), sessionName: '일 ' + i, keep: false}));
+  const list = ({cursor, limit}) => {
+    const at = Number(cursor || 0);
+    const next = at + limit < w.all.length ? String(at + limit) : null;
+    return {recordings: w.all.slice(at, at + limit), total: w.all.length, next, totalBytes: 1e9, keptBytes: 0};
+  };
+  w.answers['recordings.list'] = list;
+  w.answers['remote.recordings.list'] = list;
+}`;
+
+test('the recordings after the first hundred can be reached', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings', many(230));
+  const rows = page.locator('[data-recording]');
+  await expect(rows).toHaveCount(100);
+  await expect(page.getByText('전체 230개 중 100개', {exact: true})).toBeVisible();
+  const more = page.getByRole('button', {name: '더 보기'});
+  await more.click();
+  await expect(rows).toHaveCount(200);
+  // What is read again after a change is as long as it was.
+  await page.evaluate(() => {
+    window.__world.all.unshift({...window.__world.all[0], recordingId: 'r_zzzzzzzz', sessionName: '새 일'});
+    window.__world.fire('pegboard-changed', ['recordings']);
+  });
+  await expect(rows.first()).toHaveAttribute('data-recording', 'r_zzzzzzzz');
+  await expect(rows).toHaveCount(200);
+  await more.click();
+  await expect(rows).toHaveCount(231);
+  await expect(more).toHaveCount(0);
+  await expect(page.getByText(/^전체 \d+개 중/)).toHaveCount(0);
+});
+
+test('a search finds a recording that was not read yet', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings', many(230));
+  await expect(page.locator('[data-recording]')).toHaveCount(100);
+  const search = page.getByRole('searchbox');
+  await search.pressSequentially('일 228');
+  await expect(page.locator('[data-recording]')).toHaveCount(1);
+  await expect(page.locator('[data-recording] .name')).toContainText('일 228');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('일 228');
+  // Each page was asked for once by the search, not by each letter of it.
+  expect((await asked(page, 'recordings.list')).length).toBeLessThanOrEqual(7);
+});
+
+test('a search does not say there is none before the rest is read', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings', many(130).replace(/\}$/, `
+    const all = w.answers['recordings.list'];
+    w.answers['recordings.list'] = (p) => (p.cursor ? new Promise((ok) => (w.release = () => ok(all(p)))) : all(p));
+  }`));
+  await page.getByRole('searchbox').fill('일 129');
+  await expect(page.getByText('불러오는 중…')).toBeVisible();
+  await expect(page.getByText('녹화가 없습니다')).toHaveCount(0);
+  await page.evaluate(() => window.__world.release());
+  await expect(page.locator('[data-recording]')).toHaveCount(1);
+});
+
+test('another filter or browser starts from the first hundred', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings', many(230));
+  const rows = page.locator('[data-recording]');
+  await page.getByRole('button', {name: '더 보기'}).click();
+  await expect(rows).toHaveCount(200);
+  await pickBrowser(page, mode, OFFICE);
+  await expect(rows).toHaveCount(100);
+  expect((await asked(page, 'remote.recordings.list')).map((a) => a.cursor)).toEqual([undefined]);
+});

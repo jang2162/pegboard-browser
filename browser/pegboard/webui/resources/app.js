@@ -970,15 +970,42 @@ function recordingBrowsers(remote) {
   return list;
 }
 
-// What the pilot's list picks: a browser, a filter or a text.
+// How many pages of the list are read (the daemon gives 100 recordings at once), and whether the
+// last one read left some: a search is done here, so it reads them all.
+let recordingPages = 1;
+let recordingsLeft = false;
+
+// What the pilot's list picks: a browser, a filter, a text or more of the list.
 function pickRecordings(change) {
   if ('text' in change) {
     recordingText = change.text;
-    return;
+    if (!recordingText.trim() || !recordingsLeft) return;
+    recordingsLeft = false;
+  } else if (change.more) {
+    recordingPages++;
+  } else {
+    recordingPages = 1;
   }
   if ('browser' in change) state.browser = change.browser;
   if ('filter' in change) recordingFilter = change.filter;
   render();
+}
+
+// The list of `browser`, newest first: its first `pages`, one after the other. `total` only when
+// some are left.
+async function readRecordings(browser, filter, pages) {
+  const found = new Map();
+  let r;
+  let cursor;
+  do {
+    const params = {filter, limit: 100, ...(cursor && {cursor})};
+    r = await (browser === 'local' ? request('recordings.list', params) :
+                                     request('remote.recordings.list', {browser, ...params}));
+    // (The cursor is a place in the list: one that came meanwhile moves the others.)
+    for (const x of r.recordings || []) if (!found.has(x.recordingId)) found.set(x.recordingId, x);
+    cursor = r.next;
+  } while (cursor && --pages > 0);
+  return {...r, recordings: [...found.values()], total: cursor ? r.total : undefined};
 }
 
 async function renderRecordings(main) {
@@ -993,14 +1020,22 @@ async function renderRecordings(main) {
     const browser = state.browser;
     const local = browser === 'local';
     shown = {browsers, browser, filter, text: recordingText, recordings: []};
-    const r = local ? await request('recordings.list', {filter: recordingFilter, limit: 100}) :
-                      await request('remote.recordings.list', {browser, filter: recordingFilter, limit: 100});
+    const all = !!recordingText.trim();
+    const pages = recordingPages;
+    const r = await readRecordings(browser, recordingFilter, !pilot ? 1 : all ? Infinity : pages);
     if (!stillShown(seq) || state.browser !== browser) return;
     if (pilot) {
-      if (filter !== recordingFilter) return;
+      // A later pick reads its own.
+      if (filter !== recordingFilter || pages !== recordingPages) return;
+      // (A search began meanwhile, and some is left.)
+      if (!all && recordingText.trim() && r.total) {
+        render();
+        return;
+      }
+      recordingsLeft = !!r.total;
       pilot.recordings(kit, main, {
-        ...shown, text: recordingText,
-        recordings: r.recordings || [], totalBytes: r.totalBytes, keptBytes: r.keptBytes,
+        ...shown, text: recordingText, recordings: r.recordings, total: r.total,
+        totalBytes: r.totalBytes, keptBytes: r.keptBytes,
       }, pickRecordings);
       return;
     }
