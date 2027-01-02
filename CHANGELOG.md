@@ -9,6 +9,7 @@ Versions are `<Chromium version>-pb.<build>`. A canary build reaches the stable 
 - `chrome://pegboard`: recordings older than the newest 100 can be reached with 더 보기, and a search finds them too.
 - `chrome://pegboard`: while a recording runs, the action you chose stays chosen, and 삭제 is off.
 - `chrome://pegboard`: after an answer from the keyboard, the focus stays in the view.
+- The replay: the number on actions that overlap can be read, and a long command does not push the timeline down.
 
 ## 156.0.8078.159-pb.8 (stable) - 2026-12-26
 
