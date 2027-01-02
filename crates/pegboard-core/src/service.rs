@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
 use tokio::sync::{watch, Mutex as AsyncMutex};
 
-use crate::actionlog::{ActionLog, Manifest, SessionLog};
+use crate::actionlog::{ActionLog, LastCommand, Manifest, SessionLog};
 use crate::browser::{find_chrome, test_fork_binary, Browser, BrowserConfig};
 use crate::confirm::{confirm_method, confirm_timeout, ConfirmBroker, ConfirmSubscription};
 use crate::daemon::run_command;
@@ -56,6 +56,8 @@ fn prune_period(var: Option<&str>) -> Duration {
 /// What the daemon keeps per open session.
 struct Slot {
     log: SessionLog,
+    /// The log's last command, read while a command holds the log.
+    last: LastCommand,
     /// Authorizes commands in the session. In memory only: never on disk or in a log.
     token: String,
     /// A close is running.
@@ -79,9 +81,10 @@ fn idle_period(var: Option<&str>) -> Duration {
 }
 
 impl Slot {
-    fn new(log: SessionLog, token: String) -> Slot {
+    fn new(log: SessionLog, last: LastCommand, token: String) -> Slot {
         Slot {
             log,
+            last,
             token,
             closing: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
@@ -1190,10 +1193,10 @@ impl Daemon {
         );
         manifest.record = info.policy.record.clone();
         manifest.origin = info.origin.clone();
-        let (log, manifest) = match self.store.open(manifest) {
+        let (log, manifest, last) = match self.store.open(manifest) {
             Ok(log) => {
-                let manifest = log.manifest_handle();
-                (Arc::new(AsyncMutex::new(log)), manifest)
+                let (manifest, last) = (log.manifest_handle(), log.last_command());
+                (Arc::new(AsyncMutex::new(log)), manifest, last)
             }
             Err(e) => {
                 self.discard(&id, None, true).await;
@@ -1227,7 +1230,7 @@ impl Daemon {
             return Err(e);
         }
         let token = new_token();
-        let slot = Arc::new(Slot::new(log.clone(), token.clone()));
+        let slot = Arc::new(Slot::new(log.clone(), last, token.clone()));
         // Checked under the lock `shutdown` drains with: a session is either drained by
         // the shutdown or refused here, never left behind.
         let refused = {
@@ -1687,20 +1690,15 @@ impl Daemon {
             "overview" => {
                 let _: UiNoParams = ui_params(p)?;
                 let store = self.store.clone();
-                let list =
-                    ui_blocking(move || store.list().map_err(|e| UiError::internal(e.to_string())))
-                        .await?;
-                let sessions: Vec<SessionInfo> = self
-                    .sessions
-                    .list()
-                    .into_iter()
-                    .map(|s| with_grants(&self.confirm, s))
-                    .map(|mut s| {
-                        s.name = crate::ui::shown_name(&s.name);
-                        s.profile = crate::ui::shown_profile(&s.profile);
-                        s
-                    })
-                    .collect();
+                let (total, kept) = ui_blocking(move || {
+                    store.usage().map_err(|e| UiError::internal(e.to_string()))
+                })
+                .await?;
+                let open = self.sessions.list().into_iter();
+                let sessions = crate::ui::sessions_as_shown(
+                    open.map(|s| with_grants(&self.confirm, s)).collect(),
+                    |id| self.slots.lock().unwrap().get(id)?.last.get(),
+                )?;
                 // The cards say what the dialog says: the profile's directory (U20).
                 let pending = crate::ui::pending_as_shown(self.confirm.pending());
                 ui_json(json!({
@@ -1709,7 +1707,7 @@ impl Daemon {
                     "pending": pending,
                     // Remote confirmations (phase 5 S13), each with `remote {relay, relayName}`.
                     "remotePending": self.remote_page.pending_cards(),
-                    "storage": { "totalBytes": list.total_bytes, "keptBytes": list.kept_bytes },
+                    "storage": { "totalBytes": total, "keptBytes": kept },
                     "classDefaults": class_defaults(),
                 }))
             }
@@ -2318,10 +2316,9 @@ mod tests {
             "157",
             "0.42.0",
         );
-        Slot::new(
-            Arc::new(AsyncMutex::new(ActionLog::open(&paths, manifest).unwrap())),
-            "t".into(),
-        )
+        let log = ActionLog::open(&paths, manifest).unwrap();
+        let last = log.last_command();
+        Slot::new(Arc::new(AsyncMutex::new(log)), last, "t".into())
     }
 
     #[tokio::test]

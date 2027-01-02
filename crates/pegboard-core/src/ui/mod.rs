@@ -11,6 +11,7 @@
 //! the daemon's own functions (`UiBackend`), never through the socket's dispatch.
 
 pub mod history;
+pub mod last;
 pub mod live;
 pub mod methods;
 pub mod policy;
@@ -378,6 +379,27 @@ pub fn shown_profile(name: &str) -> String {
     } else {
         shown_name(name)
     }
+}
+
+/// The open sessions as the page's cards show them, each with what its agent did last
+/// (`last`, none before its first command). The socket's `session.list` has no such field.
+pub fn sessions_as_shown(
+    sessions: Vec<pegboard_protocol::SessionInfo>,
+    last_of: impl Fn(&pegboard_protocol::SessionId) -> Option<crate::actionlog::WrittenCommand>,
+) -> Result<Vec<Value>, UiError> {
+    sessions
+        .into_iter()
+        .map(|mut s| {
+            let last = last_of(&s.id).map(|w| last::shown(&w));
+            s.name = shown_name(&s.name);
+            s.profile = shown_profile(&s.profile);
+            let mut v = serde_json::to_value(s).map_err(|e| UiError::internal(e.to_string()))?;
+            if let Some(last) = last {
+                v["last"] = json!(last);
+            }
+            Ok(v)
+        })
+        .collect()
 }
 
 /// The waiting confirmations as the page's cards show them: each profile as the dialog

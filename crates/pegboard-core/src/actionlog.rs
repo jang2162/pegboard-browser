@@ -320,10 +320,43 @@ impl ManifestHandle {
     }
 }
 
+/// The last command of an open log, as its entry was written: after every redaction and cap,
+/// never the command line itself. Read without the log's lock, which a running command holds.
+#[derive(Clone, Default)]
+pub struct LastCommand(Arc<Mutex<Option<WrittenCommand>>>);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WrittenCommand {
+    pub entry: ActionEntry,
+    /// The entry's URL, or that of the last entry that had one: a refused command's has none.
+    pub page: Option<String>,
+}
+
+impl LastCommand {
+    pub fn get(&self) -> Option<WrittenCommand> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn wrote(&self, entry: ActionEntry) {
+        // A download's report begins with the file's name, not with its command: no command of
+        // the agent's.
+        if entry.kind != EntryKind::Command || entry.args.first() != Some(&entry.command) {
+            return;
+        }
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let page = entry
+            .url
+            .clone()
+            .or_else(|| last.take().and_then(|before| before.page));
+        *last = Some(WrittenCommand { entry, page });
+    }
+}
+
 pub struct ActionLog {
     manifest: ManifestHandle,
     actions: File,
     next_seq: u64,
+    last: LastCommand,
 }
 
 impl ActionLog {
@@ -349,6 +382,7 @@ impl ActionLog {
             },
             actions,
             next_seq: 1,
+            last: LastCommand::default(),
         })
     }
 
@@ -359,6 +393,7 @@ impl ActionLog {
         self.actions.write_all(&line)?;
         self.actions.flush()?;
         self.next_seq += 1;
+        self.last.wrote(entry);
         Ok(())
     }
 
@@ -376,6 +411,11 @@ impl ActionLog {
     /// A handle on the same manifest, for the recording's other writers.
     pub fn manifest_handle(&self) -> ManifestHandle {
         self.manifest.clone()
+    }
+
+    /// The last command written, for who does not hold the log.
+    pub fn last_command(&self) -> LastCommand {
+        self.last.clone()
     }
 
     /// The recording's directory.
@@ -959,6 +999,48 @@ mod tests {
         assert_eq!(list(&paths).unwrap().len(), 1);
         // A recording is never reopened (it would restart the numbering).
         assert!(ActionLog::open(&paths, manifest("r_abcdefgh")).is_err());
+    }
+
+    #[test]
+    fn the_last_command_is_its_entry_as_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::paths_in(tmp.path());
+        let mut log = ActionLog::open(&paths, manifest("r_abcdefgh")).unwrap();
+        let last = log.last_command();
+        assert_eq!(last.get(), None);
+
+        let mut e = entry("open", s(vec!["open", "https://a.test/"]));
+        e.url = Some("https://a.test/".into());
+        log.append(e).unwrap();
+        assert_eq!(last.get().unwrap().entry.seq, 1);
+
+        // A refused one has no address: the page is still the one before.
+        log.append(entry("upload", s(vec!["upload", REDACTED])))
+            .unwrap();
+        let w = last.get().unwrap();
+        assert_eq!((w.entry.seq, w.entry.url.clone()), (2, None));
+        assert_eq!(w.page.as_deref(), Some("https://a.test/"));
+
+        // Neither what a person did nor a download's report is a command.
+        log.append(ActionEntry::human(
+            "s_abcdefgh",
+            "t",
+            "T",
+            None,
+            "click",
+            true,
+        ))
+        .unwrap();
+        log.append(entry("download", s(vec!["report.pdf", "12"])))
+            .unwrap();
+        assert_eq!(last.get().unwrap().entry.seq, 2);
+
+        // Cut as the line in the file is.
+        log.append(entry("fill", s(vec!["fill", "#q", &"x".repeat(70_000)])))
+            .unwrap();
+        assert_eq!(last.get().unwrap().entry.args[2], "[70000 bytes]");
+        let (_, written) = read(&paths, "r_abcdefgh").unwrap();
+        assert_eq!(written.last(), Some(&last.get().unwrap().entry));
     }
 
     #[test]

@@ -531,3 +531,53 @@ fn cards_name_the_profile_as_the_dialog_does() {
     let names: Vec<&str> = shown.iter().map(|c| c.profile.as_str()).collect();
     assert_eq!(names, ["PegboardAgent", "PegboardAgent-work"]);
 }
+
+/// The page's session cards get what the agent did last; the socket's sessions do not.
+#[test]
+fn a_session_card_says_what_was_written_last() {
+    use crate::actionlog::{logged_args, ActionEntry, WrittenCommand};
+    let session = |id: &str| pegboard_protocol::SessionInfo {
+        id: SessionId(id.into()),
+        name: "가격\n조사".into(),
+        profile: "default".into(),
+        tab_group_id: 1,
+        targets: Vec::new(),
+        state: pegboard_protocol::SessionState::Active,
+        recording_id: "r_aaaaaaaa".into(),
+        created_at: "2026-12-22T00:00:00Z".into(),
+        last_activity_at: "2026-12-22T00:00:00Z".into(),
+        token: None,
+        policy: Default::default(),
+        allowed_for_session: Vec::new(),
+        origin: None,
+    };
+    let argv: Vec<String> = ["fill", "#pw", "hunter2"].map(String::from).to_vec();
+    let written = WrittenCommand {
+        entry: ActionEntry {
+            seq: 3,
+            ts: "2026-12-22T01:00:00Z".into(),
+            command: "fill".into(),
+            args: logged_args(&argv, true),
+            ..ActionEntry::default()
+        },
+        page: Some("https://a.test/login".into()),
+    };
+    let shown = sessions_as_shown(vec![session("s_aaaaaaaa"), session("s_bbbbbbbb")], |id| {
+        (id.0 == "s_aaaaaaaa").then(|| written.clone())
+    })
+    .unwrap();
+    assert_eq!(shown[0]["name"], "가격\\u{a}조사");
+    assert_eq!(shown[0]["profile"], "PegboardAgent");
+    assert_eq!(
+        shown[0]["last"],
+        json!({
+            "seq": 3, "ts": "2026-12-22T01:00:00Z", "command": "fill #pw [redacted]",
+            "url": "https://a.test/login",
+        })
+    );
+    // No command yet: nothing is said of one.
+    assert_eq!(shown[1].get("last"), None);
+    assert!(!json!(shown).to_string().contains("hunter2"));
+    let listed = serde_json::to_value(session("s_aaaaaaaa")).unwrap();
+    assert_eq!(listed.get("last"), None);
+}

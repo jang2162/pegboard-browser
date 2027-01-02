@@ -469,6 +469,17 @@ impl RecordingStore {
         summarize(&f.manifest, f.running, f.sizes, &actions)
     }
 
+    /// What the recordings take, and how much of it is kept: `list`'s bytes without reading
+    /// what every recording did (the page asks every 2 s while it shows the sessions).
+    pub fn usage(&self) -> std::io::Result<(u64, u64)> {
+        let found = self.all(&mut self.lock(), false, false)?;
+        let bytes = |f: &Found| f.sizes.total_bytes;
+        Ok((
+            found.iter().map(bytes).sum(),
+            found.iter().filter(|f| f.manifest.keep).map(bytes).sum(),
+        ))
+    }
+
     /// Every recording, oldest first, and their bytes.
     pub fn list(&self) -> std::io::Result<RecordingList> {
         let found = {
@@ -1214,6 +1225,7 @@ mod tests {
         );
         let list = store.list().unwrap();
         assert_eq!(list.kept_bytes, sizes.total_bytes);
+        assert_eq!(store.usage().unwrap(), (list.total_bytes, list.kept_bytes));
         assert_eq!(list.total_bytes, sizes.total_bytes);
         // Unkept, it goes.
         assert!(!store.set_keep("r_keeprunn", false).unwrap().keep);
@@ -1501,6 +1513,10 @@ mod tests {
         assert!(k.keep);
         assert_eq!(k.screen_bytes, 300);
         assert_eq!(list.kept_bytes, k.total_bytes);
+        assert_eq!(
+            fx.store(RecordingConfig::default()).usage().unwrap(),
+            (list.total_bytes, list.kept_bytes)
+        );
         assert_eq!(list.total_bytes, s.total_bytes + k.total_bytes);
     }
 }
