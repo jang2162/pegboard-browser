@@ -153,7 +153,7 @@ async function showSession(kit, id) {
   }
 }
 function ConfirmCard({ kit, id, c }) {
-  const { plain, nameText } = kit;
+  const { plain, nameText: nameText2 } = kit;
   const { ref, ready, steady } = useSteady(kit);
   const remote = c.remote && typeof c.remote === "object" ? c.remote : null;
   const answer = (a) => () => {
@@ -171,11 +171,11 @@ function ConfirmCard({ kit, id, c }) {
       "data-key": id,
       "data-remote": remote ? String(remote.relay) : void 0,
       "data-ready": ready ? "true" : "false",
-      "aria-label": (remote ? `원격 ${nameText(remote.relayName, 61)} (${plain(remote.relay, 18)})의 ` : "") + `대기 중인 요청, 세션 ${plain(c.sessionId, 64)}`,
+      "aria-label": (remote ? `원격 ${nameText2(remote.relayName, 61)} (${plain(remote.relay, 18)})의 ` : "") + `대기 중인 요청, 세션 ${plain(c.sessionId, 64)}`,
       children: /* @__PURE__ */ jsx2(Card, { children: /* @__PURE__ */ jsx2(CardBody, { children: /* @__PURE__ */ jsxs("div", { className: "confirm-body", children: [
         /* @__PURE__ */ jsxs("div", { className: "confirm-who", children: [
           remote && /* @__PURE__ */ jsxs(Text, { as: "p", color: "primary", weight: "bold", className: "remote-head", children: [
-            `원격: ${nameText(remote.relayName, 61)} `,
+            `원격: ${nameText2(remote.relayName, 61)} `,
             /* @__PURE__ */ jsx2("span", { className: "relay-id", children: `(${plain(remote.relay, 18)})` })
           ] }),
           /* @__PURE__ */ jsxs(Heading, { level: 3, size: "title", className: "card-head", children: [
@@ -184,7 +184,7 @@ function ConfirmCard({ kit, id, c }) {
             /* @__PURE__ */ jsx2("span", { className: "meta", children: ` · 프로필 ${plain(c.profile, 60)}` }),
             /* @__PURE__ */ jsx2(TimeLeft, { kit, expiresAt: c.expiresAt })
           ] }),
-          /* @__PURE__ */ jsx2(Text, { as: "p", color: "muted", className: "name", children: `에이전트가 붙인 이름: «${plain(c.sessionName)}»` }),
+          /* @__PURE__ */ jsx2(Text, { as: "p", color: "muted", className: "name", children: `에이전트가 붙인 이름: «${nameText2(c.sessionName)}»` }),
           /* @__PURE__ */ jsx2(Text, { as: "p", weight: "semibold", className: "sentence", children: kit.confirmSentence(c) })
         ] }),
         /* @__PURE__ */ jsx2(DescriptionList, { size: "sm", className: "confirm-what", children: (c.details || []).map((d, i) => /* @__PURE__ */ jsx2(DescriptionItem, { term: /* @__PURE__ */ jsx2("span", { className: "pilot-term", children: plain(d.label, 40) }), children: /* @__PURE__ */ jsx2("span", { className: "pilot-value", children: kit.detailText(d) }) }, i)) }),
@@ -512,7 +512,7 @@ function SessionCard({
               /* @__PURE__ */ jsx5(Ago, { kit, ts: last?.ts ?? s.lastActivityAt })
             ] })
           ] }),
-          /* @__PURE__ */ jsx5(Text3, { as: "p", color: "muted", className: "name", children: `에이전트가 붙인 이름: «${kit.plain(s.name)}»` }),
+          /* @__PURE__ */ jsx5(Text3, { as: "p", color: "muted", className: "name", children: `에이전트가 붙인 이름: «${kit.nameText(s.name)}»` }),
           last && /* @__PURE__ */ jsx5(Doing, { kit, last }),
           /* @__PURE__ */ jsx5(Text3, { as: "p", className: "policy", children: kit.policyLine(s) })
         ] }),
@@ -566,7 +566,7 @@ function Sessions({ kit, sessions, first, connect }) {
         kit,
         s,
         where: kit.plain(s.profile, 40),
-        label: `세션 ${s.id}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`,
+        label: `세션 ${s.id}, 에이전트가 붙인 이름 ${kit.nameText(s.name)}`,
         close: () => kit.request("sessions.close", { sessionId: s.id }).then(() => kit.say("")).catch((e) => kit.say(kit.errorText(e), true)),
         children: [
           /* @__PURE__ */ jsx5(Button4, { color: "neutral", onClick: () => void showSession(kit, String(s.id)), children: "에이전트 창 보기" }),
@@ -588,7 +588,7 @@ function RemoteSession({ kit, b, s, here }) {
       s,
       relay,
       where: `원격 ${kit.plain(b.name, 61)} · 프로필 ${kit.plain(s.profile, 60)}`,
-      label: `원격 ${kit.plain(b.name, 61)}의 세션 ${kit.plain(s.id, 64)}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`,
+      label: `원격 ${kit.plain(b.name, 61)}의 세션 ${kit.plain(s.id, 64)}, 에이전트가 붙인 이름 ${kit.nameText(s.name)}`,
       children: [
         kit.RECORDING_ID.test(recording) && levels.includes("recording.read") && /* @__PURE__ */ jsx5(Button4, { color: "neutral", onClick: () => kit.go("recordings", recording, relay), children: "녹화 보기" }),
         !here && kit.SESSION_ID.test(String(s.id)) && /* @__PURE__ */ jsx5(Button4, { color: "neutral", onClick: () => kit.go("remote", null, relay, String(s.id)), children: levels.includes("screen.view") ? "화면 보기" : "상세 보기" })
@@ -621,7 +621,7 @@ function History({ kit, decisions, error }) {
       ] }),
       /* @__PURE__ */ jsx5(TableBody, { children: decisions.map((d, i) => /* @__PURE__ */ jsxs3(Row, { id: i, children: [
         /* @__PURE__ */ jsx5(Cell, { nowrap: true, children: kit.clock(d.ts) }),
-        /* @__PURE__ */ jsx5(Cell, { children: `${kit.plain(d.sessionId, 64)} «${kit.plain(d.sessionName, 30)}»` }),
+        /* @__PURE__ */ jsx5(Cell, { children: `${kit.plain(d.sessionId, 64)} «${kit.nameText(d.sessionName, 30)}»` }),
         /* @__PURE__ */ jsx5(Cell, { children: kit.plain(d.command, 30) }),
         /* @__PURE__ */ jsx5(Cell, { children: kit.word(kit.OUTCOME_WORD, d.outcome, 30) }),
         /* @__PURE__ */ jsx5(Cell, { children: d.by ? kit.word(kit.BY_WORD, d.by, 20) : "-" }),
@@ -719,7 +719,7 @@ function Recordings({
                   r.screen !== "recorded" && kit.word(kit.SCREEN_WORD, r.screen, 20),
                   kit.bytes(r.totalBytes)
                 ].filter(Boolean).join(" · ") }),
-                /* @__PURE__ */ jsx5("span", { className: "pilot-line name", children: `에이전트가 붙인 이름: «${kit.plain(r.sessionName, 40)}»` })
+                /* @__PURE__ */ jsx5("span", { className: "pilot-line name", children: `에이전트가 붙인 이름: «${kit.nameText(r.sessionName, 40)}»` })
               ]
             },
             key
@@ -1016,6 +1016,20 @@ import { useEffect as useEffect6, useRef as useRef6, useState as useState8 } fro
 // src/replay.tsx
 import { Accordion, AccordionItem, Heading as Heading4, List as List3, ListItem as ListItem3, SystemIcon as SystemIcon2, Text as Text5, ToggleButton } from "./ui_vendor.js";
 import { memo, useCallback, useEffect as useEffect5, useImperativeHandle, useLayoutEffect as useLayoutEffect4, useMemo, useRef as useRef5, useState as useState7 } from "./ui_vendor.js";
+
+// src/text.ts
+var CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+var HIDDEN = new RegExp(
+  "[\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0001}\\u{e0020}-\\u{e007f}\\u034f\\u115f\\u1160\\u3164\\uffa0\\ufe00-\\ufe0f\\u{e0100}-\\u{e01ef}]",
+  "gu"
+);
+function nameText(text, max = 80) {
+  const s = String(text ?? "").replace(CONTROL, "·").replace(HIDDEN, "�");
+  const cut = s.length > max ? `${s.slice(0, max)}…` : s;
+  return cut.replace(/[«»()·]/g, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+}
+
+// src/replay.tsx
 import { Fragment as Fragment5, jsx as jsx8, jsxs as jsxs6 } from "./ui_vendor.js";
 var NO_SCREEN = {
   pruned: "화면 삭제됨",
@@ -1081,7 +1095,7 @@ function ReplayHead({ model }) {
     summary = parts2.join(" · ");
   }
   return /* @__PURE__ */ jsxs6("div", { className: "pilot-stack", children: [
-    /* @__PURE__ */ jsx8(Heading4, { level: 1, size: "sm", className: "pilot-title", children: model ? `세션 ‘${m.sessionName || m.sessionId || ""}’` : "녹화" }),
+    /* @__PURE__ */ jsx8(Heading4, { level: 1, size: "sm", className: "pilot-title", children: model ? `세션 ‘${nameText(m.sessionName || m.sessionId)}’` : "녹화" }),
     summary && /* @__PURE__ */ jsx8(Text5, { as: "p", id: "summary", color: "muted", children: summary })
   ] });
 }

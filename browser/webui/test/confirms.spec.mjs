@@ -226,7 +226,7 @@ test('a name cannot pose as the lines around it', async ({page}) => {
     '원격: a\\u{ab}b\\u{b7}c\uFFFDd \\u{28}r_x\\u{29} (r_cccccccccccccccc)',
   );
   await expect(card(page, 'c1').locator('.name')).toHaveText(
-    '에이전트가 붙인 이름: «» (s_bbbbbbbb)\uFFFD· · 프로필 Default»',
+    '에이전트가 붙인 이름: «\\u{bb} \\u{28}s_bbbbbbbb\\u{29}\uFFFD\\u{b7} \\u{b7} 프로필 Default»',
   );
   await expect(card(page, 'c1').locator('.card-head')).toHaveText(/^세션 s_8fk2abcd · 프로필 default · \d+초 남음$/);
 });

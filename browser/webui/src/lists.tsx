@@ -220,7 +220,7 @@ function SessionCard({
                 </span>
               </Heading>
               <Text as="p" color="muted" className="name">
-                {`에이전트가 붙인 이름: «${kit.plain(s.name)}»`}
+                {`에이전트가 붙인 이름: «${kit.nameText(s.name)}»`}
               </Text>
               {last && <Doing kit={kit} last={last} />}
               <Text as="p" className="policy">
@@ -295,7 +295,7 @@ export function Sessions({kit, sessions, first, connect}: {kit: Kit; sessions: S
           kit={kit}
           s={s}
           where={kit.plain(s.profile, 40)}
-          label={`세션 ${s.id}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`}
+          label={`세션 ${s.id}, 에이전트가 붙인 이름 ${kit.nameText(s.name)}`}
           close={() =>
             kit
               .request('sessions.close', {sessionId: s.id})
@@ -326,7 +326,7 @@ export function RemoteSession({kit, b, s, here}: {kit: Kit; b: RemoteGroup['b'];
       s={s}
       relay={relay}
       where={`원격 ${kit.plain(b.name, 61)} · 프로필 ${kit.plain(s.profile, 60)}`}
-      label={`원격 ${kit.plain(b.name, 61)}의 세션 ${kit.plain(s.id, 64)}, 에이전트가 붙인 이름 ${kit.plain(s.name)}`}
+      label={`원격 ${kit.plain(b.name, 61)}의 세션 ${kit.plain(s.id, 64)}, 에이전트가 붙인 이름 ${kit.nameText(s.name)}`}
     >
       {kit.RECORDING_ID.test(recording) && levels.includes('recording.read') && (
         <Button color="neutral" onClick={() => kit.go('recordings', recording, relay)}>
@@ -400,7 +400,7 @@ export function History({kit, decisions, error}: {kit: Kit; decisions?: Decision
             {decisions.map((d, i) => (
               <Row key={i} id={i}>
                 <Cell nowrap>{kit.clock(d.ts)}</Cell>
-                <Cell>{`${kit.plain(d.sessionId, 64)} «${kit.plain(d.sessionName, 30)}»`}</Cell>
+                <Cell>{`${kit.plain(d.sessionId, 64)} «${kit.nameText(d.sessionName, 30)}»`}</Cell>
                 <Cell>{kit.plain(d.command, 30)}</Cell>
                 <Cell>{kit.word(kit.OUTCOME_WORD, d.outcome, 30)}</Cell>
                 <Cell>{d.by ? kit.word(kit.BY_WORD, d.by, 20) : '-'}</Cell>
@@ -565,7 +565,7 @@ export function Recordings({
                           .filter(Boolean)
                           .join(' · ')}
                       </span>
-                      <span className="pilot-line name">{`에이전트가 붙인 이름: «${kit.plain(r.sessionName, 40)}»`}</span>
+                      <span className="pilot-line name">{`에이전트가 붙인 이름: «${kit.nameText(r.sessionName, 40)}»`}</span>
                     </ListItem>
                   );
                 })

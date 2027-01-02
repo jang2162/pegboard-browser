@@ -113,7 +113,7 @@ function plain(text, max) {
   return s.length > m ? s.slice(0, m) + '…' : s;
 }
 
-// A name a remote machine or the account's log chose, as plain() and with the characters
+// A name an agent, a remote machine or the account's log chose, as plain() and with the characters
 // the page's own lines use around names and IDs (« » ( ) ·) escaped as the dialog does
 // (//pegboard/ui/confirm_dialog.cc NameText): a name cannot imitate them.
 function nameText(text, max) {
@@ -529,7 +529,7 @@ function policyLine(s) {
 function sessionCard(s) {
   const card = el('article', 'card session');
   card.dataset.session = String(s.id);
-  card.setAttribute('aria-label', '세션 ' + String(s.id) + ', 에이전트가 붙인 이름 ' + plain(s.name));
+  card.setAttribute('aria-label', '세션 ' + String(s.id) + ', 에이전트가 붙인 이름 ' + nameText(s.name));
   // The daemon's ID first; the name an agent gave is a dim second line (it may pose as a
   // header otherwise).
   const head = el('h3', 'card-head');
@@ -537,7 +537,7 @@ function sessionCard(s) {
               el('span', 'meta', ' · ' + plain(s.profile, 40) + ' · 탭 ' + (s.targets || []).length +
                                      ' · 마지막 명령 ' + clock(s.lastActivityAt)));
   card.append(head);
-  card.append(el('p', 'name', '에이전트가 붙인 이름: «' + plain(s.name) + '»'));
+  card.append(el('p', 'name', '에이전트가 붙인 이름: «' + nameText(s.name) + '»'));
   card.append(el('p', 'policy', policyLine(s)));
   const actions = el('div', 'actions');
   actions.append(
@@ -706,7 +706,7 @@ function confirmCard(c) {
   head.append(el('span', 'id', '세션 ' + plain(c.sessionId, 64)),
               el('span', 'meta', ' · 프로필 ' + plain(c.profile, 60)), left);
   card.append(head);
-  card.append(el('p', 'name', '에이전트가 붙인 이름: «' + plain(c.sessionName) + '»'));
+  card.append(el('p', 'name', '에이전트가 붙인 이름: «' + nameText(c.sessionName) + '»'));
   // The dialog's sentence as it is (it names what is asked; no class word before it).
   card.append(el('p', 'sentence', confirmSentence(c)));
   const lines = el('dl', 'details');
@@ -1170,7 +1170,7 @@ async function renderRecordings(main) {
         li.append(
             el('span', 'when', clock(rec.startedAt)),
             el('span', 'id', plain(rec.sessionId, 64)),
-            el('span', 'name', '«' + plain(rec.sessionName, 40) + '»'),
+            el('span', 'name', '«' + nameText(rec.sessionName, 40) + '»'),
             el('span', 'counts',
                '명령 ' + plain(rec.commands, 12) + ' · 실패 ' + plain(rec.failed, 12) + ' · 거부 ' +
                    plain(rec.denied, 12) + ' · 사람 개입 ' + plain(rec.human, 12)),
@@ -1408,7 +1408,7 @@ async function renderConfirmations(main) {
     const row = el('tr');
     row.dataset.recording = String(d.recordingId);
     row.append(el('td', null, clock(d.ts)),
-               el('td', null, plain(d.sessionId, 64) + ' «' + plain(d.sessionName, 30) + '»'),
+               el('td', null, plain(d.sessionId, 64) + ' «' + nameText(d.sessionName, 30) + '»'),
                el('td', null, plain(d.command, 30)),
                el('td', null, OUTCOME_WORD[d.outcome] || plain(d.outcome, 30)),
                el('td', null, d.by ? BY_WORD[d.by] || plain(d.by, 20) : '-'));

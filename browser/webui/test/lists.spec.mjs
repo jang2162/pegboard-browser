@@ -180,7 +180,7 @@ test('an agent’s name is not beside what the daemon counted', async ({page, mo
     w.answers['recordings.list'] = r;
   }`);
   const row = page.locator('[data-recording]');
-  await expect(row.locator('.name')).toHaveText(/^에이전트가 붙인 이름: «작업» · 명령 3/);
+  await expect(row.locator('.name')).toHaveText(/^에이전트가 붙인 이름: «작업\\u\{bb\} \\u\{b7\} 명령 3/);
   const [count, name] = await Promise.all([row.getByText(/^명령 42/), row.locator('.name')].map((x) => x.boundingBox()));
   expect(name.y).toBeGreaterThanOrEqual(count.y + count.height - 1);
 });

@@ -7,6 +7,7 @@
 // files (addresses, error texts, what a person did) and goes in as text.
 import {Accordion, AccordionItem, Heading, List, ListItem, SystemIcon, Text, ToggleButton} from '@develma/ui';
 import {type ReactNode, type Ref, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {nameText} from './text.ts';
 
 export type Action = {
   seq: number;
@@ -146,7 +147,7 @@ export function ReplayHead({model}: {model: Model | null}) {
   return (
     <div className="pilot-stack">
       <Heading level={1} size="sm" className="pilot-title">
-        {model ? `세션 ‘${m.sessionName || m.sessionId || ''}’` : '녹화'}
+        {model ? `세션 ‘${nameText(m.sessionName || m.sessionId)}’` : '녹화'}
       </Heading>
       {summary && (
         <Text as="p" id="summary" color="muted">

@@ -79,6 +79,20 @@ function Loading() {
 // src/replay.tsx
 import { Accordion, AccordionItem, Heading as Heading3, List as List2, ListItem as ListItem2, SystemIcon as SystemIcon2, Text as Text4, ToggleButton } from "./ui_vendor.js";
 import { memo, useCallback, useEffect as useEffect4, useImperativeHandle, useLayoutEffect as useLayoutEffect3, useMemo, useRef as useRef3, useState as useState5 } from "./ui_vendor.js";
+
+// src/text.ts
+var CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+var HIDDEN = new RegExp(
+  "[\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0001}\\u{e0020}-\\u{e007f}\\u034f\\u115f\\u1160\\u3164\\uffa0\\ufe00-\\ufe0f\\u{e0100}-\\u{e01ef}]",
+  "gu"
+);
+function nameText(text, max = 80) {
+  const s = String(text ?? "").replace(CONTROL, "·").replace(HIDDEN, "�");
+  const cut = s.length > max ? `${s.slice(0, max)}…` : s;
+  return cut.replace(/[«»()·]/g, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+}
+
+// src/replay.tsx
 import { Fragment as Fragment3, jsx as jsx6, jsxs as jsxs4 } from "./ui_vendor.js";
 var NO_SCREEN = {
   pruned: "화면 삭제됨",
@@ -144,7 +158,7 @@ function ReplayHead({ model }) {
     summary = parts.join(" · ");
   }
   return /* @__PURE__ */ jsxs4("div", { className: "pilot-stack", children: [
-    /* @__PURE__ */ jsx6(Heading3, { level: 1, size: "sm", className: "pilot-title", children: model ? `세션 ‘${m.sessionName || m.sessionId || ""}’` : "녹화" }),
+    /* @__PURE__ */ jsx6(Heading3, { level: 1, size: "sm", className: "pilot-title", children: model ? `세션 ‘${nameText(m.sessionName || m.sessionId)}’` : "녹화" }),
     summary && /* @__PURE__ */ jsx6(Text4, { as: "p", id: "summary", color: "muted", children: summary })
   ] });
 }

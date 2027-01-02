@@ -21,13 +21,13 @@ export function presenceLine(page, b) {
 }
 
 function remoteSessionCard(page, b, s) {
-  const {el, button, plain, clock} = page;
+  const {el, button, plain, nameText, clock} = page;
   const relay = String(b.browser);
   const card = el('article', 'card session remote');
   card.dataset.session = plain(s.id, 64);
   card.dataset.remote = relay;
   card.setAttribute('aria-label', '원격 ' + plain(b.name, 61) + '의 세션 ' + plain(s.id, 64) +
-                                      ', 에이전트가 붙인 이름 ' + plain(s.name));
+                                      ', 에이전트가 붙인 이름 ' + nameText(s.name));
   // The session's ID first, then which machine and profile directory; the name an agent
   // chose on a dim line of its own (as the local cards).
   const head = el('h3', 'card-head');
@@ -36,7 +36,7 @@ function remoteSessionCard(page, b, s) {
                                      ' · 탭 ' + (Array.isArray(s.targets) ? s.targets.length : 0) +
                                      ' · 마지막 명령 ' + clock(s.lastActivityAt)));
   card.append(head);
-  card.append(el('p', 'name', '에이전트가 붙인 이름: «' + plain(s.name) + '»'));
+  card.append(el('p', 'name', '에이전트가 붙인 이름: «' + nameText(s.name) + '»'));
   card.append(el('p', 'policy', page.sessionPolicyLine(s)));
   const actions = el('div', 'actions');
   const levels = b.levels || [];

@@ -76,7 +76,7 @@ function ConfirmCard({kit, id, c}: {kit: Kit; id: string; c: Confirmation}) {
                 <TimeLeft kit={kit} expiresAt={c.expiresAt} />
               </Heading>
               <Text as="p" color="muted" className="name">
-                {`에이전트가 붙인 이름: «${plain(c.sessionName)}»`}
+                {`에이전트가 붙인 이름: «${nameText(c.sessionName)}»`}
               </Text>
               <Text as="p" weight="semibold" className="sentence">
                 {kit.confirmSentence(c)}
