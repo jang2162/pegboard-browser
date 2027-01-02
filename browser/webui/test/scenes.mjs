@@ -35,11 +35,46 @@ const levels = `const r = fx.fixtures()['remote.browsers'], b = r.browsers; w.an
 const FULL = `${levels} b[0].levels.push('screen.input'); const t = fx.fixtures()['remote.sessions'];
   t.sessions[0].targets = ['A'.repeat(32), 'B'.repeat(32)]; w.answers['remote.sessions'] = t;`;
 const control = (p) => p.getByRole('button', {name: '조작', exact: true}).click();
+// Nothing was ever recorded: how an agent is connected.
+const first = `w.answers.overview = () => ({...fx.overview(), sessions: [], storage: {totalBytes: 0, keptBytes: 0}}); ${noAccount}`;
+// (Where React draws it, a session closes at a second press.)
+const close = async (p) => {
+  await p.getByRole('button', {name: '세션 닫기'}).first().click();
+  const again = p.getByRole('button', {name: '한 번 더 눌러 닫기'});
+  if (await again.count()) await again.click();
+};
+// After the first press, once the button works again; the page's clock stands still from there, so
+// that the press is not forgotten (ARMED_MS, 5 s).
+const closeOnce = async (p) => {
+  await p.getByRole('button', {name: '세션 닫기'}).first().click();
+  await p.waitForTimeout(1300);
+  await p.evaluate(() => {
+    const now = performance.now();
+    performance.now = () => now;
+  });
+};
+const days = `const r = fx.fixtures()['recordings.list'].recordings[0];
+  const at = (day, time, minutes, more) => ({...r, keep: false, failed: 0, human: 0,
+    startedAt: new Date(\`2026-12-\${day}T\${time}:00+09:00\`).toISOString(),
+    endedAt: new Date(Date.parse(\`2026-12-\${day}T\${time}:00+09:00\`) + minutes * 60000).toISOString(), ...more});
+  w.answers['recordings.list'] = {total: 230, next: 'x', totalBytes: 2.84e9, keptBytes: 410e6, recordings: [
+    at(22, '10:31', 0, {recordingId: 'r_aaaaaaa2', sessionId: 's_q7m3wxyz', sessionName: '사내 위키 정리', commands: 9, totalBytes: 12e6, endedAt: null, running: true}),
+    at(22, '10:12', 37, {recordingId: 'r_aaaaaaa3', keep: true, failed: 1, human: 1}),
+    at(21, '17:40', 64, {recordingId: 'r_aaaaaaa4', sessionId: 's_a2b3c4d5', sessionName: '항공권 비교', commands: 118, denied: 1, totalBytes: 211e6}),
+    at(21, '09:05', 3, {recordingId: 'r_aaaaaaa5', sessionId: 's_e2f3g4h5', sessionName: '이슈 분류', commands: 12, totalBytes: 9e6}),
+    at(18, '14:20', 21, {recordingId: 'r_aaaaaaa6', sessionId: 's_m2n3o4p5', sessionName: '로그인 시험', commands: 31, screen: 'pruned', totalBytes: 40e3}),
+  ]};`;
 
 export const SCENES = {
   now: {path: '/', dark: true, mobile: true},
   'now-sessions': {path: '/', setup: none},
   'now-empty': {path: '/', setup: `w.answers.overview = () => ({...fx.overview(), sessions: []}); ${noAccount}`},
+  'now-first': {path: '/', setup: first, dark: true, mobile: true},
+  'now-first-wrong': {path: '/', setup: first, act: async (p) => {
+    const field = p.getByLabel(/^열 수 있는 도메인/);
+    if (await field.count()) await field.fill('https://docs.example.com/guide');
+  }},
+  'now-close-once': {path: '/', setup: none, act: closeOnce},
   'now-loading': {path: '/', setup: `w.hold.add('overview');`},
   'now-error': {path: '/', setup: `w.answers.overview = ${err('timeout')};`},
   'now-remote-error': {path: '/', setup: `${none} w.answers['remote.sessions'] = ${err('timeout', 'relay is off')};`},
@@ -49,6 +84,7 @@ export const SCENES = {
   'confirm-card-remote': {path: '/', setup: only('[]', '[fx.remoteUpload()]')},
   'confirm-card-expired': {path: '/', setup: only(`[fx.upload('c1', '가격 조사', {expiresAt: fx.in_(-1)})]`)},
   confirmations: {path: '/confirmations', setup: only('[fx.cookies()]'), dark: true, mobile: true},
+  'confirmations-four': {path: '/confirmations', setup: 'const [here, there] = fx.four(); w.answers.overview = () => fx.overview(here, there);', dark: true, mobile: true},
   'confirmations-empty': {path: '/confirmations', setup: `${none} w.answers['confirmations.history'] = {decisions: []};`},
   'confirmations-error': {path: '/confirmations', setup: `w.answers.overview = ${err('timeout')};`},
   'confirmations-loading': {path: '/confirmations', setup: `w.hold.add('overview');`},
@@ -72,11 +108,16 @@ export const SCENES = {
   'settings-sync-error': {path: '/settings', setup: `${none} w.answers['settings.sync.get'] = ${err('timeout')};`, act: inSync(at('section.sync'))},
   'settings-sync-waiting': {path: '/settings', setup: `${none} w.hold.add('settings.sync.set');`, act: inSync(press('#save-sync'))},
   'settings-sync-too-many': {path: '/settings', setup: `${none} w.answers['settings.sync.set'] = ${err('bad_params', 'too many changed lines')};`, act: inSync(press('#save-sync'))},
-  'notice-success': {path: '/', setup: none, act: (p) => p.getByRole('button', {name: '세션 닫기'}).first().click()},
-  'notice-error': {path: '/', setup: `${none} w.answers['sessions.close'] = ${err('timeout')};`, act: (p) => p.getByRole('button', {name: '세션 닫기'}).first().click()},
+  'settings-leaving': {path: '/settings', act: async (p) => {
+    await p.locator('input[type=number]').first().fill('30');
+    await p.getByRole('navigation', {name: 'Pegboard'}).getByRole('link', {name: '녹화'}).click();
+  }},
+  'notice-success': {path: '/', setup: none, act: close},
+  'notice-error': {path: '/', setup: `${none} w.answers['sessions.close'] = ${err('timeout')};`, act: close},
   'banner-disconnected': {path: '/', setup: 'w.connected = false;'},
   'banner-captured': {path: '/', setup: 'w.captured = true;'},
   recordings: {path: '/recordings', dark: true, mobile: true},
+  'recordings-days': {path: '/recordings', setup: days, dark: true, mobile: true},
   'recordings-empty': {path: '/recordings', setup: `w.answers['recordings.list'] = {recordings: [], totalBytes: 0, keptBytes: 0};`},
   'recordings-error': {path: '/recordings', setup: `w.answers['recordings.list'] = ${err('timeout')};`},
   'recordings-loading': {path: '/recordings', setup: `w.hold.add('recordings.list');`},
@@ -114,6 +155,7 @@ export const SCENES = {
   'recording-detail-pruned': detail(`m.manifest.screen = 'pruned'; for (const v of m.views) v.tabs['1'.repeat(32)].before = {kind: 'pruned'};`),
   'recording-detail-remote': {path: `/recordings/${OFFICE}/r_aaaaaaaa`},
   'recording-detail-running': detail(`m.manifest.endedAt = null;`),
+  'recording-detail-follow': {...detail(`m.manifest.endedAt = null;`), path: `${DETAIL}?at=end`},
   'recording-detail-screen-off': {path: DETAIL, act: (p) => p.locator('[aria-label="동작 목록"] [data-seq="11"]').click()},
   'recording-detail-visits': {path: DETAIL, act: at('.visits')},
   'recording-extras': {path: DETAIL, act: (p) => p.getByText('이 동작 전후의 네트워크와 콘솔').click()},

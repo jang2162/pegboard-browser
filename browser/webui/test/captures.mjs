@@ -25,20 +25,27 @@ const SHOTS = {
   sessions: ['now', both],
   'sessions@no-requests': ['now-sessions'],
   'sessions@empty': ['now-empty'],
+  'sessions@connect': ['now-first', both],
+  'sessions@connect-wrong': ['now-first-wrong', {shows: '[aria-invalid="true"]'}],
+  'sessions@close': ['now-close-once', {narrow: true, still: true, shows: '[data-armed="true"]'}],
   'sessions@error': ['now-error'],
   'sessions@disconnected': ['banner-disconnected'],
   'sessions@captured': ['banner-captured'],
   requests: ['confirmations', both],
+  'requests@four': ['confirmations-four', both],
   'requests@empty': ['confirmations-empty'],
   recordings: ['recordings', both],
+  'recordings@days': ['recordings-days', both],
   'recordings@empty': ['recordings-empty'],
   'recordings@search-empty': ['recordings-search-empty'],
   recording: ['recording-detail', both],
   'recording@network': ['recording-extras'],
   'recording@overlap': ['recording-mark-list'],
   'recording@delete': ['recording-delete-armed', {narrow: true, dialog: true}],
+  'recording@running': ['recording-detail-follow'],
   'recording@remote': ['recording-detail-remote'],
   settings: ['settings', both],
+  'settings@leaving': ['settings-leaving', {narrow: true, dialog: true}],
   'settings@conflict': ['settings-conflict'],
   'settings/all-devices': ['settings-sync', {narrow: true}],
   'settings/all-devices@empty': ['settings-sync-empty'],
@@ -67,7 +74,8 @@ const list = Object.entries(SHOTS).flatMap(([key, [scene, more = {}]]) => {
   return [
     {...s, ...WIDE},
     ...(more.narrow ? [{...s, ...NARROW}] : []),
-    ...(more.dark ? [{...s, ...WIDE, key: `${key}@dark`, scheme: 'dark'}] : []),
+    // (One @ to a key: a state's dark one is `<state>+dark`.)
+    ...(more.dark ? [{...s, ...WIDE, key: `${key}${key.includes('@') ? '+' : '@'}dark`, scheme: 'dark'}] : []),
   ];
 }).filter((s) => new RegExp(process.argv[2] || '').test(s.key));
 
@@ -94,7 +102,8 @@ async function take(browser, port, s) {
   // Off everything, so nothing is drawn as pointed at.
   await page.mouse.move(s.width - 1, s.height - 1);
   if (s.dialog) await until(`${name}: the dialog`, () => seen(page));
-  else {
+  // (`still`: a window that changes its size locks the buttons again.)
+  else if (!s.still) {
     // The whole page, in a window as tall as it is.
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     if (height > s.height) await page.setViewportSize({width: s.width, height});
