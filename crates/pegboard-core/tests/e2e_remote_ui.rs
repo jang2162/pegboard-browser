@@ -1203,9 +1203,14 @@ async fn remote_text_is_text_in_every_new_view() {
         false,
     )
     .await;
+    let title = if is_react(&c, &s).await {
+        "(1) Pegboard"
+    } else {
+        "Pegboard"
+    };
     assert_eq!(
         got,
-        json!({ "pwned": "undefined", "links": 0, "foreignImgs": 0, "title": "Pegboard",
+        json!({ "pwned": "undefined", "links": 0, "foreignImgs": 0, "title": title,
                 "nav": "/ /recordings /confirmations /settings /devices" })
     );
     // The text came through as text.
@@ -1247,7 +1252,13 @@ async fn devices_view_shows_the_verified_log_not_presence_names() {
         ["this-mac (이 기기)", "laptop n", "office n", "home-mac"]
     );
     assert!(!names.iter().any(|n| n.contains("server-said")));
-    let presence = texts(&c, &s, "section.presence").await;
+    // (In the relay's own row, or in a part of its own.)
+    let presence = texts(
+        &c,
+        &s,
+        &format!("[data-member=\"{OFFICE}\"] .pilot-state, section.presence"),
+    )
+    .await;
     assert!(presence[0].contains("서버가 알려 준 상태"), "{presence:?}");
     assert!(presence[0].contains("server-said"), "{presence:?}");
     // Grant buttons on office (manage) only.

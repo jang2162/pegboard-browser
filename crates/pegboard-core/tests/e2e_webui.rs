@@ -307,10 +307,13 @@ fn overview(name: &str) -> Value {
 }
 
 /// Answers the page's start: its overview, then (phase 5a) the now view's read of the remote
-/// browsers, as a machine in no account.
+/// browsers, as a machine in no account. No session is open: with one the page reads the
+/// overview again every two seconds, between the requests a test takes one by one.
 async fn serve_start(owner: &CdpConn, events: &mut broadcast::Receiver<CdpEvent>) {
     let r = expect_request(owner, events, "overview").await;
-    respond(owner, &r, overview("조사")).await;
+    let mut none = overview("");
+    none["sessions"] = json!([]);
+    respond(owner, &r, none).await;
     let r = expect_request(owner, events, "remote.browsers").await;
     owner
         .send(
@@ -330,7 +333,8 @@ async fn page_opens_in_a_person_profile() {
     let ctx = person_context(&owner).await;
     let c = f.session().await;
     let (_, s) = open_page(&c, &ctx).await;
-    serve_start(&owner, &mut events).await;
+    let r = expect_request(&owner, &mut events, "overview").await;
+    respond(&owner, &r, overview("조사")).await;
     assert_eq!(
         until(&c, &s, "document.querySelector('[data-session]') ? document.querySelector('[data-session]').dataset.session : null").await,
         json!("s_aaaaaaaa")
@@ -1796,9 +1800,11 @@ async fn now_lists_sessions_and_pending_confirmations() {
     assert!(card[0].starts_with("s_aaaaaaaa"), "{card:?}");
     let policy = texts(&c, &s, "[data-session] .policy").await;
     assert!(policy[0].contains("스크립트 실행 허용"), "{policy:?}");
-    assert_eq!(
-        texts(&c, &s, &format!("{LINKS} a[data-view=\"confirmations\"]")).await,
-        ["요청 (1)"]
+    // (A badge beside the word where the links stand at the side.)
+    let link = texts(&c, &s, &format!("{LINKS} a[data-view=\"confirmations\"]")).await;
+    assert!(
+        link[0].starts_with("요청") && link[0].contains('1'),
+        "{link:?}"
     );
     // The card as the dialog: session and profile first, what is asked in a sentence, the
     // time left counting down; above the sessions.
@@ -1975,11 +1981,13 @@ async fn recording_detail_starts_at_the_first_incident_and_holds_the_replay_fixe
     )
     .await;
     assert!(!tabs.to_string().contains("0123456789ABCDEF"), "{tabs}");
-    // The title stays.
-    assert_eq!(
-        eval(&c, &s, "document.title", false).await,
-        json!("Pegboard")
-    );
+    // The title says nothing of the recording (React: how many requests wait, before the name).
+    let title = if is_react(&c, &s).await {
+        "(1) Pegboard"
+    } else {
+        "Pegboard"
+    };
+    assert_eq!(eval(&c, &s, "document.title", false).await, json!(title));
 }
 
 #[tokio::test]
@@ -2850,4 +2858,297 @@ async fn an_empty_history_says_so() {
     .await;
     // As wide as the view, not as its header row.
     assert_eq!(empty, json!({ "span": 6, "wide": true }));
+}
+
+// ---- the screen review's views (the React page only) ----
+
+/// `base` with `method` answered by `v`.
+fn with_answer(base: Arc<Answerer>, method: &'static str, v: Value) -> Arc<Answerer> {
+    Arc::new(move |m: &str, p: &Value| {
+        if m == method {
+            return Ok(v.clone());
+        }
+        base(m, p)
+    })
+}
+
+/// A session's card says its last command, and its closing takes two presses: the second one is
+/// taken only after the button held still for a second again.
+#[tokio::test]
+#[ignore]
+async fn a_session_closes_at_the_second_press() {
+    let mut session = session_json("s_aaaaaaaa", "n", "r_aaaaaaaa");
+    session["last"] = json!({ "seq": 3, "ts": "2026-12-04T01:05:00Z", "command": EVIL,
+                              "url": "https://shop.test/list" });
+    let overview = json!({
+        "status": { "running": true }, "sessions": [session], "pending": [],
+        "storage": { "totalBytes": 200, "keptBytes": 0 }, "classDefaults": {},
+    });
+    let answer = with_answer(standard_daemon("n"), "overview", overview);
+    let Some((_f, c, s, d, _o)) = page_with(answer).await else {
+        return;
+    };
+    const CARD: &str = "[data-session=\"s_aaaaaaaa\"]";
+    const READY: &str = "[data-session=\"s_aaaaaaaa\"][data-ready=\"true\"]";
+    wait_for(&c, &s, READY).await;
+    if !is_react(&c, &s).await {
+        return;
+    }
+    assert_eq!(
+        texts(&c, &s, &format!("{CARD} .doing")).await,
+        [format!("명령: «{EVIL}» · 페이지: https://shop.test/list")]
+    );
+    click_named(&c, &s, CARD, "세션 닫기").await;
+    // At once again: a double click is not two presses.
+    click(&c, &s, &format!("{CARD} button[data-armed]")).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(d.asked("sessions.close").is_empty());
+    let warn = texts(&c, &s, &format!("{CARD} .warn")).await;
+    assert!(warn[0].contains("받은 파일이 있으면 삭제"), "{warn:?}");
+    wait_for(&c, &s, READY).await;
+    click_named(&c, &s, CARD, "한 번 더 눌러 닫기").await;
+    for _ in 0..50 {
+        if !d.asked("sessions.close").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        d.asked("sessions.close"),
+        [json!({ "sessionId": "s_aaaaaaaa" })]
+    );
+}
+
+/// A request's card brings the agent's window forward, which is no answer; back at the page the
+/// answers wait their second again.
+#[tokio::test]
+#[ignore]
+async fn the_agents_window_comes_from_a_card_and_is_no_answer() {
+    let tab = Arc::new(Mutex::new(String::new()));
+    let named = tab.clone();
+    let base = standard_daemon("n");
+    let answer: Arc<Answerer> = Arc::new(move |m: &str, p: &Value| {
+        if m == "sessions.tabs" {
+            return Ok(json!({ "targetIds": [named.lock().unwrap().clone()] }));
+        }
+        base(m, p)
+    });
+    let Some((_f, c, s, d, owner)) = page_with(answer).await else {
+        return;
+    };
+    const CARD: &str = "[data-confirm=\"c1\"]";
+    const READY: &str = "[data-confirm=\"c1\"][data-ready=\"true\"]";
+    wait_for(&c, &s, CARD).await;
+    if !is_react(&c, &s).await {
+        return;
+    }
+    let page = c
+        .send("Target.getTargetInfo", json!({}), Some(&s))
+        .await
+        .unwrap()["targetInfo"]["targetId"]
+        .clone();
+    let front = || async {
+        c.send("Target.activateTarget", json!({ "targetId": page }), None)
+            .await
+            .unwrap();
+    };
+    let agent = agent_context(&owner).await;
+    *tab.lock().unwrap() = agent_tab(&owner, &c, &agent, "about:blank").await.0;
+    front().await;
+    tokio::time::sleep(SETTLE).await;
+    wait_for(&c, &s, READY).await;
+    eval(
+        &c,
+        &s,
+        "window.__locks = 0; new MutationObserver(ms => ms.forEach(m => { \
+           window.__locks += m.target.dataset.ready === 'false'; })) \
+           .observe(document.querySelector('[data-confirm=\"c1\"]'), \
+             { attributes: true, attributeFilter: ['data-ready'] }); true",
+        false,
+    )
+    .await;
+    click_named(&c, &s, CARD, "에이전트 창 보기").await;
+    for _ in 0..50 {
+        if !d.asked("sessions.tabs").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        d.asked("sessions.tabs"),
+        [json!({ "sessionId": "s_aaaaaaaa" })]
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // (「에이전트 창을 찾지 못했습니다」 otherwise.)
+    assert_eq!(texts(&c, &s, "[role=status]").await.join(""), "");
+    assert!(d.asked("confirmations.respond").is_empty());
+    front().await;
+    until(&c, &s, "window.__locks > 0 ? 1 : null").await;
+    tokio::time::sleep(SETTLE).await;
+    wait_for(&c, &s, READY).await;
+    click_named(&c, &s, CARD, "거부").await;
+    for _ in 0..50 {
+        if !d.asked("confirmations.respond").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        d.asked("confirmations.respond"),
+        [json!({ "confirmId": "c1", "answer": "deny" })]
+    );
+}
+
+/// The MCP setting passes the browser's own rule on what is copied (one line, nothing hidden,
+/// 4,096 bytes), with the domain typed. (It goes to the test machine's clipboard.)
+#[tokio::test]
+#[ignore]
+async fn the_setting_that_connects_an_agent_is_copied() {
+    let overview = json!({
+        "status": { "running": true }, "sessions": [], "pending": [],
+        "storage": { "totalBytes": 0, "keptBytes": 0 }, "classDefaults": {},
+        "connect": { "command": "/Applications/Pegboard.app/Contents/Helpers/pegboard",
+                     "moveFirst": false, "requireAllowDomain": false, "forceNoLocalhost": false },
+    });
+    let answer = with_answer(standard_daemon("n"), "overview", overview);
+    let Some((_f, c, s, _d, _o)) = page_with(answer).await else {
+        return;
+    };
+    wait_for(&c, &s, "#app h2").await;
+    if !is_react(&c, &s).await {
+        return;
+    }
+    eval(
+        &c,
+        &s,
+        "document.querySelector('.pilot-connect input').focus(); true",
+        false,
+    )
+    .await;
+    input(
+        &c,
+        &s,
+        "insertText",
+        json!({ "text": "docs.example.com, example.org" }),
+    )
+    .await;
+    let setting = until(
+        &c,
+        &s,
+        "(() => { const t = document.querySelector('.pilot-connect code')?.textContent; \
+           return t && t.includes('example.org') ? JSON.parse(t).mcpServers.pegboard : null; })()",
+    )
+    .await;
+    assert_eq!(
+        setting["args"],
+        json!(["mcp", "--allow-domain", "docs.example.com,example.org"])
+    );
+    tokio::time::sleep(SETTLE).await;
+    click_named(&c, &s, ".pilot-connect", "설정 복사").await;
+    until(
+        &c,
+        &s,
+        "[...document.querySelectorAll('.pilot-connect button')].some(b => b.textContent === '복사됨') ? 1 : null",
+    )
+    .await;
+}
+
+/// A past request opens its recording at the request, by an address that a reload opens too.
+#[tokio::test]
+#[ignore]
+async fn a_past_request_opens_its_recording_at_that_moment() {
+    let history = json!({ "decisions": [{
+        "ts": "2026-12-04T01:00:05Z", "recordingId": "r_aaaaaaaa", "sessionId": "s_aaaaaaaa",
+        "sessionName": "n", "seq": 3, "command": "upload", "outcome": "approved", "by": "ui",
+        "waitMs": 1000 }] });
+    let answer = with_answer(standard_daemon("n"), "confirmations.history", history);
+    let Some((_f, c, s, _d, _o)) = page_with(answer).await else {
+        return;
+    };
+    click(&c, &s, &format!("{LINKS} a[data-view=\"confirmations\"]")).await;
+    wait_for(&c, &s, ".history button").await;
+    if !is_react(&c, &s).await {
+        return;
+    }
+    click_named(&c, &s, ".history", "녹화 보기").await;
+    // (Without the moment it opens at action 2, the first incident.)
+    const SHOWN: &str = "document.querySelector('.replay-root')?.dataset.seq === '3' \
+                         ? location.pathname + location.search : null";
+    let path = json!("/recordings/r_aaaaaaaa?at=3");
+    assert_eq!(until(&c, &s, SHOWN).await, path);
+    eval(&c, &s, "window.__old = true", false).await;
+    c.send("Page.reload", json!({}), Some(&s)).await.unwrap();
+    until(&c, &s, "window.__old ? null : 1").await;
+    assert_eq!(until(&c, &s, SHOWN).await, path);
+}
+
+/// A tab whose settings were changed and not saved asks before it closes, and staying keeps the
+/// change. (`Page.close` runs the page's own question as the tab's close button does.)
+#[tokio::test]
+#[ignore]
+async fn settings_that_are_not_saved_ask_before_the_tab_closes() {
+    let Some((_f, c, s, _d, _o)) = page_with(standard_daemon("n")).await else {
+        return;
+    };
+    click(&c, &s, &format!("{LINKS} a[data-view=\"settings\"]")).await;
+    wait_for(&c, &s, "#save").await;
+    if !is_react(&c, &s).await {
+        return;
+    }
+    // Typed with a key: the browser asks only for a page that the person used.
+    eval(
+        &c,
+        &s,
+        "document.querySelector('[data-part=\"device\"] input[type=number]').focus(); true",
+        false,
+    )
+    .await;
+    for kind in ["keyDown", "keyUp"] {
+        let text = if kind == "keyDown" { "1" } else { "" };
+        input(
+            &c,
+            &s,
+            "dispatchKeyEvent",
+            json!({ "type": kind, "key": "1", "code": "Digit1", "windowsVirtualKeyCode": 49,
+                    "text": text }),
+        )
+        .await;
+    }
+    wait_for(&c, &s, "[data-dirty=\"true\"]").await;
+    c.send("Page.enable", json!({}), Some(&s)).await.unwrap();
+    let mut events = c.events();
+    let closing = {
+        let (c, s) = (c.clone(), s.clone());
+        tokio::spawn(async move { c.send("Page.close", json!({}), Some(&s)).await.is_ok() })
+    };
+    let asked = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match events.recv().await {
+                Ok(e) if e.method == "Page.javascriptDialogOpening" => return e.params,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => panic!("connection closed"),
+            }
+        }
+    })
+    .await
+    .expect("the tab closed, or did not ask");
+    assert_eq!(asked["type"], "beforeunload", "{asked}");
+    c.send(
+        "Page.handleJavaScriptDialog",
+        json!({ "accept": false }),
+        Some(&s),
+    )
+    .await
+    .unwrap();
+    let _ = closing.await;
+    assert_eq!(
+        eval(
+            &c,
+            &s,
+            "document.querySelectorAll('[data-dirty=\"true\"]').length",
+            false
+        )
+        .await,
+        json!(1)
+    );
 }
