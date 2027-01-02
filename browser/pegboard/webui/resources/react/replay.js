@@ -275,14 +275,20 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
     const of = new Map(listOf(model.incidents).map((i) => [i.seq, i.kind]));
     return actions.map((a) => of.get(a.seq) || "ok");
   }, [model, actions]);
-  const [at, setAt] = useState3(() => ({
+  const start = () => ({
     index: Math.max(0, actions.findIndex((a) => a.seq === model.startSeq)),
     side: "before",
     // The tab shown; null: the selected action's.
     tab: null,
     // The timeline mark clicked last, while nothing else was chosen since.
     mark: null
-  }));
+  });
+  const [at, setAt] = useState3(start);
+  const [had, setHad] = useState3(actions.length);
+  if (had !== actions.length) {
+    setHad(actions.length);
+    if (!had) setAt(start());
+  }
   const [gone, setGone] = useState3(null);
   const change = (to) => {
     setGone(null);

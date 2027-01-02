@@ -290,3 +290,62 @@ test('the action shown is said as the one, not as a page', async ({page}) => {
   await expect(list(page).locator('[aria-current="page"]')).toHaveCount(0);
   await expect(list(page).locator('[aria-current="true"]')).toHaveCount(1);
 });
+
+// A recording that runs: `window.__world.grow()` adds an action to it, which the page reads in 2 s.
+const running = `(w, fx) => {
+  const m = fx.model();
+  m.manifest.endedAt = null;
+  w.answers['recordings.get'] = () => m;
+  w.grow = () => {
+    const seq = m.actions.at(-1).seq + 1;
+    m.actions.push({...m.actions.at(-1), seq, ts: '2026-12-22T01:13:' + seq + 'Z'});
+    m.views.push({...m.views.at(-1), seq});
+  };
+}`;
+
+test('what was chosen in a running recording stays when more comes', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings/r_aaaaaaaa', running);
+  const root = page.locator('.replay-root');
+  await expect(root).toHaveAttribute('data-seq', '2');
+  await page.getByText('이 동작 전후의 네트워크와 콘솔').click();
+  await expect(page.locator('#extra-lines li').first()).toBeVisible();
+  await side(page, '동작 후').click();
+  await page.evaluate(() => window.__world.grow());
+  await expect(step(page, 12)).toBeVisible();
+  await expect(root).toHaveAttribute('data-seq', '2');
+  await expect(root).toHaveAttribute('data-side', 'after');
+  await expect(page.locator('#extra-lines li').first()).toBeVisible();
+  await step(page, 4).click();
+  await page.evaluate(() => window.__world.grow());
+  await expect(step(page, 13)).toBeVisible();
+  await expect(root).toHaveAttribute('data-seq', '4');
+});
+
+test('a recording that had no action yet shows its first ones', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings/r_aaaaaaaa', `(w, fx) => {
+    w.answers['recordings.get'] = () => {
+      const m = fx.model();
+      m.manifest.endedAt = null;
+      if (!w.more) Object.assign(m, {actions: [], views: [], incidents: [], visits: [], startSeq: null});
+      return m;
+    };
+  }`);
+  await expect(page.getByText('동작이 없습니다')).toBeVisible();
+  await page.evaluate(() => (window.__world.more = true));
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-seq', '2');
+});
+
+test('a running recording is not offered to be deleted, and says why', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/recordings/r_aaaaaaaa', `(w, fx) => {
+    w.answers['recordings.get'] = () => { const m = fx.model(); if (!w.over) m.manifest.endedAt = null; return m; };
+  }`);
+  await expect(page.locator('.replay-root')).toHaveAttribute('data-running', 'true');
+  await expect(page.locator('#delete')).toBeDisabled();
+  await expect(page.getByTitle('진행 중인 녹화는 삭제할 수 없습니다')).toBeVisible();
+  await page.evaluate(() => (window.__world.over = true));
+  await expect(page.locator('#delete')).toBeEnabled();
+  await expect(page.getByTitle('진행 중인 녹화는 삭제할 수 없습니다')).toHaveCount(0);
+});

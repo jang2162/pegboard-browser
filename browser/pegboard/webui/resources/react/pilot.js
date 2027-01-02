@@ -977,14 +977,20 @@ function ReplayView({ model, frameUrl, checkAlive, onGone, root, ref }) {
     const of = new Map(listOf(model.incidents).map((i) => [i.seq, i.kind]));
     return actions.map((a) => of.get(a.seq) || "ok");
   }, [model, actions]);
-  const [at2, setAt] = useState6(() => ({
+  const start = () => ({
     index: Math.max(0, actions.findIndex((a) => a.seq === model.startSeq)),
     side: "before",
     // The tab shown; null: the selected action's.
     tab: null,
     // The timeline mark clicked last, while nothing else was chosen since.
     mark: null
-  }));
+  });
+  const [at2, setAt] = useState6(start);
+  const [had, setHad] = useState6(actions.length);
+  if (had !== actions.length) {
+    setHad(actions.length);
+    if (!had) setAt(start());
+  }
   const [gone, setGone] = useState6(null);
   const change = (to) => {
     setGone(null);
@@ -1171,7 +1177,7 @@ function Visits({ kit, model, near }) {
     }) : null }) })
   ] });
 }
-function Changes({ kit, id, model }) {
+function Changes({ kit, id, model, running }) {
   const [kept2, setKept] = useState7(null);
   const [asking, setAsking] = useState7(false);
   const keep = kept2?.of === model && kept2 ? kept2.keep : !!model?.manifest?.keep;
@@ -1186,7 +1192,7 @@ function Changes({ kit, id, model }) {
         children: keep ? "보관 해제" : "보관"
       }
     ),
-    /* @__PURE__ */ jsx7(Button4, { id: "delete", color: "danger", onClick: () => setAsking(true), children: "삭제" }),
+    /* @__PURE__ */ jsx7("span", { className: "pilot-slot", title: running ? "진행 중인 녹화는 삭제할 수 없습니다" : void 0, children: /* @__PURE__ */ jsx7(Button4, { id: "delete", color: "danger", disabled: running, onClick: () => setAsking(true), children: "삭제" }) }),
     /* @__PURE__ */ jsx7(
       ConfirmDialog,
       {
@@ -1236,7 +1242,7 @@ function Recording({ kit, id, browser }) {
   return /* @__PURE__ */ jsxs6(Fragment5, { children: [
     /* @__PURE__ */ jsxs6("div", { className: "pilot-actions detail-head", children: [
       /* @__PURE__ */ jsx7(Back, { to: "녹화", onClick: () => kit.go("recordings") }),
-      local ? /* @__PURE__ */ jsx7(Changes, { kit, id, model }) : /* @__PURE__ */ jsx7(Text5, { color: "muted", className: "pilot-beside", children: `원격 녹화 (${kit.plain(browser, 18)}) · 이 기기에는 저장하지 않습니다` }),
+      local ? /* @__PURE__ */ jsx7(Changes, { kit, id, model, running }) : /* @__PURE__ */ jsx7(Text5, { color: "muted", className: "pilot-beside", children: `원격 녹화 (${kit.plain(browser, 18)}) · 이 기기에는 저장하지 않습니다` }),
       running && /* @__PURE__ */ jsx7(Badge3, { color: "info", className: "pilot-beside", children: "진행 중" })
     ] }),
     /* @__PURE__ */ jsx7(ReplayHead, { model }),
@@ -1249,8 +1255,7 @@ function Recording({ kit, id, browser }) {
         root,
         model,
         frameUrl: (name) => `/frame/${local ? "" : `${browser}/`}${id}/${name}`
-      },
-      model.actions?.length
+      }
     ) }),
     model && /* @__PURE__ */ jsx7(Visits, { kit, model, near: (ts) => view.current?.selectNear(ts) })
   ] });

@@ -388,14 +388,21 @@ export function ReplayView({model, frameUrl, checkAlive, onGone, root, ref}: {
     const of = new Map(listOf(model.incidents).map((i) => [i.seq, i.kind]));
     return actions.map((a) => of.get(a.seq) || 'ok');
   }, [model, actions]);
-  const [at, setAt] = useState(() => ({
+  const start = () => ({
     index: Math.max(0, actions.findIndex((a) => a.seq === model.startSeq)),
     side: 'before' as Side,
     // The tab shown; null: the selected action's.
     tab: null as string | null,
     // The timeline mark clicked last, while nothing else was chosen since.
     mark: null as number | null,
-  }));
+  });
+  const [at, setAt] = useState(start);
+  // A running recording grows: what was chosen stays. One that had nothing starts with its first.
+  const [had, setHad] = useState(actions.length);
+  if (had !== actions.length) {
+    setHad(actions.length);
+    if (!had) setAt(start());
+  }
   // A frame that did not come (until something else is chosen).
   const [gone, setGone] = useState<string | null>(null);
 

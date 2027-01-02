@@ -62,7 +62,7 @@ function Visits({kit, model, near}: {kit: Kit; model: Model; near: (ts: string) 
   );
 }
 
-function Changes({kit, id, model}: {kit: Kit; id: string; model: Model | null}) {
+function Changes({kit, id, model, running}: {kit: Kit; id: string; model: Model | null; running: boolean}) {
   // What was just asked for, until the recording is read again.
   const [kept, setKept] = useState<{of: Model | null; keep: boolean} | null>(null);
   const [asking, setAsking] = useState(false);
@@ -82,9 +82,11 @@ function Changes({kit, id, model}: {kit: Kit; id: string; model: Model | null}) 
       >
         {keep ? '보관 해제' : '보관'}
       </Button>
-      <Button id="delete" color="danger" onClick={() => setAsking(true)}>
-        삭제
-      </Button>
+      <span className="pilot-slot" title={running ? '진행 중인 녹화는 삭제할 수 없습니다' : undefined}>
+        <Button id="delete" color="danger" disabled={running} onClick={() => setAsking(true)}>
+          삭제
+        </Button>
+      </span>
       <ConfirmDialog
         isOpen={asking}
         onOpenChange={setAsking}
@@ -108,7 +110,7 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
 
   useEffect(() => {
     let alive = true;
-    // What a running recording has so far: read every 2 s while it runs, shown anew when it grew.
+    // What a running recording has so far: read every 2 s while it runs, drawn when it grew.
     let shape = '';
     const read = async () => {
       const m = (await (local
@@ -139,7 +141,7 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
       <div className="pilot-actions detail-head">
         <Back to="녹화" onClick={() => kit.go('recordings')} />
         {local ? (
-          <Changes kit={kit} id={id} model={model} />
+          <Changes kit={kit} id={id} model={model} running={running} />
         ) : (
           <Text color="muted" className="pilot-beside">
             {`원격 녹화 (${kit.plain(browser, 18)}) · 이 기기에는 저장하지 않습니다`}
@@ -157,7 +159,6 @@ export function Recording({kit, id, browser}: {kit: Kit; id: string; browser: st
       <div className="replay-root" ref={setRoot} data-running={model ? String(running) : undefined}>
         {model && root && (
           <ReplayView
-            key={model.actions?.length}
             ref={view}
             root={root}
             model={model}
