@@ -395,6 +395,8 @@ function route(moveFocus) {
   }
   say('');
   const shown = render();
+  // (The settings read the overview for themselves.)
+  if (state.view !== 'settings') countWaiting();
   if (moveFocus) shown.then(focusView);
 }
 
@@ -848,12 +850,19 @@ window.addEventListener('click', (event) => {
   event.preventDefault();
 }, true);
 
+// Which read of the overview the menu's count is from: an older one that comes late does not
+// take its place.
+let overviewReads = 0;
+let overviewShown = 0;
+
 async function loadOverview() {
+  const nth = ++overviewReads;
   const o = await request('overview');
   state.overview = o;
   state.classDefaults = o.classDefaults || {};
   const status = o.status || {};
-  if (!state.connected) return o;
+  if (!state.connected || nth < overviewShown) return o;
+  overviewShown = nth;
   const pending = (o.pending || []).length + (o.remotePending || []).length;
   if (pilot) {
     drawShell({version: status.version ? plain(status.version, 40) : '', waiting: pending});
@@ -863,6 +872,13 @@ async function loadOverview() {
   const tab = document.querySelector('#nav a[data-view="confirmations"]');
   if (tab) tab.textContent = '요청' + (pending ? ' (' + pending + ')' : '');
   return o;
+}
+
+// The views that read the overview only for the menu's count of the waiting confirmations: one
+// waits a minute at most, whatever the person looks at meanwhile.
+function countWaiting() {
+  if (['now', 'confirmations'].includes(state.view) || !state.connected || state.captured) return;
+  loadOverview().catch(() => {});
 }
 
 // The now view's remote part: each relay's sessions this machine made (remote.js), under
@@ -1954,6 +1970,7 @@ addWebUiListener('pegboard-connection', (connected) => {
   // What was asked before is not drawn any more.
   routeSeq++;
   render();
+  countWaiting();
 });
 addWebUiListener('pegboard-capture', (captured) => {
   setCaptured(!!captured);
@@ -1961,6 +1978,7 @@ addWebUiListener('pegboard-capture', (captured) => {
 });
 addWebUiListener('pegboard-changed', (topics) => {
   document.body.dataset.changed = (topics || []).join(' ');
+  if ((topics || []).includes('confirmations')) countWaiting();
   // A recording's detail reads itself (2 s while it runs); the others read again.
   if (state.view === 'recordings' && state.recordingId) return;
   // Not over an edit in progress: read once it is over.
