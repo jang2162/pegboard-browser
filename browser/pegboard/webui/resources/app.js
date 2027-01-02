@@ -339,17 +339,24 @@ function go(view, recordingId, browser, sessionId) {
 }
 
 // After the person went somewhere (a click, Enter, back), the focus goes to the new view's
-// heading: it is not lost on the body.
-function focusView() {
+// heading: it is not lost on the body. (`still`: the page stays where it is scrolled.)
+function focusView(still) {
   const main = $('app');
   const target = main.querySelector('h1, h2') || main;
   target.tabIndex = -1;
-  target.focus({preventScroll: false});
+  target.focus({preventScroll: still === true});
+}
+
+// The focus that is in `part`, which goes away or is locked for what was pressed in it, goes to
+// the view's heading too. One the person moved elsewhere stays there.
+function leavePart(part) {
+  const a = document.activeElement;
+  if (!a || a === document.body || (part && part.contains(a))) focusView(true);
 }
 
 // Reads the view again for a button of it that goes away: the focus goes where a link's does.
 function again() {
-  return render().then(focusView);
+  return render().then(() => focusView());
 }
 
 // Counts the routes: a render that failed after the person went elsewhere does not show its
@@ -397,7 +404,7 @@ function route(moveFocus) {
   const shown = render();
   // (The settings read the overview for themselves.)
   if (state.view !== 'settings') countWaiting();
-  if (moveFocus) shown.then(focusView);
+  if (moveFocus) shown.then(() => focusView());
 }
 
 // ---- views ----
@@ -923,11 +930,15 @@ async function renderNow(main) {
     const o = await loadOverview();
     if (!stillShown(seq)) return;
     const sessions = o.sessions || [];
+    const had = document.activeElement;
+    const inView = main.contains(had);
     // Confirmations first: a session that comes or goes does not move them. The remote cards
     // come with the overview (the daemon keeps them), so they are here at once as well.
     const waiting = fillConfirms(o.pending || [], o.remotePending || []);
     if (pilot) {
       pilot.now(kit, main, confirmBox, remoteSlot, {waiting, sessions});
+      // What had the focus is gone with the last card, or with its session.
+      if (inView && !had.isConnected) focusView(true);
     } else {
       const after = [el('h2', null, '열린 세션 ' + sessions.length)];
       for (const s of sessions) after.push(sessionCard(s));
@@ -1945,7 +1956,7 @@ const page = {
 // this page: the words, the escaping and the requests stay here, one copy for both.
 const kit = {
   plain, nameText, clock, bytes, word, classWord, request, say, errorText, errorWithMessage,
-  saveError, secondsLeft, confirmSentence, detailText, takesPress, render, again, retryLater, go, policyLine,
+  leavePart, saveError, secondsLeft, confirmSentence, detailText, takesPress, render, again, retryLater, go, policyLine,
   presenceLine: (b) => presenceLine(page, b),
   settingsVersion: (part) => settingsRead[part].version,
   settingsAgain, savedFile, savedAll,

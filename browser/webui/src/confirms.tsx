@@ -30,7 +30,8 @@ function ConfirmCard({kit, c}: {kit: Kit; c: Confirmation}) {
         answer: a,
       })
       .then(() => kit.say(a === 'deny' ? '거부했습니다' : '허용했습니다'))
-      .catch((e) => kit.say(kit.errorText(e), true));
+      .catch((e) => kit.say(kit.errorText(e), true))
+      .finally(() => kit.leavePart(ref.current));
   };
   return (
     <article

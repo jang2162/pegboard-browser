@@ -1,7 +1,7 @@
 // The page around the views: the name and the daemon's state, the views' links, the two banners
 // and the line that says what came of a click. app.js holds what they say (kit.shell's caller).
 import {AppHeader, Alert, Banner, NavBar, NavBarItem, Sidebar, SidebarItem, SidebarNav, UIProvider} from '@develma/ui';
-import {useSyncExternalStore} from 'react';
+import {useState, useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
 
 export type ShellState = {
@@ -23,6 +23,20 @@ const onNarrow = (f: () => void) => {
   narrow.addEventListener('change', f);
   return () => narrow.removeEventListener('change', f);
 };
+
+// Says to a screen reader that a request came, on every view: the card does not take the focus, and
+// one waits a minute at most.
+function WaitingSaid({waiting}: {waiting: number}) {
+  const [said, setSaid] = useState({waiting: 0, text: ''});
+  if (said.waiting !== waiting) {
+    setSaid({waiting, text: waiting > said.waiting ? `새 요청이 있습니다. 대기 중인 요청 ${waiting}` : ''});
+  }
+  return (
+    <div id="waiting-said" aria-live="polite" className="pilot-said">
+      {said.text}
+    </div>
+  );
+}
 
 export function Shell({s, go}: {s: ShellState; go: (view: string) => void}) {
   const isNarrow = useSyncExternalStore(onNarrow, () => narrow.matches);
@@ -46,6 +60,7 @@ export function Shell({s, go}: {s: ShellState; go: (view: string) => void}) {
           </NavBar>
         )}
       </AppHeader>
+      <WaitingSaid waiting={s.captured || s.connected === false ? 0 : s.waiting} />
       {s.connected === false && (
         <Banner id="banner" color="warn" live="assertive">
           데몬이 꺼져 있습니다. 잠시 후에도 연결되지 않으면 Pegboard를 종료했다가 다시 여세요.

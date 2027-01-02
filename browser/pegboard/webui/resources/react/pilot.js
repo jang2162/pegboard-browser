@@ -132,7 +132,7 @@ function ConfirmCard({ kit, c }) {
     kit.request(remote ? "remote.confirm.respond" : "confirmations.respond", {
       confirmId: c.confirmId,
       answer: a
-    }).then(() => kit.say(a === "deny" ? "거부했습니다" : "허용했습니다")).catch((e) => kit.say(kit.errorText(e), true));
+    }).then(() => kit.say(a === "deny" ? "거부했습니다" : "허용했습니다")).catch((e) => kit.say(kit.errorText(e), true)).finally(() => kit.leavePart(ref.current));
   };
   return /* @__PURE__ */ jsx2(
     "article",
@@ -1820,7 +1820,7 @@ function Settings({ kit, data, nth }) {
 
 // src/shell.tsx
 import { AppHeader, Alert as Alert6, Banner, NavBar, NavBarItem, Sidebar, SidebarItem, SidebarNav, UIProvider } from "./ui_vendor.js";
-import { useSyncExternalStore } from "./ui_vendor.js";
+import { useState as useState9, useSyncExternalStore } from "./ui_vendor.js";
 import { createPortal } from "./ui_vendor.js";
 import { jsx as jsx10, jsxs as jsxs9 } from "./ui_vendor.js";
 var at = (id) => document.getElementById(id);
@@ -1829,6 +1829,13 @@ var onNarrow = (f) => {
   narrow.addEventListener("change", f);
   return () => narrow.removeEventListener("change", f);
 };
+function WaitingSaid({ waiting: waiting2 }) {
+  const [said, setSaid] = useState9({ waiting: 0, text: "" });
+  if (said.waiting !== waiting2) {
+    setSaid({ waiting: waiting2, text: waiting2 > said.waiting ? `새 요청이 있습니다. 대기 중인 요청 ${waiting2}` : "" });
+  }
+  return /* @__PURE__ */ jsx10("div", { id: "waiting-said", "aria-live": "polite", className: "pilot-said", children: said.text });
+}
 function Shell({ s, go }) {
   const isNarrow = useSyncExternalStore(onNarrow, () => narrow.matches);
   const href = (view) => `/${view === "now" ? "" : view}`;
@@ -1839,6 +1846,7 @@ function Shell({ s, go }) {
   };
   return /* @__PURE__ */ jsxs9(UIProvider, { navigate, toastRegion: false, children: [
     /* @__PURE__ */ jsx10(AppHeader, { brand: "Pegboard", children: isNarrow && /* @__PURE__ */ jsx10(NavBar, { "aria-label": "Pegboard", children: s.views.map(([view, w]) => /* @__PURE__ */ jsx10(NavBarItem, { href: href(view), "data-view": view, isCurrent: view === s.view, children: word(view, w) }, view)) }) }),
+    /* @__PURE__ */ jsx10(WaitingSaid, { waiting: s.captured || s.connected === false ? 0 : s.waiting }),
     s.connected === false && /* @__PURE__ */ jsx10(Banner, { id: "banner", color: "warn", live: "assertive", children: "데몬이 꺼져 있습니다. 잠시 후에도 연결되지 않으면 Pegboard를 종료했다가 다시 여세요." }),
     s.captured && /* @__PURE__ */ jsx10(Banner, { id: "captured", color: "warn", live: "assertive", children: "화면 공유 중입니다. 이 탭을 공유하거나 캡처하는 동안에는 내용을 표시하지 않습니다." }),
     !isNarrow && createPortal(

@@ -137,6 +137,9 @@ export type Kit = {
   classWord(c: string): string;
   request(method: string, params?: unknown): Promise<unknown>;
   say(text: string, isError?: boolean): void;
+  /** The focus in `part`, whose button was pressed and goes away or is locked, goes to the view's
+   * heading. The page is not scrolled. */
+  leavePart(part: HTMLElement | null): void;
   errorText(e: unknown): string;
   errorWithMessage(e: unknown): string;
   saveError(e: unknown, what: string, splits?: boolean): void;

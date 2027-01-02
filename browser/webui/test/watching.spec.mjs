@@ -34,3 +34,74 @@ test('the count changes under an edit of the settings and takes nothing of it', 
   await expect(days).toHaveValue('30');
   await expect(days).toBeFocused();
 });
+
+test('a request that comes is said to a screen reader, and one that goes is not', async ({page, mode}) => {
+  test.skip(mode === 'off', 'only the React shell says it');
+  await open(page, '/recordings', none);
+  const said = page.locator('#waiting-said');
+  await expect(said).toHaveAttribute('aria-live', 'polite');
+  await expect(said).toHaveText('');
+  await comes(page, '(w, fx) => { w.answers.overview = () => fx.overview([fx.upload("c1")]) }');
+  await expect(said).toHaveText('새 요청이 있습니다. 대기 중인 요청 1');
+  await comes(page, '(w, fx) => { w.answers.overview = () => fx.overview([fx.upload("c1"), fx.cookies("c2")]) }');
+  await expect(said).toHaveText('새 요청이 있습니다. 대기 중인 요청 2');
+  await comes(page, '(w, fx) => { w.answers.overview = () => fx.overview([fx.upload("c1")]) }');
+  await expect(said).toHaveText('');
+  // Nothing of the page is said where a capture hears it.
+  await comes(page, '(w, fx) => { w.answers.overview = () => fx.overview([fx.upload("c1"), fx.cookies("c2")]) }');
+  await expect(said).toHaveText('새 요청이 있습니다. 대기 중인 요청 2');
+  await page.evaluate(() => window.__world.fire('pegboard-capture', true));
+  await expect(said).toHaveText('');
+});
+
+const focused = (page) => page.evaluate(() => document.activeElement.tagName);
+const answered = `(w, fx) => {
+  w.list = [fx.upload('c1'), fx.cookies('c2')];
+  w.answers.overview = () => fx.overview(w.list);
+  w.answers['confirmations.respond'] = ({confirmId}) => {
+    w.list = w.list.filter((c) => c.confirmId !== confirmId);
+    setTimeout(() => w.fire('pegboard-changed', ['confirmations']), 50);
+  };
+}`;
+
+for (const path of ['/', '/confirmations']) {
+  test(`after an answer from the keyboard on ${path} the focus is at the view's title, not lost`, async ({page, mode}) => {
+    test.skip(mode === 'off', 'known of the page as it is');
+    await open(page, path, answered);
+    for (const id of ['c1', 'c2']) {
+      await ready(card(page, id));
+      await answer(card(page, id), '거부').focus();
+      await page.keyboard.press('Enter');
+      await expect(card(page, id)).toHaveCount(0);
+      // (Longer than the page takes to notice that the cards moved.)
+      await page.waitForTimeout(400);
+      expect(await focused(page)).toBe('H2');
+    }
+    expect((await asked(page, 'confirmations.respond')).map((a) => a.confirmId)).toEqual(['c1', 'c2']);
+  });
+}
+
+test('an answer that failed leaves the focus in the view', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await open(page, '/', `(w, fx) => { w.answers.overview = () => fx.overview([fx.upload('c1')]); w.answers['confirmations.respond'] = {__error: {code: 'timeout'}} }`);
+  await ready(card(page, 'c1'));
+  await answer(card(page, 'c1'), '거부').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#notice')).toBeVisible();
+  await page.waitForTimeout(400);
+  expect(await focused(page)).toBe('H2');
+});
+
+test('an answer from the mouse low on the page does not scroll it away', async ({page, mode}) => {
+  test.skip(mode === 'off', 'known of the page as it is');
+  await page.setViewportSize({width: 1100, height: 500});
+  await open(page, '/', `(w, fx) => { w.answers.overview = () => fx.overview([1, 2, 3, 4].map((n) => fx.upload('c' + n))) }`);
+  const c = card(page, 'c4');
+  await c.scrollIntoViewIfNeeded();
+  await ready(c);
+  const before = await page.evaluate(() => scrollY);
+  expect(before).toBeGreaterThan(200);
+  await answer(c, '거부').click();
+  await page.waitForTimeout(300);
+  expect(Math.abs((await page.evaluate(() => scrollY)) - before)).toBeLessThan(80);
+});
